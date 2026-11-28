@@ -5,8 +5,17 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
   ThreadId,
 } from "@onicode/contracts";
+import {
+  v2Now,
+  v2Projection,
+} from "../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import type { ThreadStructure } from "@onicode/client-runtime/state/models";
+import { LIVE_ACTIVITY_ROW_ID } from "../../lib/threadActivity";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
@@ -233,10 +242,15 @@ describe("pending timeline messages", () => {
 
   it("holds the run's rows after a sent message until the run shows", () => {
     const appendTurn = createPendingTurnAppender();
+    const at = (zen: boolean, dispatchingMessageId: string | null) => ({
+      zen,
+      dispatchingMessageId,
+      projection: null,
+    });
     const sent = appendPendingThreadMessages([], [], [pending("sent")]);
     // A queued message that delivery has not picked up (offline, no operate access) is not sending.
-    expect(appendTurn(sent, { zen: false, dispatchingMessageId: null })).toBe(sent);
-    const sending = { zen: false, dispatchingMessageId: "sent" };
+    expect(appendTurn(sent, at(false, null))).toBe(sent);
+    const sending = at(false, "sent");
     const held = appendTurn(sent, sending);
     expect(held.map((entry) => [entry.id, "label" in entry ? entry.label : null])).toEqual([
       ["sent", null],
@@ -245,18 +259,14 @@ describe("pending timeline messages", () => {
     ]);
     expect(appendTurn(sent, sending)[1]).toBe(held[1]);
     const delivered = sent.map((entry) => ({ ...entry, acknowledged: true }));
-    expect(
-      appendTurn(delivered, { zen: true, dispatchingMessageId: null }).map((entry) => entry.id),
-    ).toEqual(["sent", "live-activity-row"]);
+    expect(appendTurn(delivered, at(true, null)).map((entry) => entry.id)).toEqual([
+      "sent",
+      "live-activity-row",
+    ]);
     // Messages queued behind the one being sent stay after its rows.
     const queue = appendPendingThreadMessages([], [], [pending("first"), pending("second")]);
     const label = (entry: (typeof held)[number]) => ("label" in entry ? entry.label : null);
-    expect(
-      appendTurn(queue, { zen: false, dispatchingMessageId: "first" }).map((entry) => [
-        entry.id,
-        label(entry),
-      ]),
-    ).toEqual([
+    expect(appendTurn(queue, at(false, "first")).map((entry) => [entry.id, label(entry)])).toEqual([
       ["first", null],
       ["pending-fold:first", null],
       ["live-activity-row", "Sending…"],
@@ -266,10 +276,7 @@ describe("pending timeline messages", () => {
       entry.id === "first" ? { ...entry, acknowledged: true } : entry,
     );
     expect(
-      appendTurn(firstAccepted, { zen: true, dispatchingMessageId: null }).map((entry) => [
-        entry.id,
-        label(entry),
-      ]),
+      appendTurn(firstAccepted, at(true, null)).map((entry) => [entry.id, label(entry)]),
     ).toEqual([
       ["first", null],
       ["live-activity-row", "Starting…"],
@@ -277,15 +284,50 @@ describe("pending timeline messages", () => {
     ]);
     // The accepted message runs before the one sent after it.
     expect(
-      appendTurn(firstAccepted, { zen: true, dispatchingMessageId: "second" }).map((entry) => [
-        entry.id,
-        label(entry),
-      ]),
+      appendTurn(firstAccepted, at(true, "second")).map((entry) => [entry.id, label(entry)]),
     ).toEqual([
       ["first", null],
       ["live-activity-row", "Starting…"],
       ["second", null],
     ]);
+    // A live session takes an accepted send at once, so it thinks rather than starts.
+    const session = {
+      id: ProviderSessionId.make("session"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: v2Projection.thread.modelSelection.instanceId,
+      status: "ready" as const,
+      cwd: "/repo",
+      model: null,
+      capabilities: {} as never,
+      lastError: null,
+      createdAt: v2Now,
+      updatedAt: v2Now,
+    };
+    const live = { ...v2Projection, providerSessions: [session] };
+    const acceptedRow = (projection: ThreadStructure, message = pending("first")) =>
+      appendTurn(appendAcceptedThreadMessages([], [message], null), {
+        zen: true,
+        dispatchingMessageId: null,
+        projection,
+      }).map((entry) => (entry.id === LIVE_ACTIVITY_ROW_ID ? label(entry) : entry.id));
+    expect(acceptedRow(live)).toEqual(["first", null]);
+    // A new session, another provider, or a stopped session still has to start.
+    expect(acceptedRow(live, { ...pending("first"), freshContext: true })).toEqual([
+      "first",
+      "Starting…",
+    ]);
+    expect(
+      acceptedRow(live, {
+        ...pending("first"),
+        modelSelection: {
+          ...v2Projection.thread.modelSelection,
+          instanceId: ProviderInstanceId.make("other"),
+        },
+      }),
+    ).toEqual(["first", "Starting…"]);
+    expect(
+      acceptedRow({ ...live, providerSessions: [{ ...session, status: "stopped" as const }] }),
+    ).toEqual(["first", "Starting…"]);
     // A working run already shows its own rows.
     const thinking = {
       type: "thinking",
@@ -294,6 +336,6 @@ describe("pending timeline messages", () => {
       createdAt: "2026-09-06T11:00:00.000Z",
     } as const;
     const working = appendPendingThreadMessages([thinking], [], [pending("queued")]);
-    expect(appendTurn(working, { zen: false, dispatchingMessageId: "queued" })).toBe(working);
+    expect(appendTurn(working, at(false, "queued"))).toBe(working);
   });
 });

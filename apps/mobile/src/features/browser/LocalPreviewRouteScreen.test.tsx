@@ -3,9 +3,17 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { Children, loaded } = vi.hoisted(() => ({
+type Page = {
+  readonly url: string;
+  readonly onAuthRequest: (request: { requestId: string; origin: string; realm: string }) => void;
+  readonly onAuthCancel: (requestIds: readonly string[]) => void;
+};
+
+const { Children, loaded, page, prompt } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   loaded: [] as string[],
+  page: { current: null as Page | null },
+  prompt: { cancel: null as (() => void) | null },
 }));
 
 vi.mock("react-native", () => ({ View: Children }));
@@ -13,6 +21,12 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: Children }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: vi.fn() }) }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/SignInDialog", () => ({
+  SignInDialog: (props: { readonly message?: string; readonly onCancel: () => void }) => {
+    prompt.cancel = props.onCancel;
+    return <p>{props.message}</p>;
+  },
+}));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
 vi.mock("./useOpenLocalPreview", () => ({ useLocalPreviewBlocker: () => null }));
 vi.mock("../../state/environments", () => ({
@@ -27,8 +41,9 @@ vi.mock("./BrowserBar", () => ({
   }) => <>{props.children({ topInset: 0, onScrollDirection: () => {} })}</>,
 }));
 vi.mock("./TunnelWebView", () => ({
-  TunnelWebView: ({ url }: { url: string }) => {
-    loaded.push(url);
+  TunnelWebView: (props: Page) => {
+    loaded.push(props.url);
+    page.current = props;
     return null;
   },
 }));
@@ -52,6 +67,36 @@ it("gives the webview only web addresses from the route, on open and on a later 
     expect(show("https://example.com/docs")).toBe("https://example.com/docs");
     expect(show("file:///data/local/tmp/a.html")).toBe("");
     expect(show("intent://example.com#Intent;scheme=http;end")).toBe("");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("asks one site sign-in at a time and closes each once its challenge ends", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const ask = (requestId: string, realm: string) =>
+    act(() => page.current!.onAuthRequest({ requestId, origin: "localhost", realm }));
+
+  try {
+    act(() =>
+      root.render(
+        <LocalPreviewRouteScreen
+          route={{ params: { environmentId: "env-1", url: "http://localhost:5173/" } }}
+        />,
+      ),
+    );
+    ask("page", "Staging");
+    ask("frame", "Admin");
+    expect(container.textContent).toBe("Staging");
+
+    // The page moved on, so the webview gave the challenge up and its prompt goes.
+    act(() => page.current!.onAuthCancel(["page"]));
+    expect(container.textContent).toBe("Admin");
+
+    act(() => prompt.cancel!());
+    expect(container.textContent).toBe("");
   } finally {
     act(() => root.unmount());
   }

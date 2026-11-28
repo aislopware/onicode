@@ -1,6 +1,7 @@
 import type { ThreadId } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "@onicode/shared/htmlSyntax";
 import { safeDecodeURIComponent } from "@onicode/shared/markdownLinks";
 import { isNetworkPath } from "@onicode/shared/path";
 import {
@@ -104,12 +105,8 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 }
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
-// Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
-// A quote opens an attribute value only right after `=`, so `data-x=it's` is unquoted.
-const TAG_ATTRIBUTES = String.raw`(?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
-const HTML_COMMENT = String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))`;
 const HTML_CSS_SOURCE = new RegExp(
-  String.raw`${HTML_COMMENT}|<script(?=[\s/>])(${TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${TAG_ATTRIBUTES})`,
+  String.raw`${HTML_COMMENT}|<script(?=[\s/>])(${HTML_TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${HTML_TAG_ATTRIBUTES})`,
   "gi",
 );
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
@@ -118,7 +115,7 @@ const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 // A script is not markup, so take any style block or attribute it spells out.
 const SCRIPT_STYLE = new RegExp(
-  String.raw`${HTML_COMMENT}|<style(?=[\s/>])${TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))`,
+  String.raw`${HTML_COMMENT}|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))`,
   "gi",
 );
 // vb and vmax follow the frame height too; vmin stays, as the frame width caps it.
@@ -247,7 +244,7 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
     String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   "gid",
 );
-const HTML_TAG_END = String.raw`${TAG_ATTRIBUTES}(?:>|$)`;
+const HTML_TAG_END = String.raw`${HTML_TAG_ATTRIBUTES}(?:>|$)`;
 const HTML_COMMENT_CONTEXT = new RegExp(
   String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",

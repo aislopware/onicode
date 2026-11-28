@@ -2964,6 +2964,8 @@
   "7948f8bd21d282f2": "Comentário no arquivo",
   "a3bd0ffad2733714": "Guia de revisão",
   "1690e9abc9f567b8": "Revisão do PR #{number}",
+  "025cea2c16d472ff": "linha",
+  "c8cbf29e3869921b": "{count, plural, one {{count} linha} other {{count} linhas}}",
   "15e5597f8f93ce12": "{start} a {end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} elemento selecionado} other {{count} elementos selecionados}}",
   "aa94ac510767ca42": "{count, plural, one {{count} região marcada} other {{count} regiões marcadas}}",

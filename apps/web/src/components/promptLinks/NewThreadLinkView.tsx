@@ -9,6 +9,7 @@ import {
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
+  hasPendingPromptLinkProject,
   pickPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "@onicode/client-runtime/prompt-links";
@@ -43,6 +44,7 @@ import {
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
+import { environmentProjects } from "~/state/projects";
 import { allReachableShellsLiveAtom, environmentShell } from "~/state/shell";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -109,11 +111,20 @@ const pullRequestThreadLookupAtom = Atom.family((key: string) => {
 
 const NO_PULL_REQUEST_THREAD_LOOKUP = Atom.make(null);
 
+const pendingRepositoryLookupAtom = Atom.make((get) =>
+  hasPendingPromptLinkProject(
+    get(environmentProjects.projectsAtom).filter(
+      (project) => get(environmentShell.statusAtom(project.environmentId)) === "live",
+    ),
+  ),
+).pipe(Atom.withLabel("web-prompt-link-pending-repository-lookup"));
+
 export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
   const gt = useGT();
   const navigate = useNavigate();
   const ready = useAtomValue(allReachableShellsLiveAtom);
+  const repositoryLookupPending = useAtomValue(pendingRepositoryLookupAtom);
   const projects = useProjects();
   const threads = useThreadShells();
   const { environments } = useEnvironments();
@@ -325,25 +336,35 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       : NO_PULL_REQUEST_THREAD_LOOKUP,
   );
 
-  if (ready && serverPullRequestThread !== undefined && state.status === "opening" && !started) {
+  const deciding =
+    ready && serverPullRequestThread !== undefined && state.status === "opening" && !started;
+  const linkRepository = link.kind === "new" ? link.repository : link.pullRequest;
+  const linkPullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
+  const linkProject =
+    deciding && linkRepository !== null
+      ? findPromptLinkProjects(recentProjects(), linkRepository)[0]
+      : undefined;
+  // A project still being looked up may be the repository; decide once its lookup ends.
+  const awaitingLookup =
+    linkPullRequestThread === undefined &&
+    linkRepository !== null &&
+    linkProject === undefined &&
+    repositoryLookupPending;
+  if (deciding && !awaitingLookup) {
     setStarted(true);
-    const pullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
-    const repository = link.kind === "new" ? link.repository : link.pullRequest;
-    const project =
-      repository === null ? undefined : findPromptLinkProjects(recentProjects(), repository)[0];
-    if (pullRequestThread !== undefined) {
+    if (linkPullRequestThread !== undefined) {
       setState({ status: "opened" });
-      setLaunch({ kind: "thread", thread: pullRequestThread });
-    } else if (repository === null) {
+      setLaunch({ kind: "thread", thread: linkPullRequestThread });
+    } else if (linkRepository === null) {
       setLaunch({ kind: "scratch" });
-    } else if (project === undefined) {
-      setState({ status: "missing-repository", repository });
+    } else if (linkProject === undefined) {
+      setState({ status: "missing-repository", repository: linkRepository });
       setLaunch({ kind: "settled" });
     } else if (link.kind === "pull-request") {
-      setState({ status: "pull-request-checkout", project });
+      setState({ status: "pull-request-checkout", project: linkProject });
       setLaunch({ kind: "settled" });
     } else {
-      setLaunch({ kind: "draft", project });
+      setLaunch({ kind: "draft", project: linkProject });
     }
   }
 

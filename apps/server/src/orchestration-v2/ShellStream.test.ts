@@ -25,6 +25,7 @@ import {
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemsFromInitialSnapshot,
+  shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
 } from "./ShellStream.ts";
@@ -384,7 +385,7 @@ describe("omitOlderSettledShells", () => {
   });
 });
 
-describe("shellStreamItemsFromInitialSnapshot", () => {
+describe("enrichment snapshot frames", () => {
   it("keeps thread rows out of the metadata-only enrichment frame", () => {
     const snapshot = {
       ...emptyShellSnapshot,
@@ -412,6 +413,42 @@ describe("shellStreamItemsFromInitialSnapshot", () => {
       resolvedRepositoryIdentityRoots: ["/workspace/a"],
     });
     expect(JSON.stringify(items[1]).length).toBeLessThan(JSON.stringify(items[0]).length);
+  });
+
+  it("sends a root the server stopped looking up unmarked, so its pending state ends", () => {
+    const snapshot = {
+      ...emptyShellSnapshot,
+      projects: [
+        { id: "project-a", workspaceRoot: "/workspace/a", repositoryIdentity: null },
+        { id: "project-b", workspaceRoot: "/workspace/b", repositoryIdentity: null },
+        {
+          id: "project-c",
+          workspaceRoot: "/workspace/c",
+          repositoryIdentity: null,
+          repositoryIdentityPending: true,
+        },
+      ],
+    } as unknown as OrchestrationV2ShellSnapshot;
+    const resolvedAndFailed = {
+      snapshot: { projects: [{ id: "project-a" }, { id: "project-b" }] },
+      resolvedRepositoryIdentityRoots: ["/workspace/a"],
+    };
+
+    expect(
+      shellStreamItemFromEnrichmentRefresh({
+        snapshot,
+        changes: [
+          { workspaceRoot: "/workspace/a", repositoryIdentityResolved: true },
+          { workspaceRoot: "/workspace/b", repositoryIdentityResolved: false },
+        ],
+      }),
+    ).toMatchObject(resolvedAndFailed);
+    expect(
+      shellStreamItemsFromResumeSnapshot({
+        snapshot,
+        resolvedRepositoryIdentityRoots: ["/workspace/a"],
+      }),
+    ).toMatchObject([resolvedAndFailed]);
   });
 });
 

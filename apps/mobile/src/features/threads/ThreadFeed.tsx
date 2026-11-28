@@ -24,6 +24,7 @@ import {
   ThreadMediaVisibleContext,
 } from "./ThreadMarkdownVideo";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
+import { useMarkdownImageRevision } from "./markdownImageRevision";
 import {
   enrichedContextLinkCustomization,
   enrichedThreadLinkCustomization,
@@ -110,10 +111,7 @@ import {
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
 } from "@onicode/client-runtime/work-log/presentation";
-import {
-  renderCodexInlineDirectivesAsMarkdown,
-  splitCodexArtifactTemplateMarkdown,
-} from "@onicode/shared/codexMarkdownDirectives";
+import { renderCodexInlineDirectivesAsMarkdown } from "@onicode/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@onicode/shared/chatList";
 import { imageMimeType } from "@onicode/shared/image";
 import { videoMimeType } from "@onicode/shared/video";
@@ -187,13 +185,14 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
-import { splitMarkdownDetails } from "../../lib/markdownDetails";
-import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
+import { assistantMarkdownBlocks } from "../../lib/assistantMarkdownBlocks";
+import { withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
   type MarkdownImageRenderer,
+  type MarkdownImageRevision,
   type MarkdownImageSourceResolver,
   type MarkdownLinkCustomization,
   type NativeMarkdownTextStyle,
@@ -296,6 +295,7 @@ import {
 } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
@@ -1299,6 +1299,7 @@ interface MarkdownLinkHandlers {
     withGallery?: (source: FilePreviewSource) => FilePreviewSource,
   ) => void;
   readonly resolveImageSource?: MarkdownImageSourceResolver;
+  readonly imageRevision?: MarkdownImageRevision;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
 }
@@ -1382,6 +1383,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
+  readonly previewMarkdownFences?: boolean;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -1475,6 +1477,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         renderImage={props.renderImage}
         skills={props.skills}
         models={models}
+        previewMarkdownFences={props.previewMarkdownFences ?? false}
       />
       {quoteChoices.length > 0 && props.onCiteAssistantText ? (
         <Sheet title={gt("Choose quote source")} onClose={closeChoices}>
@@ -1519,22 +1522,13 @@ function AssistantMarkdownBlocks(props: {
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly models: ReturnType<typeof useModelMentions>;
+  readonly previewMarkdownFences: boolean;
 }) {
   const m = useMessages();
-  const { blocks, definitions } = useMemo(() => {
-    const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
-      block.kind === "details"
-        ? block
-        : { ...block, segments: splitCodexArtifactTemplateMarkdown(block.markdown) },
-    );
-    const [first] = blocks;
-    // A reply rendered as one document resolves its own references; skip the extra parse.
-    const whole = blocks.length === 1 && first?.kind === "markdown" && first.segments.length === 1;
-    return {
-      blocks,
-      definitions: props.definitions ?? (whole ? [] : markdownReferenceDefinitions(props.markdown)),
-    };
-  }, [m, props.markdown, props.definitions]);
+  const { blocks, definitions } = useMemo(
+    () => assistantMarkdownBlocks(props.markdown, m, props.definitions),
+    [m, props.markdown, props.definitions],
+  );
   return blocks.map((block, blockIndex) => {
     const lastBlock = props.streaming && blockIndex === blocks.length - 1;
     if (block.kind === "details") {
@@ -1575,6 +1569,7 @@ function AssistantMarkdownBlocks(props: {
           skills={props.skills}
           models={props.models}
           streaming={lastBlock && segmentIndex === block.segments.length - 1}
+          previewMarkdownFences={props.previewMarkdownFences}
           textStyle={props.markdownStyles.nativeTextStyle}
           onCiteText={
             props.onCiteText
@@ -2255,6 +2250,7 @@ function renderFeedEntry(
             onUseArtifactTemplate={props.onUseArtifactTemplate}
             renderImage={props.renderMarkdownImage}
             skills={props.skills}
+            previewMarkdownFences
           />
         </MarkdownImageAvailableWidthContext>
       </View>
@@ -2830,6 +2826,7 @@ function renderFeedEntry(
               onUseArtifactTemplate={props.onUseArtifactTemplate}
               renderImage={props.renderMarkdownImage}
               skills={props.skills}
+              previewMarkdownFences
             />
           </MarkdownImageAvailableWidthContext>
         ) : null}
@@ -2983,7 +2980,9 @@ function UserMessageContent(props: UserMessageContentProps) {
               (item) => item.contextId === reference.contextId,
             );
             return {
-              title: record?.label ?? gt("Context unavailable"),
+              title: record
+                ? displayLabel(record.label, record.contextId)
+                : gt("Context unavailable"),
               actions: [
                 { id: "open-context", title: gt("Open context") },
                 { id: "copy-context", title: gt("Copy context"), disabled: !record },
@@ -3138,10 +3137,12 @@ function usePendingTurnRows(
   feed: ReadonlyArray<PendingThreadFeedEntry>,
   zen: boolean,
   dispatchingMessageId: string | null,
+  detailRef: ScopedThreadRef | null,
 ) {
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const messages = useMessages();
-  return appendPendingTurn(feed, { zen, dispatchingMessageId }, messages);
+  const projection = useQuietThreadStructure(detailRef)?.projection ?? null;
+  return appendPendingTurn(feed, { zen, dispatchingMessageId, projection }, messages);
 }
 
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
@@ -3661,6 +3662,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     threadId: props.threadId,
     workspaceRoot: props.workspaceRoot ?? null,
   });
+  const imageRevision = useMarkdownImageRevision({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    workspaceRoot: props.workspaceRoot ?? null,
+  });
   const markdownLinkHandlers: MarkdownLinkHandlers = {
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
@@ -3676,6 +3682,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     linkCustomization: enrichedThreadLinkCustomization,
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
+    imageRevision,
     fileContextMenu: (href) => {
       const skill = enrichedSkillReference(href, props.skills);
       if (skill) {
@@ -4043,6 +4050,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
     props.toolCallVisibility === "zen",
     props.dispatchingMessageId,
+    props.detailRef,
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;

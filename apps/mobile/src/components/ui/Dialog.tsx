@@ -4,7 +4,11 @@ import { Alert } from "react-native";
 import { m } from "../../i18n/messages";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
-export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+export type {
+  ConfirmDialogRequest,
+  SignInDialogProps,
+  TextInputDialogRequest,
+} from "./Dialog.types";
 
 export function alert(...args: Parameters<typeof Alert.alert>): void {
   Alert.alert(...args);

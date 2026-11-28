@@ -6,6 +6,7 @@ import {
   type ServerProvider,
 } from "@onicode/contracts";
 import { translatableError } from "@onicode/client-runtime/errors";
+import { getProviderReinstallCommand } from "@onicode/client-runtime/providerReinstall";
 import { CLI_RELEASES_PAGE_URL, newestCliReleaseVersion } from "@onicode/shared/cliRelease";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import { msg } from "gt-react-native";
@@ -28,19 +29,22 @@ export function supportsEnvironmentUpdate(
   );
 }
 
-export function canUpdateEnvironmentProvider(provider: ServerProvider) {
+/** What a provider row offers: its version update, or a reinstall when the install cannot start. */
+export function environmentProviderAction(provider: ServerProvider): "update" | "reinstall" | null {
+  if (provider.updateState?.status === "running" || provider.updateState?.status === "queued")
+    return null;
   const compatibility = provider.compatibilityAdvisory?.latestVersionStatus;
-  return (
+  if (
     provider.installed &&
     provider.availability !== "unavailable" &&
     provider.versionAdvisory?.status === "behind_latest" &&
     provider.versionAdvisory.canUpdate &&
     provider.versionAdvisory.latestVersion !== null &&
     compatibility !== "broken" &&
-    compatibility !== "unsupported" &&
-    provider.updateState?.status !== "running" &&
-    provider.updateState?.status !== "queued"
-  );
+    compatibility !== "unsupported"
+  )
+    return "update";
+  return getProviderReinstallCommand(provider) === null ? null : "reinstall";
 }
 
 const decodeRelease = Schema.decodeUnknownSync(

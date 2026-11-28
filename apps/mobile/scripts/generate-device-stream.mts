@@ -13,6 +13,8 @@ const STREAM_SCRIPTS = {
     entry: "remote-desktop/remote-desktop.browser.ts",
     global: "OniRemoteDesktop",
   },
+  // The desktop's EPUB reader, so books render the same on both.
+  "epub-preview": { entry: "../../../web/src/epubWebView.ts", global: "OniEpubPreview" },
 } as const;
 
 export async function buildWebViewScript(stream: keyof typeof STREAM_SCRIPTS) {
@@ -56,3 +58,4 @@ async function generateWebViewScript(stream: keyof typeof STREAM_SCRIPTS) {
 export const generateDeviceStreamScript = () => generateWebViewScript("device");
 export const generatePreviewStreamScript = () => generateWebViewScript("preview");
 export const generateRemoteDesktopScript = () => generateWebViewScript("remote-desktop");
+export const generateEpubPreviewScript = () => generateWebViewScript("epub-preview");

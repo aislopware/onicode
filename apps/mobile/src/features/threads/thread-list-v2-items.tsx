@@ -44,7 +44,6 @@ import { memo, useCallback, useMemo, useState, type ComponentProps } from "react
 import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
-import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
@@ -106,16 +105,6 @@ interface StatusLabel {
   readonly className: string;
   readonly iconTintClassName: string;
 }
-// A module function, not an inline find callback, so rows allocate no closure per render.
-function providerIconUrlFor(
-  providers: ReadonlyArray<ThreadListProvider> | undefined,
-  instanceId: string,
-): string | undefined {
-  for (const provider of providers ?? [])
-    if (provider.instanceId === instanceId) return provider.iconUrl;
-  return undefined;
-}
-
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
   connecting: {
     label: msg("Connecting", { $context: "connection status" }),
@@ -777,7 +766,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly project: EnvironmentProject | null;
   /** Grouped members to borrow an icon from; one stable array per project. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
-  readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
@@ -861,12 +849,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
-  const providerIconUrl = providerIconUrlFor(
-    props.providers,
-    thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
-  );
-
   const providerInstance = props.providerInstance;
+  const providerIconUrl = providerInstance?.iconUrl;
   const providerNameLabel = providerInstance
     ? providerInstanceNameLabel({
         provider: providerInstance.driverKind,

@@ -99,7 +99,7 @@ function describeFiles(
         ),
     !viewed.supported
       ? null
-      : filter.hideViewedFiles
+      : filter.hiddenViewedCount > 0
         ? resolve(
             msg(
               "{count, plural, one {{count} viewed file hidden} other {{count} viewed files hidden}}",

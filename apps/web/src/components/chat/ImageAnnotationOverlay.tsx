@@ -1,10 +1,11 @@
 import {
   addStrokePoint,
+  annotatedImageType,
   openStrokePath,
   startStroke,
   strokeBounds,
   type StrokeGeometry,
-} from "~/lib/annotationStroke";
+} from "@onicode/shared/annotationStroke";
 import type { PreviewAnnotationRect } from "@onicode/contracts";
 import { useGT } from "gt-react";
 import { EraserIcon, PencilIcon, Undo2Icon } from "lucide-react";
@@ -69,12 +70,6 @@ function resolveColor(color: string): string {
   );
 }
 
-function annotatedFileName(name: string, mimeType: string): string {
-  if (mimeType !== "image/png") return name;
-  const dot = name.lastIndexOf(".");
-  return `${dot > 0 ? name.slice(0, dot) : name}.png`;
-}
-
 /** Paints the strokes over the original pixels; `null` when the browser cannot draw or encode it. */
 async function flattenAnnotatedImage(
   target: ImageAnnotationTarget,
@@ -99,13 +94,10 @@ async function flattenAnnotatedImage(
       context.lineWidth = stroke.width;
       context.stroke(new Path2D(stroke.path));
     }
-    const mimeType =
-      target.mimeType === "image/jpeg" || target.mimeType === "image/webp"
-        ? target.mimeType
-        : "image/png";
+    const { name, mimeType } = annotatedImageType(target.name, target.mimeType);
     const blob = await encodeCanvas(surface.canvas, colorSpace, 0.92, mimeType);
     if (!blob) return null;
-    return new File([blob], annotatedFileName(target.name, mimeType), {
+    return new File([blob], name, {
       type: mimeType,
       lastModified: Date.now(),
     });

@@ -1185,6 +1185,8 @@ describe("chunked Markdown footnotes", () => {
       "",
       `[^a] ${"$x ".repeat(20000)}`,
       "",
+      "Abrupt <!-->[^b] then -->, <!--->[^c] then -->",
+      "",
       `[^c] ${"<!-- ](<".repeat(16_000)}`,
       "",
       "Literal ](see[^b]) but [link](x[^a]) is a destination.",
@@ -1198,7 +1200,7 @@ describe("chunked Markdown footnotes", () => {
 
     const { chunks, footnotes } = splitMarkdown(text);
     expect(chunks.length).toBeGreaterThan(1);
-    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b"]);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "b", "c", "c", "b"]);
   });
 
   it("falls back when footnote definitions exceed the shared cap", () => {

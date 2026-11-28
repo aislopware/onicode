@@ -414,6 +414,16 @@ it.each([
   },
 );
 
+it("drops abrupt and unclosed HTML comments from a settled remark", () => {
+  const body = "Keep <!-->this<!--->.\n<!-- left open\nhidden";
+  const input = reviewGuideInputFromPullRequest(
+    detail("/work/app", "abc123"),
+    { ...activity, reviewThreads: [settledThread("file.ts", body)], overviewThreads: [] },
+    "abc123",
+  );
+  assert.strictEqual(input.settledReview, "- file.ts (resolved, ana): Keep this.");
+});
+
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
   it.effect.each([
     {

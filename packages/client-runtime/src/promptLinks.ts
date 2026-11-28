@@ -46,6 +46,22 @@ export function findPromptLinkProjects<
   ];
 }
 
+/**
+ * A project its server has not looked up yet may still be the repository, so "you don't have it"
+ * waits, with no time limit: the server always sends the lookup's end. Pass only projects of live
+ * environments: an offline one never finishes its lookup.
+ */
+export function hasPendingPromptLinkProject(
+  projects: ReadonlyArray<{
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+    readonly repositoryIdentityPending?: boolean | undefined;
+  }>,
+): boolean {
+  return projects.some(
+    (project) => project.repositoryIdentity == null && project.repositoryIdentityPending === true,
+  );
+}
+
 export function findPromptLinkPullRequestThread<
   T extends {
     readonly updatedAt: string;

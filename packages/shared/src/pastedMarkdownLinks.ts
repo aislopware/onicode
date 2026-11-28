@@ -1,4 +1,5 @@
 import { decodeString } from "micromark-util-decode-string";
+import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 
 export interface PastedTextRun {
@@ -114,8 +115,10 @@ const VOID_ELEMENTS = new Set([
   "track",
   "wbr",
 ]);
-const TOKEN =
-  /<!--[\s\S]*?(?:-->|$)|<[!?][^>]*>?|<(\/?)([A-Za-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</gy;
+const TOKEN = new RegExp(
+  String.raw`${HTML_COMMENT}|<[!?][^>]*>?|<(\/?)([A-Za-z][^\s/>]*)(${HTML_TAG_ATTRIBUTES})(?:>|$)|[^<]+|<`,
+  "gy",
+);
 const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
 interface OpenElement {

@@ -131,6 +131,7 @@ function DocumentPreview(props: {
 type ImagePreviewProps = {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
+  readonly onDraw?: (index: number) => void;
 };
 
 const ImagePreviewContext = createContext<
@@ -157,6 +158,7 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
     savingImage: props.savingIndexes.has(header.imageIndex),
     beginSaveImage: () => props.beginSaveImage(header.imageIndex),
   });
+  const { onDraw } = props;
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
@@ -164,6 +166,14 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
         media={mediaActions}
         closeAccessibilityLabel={gt("Close image")}
         onClose={props.onRequestClose}
+        {...(onDraw && source?.drawable && source.uri
+          ? {
+              draw: {
+                accessibilityLabel: gt("Draw on image"),
+                onPress: () => onDraw(header.imageIndex),
+              },
+            }
+          : {})}
       />
     </View>
   );
@@ -227,8 +237,22 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
-  if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
+  const { onDraw } = props;
+  if (selected.actionsSource || onDraw)
+    return (
+      <ImagePreview
+        source={gallery}
+        onRequestClose={props.onRequestClose}
+        {...(onDraw
+          ? {
+              onDraw: (index: number) => {
+                const image = images[index];
+                if (image) onDraw(source.images.indexOf(image));
+              },
+            }
+          : {})}
+      />
+    );
   return (
     <ImageViewing
       {...imageViewingProps(gallery)}

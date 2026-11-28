@@ -12,6 +12,7 @@ export function MediaPreviewHeader(props: {
   readonly media: ReturnType<typeof useMediaActions>;
   readonly closeAccessibilityLabel: string;
   readonly onClose: () => void;
+  readonly draw?: { readonly accessibilityLabel: string; readonly onPress: () => void };
 }) {
   return (
     <>
@@ -19,6 +20,16 @@ export function MediaPreviewHeader(props: {
         <AppText className="flex-1 font-oni-medium text-base text-white" numberOfLines={2}>
           {props.title}
         </AppText>
+        {props.draw ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.draw.accessibilityLabel}
+            onPress={props.draw.onPress}
+            className="size-12 items-center justify-center"
+          >
+            <SymbolView name="pencil" size={20} tintColor="#ffffff" type="monochrome" />
+          </Pressable>
+        ) : null}
         <MediaActionsMenu media={props.media} inModal />
         <Pressable
           accessibilityRole="button"

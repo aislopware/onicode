@@ -25,6 +25,7 @@ public final class OniNativeControlsModule: Module {
       return [
         "supportsWorkspaceColumns": supportsWorkspaceColumns,
         "presentFilesTakesLabels": true,
+        "presentFilesTakesDrawable": true,
       ]
     }
     View(OniSegmentedControlView.self) {
@@ -77,8 +78,9 @@ public final class OniNativeControlsModule: Module {
                            identifier: identifier, promise: promise)
     }.runOnQueue(.main)
 
-    // A nil URL is still resolving in JS and arrives later through updateFile.
-    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, labels: [String: String]?, promise: Promise) in
+    // A nil URL is still resolving in JS and arrives later through updateFile. Resolves with the
+    // index of the image to draw on when the user closed the viewer with Draw.
+    AsyncFunction("presentFiles") { (urls: [URL?], titles: [String], selectedIndex: Int, sourceIdentifiers: [String], identifier: String, labels: [String: String]?, drawableIndexes: [Int]?, promise: Promise) in
       guard !urls.isEmpty, urls.count == titles.count, urls.count == sourceIdentifiers.count,
         urls.indices.contains(selectedIndex)
       else {
@@ -92,10 +94,11 @@ public final class OniNativeControlsModule: Module {
       let viewer = OniNativeImageViewer(
         identifier: identifier, sources: self.presentationSources, sourceIdentifiers: sourceIdentifiers,
         labels: OniImageViewerLabels(labels ?? [:]),
+        drawableIndexes: Set(drawableIndexes ?? []),
         onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
-        completion: { [weak self] error in
+        completion: { [weak self] error, drawIndex in
           if self?.imageViewer?.identifier == identifier { self?.imageViewer = nil }
-          if let error { promise.reject(error) } else { promise.resolve(nil) }
+          if let error { promise.reject(error) } else { promise.resolve(drawIndex) }
         }
       )
       self.imageViewer = viewer

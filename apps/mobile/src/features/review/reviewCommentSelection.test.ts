@@ -191,6 +191,13 @@ describe("review comment serialization", () => {
     // Like the real catalogue lookup: only an encoded message keeps the context its key needs.
     const french = ((message: string, options?: Record<string, unknown>) => {
       const vars = decodeOptions(message);
+      if (vars?.$_source === "line" && vars.$context === "review comment range") return "ligne";
+      if (
+        vars?.$_source === "{count, plural, one {{count} line} other {{count} lines}}" &&
+        vars.$context === "review comment range"
+      ) {
+        return `${String(vars.count)} lignes`;
+      }
       return vars?.$_source === "{start} to {end}" &&
         vars.$context === "a range of lines in a file or diff"
         ? `${String(vars.start)} à ${String(vars.end)}`
@@ -218,6 +225,9 @@ describe("review comment serialization", () => {
     expect(reviewCommentChipLabel("app.ts +12 to +13", "+12 to +13", french)).toBe(
       "app.ts +12 à +13",
     );
+    expect(reviewCommentChipLabel("app.ts 3 lines", "3 lines", french)).toBe("app.ts 3 lignes");
+    expect(reviewCommentChipLabel("app.ts line", "line", french)).toBe("app.ts ligne");
+    expect(reviewCommentChipLabel("app.ts ", "", french)).toBe("app.ts ");
   });
 
   it("keeps fenced examples in comment prose separate from the context fence", () => {

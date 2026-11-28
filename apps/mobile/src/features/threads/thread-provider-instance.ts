@@ -13,6 +13,7 @@ export interface ThreadRowProviderInstance {
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
+  readonly iconUrl?: string | undefined;
   readonly showBadge: boolean;
 }
 
@@ -32,6 +33,7 @@ export function resolveThreadProviderInstance(
   };
   return {
     ...entry,
+    iconUrl: snapshot.iconUrl,
     showBadge: shouldShowInstanceBadge(
       { ...entry, enabled: snapshot.enabled },
       providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
@@ -39,21 +41,29 @@ export function resolveThreadProviderInstance(
   };
 }
 
-/** Cache per provider-list generation so fresh resolver objects cannot invalidate every memoized row. */
+// Keyed by each environment's provider list, which keeps its identity until those providers change,
+// so a change elsewhere in the map hands memoized rows the same instance object.
+const instancesByProviderList = new WeakMap<
+  ReadonlyArray<ThreadListProvider>,
+  Map<string, ThreadRowProviderInstance | null>
+>();
+
 export function createThreadRowProviderInstanceResolver(
   providersByEnvironmentId: ReadonlyMap<EnvironmentId, ReadonlyArray<ThreadListProvider>>,
 ): (thread: EnvironmentThreadShell) => ThreadRowProviderInstance | null {
-  const cache = new Map<string, ThreadRowProviderInstance | null>();
   return (thread) => {
+    const providers = providersByEnvironmentId.get(thread.environmentId);
+    if (providers === undefined) return null;
+    let cache = instancesByProviderList.get(providers);
+    if (cache === undefined) {
+      cache = new Map();
+      instancesByProviderList.set(providers, cache);
+    }
     const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-    const cacheKey = `${thread.environmentId}|${instanceId ?? ""}`;
-    const cached = cache.get(cacheKey);
+    const cached = cache.get(instanceId);
     if (cached !== undefined) return cached;
-    const resolved = resolveThreadProviderInstance(
-      providersByEnvironmentId.get(thread.environmentId),
-      thread,
-    );
-    cache.set(cacheKey, resolved);
+    const resolved = resolveThreadProviderInstance(providers, thread);
+    cache.set(instanceId, resolved);
     return resolved;
   };
 }

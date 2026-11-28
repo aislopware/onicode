@@ -24,6 +24,7 @@ function makeConfig(
     readonly driver: string;
     readonly displayName?: string;
     readonly accentColor?: string;
+    readonly iconUrl?: string;
   }>,
 ): ServerConfig {
   return {
@@ -165,6 +166,39 @@ describe("createThreadRowProviderInstanceResolver", () => {
       );
       expect(restored(personal)?.showBadge).toBe(true);
       expect(restored(work)?.showBadge).toBe(true);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("keeps a row's instance when another environment changes, and carries its icon", () => {
+    const environmentA = EnvironmentId.make("environment-a");
+    const environmentB = EnvironmentId.make("environment-b");
+    const thread = makeThread(environmentA, "custom");
+    const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+      new Map([
+        [
+          environmentA,
+          makeConfig([{ instanceId: "custom", driver: "acp", iconUrl: "https://icon.test/a.png" }]),
+        ],
+        [environmentB, makeConfig([{ instanceId: "codex", driver: "codex" }])],
+      ]),
+    );
+    const connected = Atom.make<ReadonlyArray<EnvironmentId>>([environmentA, environmentB]);
+    const environments = createThreadListEnvironmentsAtom(configs, connected);
+    const registry = AtomRegistry.make();
+    registry.mount(environments);
+    try {
+      const before = createThreadRowProviderInstanceResolver(
+        registry.get(environments).providersByEnvironmentId,
+      )(thread);
+      expect(before?.iconUrl).toBe("https://icon.test/a.png");
+
+      registry.set(connected, [environmentA]);
+      const after = createThreadRowProviderInstanceResolver(
+        registry.get(environments).providersByEnvironmentId,
+      )(thread);
+      expect(after).toBe(before);
     } finally {
       registry.dispose();
     }

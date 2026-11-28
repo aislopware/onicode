@@ -5,6 +5,7 @@ import {
   type ThemeColors,
 } from "./themePalettes.ts";
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
+import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
 export const HTML_RENDER_MIN_HEIGHT = 80;
@@ -432,14 +433,11 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oni-theme")
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `(function(){${openImageListener((message) => `window.ReactNativeWebView.postMessage(JSON.stringify(${message}))`)}})();true;`;
 
-// A quote opens a value only right after `=`, so `data-x=it's` is unquoted. An unclosed tag or
-// quote runs through EOF, so the patterns never backtrack and stay linear. The `(>?)` after
-// TAG_ATTRIBUTES is empty when the tag never closes.
-const TAG_ATTRIBUTES = String.raw`(?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
-const META_TAG = new RegExp(String.raw`<meta(?=[\s/])(${TAG_ATTRIBUTES})(>?)`, "gi");
-const HEAD_OPEN = new RegExp(String.raw`<head(?=[\s/>])${TAG_ATTRIBUTES}(>?)`, "i");
-const HTML_OPEN = new RegExp(String.raw`<html(?=[\s/>])${TAG_ATTRIBUTES}(>?)`, "i");
-const TEMPLATE_TAG = new RegExp(String.raw`<(\/?)template(?=[\s/>])${TAG_ATTRIBUTES}>?`, "gi");
+// The `(>?)` after the attributes is empty when the tag never closes.
+const META_TAG = new RegExp(String.raw`<meta(?=[\s/])(${HTML_TAG_ATTRIBUTES})(>?)`, "gi");
+const HEAD_OPEN = new RegExp(String.raw`<head(?=[\s/>])${HTML_TAG_ATTRIBUTES}(>?)`, "i");
+const HTML_OPEN = new RegExp(String.raw`<html(?=[\s/>])${HTML_TAG_ATTRIBUTES}(>?)`, "i");
+const TEMPLATE_TAG = new RegExp(String.raw`<(\/?)template(?=[\s/>])${HTML_TAG_ATTRIBUTES}>?`, "gi");
 
 /** The offset just past the first complete opening tag that `tag` matches. */
 function openingTagEnd(tag: RegExp, scan: string): number | undefined {
@@ -483,7 +481,7 @@ function bootstrapMarkup(markup: string): string {
 // Comments and raw text are blanked; other tags are kept, minus any `<` in their attribute values,
 // and declarations such as `<!doctype>` end at their first `>`.
 const NON_MARKUP = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?![^\s/>])${TAG_ATTRIBUTES}(?:>|$)[\s\S]*?(?:<\/\1(?![^\s/>])${TAG_ATTRIBUTES}(?:>|$)|$)|<plaintext(?![^\s/>])[\s\S]*$|(<\/?[a-z]${TAG_ATTRIBUTES}(?:>|$)|<[!?/][^>]*(?:>|$))`,
+  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)[\s\S]*?(?:<\/\1(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)|$)|<plaintext(?![^\s/>])[\s\S]*$|(<\/?[a-z]${HTML_TAG_ATTRIBUTES}(?:>|$)|<[!?/][^>]*(?:>|$))`,
   "gi",
 );
 

@@ -65,9 +65,26 @@ function retainRepositoryIdentity(
     previous?.repositoryIdentity != null &&
     previous.workspaceRoot === next.workspaceRoot
   ) {
-    return { ...next, repositoryIdentity: previous.repositoryIdentity };
+    const { repositoryIdentityPending: _, ...project } = next;
+    return { ...project, repositoryIdentity: previous.repositoryIdentity };
   }
   return next;
+}
+
+/** An enrichment's identity and pending state for one project; the same object when unchanged. */
+function withRepositoryIdentity(
+  project: OrchestrationProjectShell,
+  repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"],
+  pending: boolean,
+): OrchestrationProjectShell {
+  if (
+    (project.repositoryIdentityPending === true) === pending &&
+    sameRepositoryIdentity(project.repositoryIdentity, repositoryIdentity)
+  ) {
+    return project;
+  }
+  const { repositoryIdentityPending: _, ...rest } = project;
+  return { ...rest, repositoryIdentity, ...(pending ? { repositoryIdentityPending: true } : {}) };
 }
 
 export interface MergeShellSnapshotOptions {
@@ -101,13 +118,14 @@ export function mergeShellSnapshotProjects(
       if (resolvedRootSet?.has(project.workspaceRoot) === true) {
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
-        if (sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity)) {
-          return project;
-        }
-        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+        return withRepositoryIdentity(project, candidate.repositoryIdentity, false);
       }
-      if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
-        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+      if (project.repositoryIdentity == null) {
+        return withRepositoryIdentity(
+          project,
+          candidate.repositoryIdentity ?? project.repositoryIdentity,
+          candidate.repositoryIdentity == null && candidate.repositoryIdentityPending === true,
+        );
       }
       return project;
     });

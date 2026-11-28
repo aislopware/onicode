@@ -51,7 +51,6 @@ import {
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
-import { isTestChangedFile } from "@onicode/shared/changedFileKind";
 import {
   useFocusEffect,
   useNavigation,
@@ -147,6 +146,12 @@ import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
+import {
+  fileJumpHoldsThroughFilters,
+  fileKeptThroughFilter,
+  hidesTestFile,
+  type PullRequestFileFilterChoice,
+} from "./pullRequestFileFilters";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
@@ -1060,16 +1065,17 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       : undefined;
   const viewed = usePullRequestFilesViewed(route.params, commit ? null : detail.data);
   const reviewDraft = usePullRequestReviewDraft(route.params);
-  const [pickedPath, setJumpPath] = useState<string | null>(null);
+  // Null until the reader jumps or changes a filter; the entry file or link holds the view until
+  // then. A pick of null means the filter left no file to hold.
+  const [pick, setPick] = useState<{ readonly path: string | null } | null>(null);
+  const pickedPath = pick?.path ?? null;
+  const includePath = linkPath ?? (route.params.focus ? route.params.path : undefined);
   const filter = usePullRequestFileFilter(
     result.parsed,
     viewed,
-    linkPath ?? (route.params.focus ? route.params.path : undefined),
-    [
-      route.params.path,
-      ...reviewDraft.draft.comments.map((comment) => comment.path),
-      ...(pickedPath ? [pickedPath] : []),
-    ],
+    includePath,
+    reviewDraft.draft.comments.map((comment) => comment.path),
+    pick === null ? route.params.path : pickedPath,
   );
   const { refresh: refreshDetail } = detail;
   useFocusEffect(refreshDetail);
@@ -1158,7 +1164,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       : !jumpPath || requestedFile
         ? data.files[0]
         : undefined);
-  const linkRange = pickedPath === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
+  const linkRange = pick === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
   const range =
     linkRange &&
     resolvePullRequestAnchorRange(linkRange, (line) =>
@@ -1204,20 +1210,28 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const [visibleFileId, setVisibleFileId] = useState<string | null>(null);
   const nativeView = useRef<NativeReviewDiffViewHandle>(null);
   // The filters the current jump was made under. Hiding or showing files replaces the rows,
-  // so a jump made under other filters has to run again. Native applies the entry
-  // destination before its first viewport, so the first one counts as made.
-  const filterChoice = {
+  // so a jump made before a filter changed the files shown has to run again. Native applies
+  // the entry destination before its first viewport, so the first one counts as made.
+  const filterChoice: PullRequestFileFilterChoice = {
     hideTestFiles: filter.hideTestFiles,
     hideViewedFiles: filter.hideViewedFiles,
   };
-  const jumpedUnder = useRef<typeof filterChoice | null>(targetFile ? filterChoice : null);
-  const hasTestFiles =
-    result.parsed.kind === "files" &&
-    result.parsed.files.some((file) => isTestChangedFile(file.path));
-  const jumpStarted = () =>
-    jumpedUnder.current !== null &&
-    (!hasTestFiles || jumpedUnder.current.hideTestFiles === filter.hideTestFiles) &&
-    (!filter.viewedCount || jumpedUnder.current.hideViewedFiles === filter.hideViewedFiles);
+  const jumpedUnder = useRef<PullRequestFileFilterChoice | null>(targetFile ? filterChoice : null);
+  const jumpStarted = () => {
+    const made = jumpedUnder.current;
+    if (
+      !made ||
+      !fileJumpHoldsThroughFilters(made, filterChoice, {
+        loaded: result.parsed.kind === "files" ? result.parsed.files : [],
+        includePath,
+        hiddenViewedPaths: filter.hiddenViewedPaths,
+      })
+    )
+      return false;
+    // The jump stands under the current filters, so a later page or viewed read can't undo it.
+    jumpedUnder.current = filterChoice;
+    return true;
+  };
   const scrollToFile = (fileId: string) => {
     if (!nativeView.current) return;
     jumpedUnder.current = filterChoice;
@@ -1227,7 +1241,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   };
   const routeKey = useRoute().key;
   const jumpToFile = useEffectEvent((path: string) => {
-    setJumpPath(path);
+    setPick({ path });
     setSelectedRowId(null);
     jumpedUnder.current = null;
     const file = data.files.find((entry) => entry.path === path);
@@ -1283,20 +1297,28 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     );
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
-  const keepVisibleFile = () => {
-    const keptPath = visibleFile?.path ?? route.params.path;
-    setJumpPath(keptPath);
+  // Holds the view on the visible file, or the nearest one the new filter still shows.
+  const keepFileThroughFilter = (hides: (path: string) => boolean) => {
+    // Nothing drawn yet: the entry file or link target still holds the view.
+    if (!visibleFile) return;
+    const keptPath = fileKeptThroughFilter(
+      data.files.map((file) => file.path),
+      visibleFile.path,
+      hides,
+    );
+    setPick({ path: keptPath });
     // Keeping the view in place is not a jump, so it leaves the kept file's fold alone.
     if (result.parsed.kind === "files")
       setRevealedFileId(result.parsed.files.find((file) => file.path === keptPath)?.id ?? null);
     setSelectedRowId(null);
   };
   const toggleTestFiles = () => {
-    keepVisibleFile();
+    keepFileThroughFilter((path) => !filter.hideTestFiles && hidesTestFile(path, includePath));
     filter.toggle();
   };
   const toggleViewedFiles = () => {
-    keepVisibleFile();
+    const hidable = new Set(filter.hidableViewedPaths);
+    keepFileThroughFilter((path) => !filter.hideViewedFiles && hidable.has(path));
     filter.toggleViewedFiles();
   };
   const title = commit ? gt("Commit changes") : gt("Changes");

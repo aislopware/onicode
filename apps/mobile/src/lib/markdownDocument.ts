@@ -1,16 +1,39 @@
-import type { Root, RootContent } from "mdast";
+import type {
+  Definition,
+  FootnoteDefinition,
+  FootnoteReference,
+  Image,
+  ImageReference,
+  Paragraph,
+  Root,
+  RootContent,
+} from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import { remarkKeepWindowsProsePaths } from "@onicode/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   parseMarkdownFileLink,
 } from "@onicode/shared/markdownLinks";
+import { HTML_COMMENT } from "@onicode/shared/htmlSyntax";
 import { isWindowsAbsolutePath } from "@onicode/shared/path";
+import {
+  buildMarkdownFootnotesSection,
+  prepareMarkdownChunk,
+  type SplitMarkdown,
+} from "@onicode/shared/markdownChunks";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+// CJK emphasis flanking matches desktop and the native renderer's `md4cFlags.cjkFriendly`.
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
 interface MarkdownEdit {
@@ -75,7 +98,12 @@ export function decodeHtmlEntities(value: string): string {
   );
 }
 
-const HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+// A quote opens a value only right after `=`, and the lookahead and backreference keep that
+// value atomic.
+const HTML_TAG = new RegExp(
+  String.raw`${HTML_COMMENT}|<\/?[a-z](?:[^>=]|=(?=(\s*(?!\s)(?:"[^"]*"|'[^']*'|(?!["'])[^\s>]*)))\1)*>`,
+  "gi",
+);
 
 function attribute(tag: string, name: string): string | null {
   const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
@@ -572,8 +600,195 @@ function normalizedMarkdown(markdown: string): string {
   return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
 }
 
+const SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+/** Columns of leading whitespace, with tabs to the next multiple of four. */
+function stripColumns(line: string, columns: number): string {
+  let column = 0;
+  let index = 0;
+  while (index < line.length && column < columns) {
+    if (line[index] === " ") column += 1;
+    else if (line[index] === "\t") column += 4 - (column % 4);
+    else break;
+    index += 1;
+  }
+  return line.slice(index);
+}
+
+const columnWidth = (text: string) =>
+  [...text].reduce((column, char) => column + (char === "\t" ? 4 - (column % 4) : 1), 0);
+
+// md4c would put text appended after an unclosed top-level fence inside the code block.
+function closingFence(source: string, last: MarkdownNode | undefined): string {
+  if (last?.type !== "code" || last.position?.start.offset === undefined) return "";
+  const code = source.slice(last.position.start.offset, last.position.end.offset);
+  const fence = /^ {0,3}(`{3,}|~{3,})/.exec(code)?.[1];
+  if (!fence) return "";
+  const lines = code.split(/\r\n|\r|\n/);
+  const closer = new RegExp(`^ {0,3}\\${fence[0]}{${fence.length},}[ \\t]*$`);
+  return lines.length > 1 && closer.test(lines.at(-1)!) ? "" : `\n${fence}`;
+}
+
+/**
+ * md4c has no footnotes. References become superscript numbers, and the definitions they use
+ * move to one list at the end, numbered and ordered as GitHub and desktop do. `section: false`
+ * drops the definitions for a piece whose list renders elsewhere; references before
+ * `hiddenRefsBefore` only seed the numbering.
+ */
+export function markdownWithFootnotes(
+  markdown: string,
+  options: { readonly section?: boolean; readonly hiddenRefsBefore?: number } = {},
+): string {
+  if (!markdown.includes("[^")) return markdown;
+  const [bom, source] = splitLeadingBom(markdown);
+  const root = parser.parse(markdown);
+  const definitions = new Map<string, { node: FootnoteDefinition; quotes: number }>();
+  const definitionNodes: FootnoteDefinition[] = [];
+  const references: FootnoteReference[] = [];
+  const visit = (node: MarkdownNode, quotes: number) => {
+    if (node.type === "footnoteDefinition") {
+      definitionNodes.push(node);
+      if (!definitions.has(node.identifier)) definitions.set(node.identifier, { node, quotes });
+    } else if (node.type === "footnoteReference") references.push(node);
+    if (!("children" in node)) return;
+    for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
+  };
+  visit(root, 0);
+  if (definitionNodes.length === 0) return markdown;
+  const start = (node: MarkdownNode) => node.position?.start.offset ?? 0;
+  const end = (node: MarkdownNode) => node.position?.end.offset ?? 0;
+  const lineStart = (node: MarkdownNode) =>
+    Math.max(source.lastIndexOf("\n", start(node) - 1), source.lastIndexOf("\r", start(node) - 1)) +
+    1;
+  const inside = (node: MarkdownNode, outer: MarkdownNode) =>
+    start(node) >= start(outer) && end(node) <= end(outer);
+  // A definition renders its own references, and drops the definitions nested in it, as desktop does.
+  const owner = (node: MarkdownNode) => {
+    let found: FootnoteDefinition | null = null;
+    for (const definition of definitionNodes) {
+      if (definition === node || !inside(node, definition)) continue;
+      if (found === null || inside(definition, found)) found = definition;
+    }
+    return found;
+  };
+  // A definition alone on its lines goes with them and the blank lines after it.
+  const removal = (definition: FootnoteDefinition): MarkdownEdit => {
+    const from = lineStart(definition);
+    if (source.slice(from, start(definition)).trim()) {
+      return { start: start(definition), end: end(definition), content: "" };
+    }
+    const to =
+      end(definition) + /^(?:[ \t]*(?:\r\n|\r|\n))*/.exec(source.slice(end(definition)))![0].length;
+    // Without a blank line before, the text above would run into the text below.
+    const before = source.slice(0, from);
+    const content = before && !/(?:^|\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)$/.test(before) ? "\n" : "";
+    return { start: from, end: to, content };
+  };
+  const numbers = new Map<string, number>();
+  const superscript = (reference: FootnoteReference) => {
+    if (!numbers.has(reference.identifier)) numbers.set(reference.identifier, numbers.size + 1);
+    return String(numbers.get(reference.identifier)).replace(
+      /\d/g,
+      (digit) => SUPERSCRIPT_DIGITS[Number(digit)]!,
+    );
+  };
+  const hidden = (options.hiddenRefsBefore ?? 0) - bom.length;
+  const edits: MarkdownEdit[] = [];
+  for (const reference of references) {
+    if (owner(reference) !== null) continue;
+    const content = superscript(reference);
+    edits.push({
+      start: start(reference),
+      end: end(reference),
+      content: start(reference) < hidden ? "" : content,
+    });
+  }
+  for (const definition of definitionNodes) {
+    if (owner(definition) === null) edits.push(removal(definition));
+  }
+  edits.sort((a, b) => a.start - b.start);
+  const body = applyMarkdownEdits(markdown, edits);
+  if (options.section === false || numbers.size === 0) return body;
+  // A note's own references number after the body's, as its definition is listed.
+  const order = [...numbers.keys()];
+  for (let index = 0; index < order.length; index += 1) {
+    const definition = definitions.get(order[index]!)!.node;
+    for (const reference of references) {
+      if (owner(reference) !== definition || numbers.has(reference.identifier)) continue;
+      superscript(reference);
+      order.push(reference.identifier);
+    }
+  }
+  const items = order.map((identifier, index) => {
+    const { node, quotes } = definitions.get(identifier)!;
+    const marker = `${index + 1}. `;
+    const blocks = node.children.filter((child) => child.type !== "footnoteDefinition");
+    const first = blocks[0];
+    const last = blocks.at(-1);
+    if (!first || !last) return marker.trimEnd();
+    const from = start(first);
+    const to = end(last);
+    const text = applyMarkdownEdits(
+      source.slice(from, to),
+      [
+        ...references
+          .filter((reference) => owner(reference) === node)
+          .map((reference) => ({
+            start: start(reference),
+            end: end(reference),
+            content: superscript(reference),
+          })),
+        ...definitionNodes
+          .filter((nested) => owner(nested) === node && start(nested) > from && end(nested) <= to)
+          .map(removal),
+      ]
+        .map((edit) => ({ ...edit, start: edit.start - from, end: Math.min(edit.end, to) - from }))
+        .sort((a, b) => a.start - b.start),
+    ).replace(/\s+$/, "");
+    const quoteMarkers = new RegExp(`^(?:[ \\t]*>){0,${quotes}}`);
+    const indent =
+      columnWidth(source.slice(lineStart(node), start(node)).replace(quoteMarkers, "")) + 4;
+    return text
+      .split(/\r\n|\r|\n/)
+      .map((line, lineIndex) => {
+        if (lineIndex === 0) return marker + line;
+        const content = stripColumns(line.replace(quoteMarkers, ""), indent);
+        return content.trim() ? " ".repeat(marker.length) + content : "";
+      })
+      .join("\n");
+  });
+  const kept = body.replace(/\s+$/, "");
+  const closed = kept + closingFence(source, root.children.at(-1));
+  return `${closed}${closed ? "\n\n" : ""}---\n\n${items.join("\n")}`;
+}
+
+/** One piece of a split file, its footnotes numbered for the whole file and listed after the last. */
+export function splitMarkdownPiece(split: SplitMarkdown, index: number): string {
+  const prepared = prepareMarkdownChunk(
+    split.chunks[index]!.text,
+    index,
+    split.definitions,
+    split.footnotes,
+  );
+  return prepared.footnotesMode
+    ? markdownWithFootnotes(prepared.text, {
+        section: false,
+        hiddenRefsBefore: prepared.prefix.length,
+      })
+    : prepared.text;
+}
+
+/** The list of a split file's footnotes, when its pieces share one. */
+export function splitMarkdownFootnotes(split: SplitMarkdown): string | null {
+  const section = buildMarkdownFootnotesSection(split.definitions, split.footnotes);
+  if (!section || !split.footnotes) return null;
+  return markdownWithFootnotes(section.text, {
+    hiddenRefsBefore: section.text.length - split.footnotes.definitions.length,
+  });
+}
+
 export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(normalizedMarkdown(markdown));
+  return markdownWithImageParagraphs(markdownWithFootnotes(normalizedMarkdown(markdown)));
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
@@ -582,6 +797,139 @@ export function parseMarkdownDocument(markdown: string): Root {
 
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
   return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
+}
+
+const IMAGE_REVISION = /#oni-image=[0-9a-z]+$/;
+
+/** The href an image was written with, before `markdownWithImageRevisions` marked it. */
+export const withoutImageRevision = (href: string) => href.replace(IMAGE_REVISION, "");
+
+const ADMONITION_LINE = /^\[!(?:note|tip|important|warning|caution)\](?:\r\n?|\n)$/i;
+
+/**
+ * Native gives an image its own block, drawn by `renderImage`, only as the one child of a
+ * paragraph in the document or a quote, never in a list (`BlockSlots.cpp`). An admonition's
+ * `[!NOTE]` line is not part of its first paragraph there.
+ */
+function isImageSlot(paragraph: Paragraph, admonition: boolean): boolean {
+  const [first] = paragraph.children;
+  const children =
+    admonition && first?.type === "text" && ADMONITION_LINE.test(first.value)
+      ? paragraph.children.slice(1)
+      : paragraph.children;
+  return children.length === 1 && isImage(children[0]!);
+}
+
+interface InlineImage {
+  readonly node: Image | ImageReference;
+  readonly url: string;
+  readonly definition?: Definition;
+}
+
+/** The images native draws inside text, which it loads once per href. */
+function inlineImages(root: Root): InlineImage[] {
+  const definitions = new Map<string, Definition>();
+  const images: Array<Image | ImageReference> = [];
+  const visit = (node: MarkdownNode, inList: boolean) => {
+    if (node.type === "definition") {
+      if (!definitions.has(node.identifier)) definitions.set(node.identifier, node);
+      return;
+    }
+    if (node.type === "image" || node.type === "imageReference") {
+      images.push(node);
+      return;
+    }
+    if (!("children" in node)) return;
+    const listed = inList || node.type === "listItem";
+    const slots = !listed && (node.type === "root" || node.type === "blockquote");
+    node.children.forEach((child, index) => {
+      const admonition =
+        node.type === "blockquote" &&
+        index === 0 &&
+        child.position?.start.line === node.position?.start.line;
+      if (slots && child.type === "paragraph" && isImageSlot(child, admonition)) return;
+      visit(child, listed);
+    });
+  };
+  visit(root, false);
+  return images.flatMap((node): InlineImage[] => {
+    if (node.type === "image") return [{ node, url: node.url }];
+    const definition = definitions.get(node.identifier);
+    return definition ? [{ node, url: definition.url, definition }] : [];
+  });
+}
+
+export function inlineMarkdownImageHrefs(markdown: string): string[] {
+  if (!markdown.includes("![")) return [];
+  return [...new Set(inlineImages(parser.parse(markdown)).map((image) => image.url))];
+}
+
+// Where each destination is written, so a rewrite keeps its escapes and Windows backslashes.
+const writtenDestinations = new WeakMap<object, readonly [start: number, end: number]>();
+
+function recordDestination(
+  this: { resume(): string; readonly stack: ReadonlyArray<object> },
+  token: DestinationToken,
+) {
+  // The destination is buffered on its own stack entry, so take it before reading its node.
+  const url = this.resume();
+  const node = this.stack.at(-1) as { url: string };
+  node.url = url;
+  writtenDestinations.set(node, [token.start.offset, token.end.offset]);
+}
+
+const destinationParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .use(remarkKeepWindowsProsePaths)
+  .use(function (this: Processor) {
+    (this.data().fromMarkdownExtensions ??= []).push({
+      exit: {
+        resourceDestinationString: recordDestination,
+        definitionDestinationString: recordDestination,
+      },
+    });
+  });
+
+/**
+ * Native loads an inline image once per href, so an image whose file changed gets a new href:
+ * `href#oni-image=<revision>`, which `withoutImageRevision` undoes.
+ */
+export function markdownWithImageRevisions(
+  markdown: string,
+  revisions: ReadonlyMap<string, string>,
+): string {
+  if (revisions.size === 0) return markdown;
+  const [, source] = splitLeadingBom(markdown);
+  const edits: MarkdownEdit[] = [];
+  for (const image of inlineImages(destinationParser.parse(markdown))) {
+    const revision = revisions.get(image.url);
+    const written = writtenDestinations.get(image.definition ?? image.node);
+    if (revision === undefined || written === undefined) continue;
+    const mark = `#oni-image=${revision}`;
+    if (!image.definition) {
+      edits.push({ start: written[1], end: written[1], content: mark });
+      continue;
+    }
+    // The definition may also serve links and block images, so only this reference changes.
+    const start = image.node.position?.start.offset;
+    const end = image.node.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    const destination = source.slice(written[0], written[1]) + mark;
+    const href = source[written[0] - 1] === "<" ? `<${destination}>` : destination;
+    const alt = (image.node.alt ?? "").replace(/[\\[\]`*_~|&<>]/g, "\\$&");
+    const { title } = image.definition;
+    const quoted = title
+      ? ` "${title.replace(/["\\&]/g, "\\$&").replace(/\s*(?:\r\n?|\n)\s*/g, " ")}"`
+      : "";
+    edits.push({ start, end, content: `![${alt}](${href}${quoted})` });
+  }
+  return applyMarkdownEdits(
+    markdown,
+    edits.sort((a, b) => a.start - b.start),
+  );
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

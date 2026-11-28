@@ -21,6 +21,15 @@ export interface TunnelNavigation {
   readonly pageColor?: string;
 }
 
+/** A site's HTTP sign-in challenge, held until `resolveAuth` answers it or `onAuthCancel`. */
+export interface TunnelAuthRequest {
+  readonly requestId: string;
+  /** iOS: scheme, host and port as the page sees them. Android: the host alone. */
+  readonly origin: string;
+  /** The site's own text, empty when it sent none. */
+  readonly realm: string;
+}
+
 const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated", "address", "conflict"] as const;
 type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
 
@@ -29,6 +38,12 @@ export interface TunnelWebViewRef {
   readonly goBack: () => Promise<void>;
   readonly goForward: () => Promise<void>;
   readonly reload: () => Promise<void>;
+  /** Null cancels, and the page shows the site's 401 response. */
+  readonly resolveAuth: (
+    requestId: string,
+    username: string | null,
+    password: string | null,
+  ) => Promise<void>;
 }
 
 const PreviewTunnel = requireNativeModule<{
@@ -54,6 +69,8 @@ const NativeTunnelWebView = requireNativeView<
       }>,
     ) => void;
     readonly onPageScroll: (event: NativeSyntheticEvent<{ y: number }>) => void;
+    readonly onAuthRequest: (event: NativeSyntheticEvent<TunnelAuthRequest>) => void;
+    readonly onAuthCancel: (event: NativeSyntheticEvent<{ requestIds: string[] }>) => void;
   }
 >("OniPreviewTunnel");
 
@@ -66,6 +83,8 @@ export function TunnelWebView({
   onLoadError,
   onScrollDirection,
   onAccess,
+  onAuthRequest,
+  onAuthCancel,
   topInset,
   ...props
 }: ViewProps & {
@@ -90,6 +109,10 @@ export function TunnelWebView({
      */
     readonly cause?: TunnelFailureCause;
   }) => void;
+  /** A site asks to sign in; answer through the ref's `resolveAuth`. */
+  readonly onAuthRequest: (request: TunnelAuthRequest) => void;
+  /** The page moved on or went, so these requests need no answer and their prompts close. */
+  readonly onAuthCancel: (requestIds: readonly string[]) => void;
   /** Whether the last connection could get into the environment's tunnel at all. */
   readonly onAccess?: (available: boolean) => void;
   /** iOS only: room at the top the page scrolls under, for a bar laid over it. */
@@ -114,6 +137,8 @@ export function TunnelWebView({
           });
         }}
         onNavigationChange={({ nativeEvent }) => onNavigationChange(nativeEvent)}
+        onAuthRequest={({ nativeEvent }) => onAuthRequest(nativeEvent)}
+        onAuthCancel={({ nativeEvent }) => onAuthCancel(nativeEvent.requestIds)}
         onPageScroll={({ nativeEvent }) => {
           const down = nativeEvent.y > 0 && nativeEvent.y > scrollY.current;
           scrollY.current = nativeEvent.y;

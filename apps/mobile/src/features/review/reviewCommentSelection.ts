@@ -307,8 +307,18 @@ function extractReviewCommentBody(rawBody: string): {
   };
 }
 
-/** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
+/** A stored "12 to 18", "line" or "3 lines" range label in the UI language. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
+  if (rangeLabel === "line") return resolve(msg("line", { $context: "review comment range" }));
+  const count = /^(\d+) lines$/u.exec(rangeLabel)?.[1];
+  if (count !== undefined) {
+    return resolve(
+      msg("{count, plural, one {{count} line} other {{count} lines}}", {
+        $context: "review comment range",
+        count: Number(count),
+      }),
+    );
+  }
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel
@@ -327,7 +337,7 @@ export function reviewCommentChipLabel(
   rangeLabel: string,
   resolve: MessageResolver,
 ): string {
-  return label.endsWith(` ${rangeLabel}`)
+  return rangeLabel.length > 0 && label.endsWith(` ${rangeLabel}`)
     ? `${label.slice(0, -rangeLabel.length)}${reviewCommentRangeText(rangeLabel, resolve)}`
     : label;
 }
@@ -357,9 +367,7 @@ function parseReviewInlineComment(
     filePath,
     startIndex: Math.min(startIndex, endIndex),
     endIndex: Math.max(startIndex, endIndex),
-    rangeLabel: attributes.rangeLabel?.trim()
-      ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
-      : resolve(msg("line", { $context: "review comment range" })),
+    rangeLabel: reviewCommentRangeText(attributes.rangeLabel?.trim() || "line", resolve),
     text: body.text,
     diff: body.contents,
     fenceLanguage: body.language,

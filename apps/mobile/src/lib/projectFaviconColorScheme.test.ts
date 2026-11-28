@@ -140,6 +140,10 @@ describe("resolveProjectFaviconColorScheme", () => {
     expect(decode(resolveProjectFaviconColorScheme(svgDataUrl(icon), "dark"))).toBe(
       icon.replace("<svg ", '<svg color="blue" '),
     );
+    const unclosed = icon.replace(" --></svg>", "</svg>");
+    expect(decode(resolveProjectFaviconColorScheme(svgDataUrl(unclosed), "dark"))).toBe(
+      unclosed.replace("<svg ", '<svg color="blue" '),
+    );
   });
 
   it("keeps root selector specificity across style elements", () => {

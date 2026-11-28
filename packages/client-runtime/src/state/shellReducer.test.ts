@@ -60,10 +60,16 @@ describe("applyShellStreamEvent", () => {
     const withoutIdentity = applyShellStreamEvent(withIdentity, {
       kind: "project.updated",
       sequence: 2,
-      project: { ...v2Project, title: "Still same root", repositoryIdentity: null },
+      project: {
+        ...v2Project,
+        title: "Still same root",
+        repositoryIdentity: null,
+        repositoryIdentityPending: true,
+      },
     });
     expect(withoutIdentity.projects[0]?.title).toBe("Still same root");
     expect(withoutIdentity.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
+    expect(withoutIdentity.projects[0]?.repositoryIdentityPending).toBeUndefined();
   });
 
   it("does not keep prior repositoryIdentity after a workspace root move", () => {
@@ -220,6 +226,37 @@ describe("applyShellStreamEvent", () => {
     expect(next.projects).toHaveLength(2);
     expect(next.projects[0]?.repositoryIdentity).toBeNull();
     expect(next.projects[1]?.repositoryIdentity).toEqual(otherIdentity);
+  });
+
+  it("ends a pending lookup only for the marked root, even when it finds no identity", () => {
+    const otherProject = {
+      ...v2Project,
+      id: ProjectId.make("project-other"),
+      workspaceRoot: "/workspace/other",
+    };
+    const previous = {
+      ...v2ShellSnapshot,
+      snapshotSequence: 5,
+      projects: [
+        { ...v2Project, repositoryIdentity: null, repositoryIdentityPending: true },
+        { ...otherProject, repositoryIdentity: null },
+      ],
+    };
+    const next = mergeShellSnapshotProjects(
+      previous,
+      {
+        ...v2ShellSnapshot,
+        snapshotSequence: 4,
+        projects: [
+          { ...v2Project, repositoryIdentity: null },
+          { ...otherProject, repositoryIdentity: null, repositoryIdentityPending: true },
+        ],
+      },
+      { resolvedRepositoryIdentityRoots: [v2Project.workspaceRoot] },
+    );
+
+    expect(next.projects[0]?.repositoryIdentityPending).toBeUndefined();
+    expect(next.projects[1]?.repositoryIdentityPending).toBe(true);
   });
 
   it("does not replace a live identity with one from an unmarked lower-sequence enrichment", () => {

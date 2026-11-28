@@ -107,7 +107,11 @@ export function useAttachmentDocument(input: {
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
   const resolve = useMessages();
-  const kind = filePreviewKind(input, { richDocuments: false });
+  // EPUB is the one rich document mobile renders itself; a sent one needs its environment's URL.
+  const kind =
+    (input.attachment || input.environmentId) && filePreviewKind(input) === "epub"
+      ? "epub"
+      : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts

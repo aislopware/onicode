@@ -16,6 +16,7 @@ export type {
   MarkdownFileContextMenuAction,
   MarkdownImageRenderer,
   MarkdownImageRequest,
+  MarkdownImageRevision,
   MarkdownImageSourceResolver,
   MarkdownLinkCustomization,
   NativeMarkdownTextStyle,

@@ -696,19 +696,30 @@ export function dedupeShellEnrichment<E, R>(
   });
 }
 
+/**
+ * A failed lookup's root rides along unmarked, which ends its pending state but keeps identities.
+ */
 export function shellStreamItemFromEnrichmentRefresh(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
-  readonly changes: ReadonlyArray<{ readonly workspaceRoot: string }>;
+  readonly changes: ReadonlyArray<{
+    readonly workspaceRoot: string;
+    readonly repositoryIdentityResolved?: boolean;
+  }>;
 }): Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }> {
+  const changedRoots = new Set(input.changes.map((change) => change.workspaceRoot));
   const resolvedRepositoryIdentityRoots = [
-    ...new Set(input.changes.map((change) => change.workspaceRoot)),
+    ...new Set(
+      input.changes.flatMap((change) =>
+        change.repositoryIdentityResolved === false ? [] : [change.workspaceRoot],
+      ),
+    ),
   ];
   return {
     kind: "snapshot",
     snapshot: {
       ...input.snapshot,
       projects: input.snapshot.projects.filter((project) =>
-        resolvedRepositoryIdentityRoots.includes(project.workspaceRoot),
+        changedRoots.has(project.workspaceRoot),
       ),
       threads: [],
       archivedThreads: [],
@@ -745,13 +756,28 @@ export function shellStreamItemsFromInitialSnapshot(input: {
   ];
 }
 
+/**
+ * A resume sends no authoritative frame, so a root without an identity that the server is no
+ * longer looking up rides along unmarked: it ends a pending state the client kept from before.
+ */
 export function shellStreamItemsFromResumeSnapshot(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
 }): ReadonlyArray<Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }>> {
-  return shellStreamItemsFromInitialSnapshot(input).filter(
-    (item) => item.resolvedRepositoryIdentityRoots !== undefined,
+  const resolvedRoots = new Set(input.resolvedRepositoryIdentityRoots);
+  const projects = input.snapshot.projects.filter(
+    (project) =>
+      resolvedRoots.has(project.workspaceRoot) ||
+      (project.repositoryIdentity == null && project.repositoryIdentityPending !== true),
   );
+  if (projects.length === 0) return [];
+  return [
+    {
+      kind: "snapshot",
+      snapshot: { ...input.snapshot, projects, threads: [], archivedThreads: [] },
+      resolvedRepositoryIdentityRoots: [...resolvedRoots],
+    },
+  ];
 }
 
 const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);

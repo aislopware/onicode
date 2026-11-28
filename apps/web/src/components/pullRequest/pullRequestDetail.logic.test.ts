@@ -435,6 +435,7 @@ describe("pull request timeline", () => {
         },
         { ...TIMELINE_SOURCE.comments[0]!, id: "c3", body: "<!-->" },
         { ...TIMELINE_SOURCE.comments[0]!, id: "c4", body: "<!-- left open\nstill hidden" },
+        { ...TIMELINE_SOURCE.comments[0]!, id: "c5", body: "<!-- bot --!>\nShown" },
       ],
     });
     for (const id of ["c1", "c3", "c4"]) {
@@ -443,6 +444,7 @@ describe("pull request timeline", () => {
     expect(events.find((event) => event.id === "c2")?.body).toBe(
       "<!-- summarize by coderabbit.ai -->\nNeeds a test.",
     );
+    expect(events.find((event) => event.id === "c5")?.body).toBe("<!-- bot --!>\nShown");
   });
 
   it("reports a merge rather than the close GitHub records alongside it", () => {

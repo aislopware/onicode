@@ -5,14 +5,13 @@ import {
 } from "@onicode/contracts";
 import type { ReviewGuideGenerationInput } from "@onicode/provider-core/server/textGeneration";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { HTML_COMMENT } from "@onicode/shared/htmlSyntax";
 
 const SETTLED_REMARK_CHARS = 200;
+const HTML_COMMENT_RE = new RegExp(HTML_COMMENT, "g");
 
 function oneLine(text: string): string {
-  const flat = text
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const flat = text.replace(HTML_COMMENT_RE, "").replace(/\s+/g, " ").trim();
   if (flat.length <= SETTLED_REMARK_CHARS) return flat;
   const end = splitsSurrogatePair(flat, SETTLED_REMARK_CHARS)
     ? SETTLED_REMARK_CHARS - 1

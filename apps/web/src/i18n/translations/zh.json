@@ -2968,6 +2968,8 @@
   "7948f8bd21d282f2": "文件评论",
   "a3bd0ffad2733714": "审查导览",
   "1690e9abc9f567b8": "PR #{number} 审查",
+  "025cea2c16d472ff": "行",
+  "c8cbf29e3869921b": "{count, plural, other {{count} 行}}",
   "15e5597f8f93ce12": "{start} 至 {end}",
   "54fb6c9624f1d699": "{count, plural, other {已选择 {count} 个元素}}",
   "aa94ac510767ca42": "{count, plural, other {{count} 个标记区域}}",

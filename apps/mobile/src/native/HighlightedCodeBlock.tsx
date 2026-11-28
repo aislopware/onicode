@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, ScrollView, Text } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 
 import { Menu } from "../components/ui/Menu";
@@ -19,6 +19,7 @@ const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   cs: "C#",
   csharp: "C#",
   graphql: "GraphQL",
+  md: "Markdown",
   objc: "Objective-C",
   objectivec: "Objective-C",
   php: "PHP",
@@ -53,7 +54,7 @@ const CODE_MENU_ACTIONS = [
   { id: "copy-markdown", title: msg("Copy as Markdown"), image: "doc.text" },
 ];
 
-/** A fence in a language enriched-markdown cannot colour, drawn like its native block. */
+/** A fence drawn like its native block: code the library cannot colour, or a previewable one. */
 export function HighlightedCodeBlock(props: {
   readonly code: string;
   readonly fence: string;
@@ -63,11 +64,16 @@ export function HighlightedCodeBlock(props: {
   readonly scheme: HighlightScheme;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly codeStyle: NonNullable<MarkdownStyle["codeBlock"]>;
+  /** A rendered view of the code, offered by a header toggle once the fence closes. */
+  readonly preview?: () => ReactNode;
 }) {
   const { code, codeStyle, textStyle } = props;
   const gt = useGT();
   const resolve = useMessages();
   const [wrapped, setWrapped] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const previewing = showPreview && props.complete && props.preview !== undefined;
+  const previewLabel = previewing ? gt("Show markdown source") : gt("Show rendered markdown");
   const lines = useMarkdownCodeHighlight({
     code,
     language: props.language,
@@ -119,13 +125,23 @@ export function HighlightedCodeBlock(props: {
       textStyle={textStyle}
       actions={
         <>
-          <CodeBlockHeaderButton
-            icon="text.alignleft"
-            label={wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
-            textStyle={textStyle}
-            active={wrapped}
-            onPress={() => setWrapped((value) => !value)}
-          />
+          {props.preview && props.complete ? (
+            <CodeBlockHeaderButton
+              icon={previewing ? "chevron.left.forwardslash.chevron.right" : "eye"}
+              label={previewLabel}
+              textStyle={textStyle}
+              onPress={() => setShowPreview((value) => !value)}
+            />
+          ) : null}
+          {previewing ? null : (
+            <CodeBlockHeaderButton
+              icon="text.alignleft"
+              label={wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
+              textStyle={textStyle}
+              active={wrapped}
+              onPress={() => setWrapped((value) => !value)}
+            />
+          )}
           <CodeBlockHeaderButton
             icon="doc.on.doc"
             label={gt("Copy code")}
@@ -135,7 +151,9 @@ export function HighlightedCodeBlock(props: {
         </>
       }
     >
-      {wrapped ? (
+      {previewing ? (
+        <View style={{ padding: codeStyle.padding }}>{props.preview?.()}</View>
+      ) : wrapped ? (
         content
       ) : (
         <ScrollView

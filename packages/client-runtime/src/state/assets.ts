@@ -141,6 +141,28 @@ export function assetUrlStateFromResult(
   };
 }
 
+/**
+ * A key that changes when the file behind a minted URL does, or null while the answer says
+ * nothing about the file. A server that reports no revision gives one key for every readable file.
+ */
+export function assetFileRevisionKey(
+  result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
+): string | null {
+  if (result.waiting) return null;
+  if (result._tag === "Success") {
+    const { fileRevision } = result.value;
+    return fileRevision === undefined ? "readable" : `revision:${fileRevision}`;
+  }
+  if (result._tag !== "Failure") return null;
+  return result.cause.reasons.some(
+    (reason) =>
+      Cause.isFailReason(reason) &&
+      Predicate.isTagged(reason.error, "AssetWorkspaceAssetNotFoundError"),
+  )
+    ? "missing"
+    : null;
+}
+
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly resource: AssetResource };

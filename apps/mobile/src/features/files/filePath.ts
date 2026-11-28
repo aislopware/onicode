@@ -2,6 +2,7 @@ import type { FilesystemEntryMetadata } from "@onicode/contracts";
 import { filePreviewDelimiter } from "@onicode/shared/delimitedPreview";
 import { joinPath, resolvePathLinkTarget } from "@onicode/shared/fileLinks";
 import {
+  filePreviewKind,
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
 } from "@onicode/shared/filePreview";
@@ -126,6 +127,10 @@ export function isZipPreviewFile(path: string): boolean {
   return /\.zip$/i.test(path);
 }
 
+export function isEpubPreviewFile(path: string): boolean {
+  return filePreviewKind({ name: path }) === "epub";
+}
+
 export function workspacePreviewUri(
   url: string,
   input: { readonly retry: number; readonly fileVersion: string | null },
@@ -151,6 +156,7 @@ export function needsWorkspaceFileContents(input: {
     !isVideoPreviewFile(path) &&
     !isAudioPreviewFile(path) &&
     !isZipPreviewFile(path) &&
+    !isEpubPreviewFile(path) &&
     (input.activeMode === "source" ||
       isMarkdownPreviewFile(path) ||
       filePreviewDelimiter({ name: path }) !== null)

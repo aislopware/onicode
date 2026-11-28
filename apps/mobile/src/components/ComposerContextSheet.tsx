@@ -21,14 +21,24 @@ import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ReviewCommentCard, useReviewCommentColors } from "../features/review/ReviewCommentCard";
-import { reviewCommentRangeText } from "../features/review/reviewCommentSelection";
+import {
+  reviewCommentChipLabel,
+  reviewCommentRangeText,
+} from "../features/review/reviewCommentSelection";
 import {
   composerAttachmentInlineUri,
   isFileBackedComposerAttachment,
   type DraftComposerAttachment,
+  type FileBackedComposerAttachment,
 } from "../lib/composerImages";
+import { drawableDraftImage, withDrawableDraftImages } from "../lib/drawableDraftImages";
 import { contextImageGallery } from "../lib/contextImageGallery";
-import { FilePreviewModal, type FilePreviewSource } from "./ui/FilePreviewModal";
+import { DraftImageAnnotationEditor } from "../features/threads/ImageAnnotationEditor";
+import {
+  FilePreviewModal,
+  type FilePreviewItem,
+  type FilePreviewSource,
+} from "./ui/FilePreviewModal";
 import { VideoPreviewModal } from "./ui/VideoPreviewModal";
 import { ComposerContextAttachment } from "./ComposerContextAttachment";
 import { AppText as Text } from "./ui/AppText";
@@ -74,9 +84,41 @@ function ContextField(props: {
 function OpenedFilePreview(props: {
   readonly source: FilePreviewSource;
   readonly onRequestClose: () => void;
+  readonly editableDraftKey: string | null | undefined;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
 }) {
-  const [source] = useState(props.source);
-  return <FilePreviewModal source={source} onRequestClose={props.onRequestClose} />;
+  const { editableDraftKey, attachments, onRequestClose } = props;
+  const [source] = useState(() =>
+    editableDraftKey ? withDrawableDraftImages(props.source, attachments) : props.source,
+  );
+  const [drawing, setDrawing] = useState<{
+    readonly draftKey: string;
+    readonly attachment: FileBackedComposerAttachment;
+  } | null>(null);
+  if (drawing) {
+    return (
+      <DraftImageAnnotationEditor
+        draftKey={drawing.draftKey}
+        attachment={drawing.attachment}
+        onClose={onRequestClose}
+      />
+    );
+  }
+  return (
+    <FilePreviewModal
+      source={source}
+      onRequestClose={onRequestClose}
+      {...(editableDraftKey
+        ? {
+            onDraw: (item: FilePreviewItem) => {
+              const attachment = drawableDraftImage(attachments, item);
+              if (attachment) setDrawing({ draftKey: editableDraftKey, attachment });
+              else onRequestClose();
+            },
+          }
+        : {})}
+    />
+  );
 }
 
 function ContextSource(props: { source: ElementContextSource | null }) {
@@ -109,6 +151,8 @@ export function ComposerContextSheet(props: {
   readonly projectId?: ProjectId;
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
+  /** The draft holding `attachments` when the sheet may edit it, so its images offer Draw. */
+  readonly editableDraftKey?: string | null;
 }) {
   const openPullRequest = useOpenPullRequest({
     context:
@@ -190,6 +234,8 @@ export function ComposerContextSheet(props: {
               actionsSource: { name: record.name, mimeType, ...source },
             }}
             onRequestClose={props.onClose}
+            editableDraftKey={props.editableDraftKey}
+            attachments={props.attachments ?? []}
           />
         );
       }
@@ -215,7 +261,15 @@ export function ComposerContextSheet(props: {
   );
   const terminal = record?.kind === "terminal" && !("payload" in record) ? record : null;
   return (
-    <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
+    <Sheet
+      title={
+        terminal?.terminalLabel ??
+        (record?.kind === "review-comment" && "rangeLabel" in record
+          ? reviewCommentChipLabel(props.label, record.rangeLabel, messages)
+          : props.label)
+      }
+      onClose={props.onClose}
+    >
       <ScrollView
         nestedScrollEnabled
         className="flex-1"

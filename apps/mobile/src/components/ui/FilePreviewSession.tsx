@@ -107,6 +107,7 @@ function ResolvedFilePreview(
     readonly onRequestClose: () => void;
     readonly onOpenError?: (error: unknown) => void;
     readonly onPresent: (isFinished: () => boolean) => void;
+    readonly onDraw?: (item: FilePreviewItem) => void;
   },
 ) {
   const gt = useGT();
@@ -169,12 +170,22 @@ function ResolvedFilePreview(
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),
       };
     });
+    const { onDraw } = props;
     return (
       <Viewer
         source={{ kind: "image", images, selectedIndex }}
         onRequestClose={props.onRequestClose}
         onPresent={props.onPresent}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
+        {...(onDraw
+          ? {
+              onDraw: (index: number) => {
+                const item = items[index];
+                if (item?.drawable) onDraw(item);
+                else props.onRequestClose();
+              },
+            }
+          : {})}
       />
     );
   }
@@ -274,6 +285,7 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       Viewer={props.Viewer}
       onPresent={onPresent}
       {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
+      {...(props.onDraw ? { onDraw: props.onDraw } : {})}
     />
   );
 }

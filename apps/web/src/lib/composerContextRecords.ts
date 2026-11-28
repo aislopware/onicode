@@ -111,7 +111,9 @@ export function reviewCommentContextLabel(
   const diffRange = /^([+-])(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange
     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
-    : comment.rangeLabel;
+    : resolve === undefined
+      ? comment.rangeLabel
+      : reviewCommentRangeText(comment.rangeLabel, resolve);
   const sectionPullRequest = /^pull-request:(\d+)$/u.exec(comment.sectionId)?.[1];
   const prefix = sectionPullRequest === undefined ? "" : `#${sectionPullRequest} `;
   return `${prefix}${basename(comment.filePath)} ${rangeLabel}`;
@@ -130,8 +132,18 @@ export function reviewCommentSectionText(sectionTitle: string, resolve: MessageR
   return number === undefined ? sectionTitle : resolve(msg("PR #{number} review", { number }));
 }
 
-/** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */
+/** A stored `rangeLabel` such as "+12 to +15", "L3 to L9", "line" or "3 lines" for display. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
+  if (rangeLabel === "line") return resolve(msg("line", { $context: "review comment range" }));
+  const count = /^(\d+) lines$/u.exec(rangeLabel)?.[1];
+  if (count !== undefined) {
+    return resolve(
+      msg("{count, plural, one {{count} line} other {{count} lines}}", {
+        $context: "review comment range",
+        count: Number(count),
+      }),
+    );
+  }
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel

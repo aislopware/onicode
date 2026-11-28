@@ -1,6 +1,8 @@
 import { isCompactionCommandMessage } from "@onicode/contracts";
 import { LIVE_ACTIVITY_ROW_ID, type ThreadFeedEntry } from "../../lib/threadActivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import type { ThreadStructure } from "@onicode/client-runtime/state/models";
+import { pendingProviderStartup } from "@onicode/client-runtime/state/thread-execution";
 import { threadHasCaughtUpTo } from "@onicode/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@onicode/client-runtime/user-message";
 import { msg } from "gt-react-native";
@@ -153,6 +155,17 @@ export function appendAcceptedThreadMessages(
   );
 }
 
+/** Whether a send the server accepted still waits for its provider session to start. */
+export function acceptedSendAwaitsProviderStartup(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "freshContext">,
+  projection: ThreadStructure | null,
+): boolean {
+  if (message.freshContext === true) return true;
+  const instanceId =
+    message.modelSelection?.instanceId ?? projection?.thread.modelSelection.instanceId;
+  return instanceId === undefined || pendingProviderStartup(projection, instanceId) !== null;
+}
+
 /**
  * Follows the sent message no run has picked up with the rows its run will fill: the fold slot
  * and the live activity row, under the activity row's own key. Messages queued behind it stay
@@ -163,7 +176,11 @@ export function createPendingTurnAppender() {
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: { readonly zen: boolean; readonly dispatchingMessageId: string | null },
+    options: {
+      readonly zen: boolean;
+      readonly dispatchingMessageId: string | null;
+      readonly projection: ThreadStructure | null;
+    },
     resolve: MessageResolver = m,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     // Queued behind a lost connection or missing access, a message is waiting, not sending.
@@ -191,14 +208,19 @@ export function createPendingTurnAppender() {
     ) {
       return feed;
     }
-    const label = anchor.acknowledged ? resolve(msg("Starting…")) : resolve(msg("Sending…"));
+    // Accepted by a live session, the send is already thinking while its run projects.
+    const label = !anchor.acknowledged
+      ? resolve(msg("Sending…"))
+      : acceptedSendAwaitsProviderStartup(anchor.pendingMessage, options.projection)
+        ? resolve(msg("Starting…"))
+        : undefined;
     if (activity?.createdAt !== anchor.createdAt || activity.label !== label) {
       activity = {
         type: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: anchor.createdAt,
         runId: null,
-        label,
+        ...(label === undefined ? {} : { label }),
       };
     }
     let rows: ReadonlyArray<PendingFoldFeedEntry | typeof activity> = [activity];

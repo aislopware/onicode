@@ -2964,6 +2964,8 @@
   "7948f8bd21d282f2": "Commentaire de fichier",
   "a3bd0ffad2733714": "Guide de revue",
   "1690e9abc9f567b8": "Revue de la PR #{number}",
+  "025cea2c16d472ff": "ligne",
+  "c8cbf29e3869921b": "{count, plural, one {{count} ligne} other {{count} lignes}}",
   "15e5597f8f93ce12": "{start} à {end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} élément sélectionné} other {{count} éléments sélectionnés}}",
   "aa94ac510767ca42": "{count, plural, one {{count} zone marquée} other {{count} zones marquées}}",

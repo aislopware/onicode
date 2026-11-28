@@ -42,7 +42,11 @@ import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "rea
 import { AccessibilityInfo, Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
-import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import {
+  FilePreviewModal,
+  type FilePreviewItem,
+  type FilePreviewSource,
+} from "../../components/ui/FilePreviewModal";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
@@ -108,7 +112,10 @@ import {
   composerStripAttachments,
   discardPastedImages,
   type DraftComposerFileAttachment,
+  type FileBackedComposerAttachment,
 } from "../../lib/composerImages";
+import { drawableDraftImage, withDrawableDraftImages } from "../../lib/drawableDraftImages";
+import { DraftImageAnnotationEditor } from "./ImageAnnotationEditor";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
@@ -346,6 +353,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
+  const [drawing, setDrawing] = useState<{
+    readonly draftKey: string;
+    readonly attachment: FileBackedComposerAttachment;
+  } | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
@@ -595,10 +606,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     setPreviewVideo(null);
     setPreviewFile(
       (current) =>
-        current ?? {
-          ...source,
-          gallery: filePreviewGallery(source, composerImageGallery(draftAttachments)),
-        },
+        current ??
+        withDrawableDraftImages(
+          {
+            ...source,
+            gallery: filePreviewGallery(source, composerImageGallery(draftAttachments)),
+          },
+          draftAttachments,
+        ),
     );
   };
 
@@ -610,6 +625,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         if (navigation.isFocused()) inputRef.current?.focus();
       }, 100);
     }
+  };
+
+  const onDrawPreview = (item: FilePreviewItem) => {
+    const attachment = drawableDraftImage(draftAttachments, item);
+    if (!attachment) return closePreview();
+    // The editor covers the composer, so closing the viewer must not raise the keyboard.
+    wasExpandedBeforePreviewRef.current = false;
+    setPreviewFile(null);
+    setDrawing({ draftKey: composerDraftKey, attachment });
   };
 
   const onPressVideo = (attachment: DraftComposerFileAttachment, sourceIdentifier: string) => {
@@ -1345,7 +1369,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       </Animated.View>
 
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
-      <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
+      <FilePreviewModal source={previewFile} onRequestClose={closePreview} onDraw={onDrawPreview} />
+      {drawing ? (
+        <DraftImageAnnotationEditor
+          draftKey={drawing.draftKey}
+          attachment={drawing.attachment}
+          onClose={() => setDrawing(null)}
+        />
+      ) : null}
     </Animated.View>
   );
 };

@@ -1,10 +1,19 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { AuthOrchestrationOperateScope } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { mFallback } from "gt-react-native";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { canMaintainEnvironment, findEnvironmentUpdate } from "./environment-maintenance";
+import {
+  canMaintainEnvironment,
+  environmentProviderAction,
+  findEnvironmentUpdate,
+} from "./environment-maintenance";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,6 +60,59 @@ describe("environment maintenance access", () => {
       ).toBe(expected);
     },
   );
+});
+
+describe("environment provider actions", () => {
+  const advisory = {
+    status: "behind_latest" as const,
+    currentVersion: "0.1.0",
+    latestVersion: "0.2.0",
+    updateCommand: "npm install -g @openai/codex@latest",
+    canUpdate: true,
+    checkedAt: "2026-08-23T00:00:00.000Z",
+    message: null,
+  };
+  const provider: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: "0.1.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-08-23T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    versionAdvisory: advisory,
+  };
+  // The launcher installed without its platform package, so it cannot report a version.
+  const broken: ServerProvider = {
+    ...provider,
+    version: null,
+    status: "error",
+    message: "Codex app-server provider probe failed: Missing optional dependency @openai/codex-x.",
+    versionAdvisory: { ...advisory, status: "unknown", currentVersion: null, latestVersion: null },
+  };
+
+  it("offers an update when behind, and a reinstall for an install that cannot start", () => {
+    expect(environmentProviderAction(provider)).toBe("update");
+    expect(environmentProviderAction(broken)).toBe("reinstall");
+    expect(environmentProviderAction({ ...broken, message: "spawn codex EACCES" })).toBeNull();
+    const current = { ...provider, versionAdvisory: { ...advisory, status: "current" as const } };
+    expect(environmentProviderAction(current)).toBeNull();
+    for (const status of ["queued", "running"] as const) {
+      const updateState = {
+        status,
+        startedAt: null,
+        finishedAt: null,
+        message: null,
+        output: null,
+      };
+      expect(environmentProviderAction({ ...provider, updateState })).toBeNull();
+      expect(environmentProviderAction({ ...broken, updateState })).toBeNull();
+    }
+  });
 });
 
 describe("environment release checks", () => {

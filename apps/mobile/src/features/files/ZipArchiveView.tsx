@@ -748,7 +748,8 @@ function ZipEntryView(props: {
   const isText = previewKind === "text" || previewKind === "markdown" || previewKind === "html";
   // Archive HTML is shown as source: a rendered page could load its sibling files.
   const kind = previewKind === "html" ? "text" : previewKind;
-  const viewerKind = isText || kind === "audio" ? null : (nativeViewerKind(kind) ?? "document");
+  const viewerKind =
+    isText || kind === "audio" || kind === "epub" ? null : (nativeViewerKind(kind) ?? "document");
   const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
   const [content, setContent] = useState<EntryContent>(
     tooBig ? { status: "failed", reason: "tooBig", cause: null } : { status: "loading" },

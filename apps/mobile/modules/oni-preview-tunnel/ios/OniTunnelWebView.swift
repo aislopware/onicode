@@ -9,6 +9,8 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
   let onNavigationChange = EventDispatcher()
   let onLoadError = EventDispatcher()
   let onPageScroll = EventDispatcher()
+  let onAuthRequest = EventDispatcher()
+  let onAuthCancel = EventDispatcher()
 
   private var webView: WKWebView?
   private var proxyPort: UInt16?
@@ -22,6 +24,7 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
   private var scrolledDistance: CGFloat = 0
   private var lastOffsetY: CGFloat = 0
   private var topInset: CGFloat = 0
+  private let authChallenges = OniAuthChallenges()
 
   /// JavaScript remounts the view for another environment, so only the first one counts.
   func setEnvironment(_ environmentId: String) {
@@ -119,6 +122,14 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
     scrollView.contentInset.top = topInset
     applyIndicatorInsets(to: webView)
     if atTop { scrollView.contentOffset.y = -topInset }
+  }
+
+  /// A nil username cancels, and the page shows the site's own 401 response.
+  func resolveAuth(_ requestId: String, username: String?, password: String?) {
+    let credential = username.map {
+      URLCredential(user: $0, password: password ?? "", persistence: .forSession)
+    }
+    authChallenges.resolve(requestId, credential: credential)
   }
 
   func goBack() { webView?.goBack() }
@@ -223,8 +234,51 @@ final class OniTunnelWebView: ExpoView, WKNavigationDelegate {
     webView.load(request)
   }
 
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    // A challenge never follows its own navigation's start, so one still asked is abandoned.
+    let requestIds = authChallenges.cancelAll()
+    if !requestIds.isEmpty { onAuthCancel(["requestIds": requestIds]) }
+  }
+
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     failedUrl = nil
+    // Clear only until a page commits, so loading shows the sheet rather than a white flash.
+    // A transparent canvas would draw a page that sets no background on the dark sheet.
+    webView.isOpaque = true
+  }
+
+  /// Asks the user for a site's own Basic or Digest sign-in; WebKit keeps handling the rest.
+  func webView(
+    _ webView: WKWebView,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping @MainActor @Sendable (
+      URLSession.AuthChallengeDisposition, URLCredential?
+    ) -> Void
+  ) {
+    let space = challenge.protectionSpace
+    let method = space.authenticationMethod
+    guard
+      method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest,
+      !space.isProxy()
+    else { return completionHandler(.performDefaultHandling, nil) }
+    let origin = Self.origin(of: space)
+    let realm = space.realm ?? ""
+    let requestId = authChallenges.add(origin: origin, realm: realm) { credential in
+      // Unanswered, WebKit loads on without credentials and shows the site's 401 page.
+      completionHandler(credential == nil ? .performDefaultHandling : .useCredential, credential)
+    }
+    guard let requestId else { return }
+    onAuthRequest(["requestId": requestId, "origin": origin, "realm": realm])
+  }
+
+  /// The origin as the page knows it: a stand-in host shows as localhost.
+  private static func origin(of space: URLProtectionSpace) -> String {
+    var components = URLComponents()
+    components.scheme = space.protocol
+    components.host = space.host
+    let defaultPort = space.protocol == NSURLProtectionSpaceHTTPS ? 443 : 80
+    if space.port > 0 && space.port != defaultPort { components.port = space.port }
+    return components.url.map(OniLoopback.shown)?.absoluteString ?? space.host
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
