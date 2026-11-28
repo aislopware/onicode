@@ -1562,17 +1562,37 @@ it.effect.each([
     workspace: { type: "existing_worktree", worktreePath: "/tasks/feature" },
     expected: "feature",
   },
+  {
+    name: "a task folder whose first repository is detached",
+    workspace: { type: "existing_worktree", worktreePath: "/tasks/detached" },
+    expected: "feature",
+  },
+  {
+    name: "an existing worktree, from a draft thread it reuses",
+    workspace: { type: "existing_worktree", worktreePath: "/wt/task" },
+    expected: "task-branch",
+    reuse: true,
+  },
 ] as const)("a launch in $name that names no branch records branch $expected", (testCase) => {
   const checkouts: Record<string, string> = {
     "/wt/task": "task-branch",
     "/home/notes": "dotfiles",
     "/tasks/feature/api": "feature",
+    "/tasks/detached/web": "feature",
   };
-  const created: Array<string | null | undefined> = [];
+  const commandId = CommandId.make("command:launch:checkout-branch");
+  const threadId = ThreadId.make("thread:launch:checkout-branch");
+  const reuse = "reuse" in testCase && testCase.reuse;
+  const claims: Array<{
+    readonly branch: string | null | undefined;
+    readonly worktreePath: string | null | undefined;
+  }> = [];
+  const branchReads: Array<string> = [];
   const harness = makeHarness({
     git: {
-      currentBranch: (cwd) =>
-        cwd === "/wt/broken"
+      currentBranch: (cwd) => {
+        branchReads.push(cwd);
+        return cwd === "/wt/broken"
           ? Effect.fail(
               new GitCommandError({
                 operation: "GitWorkflowService.currentBranch",
@@ -1581,7 +1601,8 @@ it.effect.each([
                 detail: "Failed to read the checked-out branch.",
               }),
             )
-          : Effect.succeed(checkouts[cwd] ?? null),
+          : Effect.succeed(checkouts[cwd] ?? null);
+      },
       checkWorktreeSource: ({ cwd }) =>
         cwd === "/home/notes"
           ? Effect.fail(
@@ -1610,29 +1631,76 @@ it.effect.each([
                   { repositoryPath: "/shop/api", worktreePath: "/tasks/feature/api", name: "api" },
                 ],
               }
-            : null,
+            : target === "/tasks/detached"
+              ? {
+                  root: "/tasks/detached",
+                  projectId,
+                  projectRoot: "/shop",
+                  anchor: "/shop",
+                  projectPath: "/tasks/detached",
+                  projectIsWorktree: false,
+                  repositories: [
+                    {
+                      repositoryPath: "/shop/api",
+                      worktreePath: "/tasks/detached/api",
+                      name: "api",
+                    },
+                    {
+                      repositoryPath: "/shop/web",
+                      worktreePath: "/tasks/detached/web",
+                      name: "web",
+                    },
+                  ],
+                }
+              : null,
         ),
     }),
-    // A restart between creating the thread and preparing it must not lose the branch.
+    // A restart between claiming the thread and preparing it must not lose the workspace.
     dispatch: (command, dispatch) => {
-      if (command.type === "thread.create") created.push(command.branch);
+      if (
+        (command.type === "thread.create" || command.type === "thread.metadata.update") &&
+        command.commandId === commandId
+      )
+        claims.push({ branch: command.branch, worktreePath: command.worktreePath });
       return dispatch(command);
     },
   });
   return Effect.gen(function* () {
+    if (reuse) {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("command:launch:checkout-branch:draft"),
+        threadId,
+        projectId,
+        title: "Draft",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "draft-branch",
+        worktreePath: "/wt/draft",
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
     const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const launched = yield* launches.launch(
-      launchInput({
-        command: "command:launch:checkout-branch",
-        thread: "thread:launch:checkout-branch",
+    const launched = yield* launches.launch({
+      ...launchInput({
+        command: commandId,
+        thread: threadId,
         message: "Adopt the task",
         workspace: testCase.workspace,
       }),
-    );
+      ...(reuse ? { reuseExistingThread: true } : {}),
+    });
     const projection = yield* preparationSettled(launched.threadId);
     assert.equal(projection.runs[0]?.status, "starting");
     assert.equal(projection.thread.branch, testCase.expected);
-    assert.deepEqual(created, [testCase.expected]);
+    assert.deepEqual(claims, [
+      { branch: testCase.expected, worktreePath: testCase.workspace.worktreePath },
+    ]);
+    // Preparation records the branch the launch already read.
+    assert.deepEqual(branchReads, [...new Set(branchReads)]);
   }).pipe(Effect.provide(harness.layer));
 });
 

@@ -6887,27 +6887,69 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}:./`],
           { timeoutMs: 5_000, allowNonZeroExit: true },
         ).pipe(Effect.map((result) => result.exitCode === 0));
-      if (yield* tracks("HEAD")) return;
+      // A case-insensitive filesystem keeps a folder's old case after Git renames it, so each
+      // folder of the prefix is looked up in its parent's tree under any case. Untraced: spans
+      // would repeat this one.
+      const tracksIgnoringCase = Effect.fnUntraced(function* (ref: string) {
+        let tree = "";
+        for (const name of prefix.split("/").filter((segment) => segment !== "")) {
+          const listed = yield* executeGitWithStableDiagnostics(
+            "GitVcsDriver.createWorktree.checkTrackedIgnoringCase",
+            input.cwd,
+            [
+              "ls-tree",
+              "--full-tree",
+              "-d",
+              "-z",
+              "--name-only",
+              "--end-of-options",
+              `${ref}:${tree}`,
+            ],
+            { timeoutMs: 5_000, allowNonZeroExit: true },
+          );
+          if (listed.exitCode !== 0) return false;
+          const folded = name.toLowerCase();
+          const entry = listed.stdout
+            .split("\0")
+            .find((candidate) => candidate.toLowerCase() === folded);
+          if (entry === undefined) return false;
+          tree = `${tree}${entry}/`;
+        }
+        return true;
+      });
       // The checkout can leave the folder on disk, untracked, where the start point tracks it.
-      if (
-        input.refName !== undefined &&
-        (yield* tracks(input.refName === "-" ? "@{-1}" : input.refName))
-      )
-        return;
-      // A case-insensitive filesystem keeps a folder's old case after Git renames it.
-      if ((yield* readConfigValue(input.cwd, "core.ignorecase"))?.toLowerCase() === "true") {
-        const listed = yield* executeGit(
-          "GitVcsDriver.createWorktree.checkTrackedIgnoringCase",
-          input.cwd,
-          ["ls-files", "--cached", "-z", "--", `:(top,icase,literal)${prefix}`],
-          {
-            timeoutMs: 5_000,
-            allowNonZeroExit: true,
-            maxOutputBytes: 1,
-            appendTruncationMarker: true,
-          },
-        );
-        if (listed.exitCode === 0 && listed.stdout.length > 0) return;
+      const startPoints = [
+        "HEAD",
+        ...(input.refName === undefined ? [] : [input.refName === "-" ? "@{-1}" : input.refName]),
+      ];
+      for (const ref of startPoints) if (yield* tracks(ref)) return;
+      const ignoresCase =
+        (yield* readConfigValue(input.cwd, "core.ignorecase"))?.toLowerCase() === "true";
+      if (ignoresCase) for (const ref of startPoints) if (yield* tracksIgnoringCase(ref)) return;
+      if (input.beforeFetch === true) {
+        // The start point as last fetched, read locally: its remote-tracking branch, or with
+        // none named, the default branch a pull request's head is most likely to share.
+        const lastFetched = new Set<string>();
+        if (input.refName !== undefined) {
+          const remote = yield* resolveWorktreeBaseRemote({
+            cwd: input.cwd,
+            refName: input.refName,
+          }).pipe(Effect.orElseSucceed(() => null));
+          if (remote !== null)
+            lastFetched.add(`refs/remotes/${remote.remoteName}/${remote.branchName}`);
+        } else {
+          const remoteName = yield* findPrimaryRemoteName(input.cwd).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (remoteName !== null) lastFetched.add(`refs/remotes/${remoteName}/HEAD`);
+          const initialBranch = yield* readConfigValue(input.cwd, "init.defaultBranch").pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          for (const name of [initialBranch, "main", "master"])
+            if (name !== null) lastFetched.add(`refs/heads/${name}`);
+        }
+        for (const ref of lastFetched)
+          if ((yield* tracks(ref)) || (ignoresCase && (yield* tracksIgnoringCase(ref)))) return;
       }
       const repositoryRoot = yield* readWorktreeRoot(input.cwd);
       return yield* new GitCommandError({

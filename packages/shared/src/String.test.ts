@@ -1,11 +1,12 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { graphemeCeil, graphemeFloor, truncate, wordCutEnd, wordCutStart } from "./String.ts";
 
 describe("truncate", () => {
-  it("cuts by Unicode code point so emoji stay whole", () => {
+  it("counts code points and keeps characters whole", () => {
     expect(truncate("👍👍👍", 5)).toBe("👍👍👍");
     expect(truncate("👍👍👍👍", 3)).toBe("👍👍👍...");
+    expect(truncate("👍🏽".repeat(3), 3)).toBe("👍🏽...");
   });
 
   it("trims before measuring", () => {
@@ -21,6 +22,22 @@ describe("truncate", () => {
     expect(truncate("नमस्ते", 3)).toBe("नम...");
     expect(truncate("บ้านที่", 6)).toBe("บ้าน...");
     expect(truncate("\u26A0\uFE0F\u26A0\uFE0F", 3)).toBe("\u26A0\uFE0F...");
+  });
+
+  it("keeps marks, skin tones and ZWJ emoji whole without Intl.Segmenter, as on Hermes", async () => {
+    vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
+    vi.resetModules();
+    try {
+      const { truncate: hermesTruncate } = await import("./String.ts");
+      expect(hermesTruncate("cafe\u0301!", 4)).toBe("caf...");
+      expect(hermesTruncate("नमस्ते", 3)).toBe("नम...");
+      expect(hermesTruncate("บ้านที่", 6)).toBe("บ้าน...");
+      expect(hermesTruncate("👍🏽".repeat(3), 3)).toBe("👍🏽...");
+      expect(hermesTruncate("👩\u200d👩\u200d👦!", 3)).toBe("...");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 
@@ -68,5 +85,10 @@ describe("graphemeFloor and graphemeCeil", () => {
     const flags = `x${"🇻🇳".repeat(40)}`;
     expect([graphemeFloor(flags, 143), graphemeCeil(flags, 143)]).toEqual([141, 145]);
     expect([graphemeFloor(flags, 141), graphemeCeil(flags, 141)]).toEqual([141, 141]);
+    // Characters longer than the segmenting window, across either of its edges.
+    const tones = `👍${"🏽".repeat(40)}`;
+    expect([graphemeFloor(tones, 80), graphemeCeil(tones, 3)]).toEqual([0, tones.length]);
+    const family = `👩${"\u200d👩".repeat(30)}`;
+    expect([graphemeFloor(family, 69), graphemeCeil(family, 69)]).toEqual([0, family.length]);
   });
 });

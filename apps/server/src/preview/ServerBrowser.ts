@@ -2829,6 +2829,28 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
+  // An explicit tabId may name a tab kept only in the manager; a desktop tab gets its own error.
+  const findRequestedTab = async (request: PreviewAutomationRequest, tabId: string) => {
+    const found = await runPromise(
+      findTab(request.threadId, tabId).pipe(
+        Effect.catchTags({ ServerBrowserTabNotFoundError: () => Effect.undefined }),
+      ),
+    );
+    if (found || !request.tabIdExplicit) return found;
+    const { sessions } = await runPromise(
+      manager.list({ threadId: ThreadId.make(request.threadId) }),
+    );
+    const desktop = sessions.some(
+      (session) => session.tabId === tabId && session.runtime !== "server",
+    );
+    throw new ServerBrowserPage.ServerBrowserOperationError({
+      tag: desktop ? "PreviewAutomationExecutionError" : "PreviewAutomationTabNotFoundError",
+      message: desktop
+        ? "This tab belongs to the desktop runtime. This environment's server browser cannot control desktop tabs. Omit tabId to use a server tab instead."
+        : "The requested server preview tab does not exist. Omit tabId to use this thread's server tabs.",
+    });
+  };
+
   const markUsed = (request: PreviewAutomationRequest) => {
     const now = Date.now();
     for (const tab of tabs.values()) {
@@ -2846,19 +2868,13 @@ const make = Effect.gen(function* () {
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
-      case "status": {
-        const tab =
+      case "status":
+        return statusWithTitle(
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
-            : tabs.get(tabKey(request.threadId, request.tabId));
-        if (!tab && request.tabIdExplicit)
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationTabNotFoundError",
-            message:
-              "The requested server preview tab does not exist. Omit tabId to read this thread's tabs.",
-          });
-        return statusWithTitle(tab, request.agentSessionId);
-      }
+            : await findRequestedTab(request, request.tabId),
+          request.agentSessionId,
+        );
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({
@@ -2882,28 +2898,8 @@ const make = Effect.gen(function* () {
 
         const found =
           reuse && request.tabId !== undefined
-            ? await runPromise(
-                findTab(request.threadId, request.tabId).pipe(
-                  Effect.catchTags({
-                    ServerBrowserTabNotFoundError: () => Effect.void,
-                  }),
-                ),
-              )
+            ? await findRequestedTab(request, request.tabId)
             : undefined;
-        if (reuse && request.tabIdExplicit && !found) {
-          const { sessions } = await runPromise(
-            manager.list({ threadId: ThreadId.make(request.threadId) }),
-          );
-          const desktop = sessions.some(
-            (session) => session.tabId === request.tabId && session.runtime !== "server",
-          );
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: desktop ? "PreviewAutomationExecutionError" : "PreviewAutomationTabNotFoundError",
-            message: desktop
-              ? "This tab belongs to the desktop runtime. This environment's server browser cannot control desktop tabs. Omit tabId to open a server tab instead."
-              : "The requested server preview tab does not exist.",
-          });
-        }
         // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
         const existing =
           found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)

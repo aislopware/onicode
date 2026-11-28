@@ -1,3 +1,4 @@
+import { graphemeFloor } from "@onicode/shared/String";
 import type { ThemeAppearance } from "@onicode/shared/themePalettes";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -108,10 +109,7 @@ const decodeLogEntryAdded = Schema.decodeUnknownOption(
 const clipConsoleText = (text: string) => {
   if (text.length <= MAX_CONSOLE_TEXT_CHARS) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(MAX_CONSOLE_TEXT_CHARS - 1);
-  const end =
-    last >= 0xd800 && last <= 0xdbff ? MAX_CONSOLE_TEXT_CHARS - 1 : MAX_CONSOLE_TEXT_CHARS;
-  return `${text.slice(0, end)}…`;
+  return `${text.slice(0, graphemeFloor(text, MAX_CONSOLE_TEXT_CHARS))}…`;
 };
 
 const remoteObjectText = (value: typeof RemoteObject.Type) =>

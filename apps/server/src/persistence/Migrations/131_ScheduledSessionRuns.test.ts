@@ -12,13 +12,16 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 130 });
-      // Run 3 is a /clear, run 4 a fresh run whose prompt is missing, run 5 a wake.
+      // Run 3 is a /clear, run 4 a fresh run whose prompt is missing, run 5 a wake. Runs 6 and 7
+      // are scheduled fresh runs whose provider thread is missing or names no first run.
       for (const [ordinal, providerThreadId, fresh] of [
         [1, "main", false],
         [2, "scheduled", true],
         [3, "cleared", true],
         [4, "unprompted", true],
         [5, "scheduled", false],
+        [6, null, true],
+        [7, "placeholder", true],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_runs (
@@ -31,6 +34,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
       for (const [ordinal, payload] of [
         [2, { scheduledTaskId: "hourly" }],
         [3, {}],
+        [6, { scheduledTaskId: "hourly" }],
+        [7, { scheduledTaskId: "hourly" }],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -87,6 +92,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
           [3, 0],
           [4, 0],
           [5, 1],
+          [6, 1],
+          [7, 1],
         ],
       );
     }),

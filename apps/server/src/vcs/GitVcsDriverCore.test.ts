@@ -757,9 +757,16 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
     ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["HEAD", "start point", "name under another case"] as const)(
-  "creates worktrees from a subfolder the repository tracks on its %s",
-  (trackedOn) =>
+it.effect.each([
+  { trackedOn: "HEAD", otherCase: false, tracked: true },
+  { trackedOn: "start point", otherCase: false, tracked: true },
+  { trackedOn: "HEAD", otherCase: true, tracked: true },
+  { trackedOn: "start point", otherCase: true, tracked: true },
+  // A file only added holds no worktree: the commit it checks out lacks the folder.
+  { trackedOn: "index", otherCase: true, tracked: false },
+] as const)(
+  "creates a worktree from a subfolder tracked on its $trackedOn (other case: $otherCase): $tracked",
+  ({ trackedOn, otherCase, tracked }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -767,25 +774,24 @@ it.effect.each(["HEAD", "start point", "name under another case"] as const)(
         const path = yield* Path.Path;
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
+        // As on a case-insensitive filesystem, whatever this one is.
+        yield* git(cwd, ["config", "core.ignorecase", "true"]);
         const packagePath = path.join(cwd, "packages", "app");
         if (trackedOn === "start point") yield* git(cwd, ["checkout", "-b", "package"]);
         yield* writeTextFile(packagePath, "package.json", "{}\n");
         yield* git(cwd, ["add", "."]);
-        yield* git(cwd, ["commit", "-m", "package"]);
-        let creationCwd = packagePath;
+        if (trackedOn !== "index") yield* git(cwd, ["commit", "-m", "package"]);
         if (trackedOn === "start point") {
           yield* git(cwd, ["checkout", initialBranch]);
           // Untracked files keep the folder on disk after the checkout drops it.
           yield* writeTextFile(path.join(packagePath, "node_modules"), "dep.js", "");
         }
-        let tracked = true;
-        if (trackedOn === "name under another case") {
+        let creationCwd = packagePath;
+        if (otherCase) {
           // Through another name, so a case-insensitive filesystem renames it too.
           yield* fs.rename(path.join(cwd, "packages"), path.join(cwd, "renaming"));
           yield* fs.rename(path.join(cwd, "renaming"), path.join(cwd, "Packages"));
           creationCwd = path.join(cwd, "Packages", "app");
-          // A case-sensitive filesystem holds a different, untracked folder there.
-          tracked = yield* fs.exists(packagePath);
         }
         const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "package");
 
@@ -805,6 +811,36 @@ it.effect.each(["HEAD", "start point", "name under another case"] as const)(
         );
       }),
     ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("before a fetch, accepts a subfolder the start point tracks as last fetched", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      const packagePath = path.join(cwd, "packages", "app");
+      yield* git(cwd, ["checkout", "-b", "fetched"]);
+      yield* writeTextFile(packagePath, "package.json", "{}\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "package"]);
+      // Never reached: the check reads the tracking branch an earlier fetch left.
+      yield* git(cwd, ["remote", "add", "origin", path.join(cwd, "unreachable")]);
+      yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "fetched"]);
+      yield* git(cwd, ["checkout", initialBranch]);
+      yield* git(cwd, ["branch", "-D", "fetched"]);
+      yield* writeTextFile(path.join(packagePath, "node_modules"), "dep.js", "");
+
+      const check = (beforeFetch: boolean) =>
+        driver
+          .checkWorktreeSource({ cwd: packagePath, refName: initialBranch, beforeFetch })
+          .pipe(Effect.result);
+
+      assert.isTrue(Result.isFailure(yield* check(false)));
+      assert.isTrue(Result.isSuccess(yield* check(true)));
+    }),
+  ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["bare", "unborn"] as const)(

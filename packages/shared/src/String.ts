@@ -1,26 +1,11 @@
-export function truncate(text: string, maxLength = 50): string {
-  const trimmed = text.trim();
-  const characters = Array.from(trimmed);
-  if (characters.length <= maxLength) {
-    return trimmed;
-  }
-
-  let end = Math.trunc(maxLength);
-  while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) {
-    end -= 1;
-  }
-
-  return `${characters.slice(0, end).join("").trimEnd()}...`;
-}
-
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
-// Hermes has no Intl.Segmenter; there only surrogate pairs are kept whole.
+// Hermes has no Intl.Segmenter; there marks, skin tones and ZWJ joins stay with their base.
 let segmenter: Intl.Segmenter | null | undefined;
 const graphemes = () =>
   (segmenter ??=
-    typeof Intl.Segmenter === "function"
+    typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
       ? // oxlint-disable-next-line onicode/no-hermes-unsupported-apis -- feature-detected above
         new Intl.Segmenter(undefined, { granularity: "grapheme" })
       : null);
@@ -31,31 +16,53 @@ const isRegionalIndicator = (text: string, at: number) => {
   const low = text.charCodeAt(at + 1);
   return at >= 0 && text.charCodeAt(at) === 0xd83c && low >= 0xdde6 && low <= 0xddff;
 };
+const splitsPair = (text: string, at: number) =>
+  isLowSurrogate(text.charCodeAt(at)) && isHighSurrogate(text.charCodeAt(at - 1));
+const codePointStart = (text: string, at: number) => (splitsPair(text, at) ? at - 1 : at);
+const codePointEnd = (text: string, at: number) => at + (splitsPair(text, at + 1) ? 2 : 1);
+const joinsPrevious = (text: string, at: number) => {
+  const point = text.codePointAt(at) ?? 0;
+  return (
+    point === 0x200d ||
+    text.charCodeAt(at - 1) === 0x200d ||
+    (point >= 0x1f3fb && point <= 0x1f3ff) ||
+    /\p{M}/u.test(String.fromCodePoint(point))
+  );
+};
 
 /** Bounds of the user-perceived character holding `text[index]`, for `0 < index < length`. */
 function graphemeAt(text: string, index: number): { start: number; end: number } {
   const segments = graphemes();
   if (segments === null) {
-    const start =
-      isLowSurrogate(text.charCodeAt(index)) && isHighSurrogate(text.charCodeAt(index - 1))
-        ? index - 1
-        : index;
-    const pair =
-      isHighSurrogate(text.charCodeAt(start)) && isLowSurrogate(text.charCodeAt(start + 1));
-    return { start, end: start + (pair ? 2 : 1) };
+    let start = codePointStart(text, index);
+    while (start > 0 && joinsPrevious(text, start)) start = codePointStart(text, start - 1);
+    let end = codePointEnd(text, start);
+    while (end < text.length && joinsPrevious(text, end)) end = codePointEnd(text, end);
+    return { start, end };
   }
-  let from = Math.max(0, index - GRAPHEME_WINDOW);
-  if (isLowSurrogate(text.charCodeAt(from)) && isHighSurrogate(text.charCodeAt(from - 1))) from--;
-  // Flags pair regional indicators from the start of their run, so the window starts on a pair.
-  if (isRegionalIndicator(text, from)) {
-    let run = from;
-    while (isRegionalIndicator(text, run - 2)) run -= 2;
-    if ((from - run) % 4 !== 0) from -= 2;
+  for (let reach = GRAPHEME_WINDOW; ; reach *= 2) {
+    let from = Math.max(0, index - reach);
+    if (splitsPair(text, from)) from--;
+    // Flags pair regional indicators from the start of their run, so the window starts on a pair.
+    if (isRegionalIndicator(text, from)) {
+      let run = from;
+      while (isRegionalIndicator(text, run - 2)) run -= 2;
+      if ((from - run) % 4 !== 0) from -= 2;
+    }
+    let to = Math.min(text.length, index + reach);
+    if (splitsPair(text, to)) to++;
+    const window = segments.segment(text.slice(from, to));
+    const cluster = window.containing(index - from);
+    if (cluster === undefined) return { start: index, end: index };
+    const start = from + cluster.index;
+    const end = start + cluster.segment.length;
+    // Cut-off left context can only end the window's first segment early, so a cluster that is
+    // its first or second segment, or reaches its end, may run on outside it: widen and retry.
+    const firstEnd = window.containing(0)?.segment.length ?? 0;
+    if ((from === 0 || cluster.index > firstEnd) && (to === text.length || end < to)) {
+      return { start, end };
+    }
   }
-  const around = text.slice(from, Math.min(text.length, index + GRAPHEME_WINDOW));
-  const cluster = segments.segment(around).containing(index - from);
-  if (cluster === undefined) return { start: index, end: index };
-  return { start: from + cluster.index, end: from + cluster.index + cluster.segment.length };
 }
 
 // Nothing below U+0300 joins the character beside it, except CR LF.
@@ -82,6 +89,17 @@ export function graphemeCeil(text: string, index: number): number {
   if (surelySplits(text, index)) return index;
   const { start, end } = graphemeAt(text, index);
   return start < index ? end : index;
+}
+
+/** `text` trimmed to at most `maxLength` code points plus "...", never inside a character. */
+export function truncate(text: string, maxLength = 50): string {
+  const trimmed = text.trim();
+  let end = 0;
+  for (let kept = 0; kept < maxLength && end < trimmed.length; kept++) {
+    end = codePointEnd(trimmed, end);
+  }
+  if (end >= trimmed.length) return trimmed;
+  return `${trimmed.slice(0, graphemeFloor(trimmed, end)).trimEnd()}...`;
 }
 
 const isWhitespace = (text: string, at: number) => /\s/.test(text.charAt(at));

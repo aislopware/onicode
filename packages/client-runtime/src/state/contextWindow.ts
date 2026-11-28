@@ -282,10 +282,15 @@ export function shouldOfferResumeCompaction(input: {
 
 /**
  * The active session is a fresh-session schedule's own while the thread has a conversation of its
- * own, which a send resumes instead, as on the server. A run's first prompt marks it scheduled.
+ * own, which a send resumes instead, as on the server. Servers mark that session's provider
+ * threads, so a window without its first run still tells; for older servers a run's first prompt
+ * marks it scheduled.
  */
 export function activeSessionIsScheduledFresh(
-  projection: Pick<ThreadStructure, "thread" | "providerThreads" | "runs">,
+  projection: Pick<
+    ThreadStructure,
+    "thread" | "providerThreads" | "runs" | "scheduledSessionProviderThreadIds"
+  >,
   visibleTurnItems: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>,
 ): boolean {
   const prompts = new Map<
@@ -298,6 +303,12 @@ export function activeSessionIsScheduledFresh(
     if (held === undefined || item.ordinal < held.ordinal) prompts.set(item.runId, item);
   }
   const startedBySchedule = (thread: OrchestrationV2ProviderThread) => {
+    if (
+      thread.scheduledSession === true ||
+      projection.scheduledSessionProviderThreadIds?.includes(thread.id) === true
+    ) {
+      return true;
+    }
     const run = projection.runs.find((candidate) => candidate.ordinal === thread.firstRunOrdinal);
     return run?.freshContext === true && prompts.get(run.id)?.scheduledTaskId !== undefined;
   };
@@ -332,6 +343,7 @@ export function compactBeforeSendTokens(input: {
     | "providerTurns"
     | "runtimeRequests"
     | "runs"
+    | "scheduledSessionProviderThreadIds"
     | "visibleTurnItems"
   >;
   readonly visibleTurnItems: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>;

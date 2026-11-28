@@ -16,6 +16,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -878,13 +879,7 @@ export const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  let end = TITLE_MAX_CHARS - 1;
-  const previous = firstLine.charCodeAt(end - 1);
-  const next = firstLine.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${firstLine.slice(0, end).trimEnd()}…`;
+  return `${firstLine.slice(0, graphemeFloor(firstLine, TITLE_MAX_CHARS - 1)).trimEnd()}…`;
 };
 
 const launchWorkspaceStrategy = (input: {

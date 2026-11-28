@@ -1211,14 +1211,16 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       );
       assert.equal(yield* run(late, "symbolic-ref", "--short", "HEAD"), "main");
 
-      // A thread recorded without a branch takes its checkouts' too.
+      // A thread recorded without a branch takes its checkouts' too, past a detached one.
       state.thread = { worktreePath: root, branch: null };
+      yield* run(path.join(root, "api"), "checkout", "--detach");
       const extra = yield* repository("shop/extra");
       yield* taskFolders.addRepository({ threadId, repositoryPath: extra });
       assert.equal(
         yield* run(path.join(root, "extra"), "symbolic-ref", "--short", "HEAD"),
         "feature",
       );
+      yield* run(path.join(root, "api"), "checkout", "feature");
 
       // The link to the original checkout is one this service made; a folder with files is not.
       yield* fileSystem.remove(path.join(root, "taken"));

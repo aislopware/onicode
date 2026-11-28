@@ -2488,6 +2488,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND todo_run.status IN ('queued','preparing','starting','running','waiting')
       ))`;
 
+    // Mirrors latestMainConversationRun and migration 130: a marked provider thread's runs, or,
+    // where the provider thread records no first run, a fresh run whose own first prompt a schedule
+    // sent.
+    const runScheduledSession = (run: {
+      readonly id: Statement.Fragment;
+      readonly providerThreadId: Statement.Fragment;
+      readonly payloadJson: Statement.Fragment;
+    }) => sql`COALESCE(
+      (
+        SELECT CASE
+          WHEN json_extract(conversation.payload_json, '$.scheduledSession') = 1 THEN 1
+          WHEN conversation.first_run_ordinal IS NOT NULL THEN 0
+        END
+        FROM orchestration_v2_projection_provider_threads AS conversation
+        WHERE conversation.provider_thread_id = ${run.providerThreadId}
+      ),
+      CASE WHEN json_extract(${run.payloadJson}, '$.freshContext') = 1 AND (
+        SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
+        FROM orchestration_v2_projection_turn_items AS prompt
+        WHERE prompt.run_id = ${run.id} AND prompt.type = 'user_message'
+        ORDER BY prompt.ordinal
+        LIMIT 1
+      ) IS NOT NULL THEN 1 ELSE 0 END
+    )`;
+
     // Start from the few owned provider threads; a thread can have a large settled node history.
     const nodesOwningProviderThreads = (threadId: ThreadId) => sql`
       SELECT owner.node_id
@@ -2723,11 +2748,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${stringField(payload, "requestedAt")},
                 ${nullableStringField(payload, "completedAt")},
                 ${payloadJson},
-                COALESCE((
-                  SELECT json_extract(conversation.payload_json, '$.scheduledSession')
-                  FROM orchestration_v2_projection_provider_threads AS conversation
-                  WHERE conversation.provider_thread_id = ${event.payload.providerThreadId}
-                ), 0)
+                ${runScheduledSession({
+                  id: sql`${event.payload.id}`,
+                  providerThreadId: sql`${event.payload.providerThreadId}`,
+                  payloadJson: sql`${payloadJson}`,
+                })}
               )
               ON CONFLICT(run_id)
               DO UPDATE SET
@@ -3072,11 +3097,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json
             `;
               // Runs copy the mark when written; these were written before it was known.
-              const scheduledSession = event.payload.scheduledSession === true ? 1 : 0;
-              if (scheduledSession !== (existing?.scheduled_session === 1 ? 1 : 0)) {
+              if (
+                (event.payload.scheduledSession === true) !== (existing?.scheduled_session === 1) ||
+                (event.payload.firstRunOrdinal === null) !==
+                  (existing === undefined || existing.first_run_ordinal === null)
+              ) {
                 yield* sql`
                   UPDATE orchestration_v2_projection_runs
-                  SET scheduled_session = ${scheduledSession}
+                  SET scheduled_session = ${runScheduledSession({
+                    id: sql.literal("orchestration_v2_projection_runs.run_id"),
+                    providerThreadId: sql.literal(
+                      "orchestration_v2_projection_runs.provider_thread_id",
+                    ),
+                    payloadJson: sql.literal("orchestration_v2_projection_runs.payload_json"),
+                  })}
                   WHERE provider_thread_id = ${event.payload.id}
                 `;
               }

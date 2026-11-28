@@ -1005,13 +1005,7 @@ function threadTitle(input: {
       ?.trim();
   if (!detail) return placeholderThreadTitle(input.parentTitle, input.index);
   if (detail.length <= 80) return detail;
-  let end = 77;
-  const previous = detail.charCodeAt(end - 1);
-  const next = detail.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${detail.slice(0, end)}...`;
+  return `${detail.slice(0, graphemeFloor(detail, 77))}...`;
 }
 
 function threadSettlement(
@@ -1421,8 +1415,7 @@ function timelineItemWithin(
   const title = item.title;
   if (title === null || jsonBytes(item) <= maxBytes) return item;
   // Half the budget for the title keeps `textOffset` pages of the text useful.
-  const cutTitle = (chars: number) =>
-    title.slice(0, chars === 0 ? 0 : textPageEnd(title, 0, chars));
+  const cutTitle = (chars: number) => title.slice(0, graphemeFloor(title, chars));
   const titleChars = longestFitting(
     1,
     title.length - 1,

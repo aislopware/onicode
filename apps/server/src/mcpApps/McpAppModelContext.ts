@@ -102,22 +102,9 @@ export const layer = Layer.effect(
       // Match by id across fork lineage; later source rollbacks leave the fork's copy intact,
       // while a started /clear (fresh, not scheduled) run on this thread drops older notes. A
       // scheduled fresh session sees only its own notes, and the main conversation none of them.
+      // Runs carry the event sink's `scheduled_session` mark (see migration 130).
       return yield* sql<McpAppModelContextEntry>`
-        WITH scheduled AS (
-          -- Mirrors scheduledFreshRunOrdinals: a run's first prompt says if a schedule sent it.
-          SELECT s.ordinal
-          FROM orchestration_v2_projection_runs AS s
-          WHERE s.thread_id = ${threadId}
-            AND json_extract(s.payload_json, '$.freshContext') = 1
-            AND (
-              SELECT json_extract(ti.payload_json, '$.scheduledTaskId')
-              FROM orchestration_v2_projection_turn_items AS ti
-              WHERE ti.run_id = s.run_id AND ti.type = 'user_message'
-              ORDER BY ti.ordinal
-              LIMIT 1
-            ) IS NOT NULL
-        ),
-        target AS (
+        WITH target AS (
           -- Mirrors scheduledConversationStart: a session's provider threads name its first run.
           SELECT (
             SELECT pt.first_run_ordinal
@@ -126,7 +113,7 @@ export const layer = Layer.effect(
               ON pt.provider_thread_id = r.provider_thread_id
             WHERE r.run_id = ${runId}
               AND r.thread_id = ${threadId}
-              AND pt.first_run_ordinal IN (SELECT ordinal FROM scheduled)
+              AND r.scheduled_session = 1
           ) AS session
         ),
         boundary AS (
@@ -142,7 +129,7 @@ export const layer = Layer.effect(
               AND json_extract(b.payload_json, '$.restartContinuationOfRunId') IS NULL
             )
             -- Mirrors conversationRuns: the run starts afresh even before its session is known.
-            AND (b.ordinal NOT IN (SELECT ordinal FROM scheduled) OR b.run_id = ${runId})
+            AND (b.scheduled_session = 0 OR b.run_id = ${runId})
         )
         SELECT context.item_id AS "itemId", context.server, context.tool, context.text,
           context.updated_at AS "updatedAt"
@@ -155,8 +142,8 @@ export const layer = Layer.effect(
           ON run.run_id = item.run_id
         LEFT JOIN orchestration_v2_projection_provider_threads AS session_thread
           ON run.thread_id = context.thread_id
+          AND run.scheduled_session = 1
           AND session_thread.provider_thread_id = run.provider_thread_id
-          AND session_thread.first_run_ordinal IN (SELECT ordinal FROM scheduled)
         WHERE context.thread_id = ${threadId}
           AND (
             run.status IS NULL

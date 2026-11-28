@@ -6,6 +6,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups } from "@onicode/shared/notebookOutput";
+import { graphemeFloor } from "@onicode/shared/String";
 import { terminalOutputCollapseRedraws } from "@onicode/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
@@ -2223,7 +2224,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
-    const value = raw.slice(0, remaining).replaceAll("\0", "");
+    const value = raw.slice(0, graphemeFloor(raw, remaining)).replaceAll("\0", "");
     remaining -= Math.min(raw.length, remaining);
     return value;
   };

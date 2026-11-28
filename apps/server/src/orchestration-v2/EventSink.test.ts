@@ -36,6 +36,79 @@ const layer = EventSink.layer.pipe(
   Layer.provideMerge(Sqlite.layerMemory),
 );
 
+const providerInstanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+const driver = ProviderDriverKind.make("codex");
+
+const appThread = (id: ThreadId, now: DateTime.Utc): OrchestrationV2AppThread => ({
+  id,
+  projectId: ProjectId.make("project"),
+  title: id,
+  createdBy: "user",
+  creationSource: "web",
+  providerInstanceId,
+  modelSelection,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+  forkedFrom: null,
+  createdAt: now,
+  updatedAt: now,
+  archivedAt: null,
+  deletedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  lastVisitedAt: null,
+});
+
+const threadCreated = (id: ThreadId, now: DateTime.Utc): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`thread-created:${id}`),
+  type: "thread.created",
+  threadId: id,
+  occurredAt: now,
+  payload: appThread(id, now),
+});
+
+// Writers rebuild the record without the mark, as a provider adapter does on a wake.
+const providerThreadUpdated = (input: {
+  readonly event: string;
+  readonly threadId: ThreadId;
+  readonly id: ProviderThreadId;
+  readonly firstRunOrdinal: number | null;
+  readonly lastRunOrdinal: number | null;
+  readonly scheduledSession?: boolean;
+  readonly now: DateTime.Utc;
+}): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`provider-thread:${input.event}`),
+  type: "provider-thread.updated",
+  threadId: input.threadId,
+  driver,
+  occurredAt: input.now,
+  payload: {
+    id: input.id,
+    driver,
+    providerInstanceId,
+    providerSessionId: null,
+    appThreadId: input.threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: input.firstRunOrdinal,
+    lastRunOrdinal: input.lastRunOrdinal,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: input.now,
+    updatedAt: input.now,
+    ...(input.scheduledSession === undefined ? {} : { scheduledSession: input.scheduledSession }),
+  },
+});
+
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -43,32 +116,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     const now = yield* DateTime.now;
     const sourceId = ThreadId.make("fork-source");
     const targetId = ThreadId.make("fork-target");
-    const providerInstanceId = ProviderInstanceId.make("codex");
-    const source: OrchestrationV2AppThread = {
-      id: sourceId,
-      projectId: ProjectId.make("project"),
-      title: "Source",
-      createdBy: "user",
-      creationSource: "web",
-      providerInstanceId,
-      modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: sourceId, parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      snoozedUntil: null,
-      snoozedAt: null,
-      lastVisitedAt: null,
-    };
+    const source = appThread(sourceId, now);
     yield* sink.write({
       events: [
         {
@@ -127,16 +175,15 @@ it.effect("marks a schedule's fresh session on every update of its provider thre
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("scheduled-session");
-    const providerInstanceId = ProviderInstanceId.make("codex");
-    const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
-    const driver = ProviderDriverKind.make("codex");
     const mainThreadId = ProviderThreadId.make("provider-thread:main");
     const sideThreadId = ProviderThreadId.make("provider-thread:scheduled");
+    const laterThreadId = ProviderThreadId.make("provider-thread:later-schedule");
     const runId = (ordinal: number) => RunId.make(`run:${ordinal}`);
     const nodeId = (ordinal: number) => NodeId.make(`node:${ordinal}`);
     const runCreated = (
       ordinal: number,
       providerThreadId: ProviderThreadId,
+      fresh = false,
     ): OrchestrationV2DomainEvent => ({
       id: EventId.make(`run-created:${ordinal}`),
       type: "run.created",
@@ -159,36 +206,60 @@ it.effect("marks a schedule's fresh session on every update of its provider thre
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
-        ...(ordinal === 2 ? { freshContext: true } : {}),
+        ...(fresh ? { freshContext: true } : {}),
       },
     });
-    // Writers rebuild the record without the mark, as a provider adapter does on a wake.
-    const providerThreadUpdated = (
+    const conversation = (
+      event: string,
       id: ProviderThreadId,
-      firstRunOrdinal: number,
+      firstRunOrdinal: number | null,
       lastRunOrdinal: number,
-    ): OrchestrationV2DomainEvent => ({
-      id: EventId.make(`provider-thread:${id}:${lastRunOrdinal}`),
-      type: "provider-thread.updated",
-      threadId,
-      driver,
-      occurredAt: now,
-      payload: {
+      scheduledSession?: boolean,
+    ) =>
+      providerThreadUpdated({
+        event,
+        threadId,
         id,
-        driver,
-        providerInstanceId,
-        providerSessionId: null,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: null,
-        nativeConversationHeadRef: null,
-        status: "active",
         firstRunOrdinal,
         lastRunOrdinal,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
+        now,
+        ...(scheduledSession === undefined ? {} : { scheduledSession }),
+      });
+    const prompt = (
+      id: string,
+      ordinal: number,
+      providerThreadId: ProviderThreadId,
+      scheduled: boolean,
+    ): OrchestrationV2DomainEvent => ({
+      id: EventId.make(id),
+      type: "turn-item.updated",
+      threadId,
+      runId: runId(ordinal),
+      nodeId: nodeId(ordinal),
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(id),
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
         updatedAt: now,
+        type: "user_message",
+        createdBy: "system",
+        creationSource: "server",
+        ...(scheduled ? { scheduledTaskId: ScheduledTaskId.make("hourly") } : {}),
+        messageId: MessageId.make(id),
+        inputIntent: scheduled ? "turn_start" : "steer",
+        text: scheduled ? "Check the build" : "Also run the tests",
+        attachments: [],
       },
     });
     const marks = (events: ReadonlyArray<{ readonly event: OrchestrationV2DomainEvent }>) =>
@@ -196,102 +267,113 @@ it.effect("marks a schedule's fresh session on every update of its provider thre
         event.type === "provider-thread.updated" ? [event.payload.scheduledSession] : [],
       );
 
-    yield* sink.write({
-      events: [
-        {
-          id: EventId.make("thread-created"),
-          type: "thread.created",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id: threadId,
-            projectId: ProjectId.make("project"),
-            title: "Scheduled session",
-            createdBy: "user",
-            creationSource: "web",
-            providerInstanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            deletedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
-            lastVisitedAt: null,
-          },
-        },
-      ],
-    });
+    yield* sink.write({ events: [threadCreated(threadId, now)] });
     const main = yield* sink.write({
-      events: [runCreated(1, mainThreadId), providerThreadUpdated(mainThreadId, 1, 1)],
+      events: [runCreated(1, mainThreadId), conversation("main:1", mainThreadId, 1, 1)],
     });
     // The schedule's prompt comes after the provider thread in the same batch.
     const scheduled = yield* sink.write({
       events: [
-        runCreated(2, sideThreadId),
-        providerThreadUpdated(sideThreadId, 2, 2),
-        {
-          id: EventId.make("prompt:2"),
-          type: "turn-item.updated",
-          threadId,
-          runId: runId(2),
-          nodeId: nodeId(2),
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make("prompt:2"),
-            threadId,
-            runId: runId(2),
-            nodeId: nodeId(2),
-            providerThreadId: sideThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "completed",
-            title: null,
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "user_message",
-            createdBy: "system",
-            creationSource: "server",
-            scheduledTaskId: ScheduledTaskId.make("hourly"),
-            messageId: MessageId.make("message:2"),
-            inputIntent: "turn_start",
-            text: "Check the build",
-            attachments: [],
-          },
-        },
+        runCreated(2, sideThreadId, true),
+        conversation("scheduled:2", sideThreadId, 2, 2),
+        prompt("prompt:2", 2, sideThreadId, true),
       ],
     });
     // A live wake long after: clients may hold neither run 2 nor its prompt.
     const wake = yield* sink.write({
-      events: [runCreated(3, sideThreadId), providerThreadUpdated(sideThreadId, 2, 3)],
+      events: [runCreated(3, sideThreadId), conversation("scheduled:3", sideThreadId, 2, 3)],
+    });
+    // A record rebuilt without its first run keeps the mark; a carried one is not trusted.
+    const rebuilt = yield* sink.write({
+      events: [
+        conversation("scheduled:rebuilt", sideThreadId, null, 3),
+        conversation("main:carried", mainThreadId, null, 1, true),
+      ],
+    });
+    // The first prompt is the lowest placed, here not the first in the batch.
+    yield* sink.write({ events: [runCreated(4, laterThreadId, true)] });
+    const placed = yield* sink.write({
+      reserveTurnItemPositions: {
+        threadId,
+        runId: runId(4),
+        turnItemIds: [TurnItemId.make("prompt:4"), TurnItemId.make("steer:4")],
+      },
+      events: [
+        conversation("later:4", laterThreadId, 4, 4),
+        prompt("steer:4", 4, laterThreadId, false),
+        prompt("prompt:4", 4, laterThreadId, true),
+      ],
     });
 
-    assert.deepEqual([marks(main), marks(scheduled), marks(wake)], [[undefined], [true], [true]]);
+    assert.deepEqual(
+      [marks(main), marks(scheduled), marks(wake), marks(rebuilt), marks(placed)],
+      [[undefined], [true], [true], [true, undefined], [true]],
+    );
     const sql = yield* SqlClient.SqlClient;
     const runs = yield* sql<{ readonly ordinal: number; readonly scheduled_session: number }>`
       SELECT ordinal, scheduled_session FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId} ORDER BY ordinal
     `;
-    // Run 2 was projected before its provider thread was marked.
+    // Runs 2 and 4 were projected before their provider threads were marked.
     assert.deepEqual(
       runs.map((run) => [run.ordinal, run.scheduled_session]),
       [
         [1, 0],
         [2, 1],
         [3, 1],
+        [4, 1],
       ],
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a provider thread with the app thread that owns it", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const ownerId = ThreadId.make("native-session-owner");
+    const otherId = ThreadId.make("native-session-other");
+    const importId = ThreadId.make("native-session-import");
+    // Both ids derive from the same native session, as an ACP child session's and an import's do.
+    const providerThreadId = ProviderThreadId.make("provider-thread:native-session");
+    const owner = () => sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_provider_threads
+      WHERE provider_thread_id = ${providerThreadId}
+    `;
+    const record = (event: string, threadId: ThreadId) =>
+      providerThreadUpdated({
+        event,
+        threadId,
+        id: providerThreadId,
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        now,
+      });
+
+    yield* sink.write({
+      events: [threadCreated(ownerId, now), threadCreated(otherId, now)],
+    });
+    yield* sink.write({ events: [record("owner", ownerId)] });
+    const taken = yield* sink.write({ events: [record("other", otherId)] });
+    assert.deepEqual(taken, []);
+    assert.deepEqual(yield* owner(), [{ thread_id: ownerId }]);
+
+    // An import planned before the adapter recorded the session fails instead of taking it.
+    const plannedImport = {
+      commandId: CommandId.make("import"),
+      commandType: "thread.create",
+      threadId: importId,
+      acceptedAt: now,
+      effects: [],
+      events: [threadCreated(importId, now), record("import", importId)],
+    };
+    const rejected = yield* sink.commitCommand(plannedImport);
+    assert.equal(rejected.receipt.status, "rejected");
+    assert.isFalse(rejected.committed);
+    assert.deepEqual(yield* owner(), [{ thread_id: ownerId }]);
+    const missing = yield* projections.getThread(importId).pipe(Effect.flip);
+    assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
   }).pipe(Effect.provide(layer)),
 );

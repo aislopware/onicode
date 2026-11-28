@@ -192,9 +192,12 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const faviconLane = yield* makeWorkLane;
   const subscribers = new Set<ChangeSubscriber>();
   yield* Effect.addFinalizer(() =>
-    Effect.forEach(subscribers, (subscriber) => PubSub.shutdown(subscriber.changes), {
-      discard: true,
-    }),
+    Effect.forEach(
+      subscribers,
+      (subscriber) =>
+        Queue.shutdown(subscriber.wake).pipe(Effect.andThen(PubSub.shutdown(subscriber.changes))),
+      { discard: true },
+    ),
   );
 
   const removePending = (lane: EnrichmentWorkLane, workspaceRoot: string) =>
@@ -247,15 +250,13 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   );
   // A failure goes out too: it ends the pending state clients were sent for the root.
   const publishChange = (change: ProjectEnrichmentChange) =>
-    Effect.forEach(
-      subscribers,
-      (subscriber) => {
+    Effect.sync(() => {
+      for (const subscriber of subscribers) {
         subscriber.latest.delete(change.workspaceRoot);
         subscriber.latest.set(change.workspaceRoot, change);
-        return Queue.offer(subscriber.wake, undefined);
-      },
-      { discard: true },
-    );
+        Queue.offerUnsafe(subscriber.wake, undefined);
+      }
+    });
 
   const subscribeChanges: ProjectEnrichmentService["Service"]["subscribeChanges"] = Effect.gen(
     function* () {
@@ -271,7 +272,11 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => subscribers.add(subscriber)),
-        () => Effect.sync(() => subscribers.delete(subscriber)),
+        () =>
+          Effect.sync(() => {
+            subscribers.delete(subscriber);
+            Queue.shutdownUnsafe(subscriber.wake);
+          }),
       );
       yield* Queue.take(subscriber.wake).pipe(
         Effect.andThen(
@@ -281,7 +286,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
             return PubSub.publishAll(changes, batch);
           }),
         ),
-        Effect.forever,
+        Effect.repeat({ while: (open) => open }),
         Effect.forkScoped,
       );
       return subscription;

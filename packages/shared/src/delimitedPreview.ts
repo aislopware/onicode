@@ -1,4 +1,5 @@
 import { GENERIC_MIME_TYPES } from "./image.ts";
+import { graphemeFloor } from "./String.ts";
 
 export function filePreviewDelimiter(file: { name: string; mimeType?: string }): "," | "\t" | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
@@ -36,11 +37,7 @@ export function parseDelimitedPreview(
   let rowStart = limits.stripBom !== false && text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const endCell = () => {
     if (cell.length > limits.maxCellLength) {
-      let end = limits.maxCellLength;
-      const before = cell.charCodeAt(end - 1);
-      const after = cell.charCodeAt(end);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-      cell = cell.slice(0, end);
+      cell = cell.slice(0, graphemeFloor(cell, limits.maxCellLength));
       truncated = true;
     }
     if (row.length < limits.maxColumns) row.push(cell);
