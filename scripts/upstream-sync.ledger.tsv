@@ -5022,3 +5022,4 @@ c6bc226997	take	kept Onicode's per-candidate sanitize fallback (a name that sani
 da0636af94	take	adapted: no electron prop, the pane header is always a drag region with the WCO inset (Onicode is desktop-only, as its WorkspacePageHeader)
 057a419ab4	take	CONFLICT in the palette test setup and scripts/scenarios/onicode.ts resolved keeping both sides; scenario ported to the desktop target (ControlOrMeta+k)
 f28b71d95a	take	CONFLICT beside Onicode's looksLikeProviderToken, kept both
+bee3da5ed5	take	CONFLICT: kept Onicode's namespace-declaration rule (full key only for every xmlns declaration in every format, a superset of upstream's DOCX widening); kept Onicode's HIDDEN skip in the merge walk; DocumentText VERSION 33
