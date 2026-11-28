@@ -23,7 +23,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     phase: "ready",
     canSteer: true,
     followUpBehavior: "queue",
-    isSoftwareKeyboardOpen: false,
+    editingQueuedRun: false,
     isLiteralPendingAnswer: false,
     pendingUserInputs: [],
     promptHistoryEntries: [],
