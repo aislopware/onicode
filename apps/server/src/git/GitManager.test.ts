@@ -8736,20 +8736,31 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each(["the repository root", "a project in a subdirectory"])(
+  it.effect.each([
+    "the repository root",
+    "a project in a subdirectory",
+    "a project folder only the default branch tracks",
+  ])(
     "rejects worktree prep from %s when the PR head branch is checked out in the main repo",
     (from) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("onicode-git-manager-");
         yield* initRepo(repoDir);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-only"]);
         const cwd =
           from === "the repository root" ? repoDir : NodePath.join(repoDir, "packages", "app");
         NodeFS.mkdirSync(cwd, { recursive: true });
-        if (cwd !== repoDir) {
+        const addPackage = Effect.gen(function* () {
           NodeFS.writeFileSync(NodePath.join(cwd, "package.json"), "{}\n");
           yield* runGit(repoDir, ["add", "packages"]);
           yield* runGit(repoDir, ["commit", "-m", "Add package"]);
+        });
+        if (from === "a project folder only the default branch tracks") yield* addPackage;
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-only"]);
+        if (from === "a project in a subdirectory") yield* addPackage;
+        if (from === "a project folder only the default branch tracks") {
+          // The PR's head may track it too; only the host knows, so the default branch decides.
+          yield* runGit(repoDir, ["rm", "-r", "--cached", "--quiet", "packages"]);
+          yield* runGit(repoDir, ["commit", "-m", "Drop package"]);
         }
 
         const { manager } = yield* makeManager({

@@ -33,12 +33,27 @@ export default Effect.gen(function* () {
         ) IS NOT NULL
     )
   `;
+  // A provider thread with no first run recorded leaves its fresh run to its own first prompt.
   yield* sql`
-    UPDATE orchestration_v2_projection_runs
+    UPDATE orchestration_v2_projection_runs AS run
     SET scheduled_session = 1
-    WHERE provider_thread_id IN (
+    WHERE run.provider_thread_id IN (
       SELECT provider_thread_id FROM orchestration_v2_projection_provider_threads
       WHERE json_extract(payload_json, '$.scheduledSession') = 1
+    ) OR (
+      json_extract(run.payload_json, '$.freshContext') = 1
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS conversation
+        WHERE conversation.provider_thread_id = run.provider_thread_id
+          AND conversation.first_run_ordinal IS NOT NULL
+      )
+      AND (
+        SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
+        FROM orchestration_v2_projection_turn_items AS prompt
+        WHERE prompt.run_id = run.run_id AND prompt.type = 'user_message'
+        ORDER BY prompt.ordinal
+        LIMIT 1
+      ) IS NOT NULL
     )
   `;
   // ProjectionStore's main session read spells this predicate for SQLite to use the index.

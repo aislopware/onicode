@@ -5,6 +5,7 @@ import type {
 } from "@onicode/contracts";
 import { isWorkspaceImagePreviewPath } from "@onicode/shared/filePreview";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -35,6 +36,7 @@ import {
 
 const TOOL_TEXT_LIMIT = 8_000;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
+const COMPARED_CUT_TAIL = TOOL_TEXT_LIMIT - 64;
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
 
@@ -143,8 +145,7 @@ function copyBoundedText(text: string): string {
 
 function boundQuestionText(text: string, limit: number): string {
   if (text.length <= limit) return text;
-  const prefix = text.slice(0, limit - 3).replace(/[\uD800-\uDBFF]$/u, "");
-  return copyBoundedText(`${prefix}...`);
+  return copyBoundedText(`${text.slice(0, graphemeFloor(text, limit - 3))}...`);
 }
 
 function questionLabel(option: EffectAcpSchema.PermissionOption): string {
@@ -234,7 +235,7 @@ function boundText(text: string, limit = TOOL_TEXT_LIMIT): string {
   return text.length <= limit
     ? text
     : copyBoundedText(
-        `${TOOL_TEXT_TRUNCATED}${text.slice(-limit).replace(/^[\uDC00-\uDFFF]/u, "")}`,
+        `${TOOL_TEXT_TRUNCATED}${text.slice(graphemeCeil(text, text.length - limit))}`,
       );
 }
 
@@ -245,7 +246,7 @@ function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
   ) {
     return text;
   }
-  const tail = text.slice(-limit).replace(/^[\uDC00-\uDFFF]/u, "");
+  const tail = text.slice(graphemeCeil(text, text.length - limit));
   return copyBoundedText(`${TOOL_TEXT_TRUNCATED}${tail}`);
 }
 
@@ -257,7 +258,7 @@ function boundCommandLine(text: string, limit = TOOL_TEXT_LIMIT): string {
   ) {
     return text;
   }
-  const head = text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
+  const head = text.slice(0, graphemeFloor(text, limit));
   return copyBoundedText(`${head}${COMMAND_LINE_TRUNCATED}`);
 }
 
@@ -276,10 +277,11 @@ export { boundText as boundAntigravityToolText };
 
 /** True when bounding cut some of this text. */
 export const isCutAntigravityToolText = (text: string) => text.includes(TOOL_TEXT_TRUNCATED);
-// Earlier builds kept the low half of an emoji cut at the boundary; compare cut text without it.
+// Builds cut at different places inside the character at the boundary (an emoji's low half, a
+// skin tone), so cut text compares by the tail every build kept.
 export const comparableAntigravityToolText = (text: string) =>
   text.startsWith(TOOL_TEXT_TRUNCATED)
-    ? `${TOOL_TEXT_TRUNCATED}${text.slice(TOOL_TEXT_TRUNCATED.length).replace(/^[\uDC00-\uDFFF]/u, "")}`
+    ? `${TOOL_TEXT_TRUNCATED}${text.slice(-COMPARED_CUT_TAIL)}`
     : text;
 
 interface ToolPayloadBudget {

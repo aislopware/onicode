@@ -77,12 +77,12 @@ layer("McpAppModelContext", (it) => {
 
       yield* sql`
         INSERT INTO orchestration_v2_projection_runs
-          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json, scheduled_session)
         VALUES
-          ('run-before-clear', ${clearedThread}, 1, 'codex', 'completed', '2026-01-01', '{"startedAt":"2026-01-01"}'),
-          ('run-clear', ${clearedThread}, 2, 'codex', 'completed', '2026-01-02', '{"freshContext":true,"startedAt":"2026-01-02","userMessageId":"msg-clear"}'),
-          ('run-after-clear', ${clearedThread}, 3, 'codex', 'completed', '2026-01-03', '{"startedAt":"2026-01-03"}'),
-          ('run-scheduled-fresh', ${clearedThread}, 4, 'codex', 'completed', '2026-01-04', '{"freshContext":true,"startedAt":"2026-01-04","userMessageId":"msg-restart"}')
+          ('run-before-clear', ${clearedThread}, 1, 'codex', 'completed', '2026-01-01', '{"startedAt":"2026-01-01"}', 0),
+          ('run-clear', ${clearedThread}, 2, 'codex', 'completed', '2026-01-02', '{"freshContext":true,"startedAt":"2026-01-02","userMessageId":"msg-clear"}', 0),
+          ('run-after-clear', ${clearedThread}, 3, 'codex', 'completed', '2026-01-03', '{"startedAt":"2026-01-03"}', 0),
+          ('run-scheduled-fresh', ${clearedThread}, 4, 'codex', 'completed', '2026-01-04', '{"freshContext":true,"startedAt":"2026-01-04","userMessageId":"msg-restart"}', 1)
       `;
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
@@ -124,27 +124,27 @@ layer("McpAppModelContext", (it) => {
       const store = yield* McpAppModelContext.McpAppModelContext;
       const scheduledThread = ThreadId.make("thread-scheduled-context");
 
+      // The event sink's mark decides, so the session's first prompt is not read again.
       yield* sql`
         INSERT INTO orchestration_v2_projection_runs
-          (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, payload_json)
+          (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, payload_json, scheduled_session)
         VALUES
-          ('run-main', ${scheduledThread}, 1, 'codex', 'pt-main', 'completed', '2026-01-01', '{"startedAt":"2026-01-01"}'),
-          ('run-scheduled', ${scheduledThread}, 2, 'codex', 'pt-scheduled', 'completed', '2026-01-02', '{"freshContext":true,"startedAt":"2026-01-02"}'),
-          ('run-main-later', ${scheduledThread}, 3, 'codex', 'pt-main', 'running', '2026-01-03', '{"startedAt":"2026-01-03"}')
+          ('run-main', ${scheduledThread}, 1, 'codex', 'pt-main', 'completed', '2026-01-01', '{"startedAt":"2026-01-01"}', 0),
+          ('run-scheduled', ${scheduledThread}, 2, 'codex', 'pt-scheduled', 'completed', '2026-01-02', '{"freshContext":true,"startedAt":"2026-01-02"}', 1),
+          ('run-main-later', ${scheduledThread}, 3, 'codex', 'pt-main', 'running', '2026-01-03', '{"startedAt":"2026-01-03"}', 0)
       `;
       yield* sql`
         INSERT INTO orchestration_v2_projection_provider_threads
           (provider_thread_id, thread_id, provider, status, first_run_ordinal, updated_at, payload_json)
         VALUES
           ('pt-main', ${scheduledThread}, 'codex', 'active', 1, '2026-01-03', '{}'),
-          ('pt-scheduled', ${scheduledThread}, 'codex', 'active', 2, '2026-01-02', '{}')
+          ('pt-scheduled', ${scheduledThread}, 'codex', 'active', 2, '2026-01-02', '{"scheduledSession":true}')
       `;
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
           (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
         VALUES
           ('item-main-app', ${scheduledThread}, 'run-main', 1, 'dynamic_tool', 'completed', '2026-01-01', '{}'),
-          ('item-session-prompt', ${scheduledThread}, 'run-scheduled', 2, 'user_message', 'completed', '2026-01-02', '{"scheduledTaskId":"sched-1"}'),
           ('item-scheduled-app', ${scheduledThread}, 'run-scheduled', 3, 'dynamic_tool', 'completed', '2026-01-02', '{}')
       `;
       for (const [itemId, text] of [

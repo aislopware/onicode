@@ -571,61 +571,101 @@ const layerBase: Layer.Layer<
       }
       if (run?.fresh !== true) return false;
       const runId = run.id;
-      const [storedPrompt] = yield* sql<{ readonly scheduled: number }>`
-        SELECT json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled
+      let prompt: { readonly ordinal: number; readonly scheduled: boolean } | undefined;
+      for (const event of events) {
+        if (
+          event.type === "turn-item.updated" &&
+          event.payload.type === "user_message" &&
+          event.payload.runId === runId &&
+          (prompt === undefined || event.payload.ordinal < prompt.ordinal)
+        ) {
+          prompt = {
+            ordinal: event.payload.ordinal,
+            scheduled: event.payload.scheduledTaskId !== undefined,
+          };
+        }
+      }
+      const [storedPrompt] = yield* sql<{ readonly ordinal: number; readonly scheduled: number }>`
+        SELECT ordinal, json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled
         FROM orchestration_v2_projection_turn_items
         WHERE run_id = ${runId} AND type = 'user_message'
         ORDER BY ordinal
         LIMIT 1
       `;
-      if (storedPrompt !== undefined) return storedPrompt.scheduled === 1;
-      const prompt = events.find(
-        (event) =>
-          event.type === "turn-item.updated" &&
-          event.payload.type === "user_message" &&
-          event.payload.runId === runId,
-      );
-      return (
-        prompt?.type === "turn-item.updated" &&
-        prompt.payload.type === "user_message" &&
-        prompt.payload.scheduledTaskId !== undefined
-      );
+      // The run's first prompt is the lowest of those stored and those in this batch.
+      if (
+        storedPrompt !== undefined &&
+        (prompt === undefined || storedPrompt.ordinal < prompt.ordinal)
+      ) {
+        return storedPrompt.scheduled === 1;
+      }
+      return prompt?.scheduled === true;
     });
 
-    // A schedule's fresh session must stay a side conversation for clients whose window or live
-    // stream lacks its first run, so its provider threads carry the mark on every update.
-    const stampScheduledSessions = Effect.fnUntraced(function* (
+    // Writers rebuild or spread older copies of a provider thread, so theirs is not trusted: the
+    // sink sets a fresh-session schedule's mark on every update, for clients whose window or live
+    // stream lacks its first run, and keeps each record with the app thread that owns it.
+    const stampProviderThreads = Effect.fnUntraced(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) {
-      // The first run ordinal each provider thread was marked for.
-      const marked = new Map<ProviderThreadId, number | null>();
+      const stored = new Map<
+        ProviderThreadId,
+        {
+          readonly threadId: ThreadId | null;
+          readonly firstRunOrdinal: number | null;
+          readonly scheduledSession: boolean;
+        } | null
+      >();
       const stamped: Array<OrchestrationV2DomainEvent> = [];
       for (const event of events) {
-        if (
-          event.type !== "provider-thread.updated" ||
-          event.payload.firstRunOrdinal === null ||
-          event.payload.appThreadId === null
-        ) {
+        if (event.type !== "provider-thread.updated") {
           stamped.push(event);
           continue;
         }
-        const id = event.payload.id;
-        const firstRunOrdinal = event.payload.firstRunOrdinal;
-        const appThreadId = event.payload.appThreadId;
-        if (!marked.has(id)) {
-          const [row] = yield* sql<{ readonly first_run_ordinal: number | null }>`
-            SELECT first_run_ordinal FROM orchestration_v2_projection_provider_threads
-            WHERE provider_thread_id = ${id}
-              AND json_extract(payload_json, '$.scheduledSession') = 1
-          `;
-          marked.set(id, row?.first_run_ordinal ?? null);
-        }
-        // Writers rebuild or spread older copies of the record, so theirs is not trusted.
-        const scheduledSession =
-          marked.get(id) === firstRunOrdinal ||
-          (yield* scheduledFreshRunAt(appThreadId, firstRunOrdinal, events));
-        if (scheduledSession) marked.set(id, firstRunOrdinal);
         const { scheduledSession: _carried, ...payload } = event.payload;
+        let current = stored.get(payload.id);
+        if (current === undefined) {
+          const [row] = yield* sql<{
+            readonly thread_id: ThreadId | null;
+            readonly first_run_ordinal: number | null;
+            readonly scheduled_session: number | null;
+          }>`
+            SELECT thread_id, first_run_ordinal,
+              json_extract(payload_json, '$.scheduledSession') AS scheduled_session
+            FROM orchestration_v2_projection_provider_threads
+            WHERE provider_thread_id = ${payload.id}
+          `;
+          current =
+            row === undefined
+              ? null
+              : {
+                  threadId: row.thread_id,
+                  firstRunOrdinal: row.first_run_ordinal,
+                  scheduledSession: row.scheduled_session === 1,
+                };
+          stored.set(payload.id, current);
+        }
+        // Ids derive from native ids, so an adapter can reach a record another thread imported.
+        if (
+          current !== null &&
+          current.threadId !== null &&
+          payload.appThreadId !== null &&
+          current.threadId !== payload.appThreadId
+        ) {
+          continue;
+        }
+        // A first run, once recorded, never changes, so only a new one needs the runs read.
+        const scheduledSession =
+          payload.firstRunOrdinal === null || payload.appThreadId === null
+            ? current?.scheduledSession === true
+            : current !== null && current.firstRunOrdinal === payload.firstRunOrdinal
+              ? current.scheduledSession
+              : yield* scheduledFreshRunAt(payload.appThreadId, payload.firstRunOrdinal, events);
+        stored.set(payload.id, {
+          threadId: payload.appThreadId,
+          firstRunOrdinal: payload.firstRunOrdinal,
+          scheduledSession,
+        });
         stamped.push({
           ...event,
           payload: scheduledSession ? { ...payload, scheduledSession } : payload,
@@ -654,7 +694,12 @@ const layerBase: Layer.Layer<
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
         { concurrency: 1 },
-      ).pipe(Effect.flatMap(stampScheduledSessions));
+      ).pipe(
+        Effect.filterOrElse(
+          (normalized) => !normalized.some((event) => event.type === "provider-thread.updated"),
+          stampProviderThreads,
+        ),
+      );
     };
 
     // The enclosing write or commit span already traces this projection bookkeeping.
@@ -1094,6 +1139,7 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          let rejection: string | undefined;
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1105,25 +1151,39 @@ const layerBase: Layer.Layer<
                 SELECT 1 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
-              if (source.length === 0) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
-              }
+              if (source.length === 0) rejection = "Cannot fork a missing or deleted thread.";
             }
+          }
+          // An import planned its provider thread id outside this transaction; an adapter can
+          // record the same native session for another thread first.
+          if (input.commandType === "thread.create") {
+            for (const event of input.events) {
+              if (event.type !== "provider-thread.updated") continue;
+              const owner = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_provider_threads
+                WHERE provider_thread_id = ${event.payload.id}
+                  AND thread_id IS NOT NULL AND thread_id IS NOT ${event.payload.appThreadId}
+              `;
+              if (owner.length > 0) rejection = "This session is already open in another thread.";
+            }
+          }
+          if (rejection !== undefined) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error: rejection,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;

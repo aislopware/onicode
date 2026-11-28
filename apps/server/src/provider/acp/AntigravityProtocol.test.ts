@@ -6,6 +6,8 @@ import * as AcpWireSchema from "effect-acp/schema-v1";
 import {
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
+  boundAntigravityToolText,
+  comparableAntigravityToolText,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
@@ -77,6 +79,14 @@ describe("native Antigravity subagent tools", () => {
       data: { rawOutput: `🚀${"y".repeat(7_999)}` },
     });
     expect(splitEmoji).toBe(`[Earlier output truncated]\n\n${"y".repeat(7_999)}`);
+    // A skin tone goes with its emoji, and a launch an older build cut between them still matches.
+    const launch = `${"a".repeat(10)}👍🏽${"x".repeat(7_998)}`;
+    expect(boundAntigravityToolText(launch)).toBe(
+      `[Earlier output truncated]\n\n${"x".repeat(7_998)}`,
+    );
+    expect(
+      comparableAntigravityToolText(`[Earlier output truncated]\n\n🏽${"x".repeat(7_998)}`),
+    ).toBe(comparableAntigravityToolText(boundAntigravityToolText(launch)));
     expect(
       antigravitySubagentOutput({ toolCallId: "trajectory:4", data: { rawOutput: {} } }),
     ).toBeUndefined();

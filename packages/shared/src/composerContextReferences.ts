@@ -15,6 +15,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { graphemeFloor } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "oni-context:";
@@ -78,11 +79,7 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  let end = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
-  const before = normalized.charCodeAt(end - 1);
-  const after = normalized.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-  const cleaned = normalized.slice(0, end);
+  const cleaned = normalized.slice(0, graphemeFloor(normalized, COMPOSER_CONTEXT_LABEL_MAX_CHARS));
   return cleaned.length > 0 ? cleaned : kind;
 }
 

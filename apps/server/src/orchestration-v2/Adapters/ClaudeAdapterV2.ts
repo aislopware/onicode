@@ -29,6 +29,7 @@ import { imageMimeTypeFromBytes } from "@onicode/shared/image";
 import { isWorkspaceImagePreviewPath } from "@onicode/shared/filePreview";
 import { backgroundWorkTextPreview } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { pastedUrl } from "@onicode/shared/oauthCallback";
+import { graphemeFloor } from "@onicode/shared/String";
 import { ONICODE_READ_ONLY_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
 import {
   addClaudeLedgerUsage,
@@ -4968,25 +4969,23 @@ function webSearchResultsFromClaudeOutput(
   });
 }
 
-// A code-unit slice can split a surrogate pair; drop the lone high half it leaves.
-function withoutTrailingHighSurrogate(text: string): string {
-  const last = text.charCodeAt(text.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
+function headOf(text: string, limit: number): string {
+  return text.slice(0, graphemeFloor(text, limit));
 }
 
 function summarizeClaudeToolRequest(toolName: string, input: ClaudeNativeToolInput): string {
   const command = firstStringInputField(input, ["command", "cmd", "script"]);
   if (command !== undefined) {
-    return `${toolName}: ${withoutTrailingHighSurrogate(command.slice(0, 400))}`;
+    return `${toolName}: ${headOf(command, 400)}`;
   }
   const path = firstStringInputField(input, ["file_path", "path", "filename", "fileName"]);
   if (path !== undefined) {
-    return `${toolName}: ${withoutTrailingHighSurrogate(path.slice(0, 400))}`;
+    return `${toolName}: ${headOf(path, 400)}`;
   }
   const serialized = jsonStringifyForTool(claudeNativeToolInputValue(input));
   return serialized.length <= 400
     ? `${toolName}: ${serialized}`
-    : `${toolName}: ${withoutTrailingHighSurrogate(serialized.slice(0, 397))}...`;
+    : `${toolName}: ${headOf(serialized, 397)}...`;
 }
 
 function outputFromClaudeToolResult(
@@ -5799,9 +5798,7 @@ function providerFailureFromResult(
     message.subtype === "success" &&
     message.terminal_reason === "api_error" &&
     message.result.trim().startsWith("API Error:")
-      ? withoutTrailingHighSurrogate(
-          makeProviderFailure({ message: message.result }).message.slice(0, 500),
-        )
+      ? headOf(makeProviderFailure({ message: message.result }).message, 500)
       : undefined;
   const structuredError = isOverloadedResult(message)
     ? "Claude API is overloaded (529). Try again shortly."
@@ -8658,9 +8655,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                               results: [
                                 {
                                   ...(webFetchUrl === undefined ? {} : { url: webFetchUrl }),
-                                  snippet: withoutTrailingHighSurrogate(
-                                    outputText.slice(0, WEB_FETCH_SNIPPET_MAX_CHARS),
-                                  ),
+                                  snippet: headOf(outputText, WEB_FETCH_SNIPPET_MAX_CHARS),
                                 },
                               ],
                             }

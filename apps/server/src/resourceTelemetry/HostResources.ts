@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -216,6 +217,7 @@ const PRESSURE_INTERVAL = "5 seconds";
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+const VOLUME_REFRESH_MS = 60_000;
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
 export function roundCoarsely(bytes: number): number {
@@ -299,43 +301,59 @@ const make = Effect.fn("makeHostResources")(function* () {
       }),
     );
 
-  // One directory per volume that Onicode or its agents write to, refreshed slowly.
-  const volumeDirectories = yield* Effect.cachedWithTTL(
-    Effect.gen(function* () {
-      const worktrees = yield* settings.getSettings.pipe(
-        Effect.map((current) =>
-          resolveWorktreesDirectory(current.worktreesDirectory, config.worktreesDir, path, home),
+  // One directory per volume that Onicode or its agents write to.
+  const findVolumeDirectories = Effect.gen(function* () {
+    const worktrees = yield* settings.getSettings.pipe(
+      Effect.map((current) =>
+        resolveWorktreesDirectory(current.worktreesDirectory, config.worktreesDir, path, home),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    const projectRoots = yield* projects.listShells().pipe(
+      Effect.map((shells) =>
+        shells.flatMap((project) => (project.archivedAt ? [] : [project.workspaceRoot])),
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+    const directories = [
+      ...new Set([
+        config.baseDir,
+        config.worktreesDir,
+        ...(worktrees === null ? [] : [worktrees]),
+        home,
+        ...projectRoots,
+      ]),
+    ];
+    const devices = yield* Effect.forEach(
+      directories,
+      (directory) =>
+        onceInFlight(`stat:${directory}`, () => NodeFSP.stat(directory)).pipe(
+          Effect.map((stats) => [stats?.dev, directory] as const),
         ),
-        Effect.orElseSucceed(() => null),
-      );
-      const projectRoots = yield* projects.listShells().pipe(
-        Effect.map((shells) => shells.map((project) => project.workspaceRoot)),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
-      const directories = [
-        ...new Set([
-          config.baseDir,
-          config.worktreesDir,
-          ...(worktrees === null ? [] : [worktrees]),
-          home,
-          ...projectRoots,
-        ]),
-      ];
-      const devices = yield* Effect.forEach(
-        directories,
-        (directory) =>
-          onceInFlight(`stat:${directory}`, () => NodeFSP.stat(directory)).pipe(
-            Effect.map((stats) => [stats?.dev, directory] as const),
-          ),
-        { concurrency: 8 },
-      );
-      const byDevice = new Map<number, string>();
-      for (const [device, directory] of devices) {
-        if (device !== undefined && !byDevice.has(device)) byDevice.set(device, directory);
-      }
-      return [...byDevice.values()];
+      { concurrency: 8 },
+    );
+    const byDevice = new Map<number, string>();
+    for (const [device, directory] of devices) {
+      if (device !== undefined && !byDevice.has(device)) byDevice.set(device, directory);
+    }
+    return [...byDevice.values()];
+  });
+  const volumeCache = yield* Ref.make<{
+    readonly at: number;
+    readonly directories: ReadonlyArray<string>;
+  } | null>(null);
+  const volumeLock = yield* Semaphore.make(1);
+  const volumeDirectories = volumeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const cached = yield* Ref.get(volumeCache);
+      if (cached !== null && now - cached.at < VOLUME_REFRESH_MS) return cached.directories;
+      const directories = yield* findVolumeDirectories;
+      // No volume means every stat failed: keep the last list and look again next sample.
+      if (directories.length === 0) return cached?.directories ?? directories;
+      yield* Ref.set(volumeCache, { at: now, directories });
+      return directories;
     }),
-    "1 minute",
   );
 
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.

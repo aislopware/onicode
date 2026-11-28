@@ -43,9 +43,12 @@ function sendInput(
     readonly promptOutsideWindow?: boolean;
     readonly text?: string;
     readonly threadIdle?: boolean;
-    readonly scheduledSession?: boolean;
+    /** Whether the window holds the session's first run, or only the server's mark or list. */
+    readonly scheduledSession?: boolean | "marked" | "named";
   } = {},
 ) {
+  const scheduledSession = overrides.scheduledSession ?? false;
+  const scheduledRunLoaded = scheduledSession === true;
   const source = overrides.source ?? claude;
   const sourceSelection = {
     instanceId: source,
@@ -68,13 +71,16 @@ function sendInput(
     providerInstanceId: source,
     contextUsage: null,
     updatedAt: DateTime.makeUnsafe(lastTurnAt),
-    ...(overrides.scheduledSession === true
+    ...(scheduledSession !== false
       ? {
           appThreadId: v2Projection.thread.id,
           ownerNodeId: null,
           firstRunOrdinal: id === "provider-thread-current" ? 2 : 1,
           lastRunOrdinal: id === "provider-thread-current" ? 2 : 1,
         }
+      : {}),
+    ...(scheduledSession === "marked" && id === "provider-thread-current"
+      ? { scheduledSession: true }
       : {}),
   });
   const visibleTurnItems =
@@ -89,7 +95,7 @@ function sendInput(
               attachments: [],
             },
           },
-          ...(overrides.scheduledSession === true
+          ...(scheduledRunLoaded
             ? [
                 {
                   item: {
@@ -142,7 +148,7 @@ function sendInput(
         startedAt: "2026-10-30T14:20:00.000Z",
         contextHandoffId: null,
       },
-      ...(overrides.scheduledSession === true
+      ...(scheduledRunLoaded
         ? [
             {
               id: RunId.make("run-scheduled"),
@@ -178,6 +184,9 @@ function sendInput(
       ...(overrides.pendingRequest === true ? [{ kind: "approval", status: "pending" }] : []),
     ],
     visibleTurnItems,
+    ...(scheduledSession === "named"
+      ? { scheduledSessionProviderThreadIds: [ProviderThreadId.make("provider-thread-current")] }
+      : {}),
   } as unknown as ThreadStructure;
   if (overrides.unstartedFork === true) {
     Object.assign(projection, {
@@ -296,6 +305,16 @@ describe("compactBeforeSendTokens", () => {
     {
       name: "when the active session is a fresh-session schedule's",
       scheduledSession: true,
+      expected: false,
+    },
+    {
+      name: "when the window leaves out the schedule's first run of a marked session",
+      scheduledSession: "marked",
+      expected: false,
+    },
+    {
+      name: "when an older server's window names the schedule's session",
+      scheduledSession: "named",
       expected: false,
     },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {

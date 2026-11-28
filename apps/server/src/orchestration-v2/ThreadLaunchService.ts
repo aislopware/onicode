@@ -141,6 +141,8 @@ type PreparationInput = Pick<
   "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "linkOrigin"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
+  /** The branch launch already recorded for a folder `workspaceStrategy` names none for. */
+  readonly folderBranch?: string | null;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
@@ -327,18 +329,10 @@ const make = Effect.gen(function* () {
       strategy.type === "root"
         ? null
         : yield* taskFolders.find(folder).pipe(Effect.orElseSucceed(() => null));
-    const checkout =
-      taskFolder === null
-        ? folder
-        : taskFolder.projectIsWorktree
-          ? taskFolder.projectPath
-          : taskFolder.repositories[0]?.worktreePath;
-    if (checkout === undefined) return null;
-    const branch = yield* git.currentBranch(checkout).pipe(Effect.orElseSucceed(() => null));
-    if (branch === null || taskFolder !== null) return branch;
-    return (yield* git.checkWorktreeSource({ cwd: checkout }).pipe(Effect.isSuccess))
-      ? branch
-      : null;
+    if (taskFolder !== null) return yield* TaskFolders.checkedOutBranch(git, taskFolder);
+    const branch = yield* git.currentBranch(folder).pipe(Effect.orElseSucceed(() => null));
+    if (branch === null) return null;
+    return (yield* git.checkWorktreeSource({ cwd: folder }).pipe(Effect.isSuccess)) ? branch : null;
   });
   const preparationScope = yield* Scope.make("sequential");
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
@@ -520,7 +514,11 @@ const make = Effect.gen(function* () {
       (yield* Effect.gen(function* () {
         if (strategy.startFromOrigin === true) {
           // Preparation refuses a folder no worktree would hold; its remote is not asked.
-          if (!(yield* git.checkWorktreeSource({ cwd, refName: baseRef }).pipe(Effect.isSuccess)))
+          if (
+            !(yield* git
+              .checkWorktreeSource({ cwd, refName: baseRef, beforeFetch: true })
+              .pipe(Effect.isSuccess))
+          )
             return true;
           const remote = yield* git.resolveWorktreeBaseRemote({ cwd, refName: baseRef });
           // The remote may have deleted the branch; ask it rather than trusting the name.
@@ -658,6 +656,10 @@ const make = Effect.gen(function* () {
     );
 
     const reused = input.reusedWorktree;
+    const folderBranch =
+      input.folderBranch === undefined
+        ? checkoutBranch(input.projectId, input.workspaceStrategy, project.workspaceRoot)
+        : Effect.succeed(input.folderBranch);
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
@@ -757,11 +759,7 @@ const make = Effect.gen(function* () {
         branch =
           input.workspaceStrategy.type === "existing_worktree"
             ? (input.workspaceStrategy.branch ?? null)
-            : yield* checkoutBranch(
-                input.projectId,
-                input.workspaceStrategy,
-                project.workspaceRoot,
-              );
+            : yield* folderBranch;
       }
       let worktreePath =
         input.workspaceStrategy.type === "existing_worktree"
@@ -801,7 +799,11 @@ const make = Effect.gen(function* () {
         // Before any fetch: a folder no worktree would hold is refused without asking its remote.
         if (projectIsRepository) {
           yield* git
-            .checkWorktreeSource({ cwd: project.workspaceRoot, refName: requestedBaseRef })
+            .checkWorktreeSource({
+              cwd: project.workspaceRoot,
+              refName: requestedBaseRef,
+              beforeFetch: input.workspaceStrategy.startFromOrigin === true,
+            })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         }
         let startRef = requestedBaseRef;
@@ -1006,9 +1008,7 @@ const make = Effect.gen(function* () {
         // `branch` so a checkout on a temporary branch is not renamed below.
         const recordedBranch =
           branch ??
-          (input.workspaceStrategy.type === "existing_worktree"
-            ? yield* checkoutBranch(input.projectId, input.workspaceStrategy, project.workspaceRoot)
-            : null);
+          (input.workspaceStrategy.type === "existing_worktree" ? yield* folderBranch : null);
         yield* threads
           .dispatch({
             type: "thread.metadata.update",
@@ -1624,12 +1624,15 @@ const make = Effect.gen(function* () {
                   : { outputSchema: input.initialMessage.outputSchema }),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
               };
+        // A reused draft takes the launch's workspace, as a new thread does.
         const claimDispatch =
           input.reuseExistingThread === true
             ? threads.dispatch({
                 type: "thread.metadata.update",
                 commandId: input.commandId,
                 threadId: candidateThreadId,
+                branch: initialBranch,
+                worktreePath: initialWorktreePath,
                 expectedEmpty: true,
               })
             : threads.dispatch({
@@ -1827,6 +1830,9 @@ const make = Effect.gen(function* () {
                 ...preparation,
                 ...askedBy,
                 workspaceStrategy: preparationStrategy,
+                ...(preparationStrategy === workspaceStrategy
+                  ? { folderBranch: initialBranch }
+                  : {}),
                 ...(storedMessage === undefined || input.initialMessage === undefined
                   ? {}
                   : {

@@ -11,6 +11,7 @@ import {
   mergeToolActivityData,
 } from "@onicode/shared/toolActivity";
 import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -315,21 +316,16 @@ export type AcpParsedSessionEvent =
       readonly rawPayload: unknown;
     };
 
-// A code-unit slice can split a surrogate pair; drop the lone high half it leaves.
-function withoutTrailingHighSurrogate(text: string): string {
-  const last = text.charCodeAt(text.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
+function headOf(text: string, limit: number): string {
+  return text.slice(0, graphemeFloor(text, limit));
 }
 
 const boundedContentMetadata = (value: string | null | undefined, maximumLength: number): string =>
-  value === null || value === undefined
-    ? ""
-    : withoutTrailingHighSurrogate(value.trim().slice(0, maximumLength));
+  value === null || value === undefined ? "" : headOf(value.trim(), maximumLength);
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string =>
-  withoutTrailingHighSurrogate(value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH));
+const boundedContentText = (value: string): string => headOf(value, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);

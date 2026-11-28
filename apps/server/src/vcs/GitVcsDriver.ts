@@ -503,6 +503,11 @@ export class GitVcsDriver extends Context.Service<
     readonly checkWorktreeSource: (input: {
       readonly cwd: string;
       readonly refName?: string;
+      /**
+       * Before fetching the start point: also accepts the folder where the start point as last
+       * fetched tracks it, or the default branch when there is no `refName`. No network.
+       */
+      readonly beforeFetch?: boolean;
     }) => Effect.Effect<void, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,

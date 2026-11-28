@@ -32,6 +32,7 @@ const host = vi.hoisted(() => ({
   /** Volumes other than the default one (device 1), by the directory suffix that lives on them. */
   volumes: {} as Record<string, { dev: number; disk: Disk }>,
   hangStatfs: false,
+  failStat: false,
   statfsCalls: 0,
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -39,7 +40,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     Object.entries(host.volumes).find(([suffix]) => path.endsWith(suffix))?.[1];
   return {
     ...(await importOriginal<object>()),
-    stat: (path: string) => Promise.resolve({ dev: volumeOf(path)?.dev ?? 1 }),
+    stat: (path: string) =>
+      host.failStat
+        ? Promise.reject(new Error("EIO"))
+        : Promise.resolve({ dev: volumeOf(path)?.dev ?? 1 }),
     statfs: (path: string) => {
       host.statfsCalls++;
       if (host.hangStatfs) return new Promise(() => {});
@@ -79,6 +83,7 @@ const setup = (busy = 0) => {
   host.disk = { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
   host.volumes = {};
   host.hangStatfs = false;
+  host.failStat = false;
   host.statfsCalls = 0;
 };
 
@@ -106,6 +111,7 @@ const unlimitedCgroup = {
 interface Workspace {
   readonly worktreesDirectory?: string;
   readonly projectRoots?: ReadonlyArray<string>;
+  readonly archivedRoots?: ReadonlyArray<string>;
 }
 
 const layerWorkspace = (workspace: Workspace = {}) =>
@@ -118,9 +124,16 @@ const layerWorkspace = (workspace: Workspace = {}) =>
     }),
     Layer.mock(ProjectStore.ProjectStoreV2)({
       listShells: () =>
-        Effect.succeed(
-          (workspace.projectRoots ?? []).map((workspaceRoot) => ({ workspaceRoot })) as never,
-        ),
+        Effect.succeed([
+          ...(workspace.projectRoots ?? []).map((workspaceRoot) => ({
+            workspaceRoot,
+            archivedAt: null,
+          })),
+          ...(workspace.archivedRoots ?? []).map((workspaceRoot) => ({
+            workspaceRoot,
+            archivedAt: "2026-11-01T00:00:00.000Z",
+          })),
+        ] as never),
     }),
   );
 
@@ -614,6 +627,43 @@ describe("HostResources pressure on Linux", () => {
           { "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"] },
           workspace,
         ),
+      ),
+    ),
+  );
+
+  it.effect("leaves out a nearly full volume that only an archived project uses", () =>
+    Effect.gen(function* () {
+      setup();
+      const nearlyFull = { dev: 3, disk: { bavail: 4 * 1024 * 1024, blocks: 2 ** 31, bsize: 512 } };
+      host.volumes = { "/mnt/ssd/app": nearlyFull };
+      expect((yield* (yield* HostResources.HostResources).readPressure).disk).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          { "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"] },
+          { archivedRoots: ["/mnt/ssd/app"] },
+        ),
+      ),
+    ),
+  );
+
+  it.effect("looks for the volumes again on the next sample after every stat failed", () =>
+    Effect.gen(function* () {
+      setup();
+      host.failStat = true;
+      host.disk = { bavail: 3 * 1024 * 1024 * 2, blocks: 1024 * 1024 * 1024, bsize: 512 };
+      const hostResources = yield* HostResources.HostResources;
+      expect((yield* hostResources.readPressure).disk).toBe("none");
+      host.failStat = false;
+      expect(yield* hostResources.readPressure).toMatchObject({
+        disk: "severe",
+        diskFreeBytes: 3 * GiB,
+      });
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+        }),
       ),
     ),
   );

@@ -313,6 +313,22 @@ export const layoutAnchor = (
   return { anchor, unreachable };
 };
 
+/** A task folder's branch, from the first of its checkouts on one: a detached one names none. */
+export const checkedOutBranch = Effect.fn("TaskFolders.checkedOutBranch")(function* (
+  git: Pick<GitWorkflowService.GitWorkflowService["Service"], "currentBranch">,
+  taskFolder: TaskFolder,
+) {
+  const checkouts = [
+    ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+    ...taskFolder.repositories.map((repository) => repository.worktreePath),
+  ];
+  for (const checkout of checkouts) {
+    const branch = yield* git.currentBranch(checkout).pipe(Effect.orElseSucceed(() => null));
+    if (branch !== null) return branch;
+  }
+  return null;
+});
+
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1445,14 +1461,7 @@ const make = Effect.gen(function* () {
         // Read again under the lease: another add may have landed.
         const taskFolder = yield* requireTaskFolder("add-repository", found.root);
         // The thread's record lags a rename of its branch, so a checkout says which one it is.
-        const checkedOut = taskFolder.projectIsWorktree
-          ? taskFolder.projectPath
-          : taskFolder.repositories[0]?.worktreePath;
-        const branch =
-          (checkedOut === undefined
-            ? null
-            : yield* git.currentBranch(checkedOut).pipe(Effect.orElseSucceed(() => null))) ??
-          thread.branch;
+        const branch = (yield* checkedOutBranch(git, taskFolder)) ?? thread.branch;
         if (branch === null) return yield* refuse("This thread does not work in a worktree.");
         const project = yield* readProject("add-repository", taskFolder.projectId);
         const repositoryPath = path.resolve(input.repositoryPath);

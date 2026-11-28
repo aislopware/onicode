@@ -953,6 +953,15 @@ it.effect.each(["desktop" as const, undefined])(
         expect(error).toMatchObject({ _tag: "PreviewAutomationExecutionError" });
         expect(error.message).toContain("desktop runtime");
         expect(error.message).toContain("cannot control");
+        const status = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId: PreviewTabId.make(desktop.tabId),
+            operation: "status",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(status).toMatchObject({ _tag: "PreviewAutomationExecutionError" });
         expect(yield* manager.list({ threadId: scope.thread.threadId })).toEqual(before);
         expect(contexts).toHaveLength(1);
         const reused = yield* broker.invoke<PreviewAutomationStatus>({

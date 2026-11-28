@@ -7520,6 +7520,122 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("keeps a schedule's fresh run out of the main conversation without a first run", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:scheduled-run-fallback");
+      const placeholderId = ProviderThreadId.make("provider-thread:scheduled-run-fallback");
+      yield* projectionStore.apply(recordsThreadCreated(threadId));
+      // The provider thread names no first run, and run 2 names no provider thread at all.
+      yield* projectionStore.apply({
+        id: EventId.make("event:scheduled-run-fallback:provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: placeholderId,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "not_loaded",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const runId = (ordinal: number) => RunId.make(`run:scheduled-run-fallback:${ordinal}`);
+      // Created before its prompt, started after it, as a dispatch and its provider turn do.
+      const run = (ordinal: number, startedAt: DateTime.Utc | null): OrchestrationV2DomainEvent => {
+        const event = {
+          id: EventId.make(`event:scheduled-run-fallback:run:${ordinal}:${startedAt !== null}`),
+          threadId,
+          runId: runId(ordinal),
+          driver,
+          occurredAt: now,
+          payload: {
+            id: runId(ordinal),
+            threadId,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: ordinal === 1 ? placeholderId : null,
+            userMessageId: MessageId.make(`message:scheduled-run-fallback:${ordinal}`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: startedAt === null ? ("starting" as const) : ("running" as const),
+            requestedAt: now,
+            startedAt,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            freshContext: true,
+          },
+        };
+        return startedAt === null
+          ? { ...event, type: "run.created" }
+          : { ...event, type: "run.updated" };
+      };
+      for (const ordinal of [1, 2]) {
+        yield* projectionStore.apply(run(ordinal, null));
+        yield* projectionStore.apply({
+          id: EventId.make(`event:scheduled-run-fallback:prompt:${ordinal}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: runId(ordinal),
+          driver,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:scheduled-run-fallback:prompt:${ordinal}`),
+            threadId,
+            runId: runId(ordinal),
+            nodeId: null,
+            providerThreadId: ordinal === 1 ? placeholderId : null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "system",
+            creationSource: "server",
+            messageId: MessageId.make(`message:scheduled-run-fallback:${ordinal}`),
+            scheduledTaskId: ScheduledTaskId.make("task:hourly"),
+            inputIntent: "turn_start",
+            text: "Check the build",
+            attachments: [],
+          },
+        });
+        yield* projectionStore.apply(run(ordinal, now));
+      }
+
+      const runs = yield* sql<{ readonly ordinal: number; readonly scheduled_session: number }>`
+        SELECT ordinal, scheduled_session FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} ORDER BY ordinal
+      `;
+      assert.deepEqual(
+        runs.map((row) => [row.ordinal, row.scheduled_session]),
+        [
+          [1, 1],
+          [2, 1],
+        ],
+      );
+    }),
+  );
+
   it.effect("projects root provider owners into the shell in first-use order", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

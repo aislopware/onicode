@@ -60,7 +60,7 @@ import {
   sanitizeFeatureBranchName,
 } from "@onicode/shared/git";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
-import { graphemeFloor } from "@onicode/shared/String";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -606,14 +606,15 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
 
 function limitContext(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
-  return `${value.slice(0, maxChars)}\n\n[truncated]`;
+  return `${value.slice(0, graphemeFloor(value, maxChars))}\n\n[truncated]`;
 }
 
 // Preserve command evidence when selectHistory drops oversized items; test verdicts are at the tail.
 function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (item.type !== "command_execution" || item.output === undefined) return item;
   if (item.output.length <= PR_THREAD_COMMAND_OUTPUT_CHARS) return item;
-  const tail = item.output.slice(-PR_THREAD_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  const output = item.output;
+  const tail = output.slice(graphemeCeil(output, output.length - PR_THREAD_COMMAND_OUTPUT_CHARS));
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
@@ -3901,8 +3902,10 @@ export const make = Effect.gen(function* () {
         );
     };
     return yield* Effect.gen(function* () {
-      // Before the host or any fetch: a folder no worktree would hold is refused up front.
-      if (input.mode === "worktree") yield* gitCore.checkWorktreeSource({ cwd: input.cwd });
+      // Before the host or any fetch: a folder no worktree would hold is refused up front. The
+      // head is unknown until the host answers, so the default branch vouches for it.
+      if (input.mode === "worktree")
+        yield* gitCore.checkWorktreeSource({ cwd: input.cwd, beforeFetch: true });
       const normalizedReference = normalizePullRequestReference(input.reference);
       // From a project in a subdirectory, the main checkout is still the repository's top level.
       const rootWorktreePath = yield* gitCore
