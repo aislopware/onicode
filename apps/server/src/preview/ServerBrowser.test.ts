@@ -3967,6 +3967,16 @@ it.effect("browser automation stays available without an open tab", () =>
         input: {},
       });
       expect(empty).toMatchObject({ available: true, visible: false, tabId: null });
+      expect(
+        yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId: PreviewTabId.make("missing-tab"),
+            operation: "status",
+            input: {},
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
       yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
       const closed = yield* broker.invoke<PreviewAutomationStatus>({
         scope,

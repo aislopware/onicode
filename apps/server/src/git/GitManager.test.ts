@@ -7713,6 +7713,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("refuses a worktree PR thread from an untracked folder before asking the host", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("onicode-git-manager-");
+      yield* initRepo(repoDir);
+      const projectDir = NodePath.join(repoDir, "scratch");
+      NodeFS.mkdirSync(projectDir);
+      NodeFS.writeFileSync(NodePath.join(projectDir, "notes.txt"), "mine\n");
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: {
+          pullRequest: {
+            number: 80,
+            title: "Fork head",
+            url: "https://github.com/aislopware/sample-app/pull/80",
+            baseRefName: "main",
+            headRefName: "feature/fork",
+            state: "open",
+            isCrossRepository: true,
+            headRepositoryNameWithOwner: "fork/sample-app",
+            headRepositoryOwnerLogin: "fork",
+          },
+        },
+      });
+
+      const error = yield* preparePullRequestThread(manager, {
+        cwd: projectDir,
+        reference: "80",
+        mode: "worktree",
+      }).pipe(Effect.flip);
+
+      expect(error.message).toContain("is not tracked by the Git repository");
+      expect(providerCalls).toEqual([]);
+      expect((yield* runGit(repoDir, ["remote"])).stdout).toBe("");
+    }),
+  );
+
   it.effect.each([{ blocker: null }, { blocker: "onicode" }, { blocker: "onicode/pr-81" }])(
     "preserves fork upstream tracking when preparing a worktree PR thread (local branch $blocker)",
     ({ blocker }) =>
@@ -8711,6 +8746,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const cwd =
           from === "the repository root" ? repoDir : NodePath.join(repoDir, "packages", "app");
         NodeFS.mkdirSync(cwd, { recursive: true });
+        if (cwd !== repoDir) {
+          NodeFS.writeFileSync(NodePath.join(cwd, "package.json"), "{}\n");
+          yield* runGit(repoDir, ["add", "packages"]);
+          yield* runGit(repoDir, ["commit", "-m", "Add package"]);
+        }
 
         const { manager } = yield* makeManager({
           providerScenario: {

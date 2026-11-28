@@ -141,6 +141,7 @@ import Migration0127 from "./Migrations/127_WorkflowPools.ts";
 import Migration0128 from "./Migrations/128_WorkflowRunSubject.ts";
 import Migration0129 from "./Migrations/129_EscapedLinkLabelsAsText.ts";
 import Migration0130 from "./Migrations/130_PeerLinkReachabilityErrors.ts";
+import Migration0131 from "./Migrations/131_ScheduledSessionRuns.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -274,6 +275,7 @@ const migrationEntries = [
   [128, "WorkflowRunSubject", Migration0128],
   [129, "EscapedLinkLabelsAsText", Migration0129],
   [130, "PeerLinkReachabilityErrors", Migration0130],
+  [131, "ScheduledSessionRuns", Migration0131],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

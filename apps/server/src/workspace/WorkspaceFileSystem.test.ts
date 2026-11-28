@@ -181,11 +181,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const cwd = yield* makeTempDir;
-        const script = "#!/usr/bin/env python3\nprint('hello')\n";
-        yield* writeTextFile(cwd, "run", script);
-        const nodeScript =
-          "#!/opt/python-tools/bin/node --conditions=python\nconsole.log('hello')\n";
-        yield* writeTextFile(cwd, "run-node", nodeScript);
+        const scripts = [
+          ["#!/usr/bin/env python3\nprint('hello')\n", "text/x-python"],
+          [
+            "#!/opt/python-tools/bin/node --conditions=python\nconsole.log('hello')\n",
+            "text/javascript",
+          ],
+          ["#!/usr/bin/env -S node --conditions=python\nconsole.log('hello')\n", "text/javascript"],
+          ["#!/usr/bin/env -S sh -c 'python3 -c pass'\n", "text/x-shellscript"],
+          [
+            "#!/usr/bin/env -i -u NODE_OPTIONS PYTHONHOME=/opt/python ruby -w\nputs 1\n",
+            "text/x-ruby",
+          ],
+        ] as const;
+        const scriptPaths = scripts.map((_, index) => path.join(cwd, `run-${index}`));
+        for (const [index, [script]] of scripts.entries()) {
+          yield* writeTextFile(cwd, `run-${index}`, script);
+        }
         const image = path.join(cwd, "image");
         yield* fs.writeFile(
           image,
@@ -197,11 +209,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* fs.writeFile(archive, emptyZip);
         expect(
           (yield* service.getMetadata({
-            paths: [path.join(cwd, "run"), path.join(cwd, "run-node"), image, archive],
+            paths: [...scriptPaths, image, archive],
           })).entries,
         ).toEqual([
-          { kind: "file", byteLength: script.length, mimeType: "text/x-python" },
-          { kind: "file", byteLength: nodeScript.length, mimeType: "text/javascript" },
+          ...scripts.map(([script, mimeType]) => ({
+            kind: "file",
+            byteLength: script.length,
+            mimeType,
+          })),
           { kind: "file", byteLength: 8, mimeType: "image/png" },
           { kind: "file", byteLength: 22, mimeType: "application/zip" },
         ]);

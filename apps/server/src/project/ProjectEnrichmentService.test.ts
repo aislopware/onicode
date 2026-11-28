@@ -434,3 +434,30 @@ it.effect("publishes the end of another caller's lookup that a read reported pen
     }).pipe(Effect.provide(layer(layerMetadata, { concurrency: 1 })));
   }),
 );
+
+it.effect("delivers every root's change to a subscriber that lags past a burst", () =>
+  Effect.gen(function* () {
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      const changes = yield* service.subscribeChanges;
+      const roots = Array.from({ length: 300 }, (_, index) => `/burst-${index}`);
+      yield* Effect.forEach(roots, service.refreshRepositoryIdentity, { discard: true });
+
+      for (const root of roots) {
+        const change = yield* PubSub.take(changes);
+        assert.equal(change.workspaceRoot, root);
+        assert.isTrue(change.repositoryIdentityResolved);
+      }
+    }).pipe(Effect.provide(layer(layerMetadata)));
+  }),
+);

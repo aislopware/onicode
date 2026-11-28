@@ -11,6 +11,7 @@ import { isOrchestrationV2WorkActive } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveOniMcpToolId } from "./oniMcpToolPresentation.ts";
+import { graphemeFloor } from "./String.ts";
 
 const BACKGROUND_WORK_TEXT_MAX_CHARS = 1_000;
 
@@ -20,8 +21,7 @@ const BACKGROUND_WORK_TEXT_MAX_CHARS = 1_000;
  */
 export function backgroundWorkTextPreview(text: string): string {
   if (text.length <= BACKGROUND_WORK_TEXT_MAX_CHARS) return text;
-  const cut = text.slice(0, BACKGROUND_WORK_TEXT_MAX_CHARS - 1);
-  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+  return `${text.slice(0, graphemeFloor(text, BACKGROUND_WORK_TEXT_MAX_CHARS - 1))}…`;
 }
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([

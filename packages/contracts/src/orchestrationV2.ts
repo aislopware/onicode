@@ -1328,6 +1328,12 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   ),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
+  /**
+   * True when a fresh-session schedule started this conversation; absent otherwise and from older
+   * servers. It stays last: migration 130 appends it to stored payloads, which conditional writes
+   * compare byte for byte.
+   */
+  scheduledSession: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread.Type;
 

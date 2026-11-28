@@ -757,6 +757,56 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
     ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["HEAD", "start point", "name under another case"] as const)(
+  "creates worktrees from a subfolder the repository tracks on its %s",
+  (trackedOn) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const packagePath = path.join(cwd, "packages", "app");
+        if (trackedOn === "start point") yield* git(cwd, ["checkout", "-b", "package"]);
+        yield* writeTextFile(packagePath, "package.json", "{}\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "package"]);
+        let creationCwd = packagePath;
+        if (trackedOn === "start point") {
+          yield* git(cwd, ["checkout", initialBranch]);
+          // Untracked files keep the folder on disk after the checkout drops it.
+          yield* writeTextFile(path.join(packagePath, "node_modules"), "dep.js", "");
+        }
+        let tracked = true;
+        if (trackedOn === "name under another case") {
+          // Through another name, so a case-insensitive filesystem renames it too.
+          yield* fs.rename(path.join(cwd, "packages"), path.join(cwd, "renaming"));
+          yield* fs.rename(path.join(cwd, "renaming"), path.join(cwd, "Packages"));
+          creationCwd = path.join(cwd, "Packages", "app");
+          // A case-sensitive filesystem holds a different, untracked folder there.
+          tracked = yield* fs.exists(packagePath);
+        }
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "package");
+
+        const created = yield* driver
+          .createWorktree({
+            cwd: creationCwd,
+            path: worktreePath,
+            refName: trackedOn === "start point" ? "package" : initialBranch,
+            newRefName: "feature/package",
+          })
+          .pipe(Effect.result);
+
+        assert.equal(Result.isSuccess(created), tracked);
+        assert.equal(
+          yield* fs.exists(path.join(worktreePath, "packages", "app", "package.json")),
+          tracked,
+        );
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["bare", "unborn"] as const)(
   "invalidates a %s repository after worktree creation",
   (state) =>
@@ -3773,6 +3823,39 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.notProperty(error, "stderr");
           assert.notProperty(error, "args");
         }),
+    );
+
+    it.effect("reports a folder outside any repository during worktree creation", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const path = yield* Path.Path;
+        const locales: Array<CommandLine.Word | undefined> = [];
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.options.cwd === cwd) {
+            locales.push(command.options.env?.LANGUAGE);
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const error = yield* driver
+          .createWorktree({
+            cwd,
+            refName: "main",
+            newRefName: "feature/outside",
+            path: path.join(cwd, "worktree"),
+          })
+          .pipe(Effect.flip);
+
+        assert.equal(error.reason, "not_a_repository");
+        // A translated Git's diagnostic would not be recognized.
+        assert.isNotEmpty(locales);
+        for (const locale of locales) assert.equal(locale, "C");
+      }),
     );
 
     it.effect("explains a non-fast-forward push from a host with a translated Git", () =>

@@ -253,6 +253,10 @@ const make = Effect.gen(function* () {
     let baseRefName = baseRef;
     let startedFromOrigin = false;
     if (startFromOrigin && projectIsRepository) {
+      // Before the fetch: a folder no worktree would hold is refused without asking its remote.
+      yield* gitWorkflow
+        .checkWorktreeSource({ cwd: projectCwd, refName: baseRef })
+        .pipe(asOperationFailed("Unable to create the worktree"));
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
         .pipe(asOperationFailed(`Unable to fetch the remote base of '${baseRef}'`));

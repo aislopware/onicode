@@ -1,6 +1,7 @@
 import type { ServerDirectEndpoint } from "@onicode/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
+  isTailscaleInterface,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
 } from "@onicode/tailscale";
@@ -55,14 +56,6 @@ const isAdvertisableWildcardEntry = (
   entry.family === "IPv4" &&
   isAdvertisableAddress(entry.address) &&
   !isMachineLocalInterface(name, entry.mac, platform);
-
-// macOS utun names need Tailscale's IPv6 range to identify them; WARP shares its IPv4 range.
-const isTailscaleInterface = (
-  name: string,
-  entries: ReadonlyArray<NodeOS.NetworkInterfaceInfo>,
-): boolean =>
-  /^tailscale/i.test(name) ||
-  entries.some((entry) => entry.family === "IPv6" && isTailnetHost(entry.address));
 
 export function resolveBoundEndpoints(input: {
   readonly platform: NodeJS.Platform;

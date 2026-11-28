@@ -362,9 +362,13 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     yield* HostProcess.WorkingDirectory,
     yield* expandHomePath(identifier),
   );
+  // A path through a regular file (ENOTDIR) or a symlink loop names nothing either.
   const resolveExisting = (value: string) =>
     fileSystem.realPath(value).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+      Effect.catchReasons("PlatformError", {
+        NotFound: () => Effect.undefined,
+        BadResource: () => Effect.undefined,
+      }),
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);

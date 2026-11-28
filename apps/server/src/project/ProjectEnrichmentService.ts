@@ -99,6 +99,13 @@ interface EnrichmentWorkLane {
   readonly queue: Queue.Queue<string>;
 }
 
+// A lagging subscriber keeps only each root's latest change, so it never loses a lookup's end.
+interface ChangeSubscriber {
+  readonly latest: Map<string, ProjectEnrichmentChange>;
+  readonly wake: Queue.Queue<void>;
+  readonly changes: PubSub.PubSub<ProjectEnrichmentChange>;
+}
+
 export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   options: ProjectEnrichmentServiceOptions = {},
 ) {
@@ -183,9 +190,11 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   });
   const repositoryIdentityLane = yield* makeWorkLane;
   const faviconLane = yield* makeWorkLane;
-  const changes = yield* Effect.acquireRelease(
-    PubSub.sliding<ProjectEnrichmentChange>(256),
-    (pubsub) => PubSub.shutdown(pubsub),
+  const subscribers = new Set<ChangeSubscriber>();
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(subscribers, (subscriber) => PubSub.shutdown(subscriber.changes), {
+      discard: true,
+    }),
   );
 
   const removePending = (lane: EnrichmentWorkLane, workspaceRoot: string) =>
@@ -237,7 +246,47 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     },
   );
   // A failure goes out too: it ends the pending state clients were sent for the root.
-  const publishChange = (change: ProjectEnrichmentChange) => PubSub.publish(changes, change);
+  const publishChange = (change: ProjectEnrichmentChange) =>
+    Effect.forEach(
+      subscribers,
+      (subscriber) => {
+        subscriber.latest.delete(change.workspaceRoot);
+        subscriber.latest.set(change.workspaceRoot, change);
+        return Queue.offer(subscriber.wake, undefined);
+      },
+      { discard: true },
+    );
+
+  const subscribeChanges: ProjectEnrichmentService["Service"]["subscribeChanges"] = Effect.gen(
+    function* () {
+      const changes = yield* Effect.acquireRelease(
+        PubSub.bounded<ProjectEnrichmentChange>(64),
+        PubSub.shutdown,
+      );
+      const subscription = yield* PubSub.subscribe(changes);
+      const subscriber: ChangeSubscriber = {
+        latest: new Map(),
+        wake: yield* Queue.sliding<void>(1),
+        changes,
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => subscribers.add(subscriber)),
+        () => Effect.sync(() => subscribers.delete(subscriber)),
+      );
+      yield* Queue.take(subscriber.wake).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const batch = [...subscriber.latest.values()];
+            subscriber.latest.clear();
+            return PubSub.publishAll(changes, batch);
+          }),
+        ),
+        Effect.forever,
+        Effect.forkScoped,
+      );
+      return subscription;
+    },
+  );
 
   const resolveFavicon = Effect.fn("ProjectEnrichmentService.resolveFavicon")(function* (
     workspaceRoot: string,
@@ -407,7 +456,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     readRepositoryIdentity,
     invalidate,
     refreshRepositoryIdentity,
-    subscribeChanges: PubSub.subscribe(changes),
+    subscribeChanges,
   });
 });
 

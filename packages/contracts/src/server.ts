@@ -739,8 +739,9 @@ export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 export const ServerEventLoopStall = Schema.Struct({
   detectedAt: IsoDateTime,
   durationMs: NonNegativeInt,
-  /** One-minute load average when the stall was seen. Absent on Windows, which has none. */
+  /** The lower of the 1- and 5-minute load averages. Absent on Windows, which has none. */
   loadAverage: Schema.optionalKey(Schema.Number),
+  /** The host's logical CPUs, which the load average counts whatever a container's quota. */
   cpuCount: PositiveInt,
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;

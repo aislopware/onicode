@@ -114,6 +114,17 @@ describe("findLatestTaskList", () => {
         providerThreads: [providerThread("main", 1), providerThread("scheduled", 2)],
       }),
     ).toBe("Before clear");
+    // A live wake into a session the window left out: only its provider thread tells.
+    expect(
+      latestText({
+        runs: [run(1), run(3, "scheduled")],
+        plans: [...plans, plan("3", 3, "Scheduled wake")],
+        providerThreads: [
+          providerThread("main", 1),
+          { ...providerThread("scheduled", 2), scheduledSession: true },
+        ],
+      }),
+    ).toBe("Before clear");
     // A queued run has not started a conversation yet.
     expect(latestText({ runs: [run(1), { ...run(2, "queued"), startedAt: null }], plans })).toBe(
       "Before clear",

@@ -96,6 +96,7 @@ describe("pushActivityState", () => {
     expect(result?.state.activities).toHaveLength(5);
     // The limit counts UTF-16 units, and a cut must not leave half an emoji.
     expect(result?.state.activities[3]?.threadTitle).toBe(`${"a".repeat(118)}…`);
+    expect(result?.state.activities[2]?.threadTitle).toBe(`${"🧑‍💻".repeat(23)}…`);
   });
 
   it("counts a thread it cannot link to without showing it", () => {

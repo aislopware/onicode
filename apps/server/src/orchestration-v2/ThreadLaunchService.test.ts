@@ -253,6 +253,7 @@ function makeHarness(options: HarnessOptions = {}) {
         (() => Effect.succeed({ commitSha: "remote-main-sha", remoteRefName: "origin/main" })),
       hasCommit: options.hasCommit ?? (() => Effect.succeed(false)),
       currentBranch: () => Effect.succeed(null),
+      checkWorktreeSource: () => Effect.void,
       resolveWorktreeBaseRemote: () => Effect.succeed({ remoteName: "origin", branchName: "main" }),
       resolvePrimaryRemoteName: () => Effect.succeed("origin"),
       resolveDefaultBranchName: () => Effect.succeed("main"),
@@ -273,7 +274,10 @@ function makeHarness(options: HarnessOptions = {}) {
     layerServerSettings,
     ProviderRegistryMock.layer(options.providers),
     options.taskFolders ??
-      Layer.mock(TaskFolders.TaskFolders)({ plan: () => Effect.succeed(null) }),
+      Layer.mock(TaskFolders.TaskFolders)({
+        plan: () => Effect.succeed(null),
+        find: () => Effect.succeed(null),
+      }),
     options.managedFolders ??
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",
@@ -1184,7 +1188,14 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
           return Option.some(`/scratch/folder-${claimed.length}`);
         }),
     }),
-    git: { repositoryRoot: (cwd) => Effect.succeed(cwd === scratchRoot ? null : cwd) },
+    git: {
+      repositoryRoot: (cwd) => Effect.succeed(cwd === scratchRoot ? null : cwd),
+      // A Scratch folder holds no repository; asking for its branch only spawns Git.
+      currentBranch: (cwd) =>
+        cwd.startsWith("/scratch/")
+          ? Effect.die(`asked for the branch of ${cwd}`)
+          : Effect.succeed(null),
+    },
     // The other project is a repository Git cannot read, which must not count as none.
     isGitRepository: (cwd) =>
       cwd === scratchRoot
@@ -1541,11 +1552,27 @@ it.effect.each([
     workspace: { type: "existing_worktree", worktreePath: "/wt/broken" },
     expected: null,
   },
+  {
+    name: "a folder its enclosing repository does not track",
+    workspace: { type: "existing_worktree", worktreePath: "/home/notes" },
+    expected: null,
+  },
+  {
+    name: "a task folder whose project folder is no repository",
+    workspace: { type: "existing_worktree", worktreePath: "/tasks/feature" },
+    expected: "feature",
+  },
 ] as const)("a launch in $name that names no branch records branch $expected", (testCase) => {
+  const checkouts: Record<string, string> = {
+    "/wt/task": "task-branch",
+    "/home/notes": "dotfiles",
+    "/tasks/feature/api": "feature",
+  };
+  const created: Array<string | null | undefined> = [];
   const harness = makeHarness({
     git: {
       currentBranch: (cwd) =>
-        testCase.expected === null
+        cwd === "/wt/broken"
           ? Effect.fail(
               new GitCommandError({
                 operation: "GitWorkflowService.currentBranch",
@@ -1554,7 +1581,42 @@ it.effect.each([
                 detail: "Failed to read the checked-out branch.",
               }),
             )
-          : Effect.succeed(cwd === "/wt/task" ? "task-branch" : null),
+          : Effect.succeed(checkouts[cwd] ?? null),
+      checkWorktreeSource: ({ cwd }) =>
+        cwd === "/home/notes"
+          ? Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.createWorktree",
+                command: "git worktree add",
+                cwd,
+                detail: "not tracked by the Git repository at /home",
+              }),
+            )
+          : Effect.void,
+    },
+    taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+      plan: () => Effect.succeed(null),
+      find: (target) =>
+        Effect.succeed(
+          target === "/tasks/feature"
+            ? {
+                root: "/tasks/feature",
+                projectId,
+                projectRoot: "/shop",
+                anchor: "/shop",
+                projectPath: "/tasks/feature",
+                projectIsWorktree: false,
+                repositories: [
+                  { repositoryPath: "/shop/api", worktreePath: "/tasks/feature/api", name: "api" },
+                ],
+              }
+            : null,
+        ),
+    }),
+    // A restart between creating the thread and preparing it must not lose the branch.
+    dispatch: (command, dispatch) => {
+      if (command.type === "thread.create") created.push(command.branch);
+      return dispatch(command);
     },
   });
   return Effect.gen(function* () {
@@ -1570,6 +1632,7 @@ it.effect.each([
     const projection = yield* preparationSettled(launched.threadId);
     assert.equal(projection.runs[0]?.status, "starting");
     assert.equal(projection.thread.branch, testCase.expected);
+    assert.deepEqual(created, [testCase.expected]);
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -1820,9 +1883,21 @@ it.effect("fetches the origin base from the remote it already resolved", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("shows the fetch diagnosis when preparing a worktree from origin fails", () => {
-  const detail =
-    "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
+const fetchDiagnosis =
+  "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
+
+it.effect.each([
+  {
+    name: "the fetch diagnosis when preparing a worktree from origin fails",
+    untracked: false,
+    detail: fetchDiagnosis,
+  },
+  {
+    name: "the refusal of a folder its repository does not track, before fetching from origin",
+    untracked: true,
+    detail: `Cannot create a worktree from "${project.workspaceRoot}" because it is not tracked`,
+  },
+])("shows $name", ({ untracked, detail }) => {
   const harness = makeHarness({
     fetchWorktreeBaseCommit: () =>
       Effect.fail(
@@ -1830,10 +1905,23 @@ it.effect("shows the fetch diagnosis when preparing a worktree from origin fails
           operation: "GitVcsDriver.fetchRemote",
           command: "git",
           cwd: project.workspaceRoot,
-          detail,
+          detail: fetchDiagnosis,
           exitCode: 128,
         }),
       ),
+    git: untracked
+      ? {
+          checkWorktreeSource: ({ cwd }) =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.createWorktree",
+                command: "git worktree add",
+                cwd,
+                detail,
+              }),
+            ),
+        }
+      : {},
   });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;

@@ -46,7 +46,7 @@ export interface AgentControlGroups {
   readonly slice: string;
   readonly scopes: ReadonlyArray<{
     readonly path: string;
-    /** Undefined for a process several threads share. */
+    /** Undefined for a process several threads share, a terminal, or another server's agent. */
     readonly threadId: string | undefined;
     /** What launched it, such as `claude` or `codex`. */
     readonly agent: string;

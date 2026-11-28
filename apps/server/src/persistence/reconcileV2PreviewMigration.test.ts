@@ -110,6 +110,7 @@ describe("V2 preview upgrade", () => {
         [128, "WorkflowRunSubject"],
         [129, "EscapedLinkLabelsAsText"],
         [130, "PeerLinkReachabilityErrors"],
+        [131, "ScheduledSessionRuns"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -263,6 +264,7 @@ describe("V2 preview upgrade", () => {
         [128, "WorkflowRunSubject"],
         [129, "EscapedLinkLabelsAsText"],
         [130, "PeerLinkReachabilityErrors"],
+        [131, "ScheduledSessionRuns"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

@@ -13,11 +13,36 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
   const shebang = /^#![ \t]*([^ \t\n]+)([^\n]*)/.exec(header);
   if (!shebang) return undefined;
   const [, command = "", args = ""] = shebang;
-  const executable = command.slice(command.lastIndexOf("/") + 1);
-  const interpreter = executable === "env" ? args : executable;
+  const executable = basename(command);
+  const interpreter = executable === "env" ? envCommand(args) : executable;
   if (/\bpython[\d.]*\b/.test(interpreter)) return "text/x-python";
   if (/\b(?:node|nodejs)\b/.test(interpreter)) return "text/javascript";
   if (/\bruby\b/.test(interpreter)) return "text/x-ruby";
   if (/\b(?:sh|bash|zsh|fish)\b/.test(interpreter)) return "text/x-shellscript";
   return undefined;
+}
+
+const basename = (command: string) => command.slice(command.lastIndexOf("/") + 1);
+
+const ENV_OPTIONS_WITH_ARGUMENT = new Set([
+  "-u",
+  "--unset",
+  "-C",
+  "--chdir",
+  "-P",
+  "-a",
+  "--argv0",
+]);
+
+// `env` runs the first word that is neither an option nor a `NAME=value` assignment; `-S` splits
+// its argument into more words.
+function envCommand(args: string): string {
+  const words = args.split(/[ \t]+/).filter(Boolean);
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index]!;
+    if (word === "--") return basename(words[index + 1] ?? "");
+    if (ENV_OPTIONS_WITH_ARGUMENT.has(word)) index++;
+    else if (!word.startsWith("-") && !/^[^=]+=/.test(word)) return basename(word);
+  }
+  return "";
 }

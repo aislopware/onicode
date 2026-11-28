@@ -570,7 +570,7 @@ describe("device setup consent", () => {
       exitCode: 1,
       stderr: "private diagnostics\nNode is missing from the non-interactive SSH PATH",
       expected:
-        "Connected over SSH, but Node is not on this host's PATH for non-interactive SSH commands.",
+        "Connected over SSH, but this host runs Windows, and SSH device hosts currently need macOS or Linux. To use this machine's devices, run Onicode on it and connect to that environment.",
     },
   ])(
     "reports SSH probe failure on $name through readiness and host status",
@@ -839,18 +839,28 @@ const WINDOWS_HOST_GUIDANCE = new SshDeviceHost.SshWindowsHostError({ cause: nul
 it.effect.each([
   {
     name: "Windows exit 1",
+    windows: true,
     exitCode: 1,
     stderr: "private SSH diagnostics",
     reason: WINDOWS_HOST_GUIDANCE,
   },
   {
     name: "Windows exit 9009",
+    windows: true,
     exitCode: 9009,
     stderr: "private SSH diagnostics",
     reason: WINDOWS_HOST_GUIDANCE,
   },
   {
+    name: "Windows npm spawn failure",
+    windows: true,
+    exitCode: 1,
+    stderr: "private SSH diagnostics\nnpm is missing from the non-interactive SSH PATH.",
+    reason: WINDOWS_HOST_GUIDANCE,
+  },
+  {
     name: "Node older than 22.12",
+    windows: false,
     exitCode: 1,
     stderr: "private SSH diagnostics\nNode 22.12 or newer is required on the device host.",
     reason:
@@ -858,6 +868,7 @@ it.effect.each([
   },
   {
     name: "missing npm",
+    windows: false,
     exitCode: 1,
     stderr: "private SSH diagnostics\nnpm is missing from the non-interactive SSH PATH.",
     reason:
@@ -865,6 +876,7 @@ it.effect.each([
   },
   {
     name: "untrusted host key",
+    windows: false,
     exitCode: 255,
     stderr: "Host key verification failed.\r\n",
     reason:
@@ -872,82 +884,89 @@ it.effect.each([
   },
   {
     name: "unrecognized SSH failure",
+    windows: false,
     exitCode: 255,
     stderr: "private SSH diagnostics",
     reason: "Could not connect to this host over SSH.",
   },
-])("Test connection preserves $name guidance across the wire", ({ exitCode, stderr, reason }) =>
-  Effect.gen(function* () {
-    const { host } = yield* fixture();
-    const service = yield* DeviceService.make.pipe(
-      Effect.provideService(DeviceHost.DeviceHost, host),
-      Effect.provideService(ProcessRunner.ProcessRunner, {
-        run: () => Effect.die("Testing SSH does not install local tools"),
-      }),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("Testing SSH makes no hub requests")),
-      ),
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make((command) => {
-          if (command._tag !== "StandardCommand") return Effect.die("Unexpected command");
-          const config = command.args.includes("-G");
-          const windows = command.args.includes("echo %OS% $env:OS");
-          return Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(123),
-              stdout: Stream.make(
-                new TextEncoder().encode(
-                  config ? "hostname 192.0.2.1\nport 22\n" : windows ? "Windows_NT\r\n" : "",
-                ),
-              ),
-              stderr: Stream.make(new TextEncoder().encode(stderr)),
-              all: Stream.empty,
-              exitCode: Effect.succeed(
-                ChildProcessSpawner.ExitCode(config || windows ? 0 : exitCode),
-              ),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              stdin: Sink.drain,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-              unref: Effect.succeed(Effect.void),
-            }),
-          );
+])(
+  "Test connection preserves $name guidance across the wire",
+  ({ windows, exitCode, stderr, reason }) =>
+    Effect.gen(function* () {
+      const { host } = yield* fixture();
+      const service = yield* DeviceService.make.pipe(
+        Effect.provideService(DeviceHost.DeviceHost, host),
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: () => Effect.die("Testing SSH does not install local tools"),
         }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("Testing SSH makes no hub requests")),
+        ),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (command._tag !== "StandardCommand") return Effect.die("Unexpected command");
+            const config = command.args.includes("-G");
+            const osProbe = command.args.includes("echo %OS% $env:OS");
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(123),
+                stdout: Stream.make(
+                  new TextEncoder().encode(
+                    config
+                      ? "hostname 192.0.2.1\nport 22\n"
+                      : osProbe && windows
+                        ? "Windows_NT\r\n"
+                        : "",
+                  ),
+                ),
+                stderr: Stream.make(new TextEncoder().encode(stderr)),
+                all: Stream.empty,
+                exitCode: Effect.succeed(
+                  ChildProcessSpawner.ExitCode(config || osProbe ? 0 : exitCode),
+                ),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              }),
+            );
+          }),
+        ),
+      );
+      const error = yield* service
+        .testHost({
+          kind: "ssh",
+          id: "probe",
+          label: "Probe test",
+          target: "probe.test",
+          port: 2222,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "DeviceHostUnavailableError",
+        hostId: "probe",
+        hostLabel: "Probe test",
+        reason,
+      });
+      const codec = Schema.fromJsonString(DeviceError);
+      const decoded = yield* Schema.decodeEffect(codec)(yield* Schema.encodeEffect(codec)(error));
+      expect(decoded.message).toBe(`Probe test is unavailable: ${reason}`);
+      expect(decoded.message).not.toContain("private SSH diagnostics");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest(),
+          layerSecretResolver,
+          ServerConfig.layerTest(process.cwd(), { prefix: "oni-device-probe-" }),
+          NodeCrypto.layer,
+          NetService.layer,
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
-    );
-    const error = yield* service
-      .testHost({
-        kind: "ssh",
-        id: "probe",
-        label: "Probe test",
-        target: "probe.test",
-        port: 2222,
-      })
-      .pipe(Effect.flip);
-    expect(error).toMatchObject({
-      _tag: "DeviceHostUnavailableError",
-      hostId: "probe",
-      hostLabel: "Probe test",
-      reason,
-    });
-    const codec = Schema.fromJsonString(DeviceError);
-    const decoded = yield* Schema.decodeEffect(codec)(yield* Schema.encodeEffect(codec)(error));
-    expect(decoded.message).toBe(`Probe test is unavailable: ${reason}`);
-    expect(decoded.message).not.toContain("private SSH diagnostics");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        ServerSettings.layerTest(),
-        layerSecretResolver,
-        ServerConfig.layerTest(process.cwd(), { prefix: "oni-device-probe-" }),
-        NodeCrypto.layer,
-        NetService.layer,
-      ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
-  ),
 );
 
 it.effect("publishes boot progress and does not restore sessions after support is disabled", () =>

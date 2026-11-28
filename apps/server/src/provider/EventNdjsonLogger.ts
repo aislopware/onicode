@@ -180,11 +180,14 @@ function providerLogPath(directory: string, prefix: string, threadSegment: strin
   return NodePath.join(directory, `${prefix}${threadSegment}.log`);
 }
 
-export function providerThreadLogPath(providerEventLogPath: string, threadId: string): string {
+/** Null when the thread's events go to the shared log for events without a thread. */
+export function providerThreadLogPath(providerEventLogPath: string, threadId: string) {
+  const threadSegment = resolveThreadSegment(threadId);
+  if (threadSegment === GLOBAL_THREAD_SEGMENT) return null;
   return providerLogPath(
     NodePath.dirname(providerEventLogPath),
     providerLogPrefix(providerEventLogPath),
-    resolveThreadSegment(threadId),
+    threadSegment,
   );
 }
 

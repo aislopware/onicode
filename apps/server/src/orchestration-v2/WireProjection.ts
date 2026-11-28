@@ -18,6 +18,7 @@ import {
   dedupeTurnItemBodies,
 } from "@onicode/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -100,10 +101,11 @@ function summarizeDynamicValue(value: unknown): unknown {
     pendingSpace = false;
     if (firstLine.length > 160) break;
   }
-  const last = firstLine.charCodeAt(158);
-  const end = last >= 0xd800 && last <= 0xdbff ? 158 : 159;
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, end).trimEnd()}…`,
+    summary:
+      firstLine.length <= 160
+        ? firstLine
+        : `${firstLine.slice(0, graphemeFloor(firstLine, 159)).trimEnd()}…`,
     truncated: true,
   };
 }

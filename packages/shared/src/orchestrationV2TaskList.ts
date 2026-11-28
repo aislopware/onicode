@@ -26,7 +26,7 @@ export interface TaskListSource {
     | { readonly type: Exclude<OrchestrationV2TurnItem["type"], "todo_list" | "user_message"> }
   >;
   readonly providerThreads: ReadonlyArray<
-    Pick<OrchestrationV2ProviderThread, "id" | "firstRunOrdinal">
+    Pick<OrchestrationV2ProviderThread, "id" | "firstRunOrdinal" | "scheduledSession">
   >;
   readonly scheduledSessionProviderThreadIds?:
     | OrchestrationV2ThreadProjection["scheduledSessionProviderThreadIds"]
@@ -82,8 +82,9 @@ export function findLatestTaskList(projection: TaskListSource | null): TaskListP
 
 /**
  * A run is in a fresh-session schedule's conversation when that conversation's first run, which
- * every provider thread of it names, is fresh and a schedule sent its first prompt. A window that
- * leaves those out names the conversation in `scheduledSessionProviderThreadIds`.
+ * every provider thread of it names, is fresh and a schedule sent its first prompt. Servers mark
+ * those provider threads `scheduledSession`, so a window or a live wake without that run still
+ * tells; older servers name them in a window's `scheduledSessionProviderThreadIds` instead.
  */
 function latestMainConversationRun(
   projection: TaskListSource,
@@ -111,6 +112,7 @@ function latestMainConversationRun(
   const firstRunOrdinals = new Map<ProviderThreadId, number | null>();
   for (const thread of projection.providerThreads) {
     firstRunOrdinals.set(thread.id, thread.firstRunOrdinal);
+    if (thread.scheduledSession === true) named.add(thread.id);
   }
   let session: TaskListSource["runs"][number] | null = null;
   for (const run of projection.runs) {

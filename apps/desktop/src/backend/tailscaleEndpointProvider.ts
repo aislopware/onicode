@@ -6,6 +6,7 @@ import {
 } from "@onicode/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
+  isTailscaleInterface,
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
@@ -33,21 +34,6 @@ const VPN_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
   kind: "private-network",
   isAddon: true,
 };
-
-// CGNAT is shared with other VPNs; adapter identity works without current CLI status. A stopped
-// Tailscale on Linux keeps tailscale0 with only a link-local address, so the name alone is not enough.
-export const isTailscaleInterface = (
-  interfaceName: string,
-  addresses: NetworkInterfaces[string],
-): boolean =>
-  (addresses ?? []).some(
-    (address) =>
-      !address.internal &&
-      (address.family === "IPv6"
-        ? /^fd7a:115c:a1e0:/iu.test(address.address)
-        : /^tailscale(?:\d+|ipv[46])?$/iu.test(interfaceName) &&
-          isTailscaleIpv4Address(address.address)),
-  );
 
 function resolveTailscaleIpAdvertisedEndpoints(input: {
   readonly port: number;

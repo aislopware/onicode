@@ -1076,6 +1076,9 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
           reason: Option.getOrElse(current.lastError, () => "sidecar is not running"),
         });
       }
+      if (!Option.getOrUndefined(current.hello)?.capabilities.memoryPressure) {
+        return yield* new NativeTelemetryUnavailable({ reason: "memory pressure unavailable" });
+      }
       const requestId = yield* random
         .uuidV4()
         .pipe(

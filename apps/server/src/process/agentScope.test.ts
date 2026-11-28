@@ -366,12 +366,27 @@ describe("AgentScope service", () => {
         for (const unit of [unitOf(agent), unitOf(codex)]) {
           NodeFS.mkdirSync(NodePath.join(cgroupRoot, owned, unit), { recursive: true });
         }
+        // Persistent terminals share the slice whose memory pressure the warning reads.
+        const terminal = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "terminal",
+          survivesRestart: true,
+        });
+        NodeFS.mkdirSync(NodePath.join(cgroupRoot, "/agents", unitOf(terminal)), {
+          recursive: true,
+        });
 
         const groups = yield* scope.controlGroups;
         expect(groups?.slice).toBe("/agents");
         expect(groups?.scopes.toSorted((a, b) => a.agent.localeCompare(b.agent))).toEqual([
           { path: NodePath.join(owned, unitOf(agent)), threadId: "a", agent: "claude" },
           { path: NodePath.join(owned, unitOf(codex)), threadId: undefined, agent: "codex" },
+          {
+            path: NodePath.join("/agents", unitOf(terminal)),
+            threadId: undefined,
+            agent: "terminal",
+          },
         ]);
       }),
     ),

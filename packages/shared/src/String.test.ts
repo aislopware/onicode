@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { truncate, wordCutEnd, wordCutStart } from "./String.ts";
+import { graphemeCeil, graphemeFloor, truncate, wordCutEnd, wordCutStart } from "./String.ts";
 
 describe("truncate", () => {
   it("cuts by Unicode code point so emoji stay whole", () => {
@@ -36,6 +36,11 @@ describe("wordCutEnd", () => {
     expect(wordCutEnd(`hello world   ${"x".repeat(20)}`, 13)).toBe(11);
     expect(wordCutEnd(`first line\n${"y".repeat(20)}`, 14)).toBe(10);
     expect(wordCutEnd("hi 😀x", 4)).toBe(2);
+    // Whole characters: a mark, a flag, a skin tone and a ZWJ family stay with what they join.
+    expect(wordCutEnd("e\u0301".repeat(10), 9)).toBe(8);
+    expect(wordCutEnd("🇻🇳".repeat(5), 6)).toBe(4);
+    expect(wordCutEnd("👍🏽".repeat(5), 10)).toBe(8);
+    expect(wordCutEnd("👩‍👩‍👧".repeat(3), 12)).toBe(8);
   });
 });
 
@@ -49,5 +54,19 @@ describe("wordCutStart", () => {
     const text = `${"这个问题出现在解析器中。".repeat(5)} 末尾`;
     expect(wordCutStart(text, 20)).toBe(text.length - 20);
     expect(wordCutStart("😀".repeat(10), 9)).toBe(12);
+    expect(wordCutStart("e\u0301".repeat(10), 9)).toBe(12);
+    expect(wordCutStart("🇻🇳".repeat(5), 6)).toBe(16);
+  });
+});
+
+describe("graphemeFloor and graphemeCeil", () => {
+  it("move a cut out of the character it falls inside", () => {
+    expect([graphemeFloor("a\r\nb", 2), graphemeCeil("a\r\nb", 2)]).toEqual([1, 3]);
+    expect([graphemeFloor("ab", 1), graphemeCeil("ab", 1)]).toEqual([1, 1]);
+    expect([graphemeFloor("ab", 5), graphemeCeil("ab", -1)]).toEqual([2, 0]);
+    // Flags far into a run still pair from the run's start.
+    const flags = `x${"🇻🇳".repeat(40)}`;
+    expect([graphemeFloor(flags, 143), graphemeCeil(flags, 143)]).toEqual([141, 145]);
+    expect([graphemeFloor(flags, 141), graphemeCeil(flags, 141)]).toEqual([141, 141]);
   });
 });

@@ -544,6 +544,96 @@ const layerBase: Layer.Layer<
         return kept;
       });
 
+    // Whether the run at `ordinal` is fresh and a schedule sent its first prompt. The batch's own
+    // events are not projected yet. The enclosing write span traces this and the stamping below.
+    const scheduledFreshRunAt = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      ordinal: number,
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      let run: { readonly id: RunId; readonly fresh: boolean } | undefined;
+      for (const event of events) {
+        if (
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.payload.threadId === threadId &&
+          event.payload.ordinal === ordinal
+        ) {
+          run = { id: event.payload.id, fresh: event.payload.freshContext === true };
+        }
+      }
+      if (run === undefined) {
+        const [stored] = yield* sql<{ readonly run_id: RunId; readonly fresh: number | null }>`
+          SELECT run_id, json_extract(payload_json, '$.freshContext') AS fresh
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} AND ordinal = ${ordinal}
+        `;
+        run = stored === undefined ? undefined : { id: stored.run_id, fresh: stored.fresh === 1 };
+      }
+      if (run?.fresh !== true) return false;
+      const runId = run.id;
+      const [storedPrompt] = yield* sql<{ readonly scheduled: number }>`
+        SELECT json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled
+        FROM orchestration_v2_projection_turn_items
+        WHERE run_id = ${runId} AND type = 'user_message'
+        ORDER BY ordinal
+        LIMIT 1
+      `;
+      if (storedPrompt !== undefined) return storedPrompt.scheduled === 1;
+      const prompt = events.find(
+        (event) =>
+          event.type === "turn-item.updated" &&
+          event.payload.type === "user_message" &&
+          event.payload.runId === runId,
+      );
+      return (
+        prompt?.type === "turn-item.updated" &&
+        prompt.payload.type === "user_message" &&
+        prompt.payload.scheduledTaskId !== undefined
+      );
+    });
+
+    // A schedule's fresh session must stay a side conversation for clients whose window or live
+    // stream lacks its first run, so its provider threads carry the mark on every update.
+    const stampScheduledSessions = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      // The first run ordinal each provider thread was marked for.
+      const marked = new Map<ProviderThreadId, number | null>();
+      const stamped: Array<OrchestrationV2DomainEvent> = [];
+      for (const event of events) {
+        if (
+          event.type !== "provider-thread.updated" ||
+          event.payload.firstRunOrdinal === null ||
+          event.payload.appThreadId === null
+        ) {
+          stamped.push(event);
+          continue;
+        }
+        const id = event.payload.id;
+        const firstRunOrdinal = event.payload.firstRunOrdinal;
+        const appThreadId = event.payload.appThreadId;
+        if (!marked.has(id)) {
+          const [row] = yield* sql<{ readonly first_run_ordinal: number | null }>`
+            SELECT first_run_ordinal FROM orchestration_v2_projection_provider_threads
+            WHERE provider_thread_id = ${id}
+              AND json_extract(payload_json, '$.scheduledSession') = 1
+          `;
+          marked.set(id, row?.first_run_ordinal ?? null);
+        }
+        // Writers rebuild or spread older copies of the record, so theirs is not trusted.
+        const scheduledSession =
+          marked.get(id) === firstRunOrdinal ||
+          (yield* scheduledFreshRunAt(appThreadId, firstRunOrdinal, events));
+        if (scheduledSession) marked.set(id, firstRunOrdinal);
+        const { scheduledSession: _carried, ...payload } = event.payload;
+        stamped.push({
+          ...event,
+          payload: scheduledSession ? { ...payload, scheduledSession } : payload,
+        });
+      }
+      return stamped;
+    });
+
     const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -564,7 +654,7 @@ const layerBase: Layer.Layer<
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
         { concurrency: 1 },
-      );
+      ).pipe(Effect.flatMap(stampScheduledSessions));
     };
 
     // The enclosing write or commit span already traces this projection bookkeeping.
