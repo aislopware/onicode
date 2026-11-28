@@ -5082,3 +5082,4 @@ e5c3c63a21	take	CONFLICT next to Onicode's keepSubagentModelCopy (export and imp
 76acabd0a3	take	test CONFLICT beside Onicode's pwsh -v row: both kept
 bf20a2ea47	take	taken as is (Windows hosts only)
 a2332bc105	take	test CONFLICT beside Onicode's liveThoughtLine block: both kept; shared work-log code, so desktop and mobile both get it
+37fdaf045c	take	comment conflict, upstream's comment taken; test uses Onicode's async setup() and gets the asset resource from the URL mock (the large preview calls it with a null resource first)
