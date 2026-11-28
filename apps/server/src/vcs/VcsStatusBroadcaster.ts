@@ -59,18 +59,37 @@ const UNREADABLE_HEAD = "unreadable";
 // Edits outside a turn move no ref, so idle polls still re-read local status this often.
 const POLLS_PER_FORCED_LOCAL_READ = 4;
 
-// A checkout raises HEAD and HEAD.lock events in either order and refreshes once; a soft reset
-// leaves HEAD as it was and raises only the HEAD.lock one.
-export function nextHeadWatch(
-  kind: "head" | "poll" | "lock",
-  reported: boolean,
-  checkoutAwaitsLock: boolean,
-): { readonly refresh: boolean; readonly checkoutAwaitsLock: boolean } {
-  if (kind === "lock")
-    return { refresh: !(reported && checkoutAwaitsLock), checkoutAwaitsLock: false };
-  if (reported) return { refresh: false, checkoutAwaitsLock };
-  return { refresh: true, checkoutAwaitsLock: kind === "head" };
-}
+const fileIdentity = (info: FileSystem.File.Info) =>
+  `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`;
+
+// What a ref move changes: HEAD for a checkout, the branch ref for a soft reset, ref and index for a
+// commit. One move raises several events (Linux reports HEAD.lock's create and unlink as two
+// Removes), so an event refreshes only when this differs from what the previous event saw.
+export const checkoutState = Effect.fnUntraced(function* (
+  headIdentity: string,
+  headPath: string,
+  commonDirectory: string,
+) {
+  if (headIdentity === UNREADABLE_HEAD) return UNREADABLE_HEAD;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const ref = yield* fs.readFileString(headPath).pipe(
+    Effect.map((head) => /^ref: (refs\/\S+)/u.exec(head)?.[1]),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const files = [
+    path.join(path.dirname(headPath), "index"),
+    path.join(commonDirectory, "packed-refs"),
+    ...(ref ? [path.join(commonDirectory, ref)] : []),
+  ];
+  const identities = yield* Effect.forEach(files, (file) =>
+    fs.stat(file).pipe(
+      Effect.map(fileIdentity),
+      Effect.orElseSucceed(() => "absent"),
+    ),
+  );
+  return [headIdentity, ...identities].join("|");
+});
 
 function boundedDiagnosticValue(value: string): string {
   return value.slice(0, MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH);
@@ -1366,29 +1385,32 @@ export const make = Effect.gen(function* () {
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),
       );
+    const commonDirectory = yield* fs.readFileString(path.join(headDirectory, "commondir")).pipe(
+      Effect.map((v) => (v.trim() ? path.resolve(headDirectory, v.trim()) : headDirectory)),
+      Effect.orElseSucceed(() => headDirectory),
+    );
     const reftableDirs: Array<string> = [];
     const headReftable = path.resolve(headDirectory, "reftable");
     if (yield* isDir(headReftable)) {
       reftableDirs.push(headReftable);
-      const common = yield* fs.readFileString(path.join(headDirectory, "commondir")).pipe(
-        Effect.map((v) => (v.trim() ? path.resolve(headDirectory, v.trim(), "reftable") : null)),
-        Effect.orElseSucceed(() => null),
-      );
-      if (common && common !== headReftable && (yield* isDir(common))) reftableDirs.push(common);
+      const common = path.resolve(commonDirectory, "reftable");
+      if (common !== headReftable && (yield* isDir(common))) reftableDirs.push(common);
     }
     // Reftable repos keep a static HEAD placeholder, so the check also covers each tables.list.
     const identityFiles = [headPath, ...reftableDirs.map((dir) => path.join(dir, "tables.list"))];
     const headIdentity = Effect.forEach(identityFiles, (file) =>
       fs.stat(file).pipe(
-        Effect.map(
-          (info) =>
-            `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`,
-        ),
+        Effect.map(fileIdentity),
         Effect.orElseSucceed(() => UNREADABLE_HEAD),
       ),
     ).pipe(Effect.map((ids) => (ids.includes(UNREADABLE_HEAD) ? UNREADABLE_HEAD : ids.join("|"))));
+    const readCheckoutState = (head: string) =>
+      checkoutState(head, headPath, commonDirectory).pipe(
+        withFileSystem,
+        Effect.provideService(Path.Path, path),
+      );
     const seenHead = yield* SubscriptionRef.make(yield* headIdentity);
-    let checkoutAwaitsLock = false;
+    let seenState = yield* readCheckoutState(yield* SubscriptionRef.get(seenHead));
     const watching = yield* Deferred.make<void>();
     // Subscribers wait for the watch and for the check that covers its start.
     const covered = Deferred.await(watching).pipe(
@@ -1445,25 +1467,13 @@ export const make = Effect.gen(function* () {
             name === "HEAD" || name === "index" || (name === "HEAD.lock" && event._tag === "Remove")
           );
         }),
-        Stream.map((event) => {
-          const name = path.basename(event.path);
-          return name === "HEAD"
-            ? ("head" as const)
-            : name === "index"
-              ? ("index" as const)
-              : ("lock" as const);
-        }),
         // A checkout made as the watch starts raises no event on macOS. Reftable repos keep a static
         // HEAD placeholder and replace tables.list (and commondir's in worktrees) instead.
         Stream.merge(
           Stream.mergeAll(
             [
-              pollUnreportedChanges(headIdentity, seenHead, covered).pipe(
-                Stream.map(() => "poll" as const),
-              ),
-              ...reftableDirs.map((dir) =>
-                watchReftable(dir).pipe(Stream.map(() => "reftable" as const)),
-              ),
+              pollUnreportedChanges(headIdentity, seenHead, covered),
+              ...reftableDirs.map(watchReftable),
             ],
             { concurrency: "unbounded" },
           ),
@@ -1476,24 +1486,17 @@ export const make = Effect.gen(function* () {
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
         ),
-        // An event for a HEAD or tables.list change the check above already published is dropped
-        // here; index updates always refresh.
-        Stream.filterEffect((kind) =>
-          kind === "index"
-            ? Effect.succeed(true)
-            : Effect.gen(function* () {
-                const head = yield* headIdentity;
-                const reported =
-                  head !== UNREADABLE_HEAD && head === (yield* SubscriptionRef.get(seenHead));
-                if (!reported) yield* SubscriptionRef.set(seenHead, head);
-                const next = nextHeadWatch(
-                  kind === "reftable" ? "poll" : kind,
-                  reported,
-                  checkoutAwaitsLock,
-                );
-                checkoutAwaitsLock = next.checkoutAwaitsLock;
-                return next.refresh;
-              }),
+        Stream.filterEffect(() =>
+          Effect.gen(function* () {
+            const head = yield* headIdentity;
+            const reported =
+              head !== UNREADABLE_HEAD && head === (yield* SubscriptionRef.get(seenHead));
+            if (!reported) yield* SubscriptionRef.set(seenHead, head);
+            const state = yield* readCheckoutState(head);
+            const changed = state === UNREADABLE_HEAD || state !== seenState;
+            seenState = state;
+            return changed;
+          }),
         ),
         // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),

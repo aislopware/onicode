@@ -15,6 +15,7 @@ import {
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
+  beginDraftBranchPick,
   offersWorkspaceModes,
 } from "./BranchToolbar.logic";
 
@@ -451,5 +452,48 @@ describe("resolveConfirmedSelectedRef", () => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
+  });
+});
+
+describe("beginDraftBranchPick", () => {
+  const draftStore = (draft: { worktreePath: string | null }) => {
+    let state = { draft };
+    const listeners = new Set<(next: typeof state) => void>();
+    return {
+      getState: () => state,
+      subscribe: (listener: (next: typeof state) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      set: (next: { worktreePath: string | null }) => {
+        state = { ...state, draft: next };
+        for (const listener of listeners) listener(state);
+      },
+      listeners,
+    };
+  };
+  const readDraft = (state: { draft: { worktreePath: string | null } }) => state.draft;
+
+  it("stops watching the draft once the pick settles", () => {
+    const store = draftStore({ worktreePath: null });
+    const pick = beginDraftBranchPick(new Map(), "draft", store, readDraft);
+    expect(store.listeners.size).toBe(1);
+    pick.settle();
+    expect(store.listeners.size).toBe(0);
+    expect(pick.isCurrent()).toBe(false);
+  });
+
+  it("goes stale on a workspace change or a later pick, leaving one watcher", () => {
+    const picks = new Map();
+    const store = draftStore({ worktreePath: null });
+    const moved = beginDraftBranchPick(picks, "draft", store, readDraft);
+    store.set({ worktreePath: "/repo/wt" });
+    expect([moved.isCurrent(), store.listeners.size]).toEqual([false, 0]);
+
+    const first = beginDraftBranchPick(picks, "draft", store, readDraft);
+    const second = beginDraftBranchPick(picks, "draft", store, readDraft);
+    expect([first.isCurrent(), second.isCurrent(), store.listeners.size]).toEqual([false, true, 1]);
+    first.settle();
+    expect([second.isCurrent(), store.listeners.size]).toEqual([true, 1]);
   });
 });
