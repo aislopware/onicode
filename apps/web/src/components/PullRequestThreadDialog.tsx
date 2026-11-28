@@ -200,10 +200,7 @@ export function PullRequestThreadDialog({
   const errorMessage =
     validationMessage ??
     (checkoutError?.target === checkoutTarget ? checkoutError.message : null) ??
-    // The lookup is for the debounced reference; while typing it describes the previous one.
-    (resolvedPullRequest === null && parsedReference === parsedDebouncedReference
-      ? pullRequestResolution.error
-      : null);
+    (!isResolving && resolvedPullRequest === null ? pullRequestResolution.error : null);
 
   return (
     <Dialog
