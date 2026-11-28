@@ -5099,3 +5099,4 @@ a9f5749484	take	taken as is; Sidebar row-render test green
 79355c03b2	take	taken as is; app window keeps its native UA
 e65c4c3fc4	skip	kept Onicode's provider rail tooltips: they use the app-root SharedTooltipProvider, which already reopens at once within TOOLTIP_WARM_MS; a nested TooltipProvider adds nothing
 15e7c2e529	take	taken as is
+98d00da284	take	taken as is
