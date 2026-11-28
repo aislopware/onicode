@@ -5124,3 +5124,4 @@ a42b26d5d6	take	taken as is
 d7be1b9a82	take	kept Onicode's empty-state flex classes on the archive/SQLite scrollers and added upstream's tabIndex + select-all handler; test builds its zip with fflate (Onicode dropped jszip)
 b7bd0f545c	take	test adapted: fflate docx fixture (no jszip), await using Onicode's async setup()
 ea2437d5a8	take	taken as is
+420314ce41	take	kept Onicode's (?!:) guard after the SCP host colon and took upstream's repeated-slash match and collapse
