@@ -9,6 +9,7 @@ export interface PastedTextRun {
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
 // backticks, brackets, and emphasis or strikethrough runs (user remark-gfm sets singleTilde: false).
+// Outside a link label a closing bracket stays bare: `\[…\]` would read as display math.
 const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|\*+|_+|~{2,}/g;
 
 function escapedByBackslash(text: string, index: number): boolean {
@@ -27,6 +28,7 @@ export function escapeMarkdownProse(text: string, { label = false } = {}): strin
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
     const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : Infinity;
     return word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+      if (match === "]" && !label) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (offset >= driveStart) {
