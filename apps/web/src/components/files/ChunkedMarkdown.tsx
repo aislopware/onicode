@@ -1,18 +1,12 @@
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
 
 import { markdownFragmentSlug } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
-import { isMacPlatform } from "~/lib/utils";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { LineCappedText, useMoreCharactersLabel } from "./shownText";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import {
@@ -67,25 +61,6 @@ function pieceHeading(piece: Element, target: HeadingTarget): HTMLElement | null
     if (markdownFragmentSlug(`#${element.id}`) === target.id) return element;
   }
   return null;
-}
-
-function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
-  const mac = isMacPlatform(navigator.platform);
-  const selectAll =
-    event.key.toLowerCase() === "a" &&
-    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
-    !event.shiftKey &&
-    !event.altKey;
-  // React bubbles keys from portaled children (the image dialog) through this surface.
-  if (
-    !selectAll ||
-    !(event.target instanceof Node) ||
-    !event.currentTarget.contains(event.target)
-  ) {
-    return;
-  }
-  event.preventDefault();
-  window.getSelection()?.selectAllChildren(event.currentTarget);
 }
 
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
