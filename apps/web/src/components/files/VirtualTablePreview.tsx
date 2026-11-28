@@ -11,6 +11,7 @@ import {
   useMoreCharactersLabel,
 } from "./shownText";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedRowPositions = createPositionMemory<{
@@ -149,6 +150,7 @@ export default function VirtualTablePreview(props: {
           aria-colcount={props.source ? undefined : props.columns}
           className="flex h-full min-h-0 flex-col text-xs"
           style={{ width: tableWidth }}
+          onKeyDown={selectRenderedContentOnSelectAll}
         >
           {!props.source ? (
             <div
