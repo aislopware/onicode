@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { SnapShotSource } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -397,4 +397,57 @@ describe("ExpandedImageDialog", () => {
       expect(overlaps && getComputedStyle(element).visibility === "visible").toBe(false);
     }
   });
+
+  it.each([
+    { gesture: "backdrop to image", closes: false },
+    { gesture: "image to backdrop", closes: false },
+    { gesture: "backdrop to backdrop", closes: true },
+  ])(
+    "a press dragged from the $gesture closes the preview: $closes",
+    async ({ gesture, closes }) => {
+      await page.viewport(1280, 800);
+      const onClose = vi.fn();
+      await using screen = await render(
+        <ExpandedImageDialog
+          preview={{ images: [{ src: PIXEL, name: "shot.png" }], index: 0 }}
+          onClose={onClose}
+        />,
+        // The dialog renders no links and reads no route.
+        { router: false },
+      );
+      const image = screen.getByRole("img", { name: "shot.png", exact: true });
+      await expect.element(image).toBeVisible();
+      const close = screen.getByRole("button", { name: "Close image preview" }).element();
+      const closeBox = close.getBoundingClientRect();
+      const imageBox = image.element().getBoundingClientRect();
+      // The empty header beside Close, which closes on a plain click like the header test above.
+      const empty = { x: closeBox.left - 30, y: closeBox.top + closeBox.height / 2 };
+      const onImage = {
+        x: imageBox.left + imageBox.width / 2,
+        y: imageBox.top + imageBox.height / 2,
+      };
+      const from = gesture.startsWith("image") ? onImage : empty;
+      const to = gesture.endsWith("image") ? onImage : empty;
+      const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+        cdp().send("Input.dispatchMouseEvent", {
+          type,
+          x: frame.left + x,
+          y: frame.top + y,
+          button: "left",
+          buttons: type === "mouseReleased" ? 0 : 1,
+          clickCount: 1,
+        });
+
+      await mouse("mousePressed", from.x, from.y);
+      await mouse("mouseMoved", to.x, to.y);
+      await mouse("mouseReleased", to.x, to.y);
+
+      if (closes) await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+      else {
+        await expect.element(image).toBeVisible();
+        expect(onClose).not.toHaveBeenCalled();
+      }
+    },
+  );
 });

@@ -164,6 +164,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
   };
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  // Where the press behind the next click started; null once it ended elsewhere, so a drag across
+  // an empty area does not close. A click with no press (keyboard, scripted) has none to check.
+  const pressTargetRef = useRef<EventTarget | null | undefined>(undefined);
   const imageCount = preview.images.length;
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
@@ -213,6 +216,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   };
 
   const closeFromBackdrop = (event: MouseEvent) => {
+    const pressTarget = pressTargetRef.current;
+    pressTargetRef.current = undefined;
+    if (pressTarget !== undefined && pressTarget !== event.target) return;
     if (event.target === event.currentTarget && !editing) close();
   };
 
@@ -306,6 +312,13 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           return false;
         }}
         finalFocus={() => returnFocus.target}
+        onPointerDown={(event) => {
+          pressTargetRef.current = event.target;
+        }}
+        // A press released elsewhere still clicks their common ancestor.
+        onPointerUp={(event) => {
+          if (event.target !== pressTargetRef.current) pressTargetRef.current = null;
+        }}
         onClick={closeFromBackdrop}
       >
         <DialogTitle className="sr-only">
