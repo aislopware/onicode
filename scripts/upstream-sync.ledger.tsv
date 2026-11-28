@@ -5074,3 +5074,4 @@ b0459492bd	take	docs CONFLICT: Onicode's prose layout kept, the note added as it
 263d3488fd	take	kept Onicode's app-wide TooltipProvider (__root.tsx, one group for the app) over upstream's per-panel providers in MessagesTimeline and ThreadRelationshipsPanel: the root already shares the delay in the app, and a nested group would cut warmth between the timeline and the chrome around it; upstream's two tests kept, rendered under a TooltipProvider as the app root provides
 f26393ec85	take	taken as is
 919b316eb3	take	taken as is; a plain-folder task folder records null as before unless an ancestor folder holds a repository, whose branch it then records (queued for the batch fix with the task-folder branch gap)
+c1ae0e9401	take	taken as is; both pinned indexes exist (migrations 055, 075); the shell's pending-item read gains one indexed UNION branch, plan asserted by the new ProjectionStore test
