@@ -5058,3 +5058,4 @@ c8f8f8df8f	take	taken as is
 59c044c629	take	CONFLICT: Onicode passes extraData inline (its fragment-click handler and extraData const are gone), so the workspace revision prefix went there; the test uses await using for Onicode's async setup()
 8bca5f825f	take	CONFLICT in docs/user/composer.md: kept Onicode's prose and added what plain mode now also turns off
 c48413adf9	take	CONFLICT: took upstream's git currentBranch over Onicode's HEAD-file read (reftable HEAD names no branch); the testkit's currentBranch now trims ASCII whitespace only, like the real service, so the U+3000 branch case keeps passing
+9b8d4f30be	take	kept Onicode's created_by update (agent edits become agent-authored); dropped creation_source overwrite
