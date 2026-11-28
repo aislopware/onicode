@@ -50,6 +50,7 @@ import {
   useState,
 } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { m } from "~/i18n/messages";
 
@@ -71,7 +72,7 @@ import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions"
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { useProjects, useServerConfig } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -419,15 +420,18 @@ export function PullRequestDetailPanel({
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const resolve = useMessages();
-  const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
     (project) =>
       project.id === requestedReference.projectId && project.environmentId === environmentId,
   );
   const repositoryIdentity = project?.repositoryIdentity;
-  const supportsThreadPullRequests = environmentConfigs.get(environmentId) !== undefined;
+  const supportsThreadPullRequests = useServerConfig(
+    environmentId,
+    (config) => config !== undefined,
+  );
   const reference = internPullRequestReference(
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
@@ -1814,12 +1818,12 @@ export function PullRequestDetailPanel({
                         "{count, plural, one {{formatted} changed file} other {{formatted} changed files}}",
                         {
                           count: detail.changedFiles,
-                          formatted: detail.changedFiles.toLocaleString(),
+                          formatted: detail.changedFiles.toLocaleString(locale),
                         },
                       )}
                     >
                       <FileDiffIcon aria-hidden className="size-3 self-center" />
-                      {detail.changedFiles.toLocaleString()}
+                      {detail.changedFiles.toLocaleString(locale)}
                     </span>
                     <PullRequestChangeBreakdownStat
                       environmentId={environmentId}
@@ -1936,7 +1940,7 @@ export function PullRequestDetailPanel({
                 }
                 files={gt("{count, plural, one {{formatted} file} other {{formatted} files}}", {
                   count: detail.changedFiles,
-                  formatted: detail.changedFiles.toLocaleString(),
+                  formatted: detail.changedFiles.toLocaleString(locale),
                 })}
                 diffStat={
                   <PullRequestChangeBreakdownStat
@@ -2039,7 +2043,7 @@ export function PullRequestDetailPanel({
                             "{count, plural, one {{formatted} comment} other {{formatted} comments}}",
                             {
                               count: detail.commentCount,
-                              formatted: detail.commentCount.toLocaleString(),
+                              formatted: detail.commentCount.toLocaleString(locale),
                             },
                           )
                     }
@@ -2049,7 +2053,7 @@ export function PullRequestDetailPanel({
                       ? "-"
                       : activityPending
                         ? "…"
-                        : detail.commentCount.toLocaleString()}
+                        : detail.commentCount.toLocaleString(locale)}
                   </span>
                   <span
                     className="inline-flex items-center gap-1"
@@ -2060,7 +2064,7 @@ export function PullRequestDetailPanel({
                             "{count, plural, one {{formatted} commit} other {{formatted} commits}}",
                             {
                               count: detail.commits.length,
-                              formatted: detail.commits.length.toLocaleString(),
+                              formatted: detail.commits.length.toLocaleString(locale),
                             },
                           )
                     }
@@ -2070,7 +2074,7 @@ export function PullRequestDetailPanel({
                       ? "-"
                       : activityPending
                         ? "…"
-                        : detail.commits.length.toLocaleString()}
+                        : detail.commits.length.toLocaleString(locale)}
                   </span>
                   {approvalCount > 0 ? (
                     <span
@@ -2080,11 +2084,11 @@ export function PullRequestDetailPanel({
                       )}
                     >
                       <PullRequestReviewOutcomeIcon outcome="approved" className="size-3" />
-                      <span aria-hidden>{approvalCount.toLocaleString()}</span>
+                      <span aria-hidden>{approvalCount.toLocaleString(locale)}</span>
                       <span className="sr-only">
                         {gt(
                           "{count, plural, one {{formatted} approval} other {{formatted} approvals}}",
-                          { count: approvalCount, formatted: approvalCount.toLocaleString() },
+                          { count: approvalCount, formatted: approvalCount.toLocaleString(locale) },
                         )}
                       </span>
                     </span>

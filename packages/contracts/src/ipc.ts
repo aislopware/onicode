@@ -1006,6 +1006,22 @@ export const DesktopPreviewTunnelAccessResolutionInputSchema = Schema.Struct({
   url: Schema.NullOr(Schema.String),
 });
 
+/** An HTTP auth challenge from a desktop tab, held until the person answers it. */
+export const DesktopPreviewAuthRequestSchema = Schema.Struct({
+  requestId: Schema.String,
+  tabId: Schema.String,
+  origin: Schema.String,
+  /** The site's own text, empty when it sent none. */
+  realm: Schema.String,
+});
+export type DesktopPreviewAuthRequest = typeof DesktopPreviewAuthRequestSchema.Type;
+
+export const DesktopPreviewAuthResolutionInputSchema = Schema.Struct({
+  requestId: Schema.String,
+  /** Null cancels, and the page shows the site's 401 response. */
+  credentials: Schema.NullOr(Schema.Struct({ username: Schema.String, password: Schema.String })),
+});
+
 /** A loopback port of another environment, reachable on this machine's 127.0.0.1. */
 export const DesktopPortForwardSchema = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1398,6 +1414,15 @@ export interface DesktopPreviewBridge {
     listener: (request: DesktopPreviewTunnelAccessRequest) => void,
   ) => () => void;
   resolveTunnelAccess: (requestId: string, url: string | null) => Promise<void>;
+  /** Every pending HTTP auth challenge of the desktop tabs, sent again on each change. */
+  onAuthRequests: (
+    listener: (requests: ReadonlyArray<DesktopPreviewAuthRequest>) => void,
+  ) => () => void;
+  listAuthRequests: () => Promise<ReadonlyArray<DesktopPreviewAuthRequest>>;
+  resolveAuthRequest: (
+    requestId: string,
+    credentials: { readonly username: string; readonly password: string } | null,
+  ) => Promise<void>;
   /** Forwards an environment's loopback port to this machine until stopped or the app quits. */
   forwardPort: (environmentId: EnvironmentId, remotePort: number) => Promise<DesktopPortForward>;
   stopPortForward: (environmentId: EnvironmentId, remotePort: number) => Promise<void>;

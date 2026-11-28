@@ -29,6 +29,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { memo, useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -93,6 +94,7 @@ const RepositorySection = memo(function RepositorySection(props: {
     useMessages(),
   );
   const summary = repositorySectionSummary(status.data);
+  const locale = useFormattingLocale();
   const Chevron = props.expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
@@ -132,10 +134,10 @@ const RepositorySection = memo(function RepositorySection(props: {
               {summary.changedFiles > 0 ? (
                 <>
                   <span className="text-diff-addition-foreground">
-                    +{formatDiffCount(summary.insertions)}
+                    +{formatDiffCount(summary.insertions, locale)}
                   </span>
                   <span className="text-diff-deletion-foreground">
-                    -{formatDiffCount(summary.deletions)}
+                    -{formatDiffCount(summary.deletions, locale)}
                   </span>
                 </>
               ) : null}

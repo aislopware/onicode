@@ -1,7 +1,10 @@
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { expect, it } from "vite-plus/test";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { displayedPlanMarkdown } from "./proposedPlanText.ts";
+
+const proposedPlanTitle = (markdown: string) => displayedPlanMarkdown(markdown).title;
+const stripDisplayedPlanMarkdown = (markdown: string) => displayedPlanMarkdown(markdown).markdown;
 
 it("takes the plan title from headings outside code", () => {
   for (const [open, inner, close] of [

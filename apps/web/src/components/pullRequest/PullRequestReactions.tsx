@@ -5,7 +5,8 @@ import type {
   PullRequestReactionContent,
   PullRequestRef,
 } from "@onicode/contracts";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -46,7 +47,7 @@ export function ReactionBar({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     readonly signature: string;

@@ -4,6 +4,7 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 import {
@@ -48,10 +49,11 @@ function taskScheduleLine(
   timestampFormat: TimestampFormat,
   timeZone: string | undefined,
   resolve: MessageResolver,
+  locale: string | undefined,
 ) {
   return (
     <>
-      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
+      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve, locale)}
       {task.blockedByPolicy !== undefined ? (
         ` · ${task.blockedByPolicy}`
       ) : task.enabled && task.nextRunAt !== null ? (
@@ -94,6 +96,7 @@ export function ThreadAutomationsPanel(props: {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
@@ -199,14 +202,20 @@ export function ThreadAutomationsPanel(props: {
             <SharedTooltipTrigger
               render={<div className="min-w-0 flex-1" />}
               label={task.title}
-              description={taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+              description={taskScheduleLine(
+                task,
+                timestampFormat,
+                tasksQuery.data?.timeZone,
+                m,
+                locale,
+              )}
               side="left"
             >
               <span className="block truncate text-sm font-medium text-foreground/80">
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m, locale)}
               </p>
             </SharedTooltipTrigger>
             <SharedTooltipTrigger

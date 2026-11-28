@@ -265,6 +265,7 @@ function SidebarProviderIcon(props: {
 function SidebarThreadTooltip({
   thread,
   project,
+  projectIconFallbacks,
   projectDisplayName,
   environmentLabel,
   environmentMachine,
@@ -279,6 +280,7 @@ function SidebarThreadTooltip({
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -316,7 +318,13 @@ function SidebarThreadTooltip({
       >
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
-            {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
+            {project ? (
+              <ProjectFavicon
+                project={project}
+                fallbackProjects={projectIconFallbacks}
+                className="size-3 shrink-0"
+              />
+            ) : null}
             <div className="min-w-0 truncate text-foreground/80">{projectDisplayName}</div>
           </div>
         ) : null}
@@ -618,6 +626,7 @@ type SidebarThreadRowProps = {
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
@@ -899,6 +908,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <SidebarThreadTooltip
       thread={checkoutThread}
       project={props.project}
+      projectIconFallbacks={props.projectIconFallbacks}
       projectDisplayName={props.projectDisplayName}
       environmentLabel={props.environmentLabel}
       environmentMachine={props.environmentMachine}
@@ -1417,7 +1427,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 )}
               >
                 {props.project ? (
-                  <ProjectFavicon project={props.project} className="size-4" />
+                  <ProjectFavicon
+                    project={props.project}
+                    fallbackProjects={props.projectIconFallbacks}
+                    className="size-4"
+                  />
                 ) : null}
               </span>
             )}
@@ -1623,7 +1637,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             {draftIndicator}
             {props.project ? (
-              <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+              <ProjectFavicon
+                project={props.project}
+                fallbackProjects={props.projectIconFallbacks}
+                className="size-4 shrink-0"
+              />
             ) : null}
             {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
@@ -1810,6 +1828,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   isSettled: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -1916,6 +1935,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           <SidebarThreadTooltip
             thread={checkoutThread}
             project={props.project}
+            projectIconFallbacks={props.projectIconFallbacks}
             projectDisplayName={props.projectDisplayName}
             environmentLabel={props.environmentLabel}
             environmentMachine={props.environmentMachine}
@@ -1975,6 +1995,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         {props.project ? (
           <ProjectFavicon
             project={props.project}
+            fallbackProjects={props.projectIconFallbacks}
             className={cn(
               "size-4 shrink-0 transition-[opacity,filter]",
               props.isSettled &&

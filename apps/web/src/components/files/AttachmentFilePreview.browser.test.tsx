@@ -346,7 +346,11 @@ describe("bounded binary previews", () => {
           [...screen.container.querySelectorAll("tbody td")].map((cell) =>
             cell.textContent?.trim(),
           ),
-        ).toEqual(["docs", "3 KB", formatArchiveModifiedDate("2024-10-19T00:00:00.000")]);
+        ).toEqual([
+          "docs",
+          "3 KB",
+          formatArchiveModifiedDate("2024-10-19T00:00:00.000", undefined),
+        ]);
       }, 10_000);
     } finally {
       URL.revokeObjectURL(src);

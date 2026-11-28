@@ -36,6 +36,7 @@ import { Progress } from "../../components/ui/Progress";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import {
   nativeViewerErrorMessage,
@@ -74,22 +75,25 @@ interface ZipArchive {
 }
 
 // title and detail hold msg() strings; they resolve where they render. A nested zip error text
-// can't be told from raw text, so its code rides along and is worded at render too.
+// can't be told from raw text, and a size reads in the viewer's locale, so a zip error code or
+// a size limit rides along and is worded at render too.
 const ZipFailure = Schema.Struct({
   title: Schema.String,
   detail: Schema.String,
   zipCode: Schema.optionalKey(Schema.Literals(ZIP_ERROR_CODES)),
+  sizeLimit: Schema.optionalKey(Schema.Number),
   retry: Schema.Boolean,
 });
 type ZipFailure = typeof ZipFailure.Type;
 
 const TOO_LARGE: ZipFailure = {
   title: msg("Too large to browse here"),
-  detail: msg("Browsing works up to {size}. Save the ZIP to open it in another app.", {
-    size: formatAttachmentSize(ARCHIVE_MAX_BYTES),
-  }),
+  detail: "",
+  sizeLimit: ARCHIVE_MAX_BYTES,
   retry: false,
 };
+const tooLargeDetail = (size: string) =>
+  msg("Browsing works up to {size}. Save the ZIP to open it in another app.", { size });
 const unreadableDetail = (error: string) =>
   msg("{error} Save the ZIP to open it in another app.", { error });
 
@@ -298,6 +302,7 @@ function ZipTreeRowView(props: {
   const entry = node.entry;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const folder = entry ? null : zipFolderLabel(node.label);
   return (
     <Pressable
@@ -333,7 +338,7 @@ function ZipTreeRowView(props: {
       </Text>
       <Text className="text-xs text-foreground-muted">
         {entry
-          ? formatAttachmentSize(entry.sizeBytes, messages)
+          ? formatAttachmentSize(entry.sizeBytes, locale, messages)
           : props.collapsed
             ? gt("{count, plural, one {{count} file} other {{count} files}}", {
                 count: node.fileCount,
@@ -406,19 +411,20 @@ function ZipArchiveProgress(props: {
   const { timeLeft } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View className="flex-1 justify-center gap-3 bg-sheet px-8">
       <Text className="text-xl font-oni-semibold text-foreground">
         {props.totalBytes > 0 ? (
           <T>
-            <Var>{formatAttachmentSize(props.receivedBytes, messages)}</Var>
+            <Var>{formatAttachmentSize(props.receivedBytes, locale, messages)}</Var>
             <Text className="text-xl text-foreground-muted">
               {" "}
-              of <Var>{formatAttachmentSize(props.totalBytes, messages)}</Var>
+              of <Var>{formatAttachmentSize(props.totalBytes, locale, messages)}</Var>
             </Text>
           </T>
         ) : (
-          formatAttachmentSize(props.receivedBytes, messages)
+          formatAttachmentSize(props.receivedBytes, locale, messages)
         )}
       </Text>
       <Progress
@@ -445,6 +451,7 @@ function ZipArchiveFailure(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View className="flex-1 items-center justify-center bg-sheet px-6">
       <EmptyState
@@ -453,7 +460,11 @@ function ZipArchiveFailure(props: {
         detail={resolveMessage(
           props.failure.zipCode
             ? unreadableDetail(zipErrorText(props.failure.zipCode, resolveMessage))
-            : props.failure.detail,
+            : props.failure.sizeLimit !== undefined
+              ? tooLargeDetail(
+                  formatAttachmentSize(props.failure.sizeLimit, locale, resolveMessage),
+                )
+              : props.failure.detail,
         )}
         action={
           <View className="flex-row flex-wrap justify-center gap-3">
@@ -589,6 +600,7 @@ export function ZipArchiveView(props: {
   const { state, unlock, retry, cancel } = useZipArchive(props);
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [selection, setSelection] = useState<{
     readonly archive: ZipArchive;
     readonly entry: ZipEntry;
@@ -610,7 +622,7 @@ export function ZipArchiveView(props: {
                     "{count, plural, one {{count} file · {size}} other {{count} files · {size}}}",
                     {
                       count: archive.fileCount,
-                      size: formatAttachmentSize(props.sizeBytes, messages),
+                      size: formatAttachmentSize(props.sizeBytes, locale, messages),
                     },
                   )
                 : gt("{count, plural, one {{count} file} other {{count} files}}", {
@@ -730,6 +742,7 @@ function ZipEntryView(props: {
   const { entry, draftKey, maxAttachmentBytes } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const { mimeType } = entry;
   const previewKind = filePreviewKind({ name: entry.name, mimeType });
   const isText = previewKind === "text" || previewKind === "markdown" || previewKind === "html";
@@ -836,7 +849,7 @@ function ZipEntryView(props: {
     rendered,
   });
   const folders = entry.path.split("/").slice(0, -1);
-  const subtitle = `${[props.archiveName, ...folders].join(" / ")} · ${formatAttachmentSize(entry.sizeBytes, messages)}`;
+  const subtitle = `${[props.archiveName, ...folders].join(" / ")} · ${formatAttachmentSize(entry.sizeBytes, locale, messages)}`;
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
@@ -897,7 +910,7 @@ function ZipEntryView(props: {
             detail={
               content.reason === "tooBig"
                 ? gt("Previews stop at {size}. Save the file to open it in another app.", {
-                    size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, messages),
+                    size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, locale, messages),
                   })
                 : (errorDisplayMessage(content.cause, messages) ?? gt("Could not read this file."))
             }

@@ -54,6 +54,8 @@ export interface SubscriptionUsageSnapshot {
   text?: SubscriptionUsageText;
   /** The system clock setting when known, which the widget runtime cannot read. */
   is24Hour?: boolean;
+  /** The app's formatting locale, which the widget runtime cannot read either. */
+  locale?: string;
   checkedAt: number;
   providers: Array<{
     name: string;
@@ -105,20 +107,25 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
-function clockLabel(at: number, from: number, is24Hour: boolean | undefined) {
+function clockLabel(
+  at: number,
+  from: number,
+  is24Hour: boolean | undefined,
+  locale: string | undefined,
+) {
   const time = { hour: "numeric", minute: "2-digit", ...hourCycleOption(is24Hour) } as const;
   if (new Date(at).toDateString() === new Date(from).toDateString())
-    return new Date(at).toLocaleTimeString(undefined, time);
-  return new Date(at).toLocaleString(
-    undefined,
-    at - from < 6 * 86_400_000 ? { weekday: "short", ...time } : { month: "short", day: "numeric" },
-  );
+    return new Date(at).toLocaleTimeString(locale, time);
+  return at - from < 6 * 86_400_000
+    ? new Date(at).toLocaleString(locale, { weekday: "short", ...time })
+    : new Date(at).toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
 function widgetAccounts(
   window: LimitPoolWindow,
   resolve: MessageResolver,
   is24Hour: boolean | undefined,
+  locale: string | undefined,
 ): WidgetLimitAccount[] {
   const bases = window.columns.map((column) => accountName(column.account, resolve));
   // Redacted initials can collide, and the widget keys segments by name.
@@ -148,7 +155,7 @@ function widgetAccounts(
       refill: reset ? column.refillPercent : 0,
       ...(reset && {
         resetsAt,
-        reset: clockLabel(resetsAt, checkedAt, is24Hour),
+        reset: clockLabel(resetsAt, checkedAt, is24Hour, locale),
       }),
       ...(column.window.windowDurationMins && {
         durationMs: column.window.windowDurationMins * 60_000,
@@ -161,8 +168,8 @@ function widgetAccounts(
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number, is24Hour: boolean | undefined) =>
-  new Date(at).toLocaleString(undefined, {
+const resetTime = (at: number, is24Hour: boolean | undefined, locale: string | undefined) =>
+  new Date(at).toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -224,6 +231,7 @@ function subscriptionUsageProps(
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
   is24Hour: boolean | undefined,
+  locale: string | undefined,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
@@ -297,14 +305,16 @@ function subscriptionUsageProps(
                   ? isUpcoming(window.resets[0])
                     ? resolve(
                         msg("Next reset {time}", {
-                          time: resetTime(window.resets[0].at, is24Hour),
+                          time: resetTime(window.resets[0].at, is24Hour, locale),
                         }),
                       )
                     : resolve(
-                        msg("Reset {time}", { time: resetTime(window.resets[0].at, is24Hour) }),
+                        msg("Reset {time}", {
+                          time: resetTime(window.resets[0].at, is24Hour, locale),
+                        }),
                       )
                   : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve, is24Hour),
+                accounts: widgetAccounts(window, resolve, is24Hour, locale),
               }))
             : [],
         };
@@ -318,6 +328,7 @@ export function buildSubscriptionUsageSnapshot(
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
   is24Hour?: boolean,
+  locale?: string,
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -339,12 +350,14 @@ export function buildSubscriptionUsageSnapshot(
     maxWindowsPerProvider,
     resolve,
     is24Hour,
+    locale,
   );
   return {
     ...props,
     url,
     // expo-widgets cannot convert an explicit undefined into a Kotlin value.
     ...(is24Hour !== undefined && { is24Hour }),
+    ...(locale !== undefined && { locale }),
     // The Android widget counts hidden rows across providers, a note row included.
     text: subscriptionUsageText(
       resolve,

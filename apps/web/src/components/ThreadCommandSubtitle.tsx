@@ -32,6 +32,7 @@ function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktre
 
 export function ThreadCommandSubtitle(props: {
   project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectTitle: string | null;
   environmentLabel?: string | null;
   branch: string | null;
@@ -66,7 +67,11 @@ export function ThreadCommandSubtitle(props: {
       {projectLabel ? (
         <span className="inline-flex min-w-0 items-center gap-1">
           {props.project ? (
-            <ProjectFavicon project={props.project} className="size-3 shrink-0" />
+            <ProjectFavicon
+              project={props.project}
+              fallbackProjects={props.projectIconFallbacks}
+              className="size-3 shrink-0"
+            />
           ) : null}
           <span className="min-w-0 truncate">{projectLabel}</span>
           {props.environmentLabel ? (

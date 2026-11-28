@@ -141,7 +141,7 @@ describe("FileBrowserPanel", () => {
 
     await openRowMenu("README.md");
     await userEvent.click(download);
-    expect(downloadFile).toHaveBeenCalledWith("/repo", "README.md");
+    expect(downloadFile).toHaveBeenCalledWith("/repo", "/repo/README.md");
 
     // Hover can take focus when the keyboard menu reopens under the pointer.
     await commands.resetPointer();

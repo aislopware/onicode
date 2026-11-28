@@ -5,6 +5,7 @@ import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments"
 import type { OfficePreviewKind } from "@onicode/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
@@ -78,6 +79,7 @@ function ExtendedOfficeViewer(props: {
   readonly sizeBytes?: number;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -264,7 +266,7 @@ function ExtendedOfficeViewer(props: {
   }[navigation];
   const sizeDetails =
     fileSize !== undefined
-      ? ` · ${fileSize === 0 ? gt("0 bytes") : formatAttachmentSize(fileSize, messages)}`
+      ? ` · ${fileSize === 0 ? gt("0 bytes") : formatAttachmentSize(fileSize, locale, messages)}`
       : "";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -324,12 +326,12 @@ function ExtendedOfficeViewer(props: {
           {gt("Sheet {page} of {count}", { page: String(page + 1), count: String(count) })} ·{" "}
           {gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
             count: sheet.rowCount,
-            formatted: sheet.rowCount.toLocaleString(),
+            formatted: sheet.rowCount.toLocaleString(locale),
           })}{" "}
           ·{" "}
           {gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
             count: sheet.columns,
-            formatted: sheet.columns.toLocaleString(),
+            formatted: sheet.columns.toLocaleString(locale),
           })}
           {sizeDetails}
         </div>

@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import { presentThreadShell, threadRuntimeIsActive, threadShowsConnection } from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -295,10 +295,18 @@ export function createEnvironmentThreadShellAtoms(input: {
       scopedThreads.set(thread, byEnvironment);
     }
     const request = subagentRequests.get(thread.id) ?? null;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}`;
+    const baseKey = `${environmentId}:${request ?? ""}`;
+    let base = byEnvironment.get(baseKey);
+    if (base === undefined) {
+      base = presentThreadShell(environmentId, thread, request);
+      byEnvironment.set(baseKey, base);
+    }
+    // A flicker of the connection then re-renders only the rows that show it.
+    if (connectionPhase === undefined || !threadShowsConnection(base)) return base;
+    const key = `${baseKey}:${connectionPhase}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
-      value = { ...presentThreadShell(environmentId, thread, request), connectionPhase };
+      value = { ...base, connectionPhase };
       byEnvironment.set(key, value);
     }
     return value;

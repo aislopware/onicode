@@ -4,6 +4,10 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../state/project-icon-fallbacks";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
@@ -336,6 +340,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ),
     [projects, selectedEnvironmentId, projectGroupingMode, m],
   );
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(projectGroupingMode);
   const hasSearchQuery = props.searchQuery.trim().length > 0;
   const projectByKey = (() => {
     const map = new Map<string, EnvironmentProject>();
@@ -484,6 +489,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 selectedThreadKey)
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
+          projectIconFallbacks={
+            projectIconFallbacksByKey.get(pendingScopeKey) ?? NO_PROJECT_ICON_FALLBACKS
+          }
           environmentLabel={
             Object.keys(props.savedConnectionsById).length > 1
               ? (props.savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ??
@@ -551,6 +559,10 @@ export function HomeScreen(props: HomeScreenProps) {
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
+        projectIconFallbacks={
+          projectIconFallbacksByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ??
+          NO_PROJECT_ICON_FALLBACKS
+        }
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
@@ -610,6 +622,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ExtraData = {
     activeNewTask,
     projectByKey,
+    projectIconFallbacksByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
     listEnvironments,
     savedConnectionsById: props.savedConnectionsById,

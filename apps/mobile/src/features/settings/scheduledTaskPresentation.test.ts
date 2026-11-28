@@ -2,9 +2,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { formatNextScheduledTaskRun, formatScheduledTimeOfDay } from "./scheduledTaskPresentation";
 
-// The host locale's clock for a wall time, so these pass in any locale.
 function clock(hourCycle: "h12" | "h23", hour: number, minute: number) {
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-US", {
     hour: "numeric",
     minute: "2-digit",
     hourCycle,
@@ -37,10 +36,10 @@ describe("formatNextScheduledTaskRun", () => {
 
 describe("formatScheduledTimeOfDay", () => {
   it("follows the system clock and keeps midnight at 00", () => {
-    expect(formatScheduledTimeOfDay("17:30", true)).toBe(clock("h23", 17, 30));
-    expect(formatScheduledTimeOfDay("17:30", false)).toBe(clock("h12", 17, 30));
-    expect(formatScheduledTimeOfDay("0:05", true)).toBe(clock("h23", 0, 5));
-    expect(formatScheduledTimeOfDay("0:05", true)).not.toContain("24");
+    expect(formatScheduledTimeOfDay("17:30", true, "en-US")).toBe(clock("h23", 17, 30));
+    expect(formatScheduledTimeOfDay("17:30", false, "en-US")).toBe(clock("h12", 17, 30));
+    expect(formatScheduledTimeOfDay("0:05", true, "en-US")).toBe(clock("h23", 0, 5));
+    expect(formatScheduledTimeOfDay("0:05", true, "en-US")).not.toContain("24");
   });
 
   it("keeps a wall time that today's DST gap skips", () => {
@@ -49,7 +48,7 @@ describe("formatScheduledTimeOfDay", () => {
     vi.useFakeTimers({ now: Date.parse("2026-03-08T12:00:00.000Z") });
     try {
       process.env.TZ = "America/New_York";
-      expect(formatScheduledTimeOfDay("02:30", false)).toBe(clock("h12", 2, 30));
+      expect(formatScheduledTimeOfDay("02:30", false, "en-US")).toBe(clock("h12", 2, 30));
     } finally {
       vi.useRealTimers();
       if (previous === undefined) delete process.env.TZ;

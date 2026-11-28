@@ -41,6 +41,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useProjectIconFallbacks } from "../../hooks/useProjectIconFallbacks";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -87,6 +88,7 @@ export const ChatHeader = memo(function ChatHeader({
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
+  const activeProjectIconFallbacks = useProjectIconFallbacks(activeProject);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
@@ -272,7 +274,11 @@ export const ChatHeader = memo(function ChatHeader({
                   </>
                 }
               >
-                <ProjectFavicon project={activeProject} className="size-3.5" />
+                <ProjectFavicon
+                  project={activeProject}
+                  fallbackProjects={activeProjectIconFallbacks}
+                  className="size-3.5"
+                />
                 <MiddleTruncate
                   data-slot="workspace-breadcrumb-text"
                   value={activeProjectName ?? ""}

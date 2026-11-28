@@ -57,7 +57,7 @@ import {
   outsideAgentSessions,
 } from "../agent-access/agentAccess.logic";
 import { usePublicAccess } from "../agent-access/usePublicAccess";
-import { formatMessageTimestamp } from "../threads/messageTimestamp";
+import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import { useEnvironmentQuery } from "../../state/query";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -245,7 +245,11 @@ function CloudApps({
     m,
   );
   const { write, pending, error } = usePublicAccessWriter(environmentId);
-  const statusText = status === null ? null : publicAccessStatusText(status, m);
+  // Right after public agents turn on, Funnel still reports off until it starts.
+  const statusText =
+    status === null
+      ? null
+      : publicAccessStatusText(agents && status._tag === "off" ? { _tag: "starting" } : status, m);
   if (mcpUrl !== null) {
     return (
       <SettingsSection title={gt("Cloud apps")}>
@@ -579,15 +583,16 @@ function ConnectedAgentRow(props: {
   readonly onRevoke: () => void;
 }) {
   const gt = useGT();
+  const formatTime = useMessageTimeFormatter();
   const { session } = props;
   const live = session.connected;
   const status = live
     ? gt("Connected", { $context: "connection status" })
     : // Calls to /mcp do not record a connection, so an agent in use may have none.
       session.lastConnectedAt === null
-      ? gt("Added {time}", { time: formatMessageTimestamp(DateTime.formatIso(session.issuedAt)) })
+      ? gt("Added {time}", { time: formatTime(DateTime.formatIso(session.issuedAt)) })
       : gt("Last connected {time}", {
-          time: formatMessageTimestamp(DateTime.formatIso(session.lastConnectedAt)),
+          time: formatTime(DateTime.formatIso(session.lastConnectedAt)),
         });
   // Older clients read the few scopes they know; the whole grant is in permissions.
   const scopes = session.permissions ?? session.scopes;

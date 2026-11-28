@@ -78,7 +78,7 @@ function layerElectronWindow(destroyAll: Effect.Effect<void> = Effect.void) {
     clearMain: () => Effect.void,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
-    sendAll: () => Effect.void,
+    sendMain: () => Effect.void,
     destroyAll,
     syncAllAppearance: () => Effect.void,
   });

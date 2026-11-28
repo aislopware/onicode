@@ -1,6 +1,8 @@
 import { DEFAULT_THEMES, disposeHighlighter, preloadHighlighter, Virtualizer } from "@pierre/diffs";
+import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import {
   EnvironmentId,
+  ProjectId,
   ThreadId,
   type ProjectReadFileResult,
   type ScopedThreadRef,
@@ -11,7 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { loadSharedHighlighter } from "../../../test/highlighter";
 import { act, fakeTimers, render } from "../../../test/render";
-import type { DraftId } from "~/composerDraftStore";
+import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "~/composerDraftStore";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
 import { MAX_SHOWN_LINE_CHARS } from "./shownText";
@@ -23,6 +25,7 @@ import {
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
+  fileError: null as string | null,
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
@@ -34,6 +37,7 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  downloadFile: vi.fn<(cwd: string, path: string | Promise<string>) => Promise<void>>(),
 }));
 
 vi.mock(import("@onicode/client-runtime/state/runtime"), async (original) => ({
@@ -143,6 +147,7 @@ vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
+vi.mock(import("./useFileDownload"), () => ({ useFileDownload: () => state.downloadFile }));
 vi.mock(import("./FileBrowserPanel"), () => ({
   default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
     <div role="tree">
@@ -170,11 +175,11 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
     data: state.file,
-    error: null,
+    error: state.fileError,
     isPending: false,
     readError: null,
     isNotFile: false,
-    isFile: true,
+    isFile: state.fileError === null,
     refresh: vi.fn(),
   }),
   getOptimisticProjectFileQueryData: () => state.optimistic,
@@ -206,6 +211,7 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.fileError = null;
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
@@ -215,6 +221,7 @@ function setup() {
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.downloadFile.mockReset().mockResolvedValue(undefined);
   return {
     async [Symbol.asyncDispose]() {
       for (const [index, key] of keys.entries()) {
@@ -300,7 +307,17 @@ describe("large file previews", () => {
       truncated: true,
     };
     state.assetUrl = { _tag: "Failure", reason: "preview-type" };
-    await using screen = await render(filePreview("server.log", null, "draft-1" as DraftId));
+    const drafts = useComposerDraftStore.getState();
+    using _drafts = { [Symbol.dispose]: () => useComposerDraftStore.setState(drafts, true) };
+    const draftId = DraftId.make("draft-1");
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(environmentId, ProjectId.make("project")),
+      draftId,
+      {
+        threadId: threadRef.threadId,
+      },
+    );
+    await using screen = await render(filePreview("server.log", null, draftId));
     await expect.element(screen.getByText("second line")).toBeVisible();
     await expect.element(screen.getByText(/Preview limited to the first 1 MB/)).toBeVisible();
     expect(screen.container.textContent).not.toContain("Unable to load file preview");
@@ -310,8 +327,23 @@ describe("large file previews", () => {
 
     // Any other failure is retryable, not a reason to stop at the first megabyte.
     state.assetUrl = { _tag: "Failure" };
-    await screen.rerender(filePreview("server.log", null, "draft-1" as DraftId));
+    await screen.rerender(filePreview("server.log", null, draftId));
     await expect.element(screen.getByText("Unable to load file preview.")).toBeVisible();
+
+    // Editing a queued message gives a real thread a draft target; its files keep the thread's scope.
+    const queued = { environmentId, threadId: ThreadId.make("queued-thread") };
+    state.assetUrl = { _tag: "Failure", reason: "preview-type" };
+    state.assetResources = [];
+    await screen.rerender(
+      filePreview("server.log", null, queuedRunEditDraftId(queued, "run-1"), null, queued),
+    );
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+    expect(state.assetResources).toContainEqual({
+      _tag: "media-file",
+      threadId: queued.threadId,
+      path: "/workspace/server.log",
+      disposition: "attachment",
+    });
   });
 
   // regression: the held line scrolled into view when it arrived, and again in the plain viewer
@@ -1283,6 +1315,40 @@ describe("save file", () => {
     await screen.rerender(documentPreview("mutation-1", "revision-1"));
     await expect.element(screen.getByTestId("office-preview")).toBeVisible();
     expect(screen.getByRole("button", { name: "Save file" }).elements()).toHaveLength(1);
+
+    state.fileError = "'gone.txt' does not exist.";
+    await screen.rerender(filePreview("gone.txt"));
+    await expect.element(screen.getByText("'gone.txt' does not exist.")).toBeVisible();
+    expect(screen.container.querySelector('[aria-label="Save file"]')).toBeNull();
+  });
+
+  it("keeps a file's save busy until it lands, after showing other files", async () => {
+    await using _settings = setup();
+    const saved = Promise.withResolvers<void>();
+    state.downloadFile.mockReturnValueOnce(saved.promise);
+    const text = (relativePath: string, byteLength = 1) => {
+      state.file = { relativePath, contents: "x", byteLength, truncated: byteLength > 1 };
+      return filePreview(relativePath);
+    };
+    await using screen = await render(text("a.txt"));
+    await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+    await expect.element(screen.getByRole("button", { name: "Preparing file…" })).toBeDisabled();
+
+    await screen.rerender(text("b.txt"));
+    await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+    // A file past the preview limit saves through the same download.
+    await screen.rerender(text("big.log", 2_000_000));
+    await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+    expect(state.downloadFile.mock.calls).toEqual([
+      ["/workspace", "/workspace/a.txt"],
+      ["/workspace", "/workspace/b.txt"],
+      ["/workspace", "/workspace/big.log"],
+    ]);
+
+    await screen.rerender(text("a.txt"));
+    await expect.element(screen.getByRole("button", { name: "Preparing file…" })).toBeDisabled();
+    saved.resolve();
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeEnabled();
   });
 });
 

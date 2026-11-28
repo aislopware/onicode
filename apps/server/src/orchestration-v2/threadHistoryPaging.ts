@@ -5,6 +5,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import { latestTaskListPlan } from "@onicode/shared/orchestrationV2TaskList";
 import * as Schema from "effect/Schema";
 
 /**
@@ -665,21 +666,8 @@ export function buildBoundedThreadProjection(input: {
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
-  const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
-  let latestTodoList: (typeof input.projection.plans)[number] | undefined;
-  let latestTodoListOrdinal = -1;
-  for (const plan of input.projection.plans) {
-    const ordinal = plan.runId === null ? undefined : runOrdinals.get(plan.runId);
-    if (
-      plan.kind === "todo_list" &&
-      plan.status !== "superseded" &&
-      ordinal !== undefined &&
-      ordinal >= latestTodoListOrdinal
-    ) {
-      latestTodoList = plan;
-      latestTodoListOrdinal = ordinal;
-    }
-  }
+  // Clients show this list, also once it is finished.
+  const latestTodoList = latestTaskListPlan(input.projection);
   const controlProjection = {
     ...input.projection,
     plans: input.projection.plans.filter(

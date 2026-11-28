@@ -1,4 +1,4 @@
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
+import { displayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId } from "react";
 import { findRevealRef } from "./markdownFindContext";
@@ -81,18 +81,18 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       );
     },
   });
-  const title = proposedPlanTitle(planMarkdown) ?? gt("Proposed plan");
+  const displayedPlan = displayedPlanMarkdown(planMarkdown);
+  const title = displayedPlan.title ?? gt("Proposed plan");
   const lineCount = planMarkdown.split("\n").length;
   const canCollapse = planMarkdown.length > 900 || lineCount > 20;
-  const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
   const collapsedPreview = canCollapse
-    ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 }, messages)
+    ? buildCollapsedProposedPlanPreviewMarkdown(displayedPlan, { maxLines: 10 }, messages)
     : null;
   const isCollapsed = canCollapse && !expanded;
   // Mount clipped plans during find to count hidden matches without revealing them.
   const showPreview = isCollapsed && !findActive;
   const revealRef = findRevealRef(() => setExpanded(true));
-  const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
+  const downloadFilename = buildProposedPlanMarkdownFilename(displayedPlan.title);
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
 
   const handleDownload = () => {
@@ -216,7 +216,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             />
           ) : (
             <ChatMarkdown
-              text={displayedPlanMarkdown}
+              text={displayedPlan.markdown}
               cwd={cwd}
               environmentId={environmentId}
               threadRef={threadRef}

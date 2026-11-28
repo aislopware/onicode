@@ -1,3 +1,4 @@
+import { INDEFINITE_SNOOZE_UNTIL } from "@onicode/client-runtime/state/thread-settled";
 import { RunId } from "@onicode/contracts";
 import type { TimestampFormat } from "@onicode/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -51,9 +52,8 @@ describe("usageLimitRecoveryBannerItem", () => {
 
   it("keeps Resumes copy until a later snooze wake time, then falls back to Reset", () => {
     const resetAt = new Date(2026, 9, 20, 15, 0);
-    const snoozedUntil = new Date(2026, 9, 20, 16, 0);
     const runId = RunId.make("run-1");
-    const makeScheduled = () =>
+    const makeScheduled = (snoozedUntil = new Date(2026, 9, 20, 16, 0).toISOString()) =>
       usageLimitRecoveryBannerItem({
         runId,
         errorCode: null,
@@ -61,7 +61,7 @@ describe("usageLimitRecoveryBannerItem", () => {
         stoppedAt: stoppedAt.toISOString(),
         settled: false,
         requestPending: false,
-        snoozedUntil: snoozedUntil.toISOString(),
+        snoozedUntil,
         recovery: {
           runId,
           resetAt: resetAt.toISOString(),
@@ -75,6 +75,7 @@ describe("usageLimitRecoveryBannerItem", () => {
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 15, 14).getTime());
       expect(makeScheduled().description).toBe("Resumes 16:00");
+      expect(makeScheduled(INDEFINITE_SNOOZE_UNTIL).description).toBe("Resumes when woken");
     }
     {
       using _afterSnooze = vi

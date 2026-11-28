@@ -13,6 +13,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { formatDecimal } from "../byteSize.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
@@ -206,14 +207,15 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
 
 export function formatAttachmentSize(
   sizeBytes: number,
+  locale: string | undefined,
   resolve: MFunctionType = mFallback,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
   return kilobytes >= 1024
-    ? resolve(msg("{size} MB", { size: (sizeBytes / (1024 * 1024)).toFixed(1) }))
-    : resolve(msg("{size} KB", { size: kilobytes }));
+    ? resolve(msg("{size} MB", { size: formatDecimal(sizeBytes / (1024 * 1024), locale, 1) }))
+    : resolve(msg("{size} KB", { size: formatDecimal(kilobytes, locale, 0) }));
 }
 
 export function fileAttachmentTooLargeMessage(

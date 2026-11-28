@@ -823,6 +823,7 @@ async function draftWithPrompt(
 
 function useOpenExistingProject(environment: EnvironmentOption | null) {
   const openNewTaskDraft = useOpenNewTaskDraft();
+  const navigation = useNavigation();
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
@@ -858,12 +859,14 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
           input: { projectId: existing.id, archived: false },
         })
       )._tag === "Success";
-    Dialog.alert(
-      m(msg("Project already exists")),
-      unarchived
-        ? existing.title
-        : m(msg("{title} is still archived. Try again later.", { title: existing.title })),
-    );
+    if (!unarchived || isActiveRoute(navigation, originRoute)) {
+      Dialog.alert(
+        m(msg("Project already exists")),
+        unarchived
+          ? existing.title
+          : m(msg("{title} is still archived. Try again later.", { title: existing.title })),
+      );
+    }
     void openNewTaskDraft(
       {
         environmentId: existing.environmentId,
@@ -924,7 +927,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
       environmentId: environment.environmentId,
       input: command,
     });
-    if (AsyncResult.isFailure(result)) {
+    if (AsyncResult.isFailure(result) || !isActiveRoute(navigation, originRoute)) {
       return result;
     }
     // A successful command can precede its project in the client store. The
@@ -934,6 +937,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
       15_000,
     );
     if (project === null) {
+      if (!isActiveRoute(navigation, originRoute)) return result;
       Dialog.alert(
         m(msg("Project added")),
         m(

@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { type TaskListPlan } from "../../session-logic";
+import type { TaskListPlan } from "@onicode/client-runtime/state/task-list";
 import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
@@ -30,6 +30,9 @@ export function ThreadDetailsTasks({
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
+  // Expanded rows are marked except this one, so the card's density counts the collapsed row,
+  // which for a finished list is "All done" at the same height.
+  const shownCollapsed = current ?? plan.steps.at(-1);
   const count = (
     <span
       className={cn(
@@ -89,12 +92,16 @@ export function ThreadDetailsTasks({
         </Button>
       }
     >
-      <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
+      <ul className="flex flex-col text-xs">
         {!expanded && !current ? (
           <li className="px-2.5 py-1 text-muted-foreground/60">{gt("All done")}</li>
         ) : null}
         {(expanded ? plan.steps : current ? [current] : []).map((step) => (
-          <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
+          <li
+            key={step.id}
+            data-thread-details-task-list={(expanded && step !== shownCollapsed) || undefined}
+            className="flex min-w-0 items-start gap-2 px-2.5 py-1"
+          >
             <span
               aria-hidden
               className={cn(

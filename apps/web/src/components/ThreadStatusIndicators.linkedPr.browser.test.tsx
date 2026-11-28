@@ -13,13 +13,14 @@ import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
 const environmentId = EnvironmentId.make("environment-test");
 
+const serverConfigs = () =>
+  new Map([[environmentId, { environment: { capabilities: { threadPullRequests: true } } }]]);
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   useProject: () => null,
-  useServerConfigs: (() =>
-    new Map([
-      [environmentId, { environment: { capabilities: { threadPullRequests: true } } }],
-    ])) as never,
+  useServerConfigs: (() => serverConfigs()) as never,
+  useServerConfig: ((id: EnvironmentId, select: (config: unknown) => unknown) =>
+    select(serverConfigs().get(id))) as never,
 }));
 
 it("updates palette PR status from linked snapshots without a legacy link or branch PR", async () => {

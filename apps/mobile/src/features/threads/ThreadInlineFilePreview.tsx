@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { use, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -32,6 +33,7 @@ type PreviewProps = {
 function FileCardHeader(props: PreviewProps) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <Pressable
       accessibilityRole="button"
@@ -49,7 +51,9 @@ function FileCardHeader(props: PreviewProps) {
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {props.sizeBytes !== undefined
-            ? gt("Audio · {size}", { size: formatAttachmentSize(props.sizeBytes, messages) })
+            ? gt("Audio · {size}", {
+                size: formatAttachmentSize(props.sizeBytes, locale, messages),
+              })
             : gt("Audio")}
         </Text>
       </View>

@@ -1,6 +1,7 @@
 import { formatDayShort, formatHourShort } from "@onicode/shared/usageFormat";
 
 import { DEFAULT_LOCALE } from "../../i18n/locales";
+import { hourCycleOption } from "../threads/messageTimestamp";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -17,8 +18,16 @@ export function usageAxisDayLabel(day: string, locale: string): string {
 }
 
 /** Hour in the UI language, with the zone name on a repeated fall-back hour like the shared one. */
-export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?: string): string {
-  if (locale === DEFAULT_LOCALE) return formatHourShort(hourStart, timeZone);
+export function usageAxisHourLabel(
+  hourStart: string,
+  locale: string,
+  is24Hour: boolean | undefined,
+  timeZone?: string,
+): string {
+  const hourCycle = hourCycleOption(is24Hour);
+  if (locale === DEFAULT_LOCALE) {
+    return formatHourShort(hourStart, timeZone, hourCycle.hourCycle !== "h23");
+  }
   const instant = new Date(hourStart);
   if (Number.isNaN(instant.getTime())) return hourStart;
   const zone = timeZone === undefined ? {} : { timeZone };
@@ -37,6 +46,7 @@ export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?:
   return new Intl.DateTimeFormat(locale, {
     ...zone,
     hour: "numeric",
+    ...hourCycle,
     ...(isRepeatedHour ? { timeZoneName: "short" as const } : {}),
   }).format(instant);
 }

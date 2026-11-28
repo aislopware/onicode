@@ -46,7 +46,7 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
-import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
+import { useProjects, useServerConfig, useThreadShell } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
@@ -448,8 +448,8 @@ function linkedItems(
 
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const configs = useServerConfigs();
-  if (configs.get(threadRef.environmentId) === undefined) {
+  const available = useServerConfig(threadRef.environmentId, (config) => config !== undefined);
+  if (!available) {
     return (
       <PullRequestsUnavailableState
         title={gt("Linked items unavailable")}
@@ -485,7 +485,10 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
+  const capabilities = useServerConfig(
+    threadRef.environmentId,
+    (config) => config?.environment.capabilities,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const prefetch = usePullRequestIntentPrefetch((target) =>

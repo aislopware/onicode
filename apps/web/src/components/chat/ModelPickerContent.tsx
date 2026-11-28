@@ -1,4 +1,5 @@
-import { T, useGT, useLocale, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import {
@@ -423,7 +424,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const {
     searchInputRef,
     keybindings: providedKeybindings,

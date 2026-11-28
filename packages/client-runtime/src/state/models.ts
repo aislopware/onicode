@@ -136,19 +136,25 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
+/** Only a thread with work open shows its environment's connection; others look the same offline. */
+export function threadShowsConnection(
+  thread: Pick<EnvironmentThreadShell, "runtime"> & {
+    readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  },
+): boolean {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    (thread.runtime?.status === "idle" &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+  );
+}
+
 export function resolveThreadConnectionStatus(
   thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
-  if (
-    !threadRuntimeIsActive(thread.runtime) &&
-    !(
-      thread.runtime?.status === "idle" &&
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
-    )
-  )
-    return null;
+  if (!threadShowsConnection(thread)) return null;
   switch (thread.connectionPhase) {
     case "connecting":
       return "connecting";

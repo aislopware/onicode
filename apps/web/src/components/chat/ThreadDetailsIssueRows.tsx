@@ -7,7 +7,8 @@ import { memo, useState, type MouseEvent } from "react";
 import { useSeenOnce } from "~/hooks/useSeenOnce";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useServerConfigs } from "~/state/entities";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentPresentations } from "~/state/presentation";
 import { useLinkedIssueSummary } from "~/state/issues";
 
 import {
@@ -43,7 +44,6 @@ function LinkedIssueRowImpl({
   deferRead?: boolean;
 }) {
   const gt = useGT();
-  const configs = useServerConfigs();
   const { seen, ref } = useSeenOnce(deferRead);
   const detail = useLinkedIssueSummary(
     threadRef.environmentId,
@@ -62,6 +62,7 @@ function LinkedIssueRowImpl({
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
       if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);

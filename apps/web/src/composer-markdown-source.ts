@@ -460,15 +460,13 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
           view.dispatch(view.state.tr.setSelection(view.state.selection));
         }
       };
-      target.addEventListener("mouseup", release);
-      // A native drag or a context menu takes the mouseup.
-      target.addEventListener("dragstart", release);
-      target.addEventListener("contextmenu", release);
+      // A native drag, a context menu, a cancelled pointer, or leaving the window
+      // (Cmd+Tab mid-press, a release outside it) can take the mouseup.
+      const releaseEvents = ["mouseup", "dragstart", "contextmenu", "pointercancel", "blur"];
+      for (const type of releaseEvents) target.addEventListener(type, release);
       return {
         destroy() {
-          target.removeEventListener("mouseup", release);
-          target.removeEventListener("dragstart", release);
-          target.removeEventListener("contextmenu", release);
+          for (const type of releaseEvents) target.removeEventListener(type, release);
           view = null;
         },
       };

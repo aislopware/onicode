@@ -24,7 +24,7 @@ import {
   makeWindow,
 } from "@onicode/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@onicode/shared/usageFormatCopy";
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -36,12 +36,14 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
+import { useSystem24HourClock } from "../threads/useMessageTimeFormatter";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -476,7 +478,8 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const colors = useProviderColors();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
+  const is24Hour = useSystem24HourClock();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -517,12 +520,17 @@ function ChartCard(props: {
         <View className="flex-row items-center justify-between">
           <Text className="text-xs text-foreground-tertiary">
             {props.isPast24Hours
-              ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
+              ? usageAxisHourLabel(props.days[0] ?? "", locale, is24Hour, props.timeZone)
               : usageAxisDayLabel(props.sinceDay, locale)}
           </Text>
           <Text className="text-xs text-foreground-tertiary">
             {props.isPast24Hours
-              ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+              ? usageAxisHourLabel(
+                  props.days[props.days.length - 1] ?? "",
+                  locale,
+                  is24Hour,
+                  props.timeZone,
+                )
               : usageAxisDayLabel(props.untilDay, locale)}
           </Text>
         </View>

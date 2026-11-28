@@ -2,6 +2,7 @@ import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@onicode/client-runtime/
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
 import { collectComposerInlineTokens } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";
@@ -154,6 +155,7 @@ export function ComposerEditor({
   ...props
 }: ComposerEditorProps) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
@@ -232,7 +234,7 @@ export function ComposerEditor({
                   : token.type === "citation"
                     ? token.value
                     : basename(token.value).normalize("NFC"),
-          detail: token.type === "context" ? composerChipSizeSuffix(record, messages) : "",
+          detail: token.type === "context" ? composerChipSizeSuffix(record, locale, messages) : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
           tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
         };
@@ -247,6 +249,7 @@ export function ComposerEditor({
     modelTokens,
     theme,
     chipTextColor,
+    locale,
     messages,
   ]);
   // Every render resolves against the snapshot history, so a render whose

@@ -24,6 +24,10 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "~/hooks/useProjectIconFallbacks";
 import { useIssueFilterCandidates } from "~/state/issues";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -160,6 +164,7 @@ function ProjectChoices(props: {
   onChange: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
   const gt = useGT();
+  const iconFallbacksByKey = useProjectIconFallbacksByKey();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const visible = props.projects.filter((project) =>
@@ -208,7 +213,14 @@ function ProjectChoices(props: {
             }}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProjectFavicon project={project} className="size-3.5" />
+              <ProjectFavicon
+                project={project}
+                fallbackProjects={
+                  iconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ??
+                  NO_PROJECT_ICON_FALLBACKS
+                }
+                className="size-3.5"
+              />
               <span className="min-w-0 flex-1 truncate">{project.title}</span>
             </span>
           </MenuCheckboxItem>

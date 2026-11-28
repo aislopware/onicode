@@ -20,6 +20,8 @@ import {
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
+const UNMEASURED = { full: 0, compact: 0, essential: 0 };
+
 export function ThreadDetailsCard({
   threadRef,
   anchor,
@@ -52,10 +54,9 @@ export function ThreadDetailsCard({
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
   const [measurements, setMeasurements] = useState({
     key: measurementKey,
-    heights: { full: 0, compact: 0 },
+    heights: UNMEASURED,
   });
-  const contentHeights =
-    measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
+  const contentHeights = measurements.key === measurementKey ? measurements.heights : UNMEASURED;
   const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
   const density = resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
@@ -76,7 +77,7 @@ export function ThreadDetailsCard({
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
-    if (!element || density === "essential") return;
+    if (!element) return;
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
@@ -89,10 +90,14 @@ export function ThreadDetailsCard({
       const fittingHeight =
         next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
       setMeasurements((current) => {
-        const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
-        return current.key === measurementKey && heights[density] === fittingHeight
-          ? current
-          : { key: measurementKey, heights: { ...heights, [density]: fittingHeight } };
+        const heights = current.key === measurementKey ? current.heights : UNMEASURED;
+        if (current.key === measurementKey && heights[density] === fittingHeight) return current;
+        // Content that changed under one density changed under the others, whose heights are stale.
+        const stale = heights[density] !== 0;
+        return {
+          key: measurementKey,
+          heights: { ...(stale ? UNMEASURED : heights), [density]: fittingHeight },
+        };
       });
       // Only the laid-out DOM knows the full card height, and the canvas keeps preview
       // frames clear of it, so it is reported from this measure effect.

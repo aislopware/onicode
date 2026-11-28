@@ -17,7 +17,9 @@ import {
   type IssueSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { readThreadShell, useProjects, useServerConfigs } from "../state/entities";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProjects, readThreadShell } from "../state/entities";
+import { environmentPresentations } from "../state/presentation";
 
 /** What an issue tab reads, keeping the workspace its link named. */
 export function issueSurfaceRef(surface: IssueSurface): IssueRef {
@@ -50,8 +52,6 @@ export function useOpenIssueLink(
   targetEnvironmentId?: EnvironmentId,
   trackers?: IssueTrackerConnectionList,
 ) => boolean {
-  const allProjects = useProjects();
-  const serverConfigs = useServerConfigs();
   const navigate = useNavigate();
   return (event, targetUrl, targetEnvironmentId, trackers) => {
     if (event.metaKey || event.ctrlKey) return false;
@@ -59,10 +59,12 @@ export function useOpenIssueLink(
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
-    if (serverConfigs.get(environmentId)?.environment.capabilities.issues !== true) return false;
+    // Read at click time: every message renders this hook, and both change with any environment.
+    const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
+    if (configs.get(environmentId)?.environment.capabilities.issues !== true) return false;
     const target = resolveIssueLinkTarget({
       url: targetUrl,
-      projects: allProjects.filter((project) => project.environmentId === environmentId),
+      projects: readProjects().filter((project) => project.environmentId === environmentId),
       preferredProjectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
       trackers,
     });

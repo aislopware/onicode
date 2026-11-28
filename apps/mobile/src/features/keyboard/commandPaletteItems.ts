@@ -16,6 +16,8 @@ export interface CommandPaletteItem {
   readonly key: string;
   readonly kind: "action" | "project" | "thread";
   readonly project?: EnvironmentProject;
+  /** Grouped projects whose icon the project row shows when its own project has none. */
+  readonly projectIconFallbacks?: ReadonlyArray<EnvironmentProject>;
   readonly title: string;
   readonly detail?: string;
   readonly searchTerms: ReadonlyArray<string>;

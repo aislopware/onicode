@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Fragment } from "react";
 
 // Source lines stop where VS Code's do.
@@ -6,10 +7,11 @@ export const MAX_SHOWN_LINE_CHARS = 10_000;
 
 export function useMoreCharactersLabel() {
   const gt = useGT();
+  const locale = useFormattingLocale();
   return (count: number) =>
     gt("{count, plural, one {{formatted} more character} other {{formatted} more characters}}", {
       count,
-      formatted: count.toLocaleString(),
+      formatted: count.toLocaleString(locale),
     });
 }
 

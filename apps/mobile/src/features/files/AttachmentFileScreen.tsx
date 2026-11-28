@@ -10,6 +10,7 @@ import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
@@ -41,6 +42,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const environmentId = params.environmentId?.trim()
@@ -221,8 +223,10 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const subtitle =
     sizeBytes > 0
       ? draftKey
-        ? gt("Draft attachment · {size}", { size: formatAttachmentSize(sizeBytes, messages) })
-        : gt("Attachment · {size}", { size: formatAttachmentSize(sizeBytes, messages) })
+        ? gt("Draft attachment · {size}", {
+            size: formatAttachmentSize(sizeBytes, locale, messages),
+          })
+        : gt("Attachment · {size}", { size: formatAttachmentSize(sizeBytes, locale, messages) })
       : draftKey
         ? gt("Draft attachment")
         : gt("Attachment");

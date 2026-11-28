@@ -38,7 +38,8 @@ import {
   SmartphoneIcon,
   TerminalIcon,
 } from "lucide-react";
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
@@ -1905,7 +1906,7 @@ export function useImportSourcesLabel(environmentId: EnvironmentId) {
   );
   return {
     count: sources.length,
-    label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
+    label: new Intl.ListFormat(useFormattingLocale(), { type: "conjunction" }).format(
       sources.map((source) => IMPORT_SOURCE_NAMES[source]),
     ),
   };

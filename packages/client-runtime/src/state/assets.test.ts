@@ -26,6 +26,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
+import { createProjectFaviconCache } from "../projectFaviconCache.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
@@ -63,6 +64,51 @@ describe("project favicon URL cache", () => {
       );
     } finally {
       unmount();
+      registry.dispose();
+    }
+  });
+});
+
+describe("project favicon URL state", () => {
+  it("is undefined while the icon is pending and null once the server says it is missing", async () => {
+    const registry = AtomRegistry.make();
+    const result = Atom.make<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>(
+      AsyncResult.initial(true),
+    );
+    const image = "data:image/png;base64,aWNvbg==";
+    let finishLoad!: (dataUrl: string) => void;
+    const loaded = new Promise<string>((resolve) => {
+      finishLoad = resolve;
+    });
+    const favicon = createProjectFaviconUrlAtomFamily({
+      imageCache: createProjectFaviconCache({
+        storage: { list: async () => [], put: async () => {}, remove: async () => {} },
+        load: () => loaded,
+      }),
+      createUrl: () => result,
+      preparedConnection: () => Atom.make(Option.some({ httpBaseUrl: "https://remote.test" })),
+    });
+    const atom = favicon({ environmentId: EnvironmentId.make("remote"), cwd: "/workspace" });
+    let shown!: () => void;
+    const imageShown = new Promise<void>((resolve) => {
+      shown = resolve;
+    });
+    const stop = registry.subscribe(atom, (url) => {
+      if (url === image) shown();
+    });
+    try {
+      expect(registry.get(atom)).toBeUndefined();
+      const answer = (relativeUrl: string) =>
+        registry.set(result, AsyncResult.success({ expiresAt: 4_000_000_000_000, relativeUrl }));
+      answer("/api/assets/token/project-favicon-missing");
+      expect(registry.get(atom)).toBeNull();
+      answer("/api/assets/token/icon.png");
+      expect(registry.get(atom)).toBeUndefined();
+      finishLoad(image);
+      await imageShown;
+      expect(registry.get(atom)).toBe(image);
+    } finally {
+      stop();
       registry.dispose();
     }
   });

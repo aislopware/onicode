@@ -12,7 +12,7 @@ export const SQLITE_PAGE_SIZE = 50;
 
 export function formatArchiveModifiedDate(
   modified: string | null,
-  locales?: Intl.LocalesArgument,
+  locales: Intl.LocalesArgument,
 ): string {
   if (!modified) return "-";
   // ZIP times are zone-less wall-clock (no "Z"); formatting them in UTC keeps their calendar

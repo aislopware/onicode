@@ -34,6 +34,7 @@ const scopes = vi.hoisted(() => ({
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<() => Promise<void>>(),
   addProject: vi.fn<() => Promise<{ _tag: "Success"; value: { projectId: string } }>>(),
+  startClone: vi.fn<() => Promise<{ _tag: "Success"; value: { projectId: string } }>>(),
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
@@ -45,9 +46,13 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
     _tag: "Success",
     value: { projectId: "project-cloned" },
   });
+  scopes.startClone.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { projectId: "project-cloned" },
+  });
+  scopes.waitForProject.mockReset().mockResolvedValue(undefined);
   scopes.isBrowsePending = isBrowsePending;
   scopes.findDirectories = false;
-  scopes.waitForProject.mockReset().mockResolvedValue(undefined);
 };
 const githubAvailable = {
   versionControlSystems: [],
@@ -106,7 +111,9 @@ vi.mock("../state/use-atom-command", () => ({
       ? scopes.createNewProject
       : command === projectEnvironment.create
         ? scopes.addProject
-        : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+        : command === sourceControlEnvironment.startProjectClone
+          ? scopes.startClone
+          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -318,22 +325,35 @@ it("tells screen readers whether a new project will be published", async () => {
   await expect.element(option).toHaveAttribute("aria-checked", "true");
 });
 
-async function submitProjectAdd(source: string, input: string, draftId?: DraftId) {
+async function submitProjectAdd(
+  source: string,
+  input: string | readonly string[],
+  draftId?: DraftId,
+) {
   await act(() => openCommandPalette({ open: "add-project", ...(draftId && { draftId }) }));
   await page.getByText(source, { exact: true }).click();
-  await page.getByRole("combobox").fill(input);
-  await userEvent.keyboard("{Enter}");
+  const search = page.getByRole("combobox");
+  for (const value of typeof input === "string" ? [input] : input) {
+    await search.fill(value);
+    await userEvent.keyboard("{Enter}");
+  }
 }
 
-async function startLateProjectAdd(source: string, input: string, draftId?: DraftId) {
+async function startLateProjectAdd(
+  source: string,
+  input: string | readonly string[],
+  draftId?: DraftId,
+) {
   const finished = Promise.withResolvers<void>();
   const created = Promise.withResolvers<typeof createdProject>();
   scopes.createNewProject.mockReturnValue(created.promise);
   scopes.openDraft.mockReturnValue(finished.promise);
-  scopes.addProject.mockImplementation(async () => {
+  const lateSuccess = async () => {
     await finished.promise;
-    return { _tag: "Success", value: { projectId: "project-added" } };
-  });
+    return { _tag: "Success", value: { projectId: "project-added" } } as const;
+  };
+  scopes.addProject.mockImplementation(lateSuccess);
+  scopes.startClone.mockImplementation(lateSuccess);
   await submitProjectAdd(source, input, draftId);
   return async () => {
     await act(async () => {
@@ -341,7 +361,13 @@ async function startLateProjectAdd(source: string, input: string, draftId?: Draf
       finished.resolve();
       await finished.promise;
     });
-    expect(source === "New project" ? scopes.openDraft : scopes.addProject).toHaveBeenCalledOnce();
+    expect(
+      source === "New project"
+        ? scopes.createNewProject
+        : source === "Git URL"
+          ? scopes.startClone
+          : scopes.addProject,
+    ).toHaveBeenCalledOnce();
   };
 }
 
@@ -359,8 +385,44 @@ it.each([
   await search.fill("another search");
 
   await finish();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
   expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
   expect(search.element()).toHaveValue("another search");
+});
+
+it.each([
+  { source: "New project", inputs: ["new-project"], to: "/settings/general" },
+  { source: "Local folder", inputs: ["/workspace/existing"], to: "/local/other-thread" },
+  {
+    source: "Git URL",
+    inputs: ["https://example.com/team/project.git", "/workspace/project"],
+    to: "/local/other-thread",
+  },
+])(
+  "does not open a $source project that finishes after the user dismissed the palette for $to",
+  async ({ source, inputs, to }) => {
+    setup();
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    const finish = await startLateProjectAdd(source, inputs);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+    await act(() => screen.router!.navigate({ to }));
+
+    await finish();
+    expect(scopes.waitForProject).not.toHaveBeenCalled();
+    expect(scopes.openDraft).not.toHaveBeenCalled();
+  },
+);
+
+it("opens a project that finishes after the palette was dismissed", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  const finish = await startLateProjectAdd("New project", "new-project");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+
+  await finish();
+  expect(scopes.openDraft).toHaveBeenCalledOnce();
 });
 
 it("keeps the view the user went back to when a folder add finishes late", async () => {
@@ -371,6 +433,7 @@ it("keeps the view the user went back to when a folder add finishes late", async
   await expect.element(page.getByText("Git URL", { exact: true })).toBeVisible();
 
   await finish();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
   expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
   expect(page.getByText("Git URL", { exact: true }).element()).toBeVisible();
 });
@@ -385,6 +448,7 @@ it("keeps the folder search the user cleared the path for when a folder add fini
   await search.fill("recent");
 
   await finish();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
   expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
   expect(search.element()).toHaveValue("recent");
 });
@@ -521,6 +585,7 @@ it("keeps a reopened palette open after a late folder pick", async () => {
     await picked.promise;
   });
   expect(scopes.addProject).toHaveBeenCalledOnce();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
   expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
   expect(search.element()).toHaveValue("another search");
 });

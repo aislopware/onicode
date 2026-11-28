@@ -59,7 +59,7 @@ function activateLocale(locale: string): void {
     return;
   }
   snapshot = { locale, formattingLocale, translations: { ...loadedTranslations } };
-  setActiveLocale(locale);
+  setActiveLocale(locale, formattingLocale);
   document.documentElement.lang = locale;
   for (const listener of listeners) listener();
 }
@@ -101,8 +101,4 @@ export function getI18nSnapshot(): I18nSnapshot {
 /** The active language's catalog; unlike the snapshot, a formatting-locale change keeps it. */
 export function getActiveCatalog(): LocaleTranslations[string] | undefined {
   return snapshot.translations[snapshot.locale];
-}
-
-export function getFormattingLocale(): string | undefined {
-  return snapshot.formattingLocale;
 }

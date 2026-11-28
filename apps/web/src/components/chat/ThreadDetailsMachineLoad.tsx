@@ -4,11 +4,12 @@ import {
   type HostPressureLevel,
   worstHostPressureLevel,
 } from "@onicode/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs } from "../../state/entities";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { useServerConfig } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -26,8 +27,10 @@ export function ThreadDetailsMachineLoad({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
-  const pressure = useServerConfigs().get(environmentId)?.hostPressure;
+  const pressure = useServerConfig(environmentId, (config) => config?.hostPressure);
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
@@ -81,12 +84,12 @@ export function ThreadDetailsMachineLoad({
           }
           tone={toneOf(pressure?.memory)}
           muted
-          value={`${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
+          value={`${formatBytes(usedMemory, locale, messages)} / ${formatBytes(snapshot.totalMemoryBytes, locale, messages)}`}
           tooltip={
             <span className="text-foreground">
               {pressure?.memory === undefined || pressure.memory === "none"
                 ? gt("{available} available", {
-                    available: formatBytes(snapshot.availableMemoryBytes),
+                    available: formatBytes(snapshot.availableMemoryBytes, locale, messages),
                   })
                 : gt("Agents keep waiting while the system frees up memory.")}
             </span>
@@ -98,7 +101,7 @@ export function ThreadDetailsMachineLoad({
             fill={percent((diskTotal - diskFree) / diskTotal)}
             tone={toneOf(pressure?.disk)}
             muted
-            value={gt("{free} free", { free: formatBytes(diskFree) })}
+            value={gt("{free} free", { free: formatBytes(diskFree, locale, messages) })}
             tooltip={
               <span className="text-foreground">
                 {gt("Where Onicode keeps its data and worktrees")}

@@ -24,6 +24,7 @@ import {
   MessageSquarePlusIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { m } from "~/i18n/messages";
 import {
@@ -427,6 +428,7 @@ function ConversationGroup({
       events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
   );
   const gt = useGT();
+  const locale = useFormattingLocale();
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -451,13 +453,13 @@ function ConversationGroup({
               <span className="block text-xs font-semibold">
                 {gt("{count, plural, one {{formatted} comment} other {{formatted} comments}}", {
                   count: events.length,
-                  formatted: events.length.toLocaleString(),
+                  formatted: events.length.toLocaleString(locale),
                 })}
               </span>
               <span className="block truncate text-3xs text-muted-foreground">
                 {gt("{count, plural, one {{formatted} author} other {{formatted} authors}}", {
                   count: actors.length,
-                  formatted: actors.length.toLocaleString(),
+                  formatted: actors.length.toLocaleString(locale),
                 })}{" "}
                 · <RelativeTime timestamp={first.at} />
               </span>
@@ -513,6 +515,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -575,7 +578,7 @@ function ReviewThreadEvent({
                 ·{" "}
                 {gt("{count, plural, one {{formatted} reply} other {{formatted} replies}}", {
                   count: replyCount,
-                  formatted: replyCount.toLocaleString(),
+                  formatted: replyCount.toLocaleString(locale),
                 })}
               </>
             ) : null}

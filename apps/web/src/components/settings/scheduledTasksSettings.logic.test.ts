@@ -16,6 +16,7 @@ import type {
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+import { setActiveLocale } from "../../i18n/messages";
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
@@ -647,6 +648,20 @@ it("labels the weekdays a schedule runs on, whatever order or repeats it stores"
   expect(label([1, 1, 2, 3, 4])).toBe(`Mon, Tue, Wed, Thu at ${at}`);
   expect(label([0, 1, 2, 3, 4, 5, 6])).toBe(`Daily at ${at}`);
   expect(label([5, 1, 3])).toBe(`Mon, Wed, Fri at ${at}`);
+});
+
+// ICU versions differ on the trailing period ("Mo" or "Mo."), so ask the runtime for its form.
+const germanWeekday = (day: number) =>
+  new Intl.DateTimeFormat("de", { weekday: "short", timeZone: "UTC" }).format(
+    new Date(Date.UTC(2024, 0, 7 + day)),
+  );
+
+it("names weekdays in the formatting locale, not the catalog language, by default", () => {
+  setActiveLocale("en", "de");
+  using _locale = { [Symbol.dispose]: () => setActiveLocale("en", undefined) };
+  expect(
+    scheduleLabel({ type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3] }, "24-hour"),
+  ).toBe(`${germanWeekday(1)}, ${germanWeekday(3)} at ${clock(false, 9, 0)}`);
 });
 
 it("shows schedule times in the Time format setting", () => {

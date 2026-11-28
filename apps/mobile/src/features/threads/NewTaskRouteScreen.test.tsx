@@ -103,6 +103,13 @@ vi.mock("../../state/entities", () => ({
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
+vi.mock("../../state/project-grouping", () => ({
+  useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "repository" }),
+}));
+vi.mock("../../state/project-icon-fallbacks", () => ({
+  NO_PROJECT_ICON_FALLBACKS: [],
+  useProjectIconFallbacksByKey: () => new Map(),
+}));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));
 vi.mock("../../state/use-composer-drafts", () => ({ retargetSavedNewTaskDraft: vi.fn() }));
 vi.mock("../../state/use-remote-environment-registry", () => ({

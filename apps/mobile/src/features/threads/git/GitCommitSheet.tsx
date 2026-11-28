@@ -1,5 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
@@ -46,6 +47,7 @@ const retainedCommitDraftAtom = Atom.make<
 export function GitCommitSheet(props: GitCommitSheetProps) {
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const { selectedThread } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
@@ -206,8 +208,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             <Text className="text-xs text-foreground-muted">
               <T>
                 <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
-                <Var>{formatDiffCount(selectedInsertions)}</Var> −
-                <Var>{formatDiffCount(selectedDeletions)}</Var>
+                <Var>{formatDiffCount(selectedInsertions, locale)}</Var> −
+                <Var>{formatDiffCount(selectedDeletions, locale)}</Var>
               </T>
             </Text>
           </View>
@@ -289,10 +291,10 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                 </View>
                 <View className="flex-row gap-2">
                   <Text className="text-xs text-adaptive-emerald-700-300">
-                    +{formatDiffCount(file.insertions)}
+                    +{formatDiffCount(file.insertions, locale)}
                   </Text>
                   <Text className="text-xs text-adaptive-rose-700-300">
-                    −{formatDiffCount(file.deletions)}
+                    −{formatDiffCount(file.deletions, locale)}
                   </Text>
                 </View>
               </Pressable>

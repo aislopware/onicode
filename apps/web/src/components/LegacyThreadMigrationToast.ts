@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { getFormattingLocale, m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerLegacyThreadMigrationAtom } from "../state/server";
 import { toastManager } from "./ui/toast";
@@ -24,7 +24,7 @@ export function startLegacyThreadMigrationToast(): () => void {
               "{count, plural, one {Migrating {total} thread from the previous version. You can keep working while this finishes.} other {Migrating {total} threads from the previous version. You can keep working while this finishes.}}",
               {
                 count: migration.totalThreadCount,
-                total: migration.totalThreadCount.toLocaleString(),
+                total: migration.totalThreadCount.toLocaleString(getFormattingLocale()),
               },
             ),
           ),

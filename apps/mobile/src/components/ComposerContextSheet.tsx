@@ -14,6 +14,7 @@ import type {
 } from "@onicode/contracts";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { videoMimeType } from "@onicode/shared/video";
 import { useState } from "react";
@@ -117,6 +118,7 @@ export function ComposerContextSheet(props: {
   });
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const reviewColors = useReviewCommentColors();
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
@@ -376,7 +378,7 @@ export function ComposerContextSheet(props: {
             {record.kind === "image" ? (
               <ContextField
                 label={gt("File", { $context: "noun" })}
-                value={`${record.mimeType} · ${formatAttachmentSize(record.sizeBytes, messages)}`}
+                value={`${record.mimeType} · ${formatAttachmentSize(record.sizeBytes, locale, messages)}`}
               />
             ) : null}
             {record.kind === "mention" ? (

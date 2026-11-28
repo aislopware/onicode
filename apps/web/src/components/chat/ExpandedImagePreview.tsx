@@ -156,6 +156,21 @@ export function buildAttachmentVideoPreview(
   };
 }
 
+/** An annotated image can be re-encoded (an SVG saves as PNG), so its name and type follow the file. */
+export function editedExpandedImageItem(
+  item: ExpandedImageItem,
+  edited: EditedImage,
+): ExpandedImageItem {
+  const { file } = edited;
+  return {
+    ...item,
+    src: edited.src,
+    name: file.name,
+    mimeType: file.type,
+    ...(item.edit ? { edit: { ...item.edit, file, name: file.name, mimeType: file.type } } : {}),
+  };
+}
+
 export function expandedImageKey(preview: ExpandedImagePreview): string {
   const item = preview.images[preview.index];
   const asset = item?.actionsSource?.asset;

@@ -122,7 +122,8 @@ export class ElectronWindow extends Context.Service<
     readonly clearMain: (window: Option.Option<Electron.BrowserWindow>) => Effect.Effect<void>;
     readonly prepareReveal: (window: Electron.BrowserWindow) => Effect.Effect<boolean>;
     readonly reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>;
-    readonly sendAll: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
+    /** Only the main window loads the app preload; popups, picture-in-picture and splash windows do not. */
+    readonly sendMain: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
     readonly destroyAll: Effect.Effect<void>;
     readonly syncAllAppearance: <E, R>(
       sync: (
@@ -345,25 +346,22 @@ export const make = Effect.gen(function* () {
           }),
       }).pipe(Effect.orDie);
     }),
-    sendAll:
-      /* Window broadcasts run for streamed updates; avoid a span per broadcast. */
+    sendMain:
+      /* Window pushes run for streamed updates; avoid a span per message. */
       Effect.fnUntraced(function* (channel, ...args) {
-        for (const window of yield* listWindows) {
-          if (yield* isWindowDestroyed(window)) {
-            continue;
-          }
-          yield* Effect.try({
-            try: () => window.webContents.send(channel, ...args),
-            catch: (cause) =>
-              new ElectronWindowOperationError({
-                operation: "send-window-message",
-                platform,
-                windowId: window.id,
-                channel,
-                cause,
-              }),
-          }).pipe(Effect.orDie);
-        }
+        const main = yield* liveMain;
+        if (Option.isNone(main)) return;
+        yield* Effect.try({
+          try: () => main.value.webContents.send(channel, ...args),
+          catch: (cause) =>
+            new ElectronWindowOperationError({
+              operation: "send-window-message",
+              platform,
+              windowId: main.value.id,
+              channel,
+              cause,
+            }),
+        }).pipe(Effect.orDie);
       }),
     destroyAll: Effect.gen(function* () {
       let firstFailure: Cause.Cause<never> | undefined;

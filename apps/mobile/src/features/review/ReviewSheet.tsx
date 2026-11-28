@@ -4,6 +4,7 @@ import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { reviewRawPatchForFiles, type ReviewSectionItem } from "./reviewModel";
@@ -280,6 +281,7 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
   readonly onSelectFile: (fileId: string | null) => void;
 }) {
   const { file, selected, onSelectFile } = props;
+  const locale = useFormattingLocale();
   const handlePress = () => {
     onSelectFile(selected ? null : file.id);
   };
@@ -298,10 +300,10 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
       </Text>
       <View className="mt-1 flex-row gap-2">
         <Text className="text-2xs font-oni-bold text-adaptive-emerald-700-300">
-          +{formatDiffCount(file.additions)}
+          +{formatDiffCount(file.additions, locale)}
         </Text>
         <Text className="text-2xs font-oni-bold text-adaptive-rose-700-300">
-          -{formatDiffCount(file.deletions)}
+          -{formatDiffCount(file.deletions, locale)}
         </Text>
       </View>
     </PaneListItem>

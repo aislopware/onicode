@@ -54,6 +54,11 @@ import {
   useVisibleThreadShells,
 } from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../state/project-icon-fallbacks";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -147,6 +152,7 @@ function PaletteRow(props: {
             projectTitle={props.item.project.title}
             size={20}
             workspaceRoot={props.item.project.workspaceRoot}
+            fallbackProjects={props.item.projectIconFallbacks ?? NO_PROJECT_ICON_FALLBACKS}
           />
         ) : (
           <SymbolView
@@ -234,6 +240,8 @@ export function CommandPalette(props: {
   const selectDetail = useSelectWorkspaceDetail();
   const runCommand = props.onCommand;
   const projects = useProjects();
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
   const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
@@ -422,6 +430,9 @@ export function CommandPalette(props: {
       key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
       kind: "project",
       project,
+      projectIconFallbacks:
+        projectIconFallbacksByKey.get(scopedProjectKey(project.environmentId, project.id)) ??
+        NO_PROJECT_ICON_FALLBACKS,
       title: project.title,
       detail: gt("New thread · {environment}", {
         environment:
@@ -493,6 +504,7 @@ export function CommandPalette(props: {
     canTriage,
     navigation,
     projects,
+    projectIconFallbacksByKey,
     runCommand,
     savedConnectionsById,
     selectDetail,

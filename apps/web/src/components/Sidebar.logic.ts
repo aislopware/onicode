@@ -957,7 +957,15 @@ export function shouldRecedeSidebarThread(input: {
   if (input.isActive || input.isSelected || input.status === "input") {
     return false;
   }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+  // Connection statuses only replace these on threads with work open, so they recede alike.
+  if (
+    input.status === "preparing" ||
+    input.status === "working" ||
+    input.status === "waiting" ||
+    input.status === "connecting" ||
+    input.status === "reconnecting" ||
+    input.status === "offline"
+  ) {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {

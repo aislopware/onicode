@@ -33,11 +33,11 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
-import type { TaskListPlan } from "../../session-logic";
+import type { TaskListPlan } from "@onicode/client-runtime/state/task-list";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs } from "../../state/entities";
+import { useProject, useServerConfig } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
@@ -114,7 +114,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     availableEditors: props.availableEditors,
   };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
-  const serverConfig = useServerConfigs().get(props.environmentId);
+  // Undefined until the config loads; null when it names no scratch root.
+  const scratchWorkspaceRoot = useServerConfig(props.environmentId, (config) =>
+    config === undefined ? undefined : (config.scratchWorkspaceRoot ?? null),
+  );
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
@@ -134,9 +137,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   // Until the config and project load, a No project thread looks like any other folder.
   const offersGit =
     props.gitCwd !== null &&
-    serverConfig !== undefined &&
+    scratchWorkspaceRoot !== undefined &&
     project !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    !isScratchProject(project, scratchWorkspaceRoot);
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -168,7 +171,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+      // Essential density cannot see the rows it leaves out (open in, repositories) come and go.
+      contentKey={THREAD_DETAILS_ITEMS.filter(
+        (item) =>
+          visible[item.id] &&
+          (item.id !== "tasks" || props.taskList !== null) &&
+          (item.id !== "openIn" || props.showOpenInPicker) &&
+          (item.id !== "gitActions" || offersGit),
+      )
         .map((item) => item.id)
         .join(",")}
       onContextMenu={(event) => {
@@ -336,7 +346,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               ) : null}
 
               {visible.tasks && props.taskList ? (
-                <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
+                <ThreadDetailsTasks
+                  key={sessionTarget.threadKey}
+                  plan={props.taskList}
+                  compact={density !== "full"}
+                />
               ) : null}
 
               {visible.usage ? (

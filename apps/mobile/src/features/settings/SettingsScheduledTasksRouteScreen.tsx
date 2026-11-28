@@ -1,4 +1,4 @@
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -46,6 +46,7 @@ import {
 import { webhookAddress } from "@onicode/client-runtime/webhook-address";
 import { scheduledTaskWorktreeBaseRef } from "@onicode/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@onicode/client-runtime/scheduled-task-time-zone";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -152,8 +153,8 @@ function describeSchedule(
     const runAt = new Date(task.schedule.runAt);
     return resolve(
       msg("Once, {date} at {time}", {
-        date: formatRunAtDate(runAt),
-        time: formatScheduledRunTime(runAt, is24Hour),
+        date: formatRunAtDate(runAt, locale),
+        time: formatScheduledRunTime(runAt, is24Hour, locale),
       }),
     );
   }
@@ -163,14 +164,14 @@ function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, is24Hour);
+  const time = formatScheduledTimeOfDay(task.schedule.timeOfDay, is24Hour, locale);
   return zone === undefined
     ? resolve(msg("{days} at {time}", { days, time }))
     : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
 }
 
-function formatRunAtDate(value: Date): string {
-  return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+function formatRunAtDate(value: Date, locale: string): string {
+  return value.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 }
 
 // A fixed date with no DST change, so today's gap cannot move the picker to another hour.
@@ -774,9 +775,9 @@ function TaskForm({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const is24Hour = useSystem24HourClock();
-  const timeOfDayLabel = formatScheduledTimeOfDay(draft.schedule.timeOfDay, is24Hour);
+  const timeOfDayLabel = formatScheduledTimeOfDay(draft.schedule.timeOfDay, is24Hour, locale);
   const { readEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const tasksAtom = serverEnvironment.scheduledTasksLive({ environmentId, input: {} });
@@ -1368,7 +1369,9 @@ function TaskForm({
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);
               const label =
-                field === "date" ? formatRunAtDate(runAt) : formatScheduledRunTime(runAt, is24Hour);
+                field === "date"
+                  ? formatRunAtDate(runAt, locale)
+                  : formatScheduledRunTime(runAt, is24Hour, locale);
               return (
                 <View key={field}>
                   <Pressable
@@ -1763,7 +1766,7 @@ function EnvironmentTasks({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const is24Hour = useSystem24HourClock();
   const environmentId = environment.environmentId;
   const tasks = useEnvironmentQuery(
@@ -1867,7 +1870,13 @@ function EnvironmentTasks({
                   : task.nextRunAt
                     ? gt("{schedule} · {nextRun}", {
                         schedule: scheduleLabel(task),
-                        nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m, is24Hour),
+                        nextRun: formatNextScheduledTaskRun(
+                          task.nextRunAt,
+                          now,
+                          m,
+                          is24Hour,
+                          locale,
+                        ),
                       })
                     : scheduleLabel(task)}
               </Text>

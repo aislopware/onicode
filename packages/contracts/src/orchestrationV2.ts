@@ -2418,6 +2418,11 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
       item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
     })),
   ),
+  /**
+   * Set on windowed snapshots: the provider threads of fresh-session schedule conversations among
+   * `runs`, as the window can leave out the first prompts that mark them. Older servers omit it.
+   */
+  scheduledSessionProviderThreadIds: Schema.optional(Schema.Array(ProviderThreadId)),
   updatedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;

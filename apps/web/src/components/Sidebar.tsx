@@ -109,7 +109,6 @@ import { readLocalApi } from "../localApi";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
-  groupIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@onicode/client-runtime/state/project-grouping";
@@ -134,6 +133,10 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../hooks/useProjectIconFallbacks";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -847,6 +850,7 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
+  const projectIconFallbacksByProjectKey = useProjectIconFallbacksByKey();
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -880,6 +884,7 @@ function useSidebarLookups() {
     projectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
+    projectIconFallbacksByProjectKey,
     projectScopeItems,
   };
 }
@@ -1054,6 +1059,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
+    projectIconFallbacksByProjectKey,
     projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
@@ -3206,7 +3212,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           >
                             <ProjectFavicon
                               project={project}
-                              fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                              fallbackProjects={
+                                projectIconFallbacksByProjectKey.get(
+                                  `${project.environmentId}:${project.id}`,
+                                ) ?? NO_PROJECT_ICON_FALLBACKS
+                              }
                               className="size-3.5"
                             />
                           </span>
@@ -3216,10 +3226,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       <span className="flex shrink-0">
                         <ProjectFavicon
                           project={scopedProjectGroups[0]}
-                          fallbackProjects={groupIconFallbacks(
-                            scopedProjectGroups[0].memberProjects,
-                            scopedProjectGroups[0],
-                          )}
+                          fallbackProjects={
+                            projectIconFallbacksByProjectKey.get(
+                              `${scopedProjectGroups[0].environmentId}:${scopedProjectGroups[0].id}`,
+                            ) ?? NO_PROJECT_ICON_FALLBACKS
+                          }
                           className="size-4"
                         />
                       </span>
@@ -3313,10 +3324,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               {project ? (
                                 <ProjectFavicon
                                   project={project}
-                                  fallbackProjects={groupIconFallbacks(
-                                    project.memberProjects,
-                                    project,
-                                  )}
+                                  fallbackProjects={
+                                    projectIconFallbacksByProjectKey.get(
+                                      `${project.environmentId}:${project.id}`,
+                                    ) ?? NO_PROJECT_ICON_FALLBACKS
+                                  }
                                   className="size-4 shrink-0"
                                 />
                               ) : (
@@ -3429,6 +3441,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         thread={thread}
                         project={
                           projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+                        }
+                        projectIconFallbacks={
+                          projectIconFallbacksByProjectKey.get(
+                            `${thread.environmentId}:${thread.projectId}`,
+                          ) ?? NO_PROJECT_ICON_FALLBACKS
                         }
                         projectDisplayName={
                           projectDisplayNameByKey.get(
@@ -3636,6 +3653,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
+                          projectIconFallbacks={
+                            projectIconFallbacksByProjectKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? NO_PROJECT_ICON_FALLBACKS
+                          }
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
@@ -3672,6 +3694,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       <SidebarDraftBlock
                         key="draft-sessions"
                         projectByKey={projectByKey}
+                        projectIconFallbacksByKey={projectIconFallbacksByProjectKey}
                         projectDisplayNameByKey={projectDisplayNameByKey}
                         draftIds={draftIds}
                         routeDraftComposer={routeDraftComposer}

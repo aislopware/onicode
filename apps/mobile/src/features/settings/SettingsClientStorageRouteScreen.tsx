@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -22,10 +22,13 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { formatBytes } from "../../lib/formatBytes";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 
 export function SettingsClientStorageRouteScreen() {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
   const summaryResult = useAtomValue(clientCacheSummaryAtom);
   const clearResult = useAtomValue(clearClientCacheAtom);
@@ -147,7 +150,7 @@ export function SettingsClientStorageRouteScreen() {
               icon="trash"
               label={
                 summary
-                  ? gt("Clear {size}", { size: formatBytes(summary.payloadBytes) })
+                  ? gt("Clear {size}", { size: formatBytes(summary.payloadBytes, locale, resolve) })
                   : gt("Clear caches")
               }
               tone="danger"
@@ -182,13 +185,15 @@ function CacheEnvironmentRow(props: {
   readonly onClear: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View className={props.first ? undefined : "border-t border-border"}>
       <SettingsActionRow
         icon={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
         label={props.environmentLabel}
         description={gt("Clear {size} of cached data", {
-          size: formatBytes(props.environment.payloadBytes),
+          size: formatBytes(props.environment.payloadBytes, locale, resolve),
         })}
         tone="danger"
         disabled={props.disabled}

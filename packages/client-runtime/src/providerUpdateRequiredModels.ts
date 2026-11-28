@@ -1,6 +1,6 @@
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@onicode/contracts";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
-import { mFallback, msg } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -65,9 +65,9 @@ export function providerUpdateChannelLags(
 
 export function formatProviderUpdateRequiredNotice(
   provider: UpdateRequiredProvider,
-  searchQuery = "",
-  resolve: MFunctionType = mFallback,
-  locale = "en",
+  searchQuery: string,
+  resolve: MFunctionType,
+  locale: string | undefined,
 ): string | null {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
   if (models.length === 0) return null;
@@ -85,7 +85,7 @@ function formatModelGroupNotice(
   provider: UpdateRequiredProvider,
   models: ReadonlyArray<{ readonly name: string; readonly minVersion: string }>,
   resolve: MFunctionType,
-  locale: string,
+  locale: string | undefined,
 ): string {
   const minVersion = highestMinVersion(models);
   const providerName =

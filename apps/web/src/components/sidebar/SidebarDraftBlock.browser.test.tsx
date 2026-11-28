@@ -24,6 +24,7 @@ function DraftBlock(props: {
       terminalLabels={terminalLabels}
       jumpLabelByDraftId={null}
       projectByKey={new Map()}
+      projectIconFallbacksByKey={new Map()}
       projectDisplayNameByKey={new Map()}
       routeDraftId={routeDraftId}
       onNavigateToDraft={vi.fn()}

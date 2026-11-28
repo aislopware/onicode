@@ -1383,6 +1383,27 @@ describe("Markdown markers around styled text", () => {
     expect(editor.state.selection.empty).toBe(true);
   });
 
+  // A Cmd+Tab or a release outside the window can swallow the mouseup.
+  it.each([
+    ["the window loses focus", () => new FocusEvent("blur")],
+    ["the pointer is cancelled", () => new PointerEvent("pointercancel")],
+  ])("shows markers for a click whose mouseup is lost when %s", async (_, lostRelease) => {
+    await using screen = await mountEditor("start **bold words** end");
+    const { editor } = screen;
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const pos = "start bo".length + 1;
+    const { left, top, bottom } = editor.view.coordsAtPos(pos);
+    const at = { x: frame.left + left, y: frame.top + (top + bottom) / 2, button: "left" as const };
+    const hidden = editor.state.doc.textContent;
+    await cdp().send("Input.dispatchMouseEvent", { type: "mousePressed", clickCount: 1, ...at });
+    await vi.waitFor(() => expect(editor.state.selection.head).toBe(pos));
+    expect(editor.state.doc.textContent).toBe(hidden);
+
+    window.dispatchEvent(lostRelease());
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("start **bold words** end"));
+    await cdp().send("Input.dispatchMouseEvent", { type: "mouseReleased", clickCount: 1, ...at });
+  });
+
   it("keeps bold around a skill pasted inside it", async () => {
     await using screen = await mountEditor("**helloworld** after", true, [babysit]);
     const { editor } = screen;

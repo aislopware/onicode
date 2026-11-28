@@ -14,10 +14,14 @@ import {
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
-  groupIconFallbacks,
   isPickableProjectMember,
   pickableProjectGroups,
 } from "@onicode/client-runtime/state/project-grouping";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../state/project-icon-fallbacks";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -176,6 +180,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
+  const iconFallbacksOf = (project: Pick<EnvironmentProject, "environmentId" | "id">) =>
+    projectIconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ??
+    NO_PROJECT_ICON_FALLBACKS;
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -591,10 +600,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           size={24}
                           projectTitle={scope.representative.title}
                           workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
+                          fallbackProjects={iconFallbacksOf(scope.representative)}
                         />
                       }
                     />
@@ -620,10 +626,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           size={20}
                           projectTitle={scope.representative.title}
                           workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
+                          fallbackProjects={iconFallbacksOf(scope.representative)}
                         />
                       </View>
                       <View className="min-w-0 flex-1">

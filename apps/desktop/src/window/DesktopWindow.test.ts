@@ -325,7 +325,7 @@ function layerTest(input: {
     clearMain: () => Ref.set(input.mainWindow, Option.none()),
     prepareReveal: () => Effect.succeed(false),
     reveal: (window) => Effect.sync(() => input.onReveal?.(window)),
-    sendAll: () => Effect.void,
+    sendMain: () => Effect.void,
     destroyAll: input.destroyAll ?? Effect.void,
     syncAllAppearance: (sync) =>
       input.appearanceWindows === undefined
@@ -456,7 +456,7 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
       clearMain: () => Ref.set(mainWindow, Option.none()),
       prepareReveal: () => Effect.succeed(false),
       reveal: (window) => Ref.update(revealedWindows, (windows) => [...windows, window]),
-      sendAll: () => Effect.void,
+      sendMain: () => Effect.void,
       destroyAll: Effect.void,
       syncAllAppearance: (sync) =>
         fallbackWindow ? sync(fallbackWindow, { titleBarOverlay: true }) : Effect.void,

@@ -1,7 +1,8 @@
 import type { HostHardwareSnapshot } from "@onicode/contracts";
+import { mFallback } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { describeHostHardware, formatCapacity } from "./hostHardware.ts";
+import { describeHostHardware } from "./hostHardware.ts";
 
 const GiB = 1024 ** 3;
 
@@ -33,25 +34,9 @@ const mac: HostHardwareSnapshot = {
   },
 };
 
-describe("formatCapacity", () => {
-  it.each([
-    [0, "0 B"],
-    [512 * 1024 ** 2, "512 MB"],
-    [7.5 * GiB, "7.5 GB"],
-    [16.84 * GiB, "16.8 GB"],
-    [48 * GiB, "48 GB"],
-    [926.4 * GiB, "926 GB"],
-    // Rounds to the next unit instead of reading "1024 GB".
-    [1023.9 * GiB, "1 TB"],
-    [1.82 * 1024 * GiB, "1.82 TB"],
-  ])("formats %d bytes as %s", (bytes, text) => {
-    expect(formatCapacity(bytes)).toBe(text);
-  });
-});
-
 describe("describeHostHardware", () => {
   it("names the machine and gauges its processor, memory, and storage", () => {
-    expect(describeHostHardware(mac)).toEqual({
+    expect(describeHostHardware(mac, mFallback, "en")).toEqual({
       name: "Mac mini (2024)",
       facts: ["macOS 15.2", "studio.local", "Up 4 days"],
       gauges: [
@@ -87,31 +72,35 @@ describe("describeHostHardware", () => {
   });
 
   it("describes a capped container on an unnamed machine with several volumes", () => {
-    const view = describeHostHardware({
-      ...mac,
-      hostname: "ci-runner",
-      model: null,
-      os: "Ubuntu 24.04.1 LTS",
-      cpu: { model: null, logicalCores: 16, physicalCores: 8, coreGroups: [] },
-      memoryBytes: 64 * GiB,
-      uptimeSeconds: 2 * 3_600,
-      volumes: [
-        { mountPoint: "/", totalBytes: 100 * GiB, availableBytes: 8 * GiB, uses: ["home"] },
-        {
-          mountPoint: "/work",
-          totalBytes: 500 * GiB,
-          availableBytes: 6 * GiB,
-          uses: ["data", "worktrees", "projects"],
+    const view = describeHostHardware(
+      {
+        ...mac,
+        hostname: "ci-runner",
+        model: null,
+        os: "Ubuntu 24.04.1 LTS",
+        cpu: { model: null, logicalCores: 16, physicalCores: 8, coreGroups: [] },
+        memoryBytes: 64 * GiB,
+        uptimeSeconds: 2 * 3_600,
+        volumes: [
+          { mountPoint: "/", totalBytes: 100 * GiB, availableBytes: 8 * GiB, uses: ["home"] },
+          {
+            mountPoint: "/work",
+            totalBytes: 500 * GiB,
+            availableBytes: 6 * GiB,
+            uses: ["data", "worktrees", "projects"],
+          },
+        ],
+        usage: {
+          sampledAt: 0,
+          cpuUtilization: null,
+          cpuCount: 4,
+          availableMemoryBytes: 0.5 * GiB,
+          totalMemoryBytes: 8 * GiB,
         },
-      ],
-      usage: {
-        sampledAt: 0,
-        cpuUtilization: null,
-        cpuCount: 4,
-        availableMemoryBytes: 0.5 * GiB,
-        totalMemoryBytes: 8 * GiB,
       },
-    });
+      mFallback,
+      "en",
+    );
 
     // The hostname stands in for the missing model, so it is not repeated as a fact.
     expect(view.name).toBe("ci-runner");
@@ -175,6 +164,8 @@ describe("describeHostHardware", () => {
     [withLoad(withFree(16, 60), 46.28, 37.06), ["high", "normal", "normal"]],
     [withLoad(withFree(16, 60), 45, 50), ["critical", "normal", "normal"]],
   ])("levels each gauge by how close it is to running out (%#)", (hardware, levels) => {
-    expect(describeHostHardware(hardware).gauges.map((gauge) => gauge.level)).toEqual(levels);
+    expect(
+      describeHostHardware(hardware, mFallback, "en").gauges.map((gauge) => gauge.level),
+    ).toEqual(levels);
   });
 });

@@ -20,20 +20,27 @@ function findPlanTitle(lines: readonly string[]) {
   return null;
 }
 
-export function proposedPlanTitle(planMarkdown: string): string | null {
-  return findPlanTitle(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/))?.text ?? null;
+export interface DisplayedPlan {
+  readonly title: string | null;
+  readonly markdown: string;
+  /** A zero-based index into `markdown`. */
+  readonly separatorLine?: number;
 }
 
-/** The separator line is a zero-based index into the returned Markdown. */
-export function displayedPlanMarkdown(planMarkdown: string): {
-  markdown: string;
-  separatorLine?: number;
-} {
+/** The title and the body shown under it, from one parse: callers render on every streamed delta. */
+export function displayedPlanMarkdown(planMarkdown: string): DisplayedPlan {
   const lines = planMarkdown
     .replace(/^\uFEFF/, "")
     .trimEnd()
     .split(/\r\n?|\n/);
-  const title = findPlanTitle(lines);
+  const found = findPlanTitle(lines);
+  return { title: found?.text ?? null, ...displayedPlanBody(lines, found) };
+}
+
+function displayedPlanBody(
+  lines: readonly string[],
+  title: { index: number } | null,
+): { markdown: string; separatorLine?: number } {
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -86,8 +93,4 @@ export function displayedPlanMarkdown(planMarkdown: string): {
     .map(({ start, end }) => lines.slice(start, end).join("\n"))
     .join("\n");
   return { markdown: body ? `${preamble}\n\n${body}` : preamble };
-}
-
-export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
-  return displayedPlanMarkdown(planMarkdown).markdown;
 }

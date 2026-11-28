@@ -47,14 +47,12 @@ export const environmentUnreachableAtom = Atom.family((environmentId: Environmen
 );
 
 export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  // Select the flag: rows call this, and the catalog changes whenever any environment does.
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
   const presentation = useAtomValue(
     environmentId === null
       ? EMPTY_ENVIRONMENT_PRESENTATION_ATOM
       : environmentPresentations.presentationAtom(environmentId),
   );
-  return {
-    isReady: catalog.isReady,
-    presentation,
-  };
+  return { isReady, presentation };
 }

@@ -101,6 +101,7 @@ import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText"
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { hourCycleOption } from "./messageTimestamp";
 import { useSystem24HourClock } from "./useMessageTimeFormatter";
 import Animated, {
@@ -874,6 +875,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { row, expanded } = props;
   const gt = useGT();
   const is24Hour = useSystem24HourClock();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const openLinkedThread = useOpenLinkedThread();
   const canSignInToMcp = useAtomValue(
@@ -905,7 +907,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
+      ? `${new Date(resetAt).toLocaleString(locale, {
           month: "short",
           day: "numeric",
           hour: "numeric",
@@ -955,10 +957,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString(undefined, hourCycleOption(is24Hour))}
+              accessibilityLabel={timestamp.toLocaleString(locale, hourCycleOption(is24Hour))}
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {timestamp.toLocaleString(undefined, {
+              {timestamp.toLocaleString(locale, {
                 month: "short",
                 day: "numeric",
                 hour: "numeric",

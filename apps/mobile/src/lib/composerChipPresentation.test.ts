@@ -24,10 +24,12 @@ describe("composerChipSizeSuffix", () => {
         String(vars.size),
       );
     }) as MessageResolver;
-    expect(composerChipSizeSuffix({ kind: "file", sizeBytes: 12 * 1024 }, french)).toBe("12 Ko");
-    expect(composerChipSizeSuffix({ kind: "image", sizeBytes: 3 * 1024 * 1024 }, french)).toBe(
-      "3.0 Mo",
+    expect(composerChipSizeSuffix({ kind: "file", sizeBytes: 12 * 1024 }, "fr", french)).toBe(
+      "12 Ko",
     );
+    expect(
+      composerChipSizeSuffix({ kind: "image", sizeBytes: 3 * 1024 * 1024 }, "fr", french),
+    ).toBe("3,0 Mo");
   });
 });
 

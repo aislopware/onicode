@@ -5,15 +5,22 @@ import { DEFAULT_LOCALE } from "./locales";
 export type MessageResolver = ReturnType<typeof useMessages>;
 
 let activeLocale = DEFAULT_LOCALE;
+let formattingLocale: string | undefined;
 
 /** The runtime calls this once the locale's catalog is in GT's cache. */
-export function setActiveLocale(locale: string): void {
+export function setActiveLocale(locale: string, formatting: string | undefined): void {
   activeLocale = locale;
+  formattingLocale = formatting;
 }
 
-/** The UI language for Intl formatting outside React; components use GT's `useLocale()`. */
+/** The catalog language outside React, for lookups and plural rules. */
 export function getActiveLocale(): string {
   return activeLocale;
+}
+
+/** The locale for numbers and dates outside React; undefined formats with the host's. */
+export function getFormattingLocale(): string | undefined {
+  return formattingLocale;
 }
 
 function resolve(message: string, variables: Parameters<MessageResolver>[1] = {}): string {

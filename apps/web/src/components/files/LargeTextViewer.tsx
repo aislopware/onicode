@@ -1,5 +1,6 @@
 import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@onicode/shared/delimitedPreview";
@@ -80,6 +81,7 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -273,17 +275,17 @@ export default function LargeTextViewer(props: {
           : props.delimiter
             ? `${gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
                 count: rowCount,
-                formatted: rowCount.toLocaleString(),
+                formatted: rowCount.toLocaleString(locale),
               })} · ${gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
                 count: columnCount,
-                formatted: columnCount.toLocaleString(),
+                formatted: columnCount.toLocaleString(locale),
               })}`
             : gt("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
                 count: meta.count,
-                formatted: meta.count.toLocaleString(),
+                formatted: meta.count.toLocaleString(locale),
               })}
         {meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, messages)}`
+          ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, locale, messages)}`
           : null}
       </div>
       {!meta.complete ? (

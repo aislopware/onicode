@@ -13,7 +13,6 @@ import type {
   EnvironmentId,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
-  ServerConfig,
 } from "@onicode/contracts";
 import { Pressable, View, type ColorValue } from "react-native";
 
@@ -25,7 +24,6 @@ import type { ThreadFeedActivity } from "../../lib/threadActivity";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
-import { useServerConfigs } from "../../state/entities";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "./threadAgentsPresentation";
@@ -56,9 +54,18 @@ function SubagentElapsed({
 
 function SubagentAvatar(props: {
   readonly item: SubagentItem;
-  readonly config: ServerConfig | null | undefined;
+  readonly environmentId: EnvironmentId;
 }) {
-  const providers = props.config?.providers ?? [];
+  // A task in a linked environment runs a provider instance of that environment.
+  const configAtom = serverEnvironment.configValueAtom(
+    props.item.remoteChild?.environmentId ?? props.environmentId,
+  );
+  // The projection keeps unchanged parts by reference, so host pressure ticks skip the avatar.
+  const providers = useAtomValue(configAtom, (config) => config?.providers) ?? [];
+  const providerInstances = useAtomValue(
+    configAtom,
+    (config) => config?.settings.providerInstances,
+  );
   const provider = providers.find(
     (candidate) => candidate.instanceId === props.item.providerInstanceId,
   );
@@ -66,7 +73,7 @@ function SubagentAvatar(props: {
   const driver =
     provider?.driver ?? (props.item.remoteChild === undefined ? props.item.driver : undefined);
   const badgeEntries = providers.map((candidate) => {
-    const rawConfig = props.config?.settings.providerInstances[candidate.instanceId]?.config;
+    const rawConfig = providerInstances?.[candidate.instanceId]?.config;
     const instanceConfig =
       rawConfig !== null && typeof rawConfig === "object"
         ? (rawConfig as Readonly<Record<string, unknown>>)
@@ -118,7 +125,6 @@ export function ThreadSubagentGroup(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const openLinkedRead = useOpenLinkedThreadRead();
@@ -158,10 +164,6 @@ export function ThreadSubagentGroup(props: {
     messages,
   );
   const expanded = props.expandedRows[props.anchorKey] ?? false;
-  const serverConfigs = useServerConfigs();
-  // A task in a linked environment runs a provider instance of that environment.
-  const configOf = (item: SubagentItem) =>
-    item.remoteChild === undefined ? config : serverConfigs.get(item.remoteChild.environmentId);
   return (
     <WorkLogBlock>
       {grouped ? (
@@ -175,7 +177,7 @@ export function ThreadSubagentGroup(props: {
           <View className="flex-row items-center">
             {agents.slice(0, 3).map((agent, index) => (
               <View key={agent.item.id} style={{ marginLeft: index === 0 ? 0 : -7 }}>
-                <SubagentAvatar item={agent.item} config={configOf(agent.item)} />
+                <SubagentAvatar item={agent.item} environmentId={props.environmentId} />
               </View>
             ))}
             {agents.length > 3 ? (

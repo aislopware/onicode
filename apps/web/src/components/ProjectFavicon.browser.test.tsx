@@ -8,7 +8,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 
 const state = vi.hoisted(() => ({
   favicon: undefined as Atom.Atom<string | null> | undefined,
-  faviconByCwd: new Map<string, Atom.Atom<string | null>>(),
+  faviconByCwd: new Map<string, Atom.Atom<string | null | undefined>>(),
   refresh: (() => {}) as () => void,
 }));
 vi.mock(import("../state/assets"), () => ({
@@ -132,8 +132,9 @@ it("shows the next project's icon when a group's own project has none", async ()
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>';
   const appIcon = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  state.faviconByCwd = new Map([
-    ["/repo", Atom.make<string | null>(null)],
+  const rootIcon = Atom.make<string | null | undefined>(undefined);
+  state.faviconByCwd = new Map<string, Atom.Atom<string | null | undefined>>([
+    ["/repo", rootIcon],
     ["/repo/apps/web", Atom.make<string | null>(appIcon)],
     ["/repo/apps/docs", Atom.make<string | null>(null)],
   ]);
@@ -151,6 +152,10 @@ it("shows the next project's icon when a group's own project has none", async ()
         <ProjectFavicon project={root} fallbackProjects={[project("/repo/apps/web", "web")]} />
       </RegistryContext>,
     );
+    // While the root's own icon is pending, no member's icon stands in for it.
+    expect(screen.container.querySelector("img")).toBeNull();
+    expect(screen.container.textContent).toBe("SM");
+    registry.set(rootIcon, null);
     await expect
       .poll(() => screen.container.querySelector("img:not(.hidden)")?.getAttribute("src"))
       .toBe(appIcon);

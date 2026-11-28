@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { T, useGT, useLocale, Var } from "gt-react-native";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -25,7 +25,8 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Progress } from "../../components/ui/Progress";
-import { formatBytes } from "../../lib/formatBytes";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useEnvironmentScope } from "../../state/session";
 import {
   runSpeech,
@@ -39,6 +40,8 @@ const isDownloading = (model: EnvironmentSpeechModel) =>
 
 export function useVoiceModels(environmentId: EnvironmentId, label: string) {
   const gt = useGT();
+  const resolve = useMessages();
+  const formattingLocale = useFormattingLocale();
   const connection = useAtomValue(voiceConnectionAtom(environmentId));
   const statusAtom = voiceSpeechStatusAtom(environmentId);
   const modelsAtom = voiceSpeechModelsAtom(environmentId);
@@ -93,7 +96,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
         title: gt("Download {model}?", { model: model.name }),
         message: gt("{environment} will download {size} and use it as its transcription model.", {
           environment: label,
-          size: formatBytes(model.size),
+          size: formatBytes(model.size, formattingLocale, resolve),
         }),
         confirmText: gt("Download", { $context: "verb" }),
         onConfirm: () =>
@@ -133,6 +136,8 @@ function languageLabel(code: string, locale: string) {
 function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
   const { model, language } = props;
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
+  const resolve = useMessages();
   const data = model.benchmark;
   const code = !data
     ? undefined
@@ -188,7 +193,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
       : score
         ? []
         : ([["languages", languageLabel(model.languages[0] ?? "", locale)]] as const)),
-    ["size", formatBytes(model.size)],
+    ["size", formatBytes(model.size, formattingLocale, resolve)],
   ];
   return (
     <Text textRole="footnote" className="text-foreground-muted tabular-nums">
@@ -298,6 +303,8 @@ export function LocalModelChoice(props: {
   readonly onSelect: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
+  const formattingLocale = useFormattingLocale();
   const navigation = useNavigation();
   const voice = useVoiceModels(props.environmentId, props.label);
   const { status } = voice;
@@ -334,7 +341,9 @@ export function LocalModelChoice(props: {
                 percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size),
               })
           : active
-            ? gt("Local model · {size}", { size: formatBytes(active.size) })
+            ? gt("Local model · {size}", {
+                size: formatBytes(active.size, formattingLocale, resolve),
+              })
             : voice.canManage
               ? gt("No model installed · Choose one to download")
               : gt("No model installed · Add one using {product} on {environment}", {

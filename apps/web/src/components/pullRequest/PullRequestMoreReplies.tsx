@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { T, useGT } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
 
@@ -12,6 +13,7 @@ export function PullRequestMoreReplies({
   threadRef,
 }: PullRequestReplyAvailability & { readonly threadRef: ScopedThreadRef | null }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const openLink = useOpenLink(threadRef);
   if (!hasMoreReplies) return null;
   return (
@@ -20,7 +22,7 @@ export function PullRequestMoreReplies({
         {moreReplies > 0
           ? gt("{count, plural, one {{formatted} more reply} other {{formatted} more replies}}", {
               count: moreReplies,
-              formatted: moreReplies.toLocaleString(),
+              formatted: moreReplies.toLocaleString(locale),
             })
           : gt("More replies")}
       </span>

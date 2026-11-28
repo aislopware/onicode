@@ -53,7 +53,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfig } from "../../state/entities";
 import { useConnectionsReady } from "../../state/workspace";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -576,11 +576,10 @@ function ThreadTerminal(props: {
   const isRunning = terminal.status === "running" || terminal.status === "starting";
 
   const cwd = terminal.summary?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
-  const serverConfigs = useServerConfigs();
-  const hostOs =
-    routeEnvironmentId === null
-      ? null
-      : (serverConfigs.get(routeEnvironmentId)?.environment.platform.os ?? null);
+  const hostOs = useServerConfig(
+    routeEnvironmentId,
+    (config) => config?.environment.platform.os ?? null,
+  );
   const hostPlatform = useMemo(
     () =>
       hostPlatformFromOs(hostOs) ??

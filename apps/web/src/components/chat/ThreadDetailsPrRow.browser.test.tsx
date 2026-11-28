@@ -36,20 +36,25 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.perform) as never,
 }));
 
-vi.mock(import("~/state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  // Rows render a pull request only with a project, so this does not reach tests that pass none.
-  useServerConfigs: (() =>
+vi.mock(import("~/state/entities"), async (importOriginal) => {
+  const serverConfigs = () =>
     new Map([
       [
         EnvironmentId.make("environment"),
         { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
       ],
-    ])) as never,
-  useProjects: (() => state.projects) as never,
-  useQuietThreadShell: ((ref: unknown) =>
-    ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
-}));
+    ]);
+  return {
+    ...(await importOriginal()),
+    // Rows render a pull request only with a project, so this does not reach tests that pass none.
+    useServerConfigs: serverConfigs as never,
+    useServerConfig: ((environmentId: EnvironmentId, select: (config: unknown) => unknown) =>
+      select(serverConfigs().get(environmentId))) as never,
+    useProjects: (() => state.projects) as never,
+    useQuietThreadShell: ((ref: unknown) =>
+      ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
+  };
+});
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueSummary: () => null }));
 
 const queryData = () => ({

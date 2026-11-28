@@ -83,7 +83,11 @@ export function formatCpuTime(seconds: number, resolve: MessageResolver = m): st
   );
 }
 
-export function formatSamplingStatus(intervalMs: number, resolve: MessageResolver = m): string {
+export function formatSamplingStatus(
+  intervalMs: number,
+  locale: string | undefined,
+  resolve: MessageResolver = m,
+): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));
   if (intervalMs < 1_000) {
@@ -95,7 +99,7 @@ export function formatSamplingStatus(intervalMs: number, resolve: MessageResolve
       "{count, plural, one {Sampling every {seconds} second} other {Sampling every {seconds} seconds}}",
       {
         count: seconds,
-        seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }),
+        seconds: seconds.toLocaleString(locale, { maximumFractionDigits: 1 }),
       },
     ),
   );

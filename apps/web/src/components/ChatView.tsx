@@ -173,13 +173,13 @@ import {
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
+import { findLatestTaskList } from "@onicode/client-runtime/state/task-list";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { composerRequiresModifier } from "../composer-logic";
 import {
   derivePhase,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
-  findLatestTaskList,
   findRevertCheckpoint,
   isLatestRunSettled,
 } from "../session-logic";

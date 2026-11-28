@@ -20,7 +20,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
-  useServerConfigs,
+  useServerConfig,
   useThreadShell,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
@@ -54,8 +54,10 @@ export function IssueThreadLinks({
   const gt = useGT();
   const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const listsThreads =
-    useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
+  const listsThreads = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.issueLinkedThreads === true,
+  );
   const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);

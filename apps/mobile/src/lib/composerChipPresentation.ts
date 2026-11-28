@@ -93,12 +93,13 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
 };
 
 export function composerChipSizeSuffix(
-  record?: { readonly kind?: string; readonly sizeBytes?: number },
+  record: { readonly kind?: string; readonly sizeBytes?: number } | undefined,
+  locale: string | undefined,
   resolve: MessageResolver = m,
 ): string {
   if (record?.kind !== "file" && record?.kind !== "image") return "";
   return typeof record.sizeBytes === "number"
-    ? formatAttachmentSize(record.sizeBytes, resolve)
+    ? formatAttachmentSize(record.sizeBytes, locale, resolve)
     : "";
 }
 

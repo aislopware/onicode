@@ -1,4 +1,5 @@
-import { T, useGT, useLocale, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatPercent, formatTokens, formatUsd } from "@onicode/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@onicode/shared/usageMerge";
 
@@ -50,7 +51,7 @@ export function UsageModelDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const usage = mergeAnsweredUsage(
     environments,
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
@@ -160,7 +161,7 @@ export function UsageModelDialog({
 }
 
 export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   return (
     <span className="text-xs text-muted-foreground">
       <T>

@@ -152,6 +152,13 @@ describe("formatAttachmentSize", () => {
     [1_048_575, "1.0 MB"],
     [1_048_576, "1.0 MB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes)).toBe(label);
+    expect(formatAttachmentSize(sizeBytes, "en")).toBe(label);
+  });
+
+  it.each([
+    ["fr", 1_572_864, "1,5 MB"],
+    ["de", 1_048_576, "1,0 MB"],
+  ])("writes decimals the %s way", (locale, sizeBytes, label) => {
+    expect(formatAttachmentSize(sizeBytes, locale)).toBe(label);
   });
 });

@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { sourceControlInstallHintText } from "@onicode/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m, type MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
@@ -1007,6 +1008,7 @@ function CheckoutGitActionsControl({
   workspaceMutationId = null,
 }: GitActionsControlProps) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const progressLabelId = useId();
   const gitCwd = target?.cwd ?? null;
@@ -1916,11 +1918,11 @@ function CheckoutGitActionsControl({
                                     ) : (
                                       <>
                                         <span className="text-diff-addition-foreground">
-                                          +{formatDiffCount(file.insertions)}
+                                          +{formatDiffCount(file.insertions, locale)}
                                         </span>
                                         <span className="text-muted-foreground"> / </span>
                                         <span className="text-diff-deletion-foreground">
-                                          −{formatDiffCount(file.deletions)}
+                                          −{formatDiffCount(file.deletions, locale)}
                                         </span>
                                       </>
                                     )}
@@ -1934,11 +1936,19 @@ function CheckoutGitActionsControl({
                     </div>
                     <div className="flex justify-end font-mono">
                       <span className="text-diff-addition-foreground">
-                        +{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.insertions, 0))}
+                        +
+                        {formatDiffCount(
+                          selectedFiles.reduce((sum, f) => sum + f.insertions, 0),
+                          locale,
+                        )}
                       </span>
                       <span className="text-muted-foreground"> / </span>
                       <span className="text-diff-deletion-foreground">
-                        −{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.deletions, 0))}
+                        −
+                        {formatDiffCount(
+                          selectedFiles.reduce((sum, f) => sum + f.deletions, 0),
+                          locale,
+                        )}
                       </span>
                     </div>
                   </div>

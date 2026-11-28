@@ -20,6 +20,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@onicode/shared/git";
@@ -69,6 +70,7 @@ function EnvironmentPickerRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const is24Hour = useSystem24HourClock();
+  const locale = useFormattingLocale();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
@@ -78,7 +80,7 @@ function EnvironmentPickerRow(props: {
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt("Offline"));
   const retryTime = state.retryAt
-    ? new Date(state.retryAt).toLocaleTimeString(undefined, hourCycleOption(is24Hour))
+    ? new Date(state.retryAt).toLocaleTimeString(locale, hourCycleOption(is24Hour))
     : null;
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>

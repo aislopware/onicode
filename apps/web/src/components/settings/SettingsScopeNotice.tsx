@@ -1,3 +1,7 @@
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../hooks/useProjectIconFallbacks";
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -47,6 +51,7 @@ export function SettingsScopeNotice({
 }) {
   const gt = useGT();
   const { selectScope, search, groups } = useSettingsScope();
+  const iconFallbacksByKey = useProjectIconFallbacksByKey();
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
@@ -99,7 +104,16 @@ export function SettingsScopeNotice({
                 : []),
               group.workspaceRoot,
             ].join(" · "),
-            icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
+            icon: (
+              <ProjectFavicon
+                project={group}
+                className="size-4 shrink-0"
+                fallbackProjects={
+                  iconFallbacksByKey.get(`${group.environmentId}:${group.id}`) ??
+                  NO_PROJECT_ICON_FALLBACKS
+                }
+              />
+            ),
             search: selectProjectAxis(search, group.projectKey),
           }))
         : target === "environment"

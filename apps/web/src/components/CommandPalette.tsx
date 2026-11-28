@@ -154,7 +154,7 @@ import {
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
-  useServerConfigs,
+  useServerConfig,
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
@@ -540,8 +540,8 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
-    activeThread?.environmentId ?? ("" as EnvironmentId),
+  const activeThreadPullRequestLinkMode = useServerConfig(activeThread?.environmentId, (config) =>
+    threadPullRequestLinkMode(config?.environment.capabilities),
   );
   const activeThreadReferenceCopyTarget =
     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
@@ -601,7 +601,7 @@ function OpenCommandPaletteDialog(props: {
   const [addProjectDraftId] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
   );
-  const captureProjectOpen = () => {
+  const captureProjectOpen = (mayNavigate: () => boolean) => {
     const draftId = addProjectDraftId;
     const request = Symbol();
     if (draftId !== null) latestDraftProjectOpen.set(draftId, request);
@@ -618,11 +618,13 @@ function OpenCommandPaletteDialog(props: {
               draft?.environmentId !== assignment?.environmentId ||
               draft?.projectId !== assignment?.projectId;
           });
+    const isCurrent = () =>
+      !draftProjectChanged && (draftId === null || latestDraftProjectOpen.get(draftId) === request);
     return {
-      pathname: router.latestLocation.pathname,
-      isCurrent: () =>
-        !draftProjectChanged &&
-        (draftId === null || latestDraftProjectOpen.get(draftId) === request),
+      isCurrent,
+      mayNavigate,
+      // A draft still takes the project after the user moves on; only opening it waits for them.
+      isWanted: () => isCurrent() && (draftId !== null || mayNavigate()),
       [Symbol.dispose]: () => {
         unsubscribe?.();
         if (draftId !== null && latestDraftProjectOpen.get(draftId) === request) {
@@ -633,12 +635,12 @@ function OpenCommandPaletteDialog(props: {
   };
   const moveDraftToAddedProject = async (
     project: EnvironmentProject,
-    pathnameAtSubmit: string,
+    mayNavigate: () => boolean,
   ): Promise<boolean> => {
     if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project)) {
       return false;
     }
-    if (router.latestLocation.pathname === pathnameAtSubmit) {
+    if (mayNavigate()) {
       await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
     }
     return true;
@@ -649,10 +651,10 @@ function OpenCommandPaletteDialog(props: {
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
-    if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
-    if (router.latestLocation.pathname === projectOpen.pathname) {
-      await handleNewThread(projectRef);
+    if (project !== null && (await moveDraftToAddedProject(project, projectOpen.mayNavigate))) {
+      return;
     }
+    if (projectOpen.mayNavigate()) await handleNewThread(projectRef);
   };
   const openAddedProject = async (
     projectRef: ScopedProjectRef,
@@ -1678,10 +1680,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
-    activeThread !== null &&
-    threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
-  ) {
+  if (activeThread !== null && activeThreadPullRequestLinkMode !== "unsupported") {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
@@ -2145,13 +2144,26 @@ function OpenCommandPaletteDialog(props: {
   });
 
   // Stable so the folder search rows, built during render, can capture it in their handlers.
-  const captureProjectViewClose = useStableCallback((): (() => void) => {
+  const captureProjectView = useStableCallback(() => {
     const palette = useCommandPaletteStore.getState();
     const view = viewGeneration.current;
-    return () => {
-      if (useCommandPaletteStore.getState() === palette && viewGeneration.current === view) {
-        setOpen(false);
-      }
+    const startedOn = router.latestLocation.pathname;
+    const unchanged = () =>
+      useCommandPaletteStore.getState() === palette && viewGeneration.current === view;
+    return {
+      close: () => {
+        if (unchanged()) setOpen(false);
+      },
+      // Like a clone: a palette dismissed meanwhile still opens the project, unless the user
+      // reopened it, moved to another view, or went to another page.
+      mayOpenProject: () => {
+        const current = useCommandPaletteStore.getState();
+        return (
+          current.session === palette.session &&
+          router.latestLocation.pathname === startedOn &&
+          (!current.open || unchanged())
+        );
+      },
     };
   });
 
@@ -2164,7 +2176,7 @@ function OpenCommandPaletteDialog(props: {
       /** A real folder (picker, server listing): used as is, so a trailing space is refused, not trimmed. */
       readonly picked?: boolean;
     },
-    closeProjectView = captureProjectViewClose(),
+    projectView = captureProjectView(),
   ) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
@@ -2222,10 +2234,12 @@ function OpenCommandPaletteDialog(props: {
           input: { projectId: existing.id, archived: false },
         }).then((result) => reportProjectFailure(gt("Failed to unarchive project"), result));
       }
-      if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
-        closeProjectView();
+      if (await moveDraftToAddedProject(existing, projectView.mayOpenProject)) {
+        projectView.close();
         return;
       }
+      // A folder pick can come back after the user has moved on.
+      if (!projectView.mayOpenProject()) return;
       const latestThread = getLatestThreadForProject(
         threads.filter((thread) => thread.environmentId === existing.environmentId),
         existing.id,
@@ -2254,7 +2268,7 @@ function OpenCommandPaletteDialog(props: {
           return;
         }
       }
-      closeProjectView();
+      projectView.close();
       return;
     }
 
@@ -2268,7 +2282,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    using projectOpen = captureProjectOpen();
+    using projectOpen = captureProjectOpen(projectView.mayOpenProject);
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -2308,13 +2322,13 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    closeProjectView();
+    projectView.close();
   };
 
   const handleAddProject = async (
     rawCwd: string,
     picked = false,
-    closeProjectView?: () => void,
+    projectView?: ReturnType<typeof captureProjectView>,
   ) => {
     if (!browseEnvironmentId) return;
     await handleAddProjectForEnvironment(
@@ -2325,7 +2339,7 @@ function OpenCommandPaletteDialog(props: {
         currentProjectCwd: currentProjectCwdForBrowse,
         picked,
       },
-      closeProjectView,
+      projectView,
     );
   };
 
@@ -2351,24 +2365,23 @@ function OpenCommandPaletteDialog(props: {
     if (newProjectFlow === null || !canSubmitNewProject || newProjectSubmittingRef.current) {
       return;
     }
-    const closeProjectView = captureProjectViewClose();
-    using projectOpen = captureProjectOpen();
+    const projectView = captureProjectView();
+    using projectOpen = captureProjectOpen(projectView.mayOpenProject);
     newProjectSubmittingRef.current = true;
     setIsCreatingNewProject(true);
     const created = await settlePromise(() =>
-      createNewProject(
-        {
-          environmentId: newProjectFlow.environmentId,
-          name: newProjectName,
-          publishTo: newProjectPublishes ? newProjectPublishTarget : null,
-        },
-        (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
-      ),
+      createNewProject({
+        environmentId: newProjectFlow.environmentId,
+        name: newProjectName,
+        publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+        mayOpenProject: projectOpen.isWanted,
+        openProject: (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
+      }),
     );
     newProjectSubmittingRef.current = false;
     setIsCreatingNewProject(false);
     if (created._tag === "Failure") throw squashAtomCommandFailure(created);
-    if (created.value) closeProjectView();
+    if (created.value) projectView.close();
   }
 
   function getDefaultCloneDestination(
@@ -2541,7 +2554,8 @@ function OpenCommandPaletteDialog(props: {
 
     const paletteAtStart = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
-    using projectOpen = captureProjectOpen();
+    const startedOn = router.latestLocation.pathname;
+    using projectOpen = captureProjectOpen(() => router.latestLocation.pathname === startedOn);
     setIsRemoteProjectCloning(true);
     const startResult = await startProjectClone({
       environmentId: addProjectCloneFlow.environmentId,
@@ -2573,6 +2587,7 @@ function OpenCommandPaletteDialog(props: {
     const palette = useCommandPaletteStore.getState();
     if (
       palette.session !== paletteAtStart.session ||
+      !projectOpen.isWanted() ||
       (palette.open &&
         (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
     ) {
@@ -3171,7 +3186,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const closeProjectView = captureProjectViewClose();
+    const projectView = captureProjectView();
     const paletteAtPick = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
     const cloneSelectionIsStale = () =>
@@ -3283,7 +3298,7 @@ function OpenCommandPaletteDialog(props: {
           currentProjectCwd: null,
           picked: true,
         },
-        closeProjectView,
+        projectView,
       );
       return;
     }
@@ -3297,7 +3312,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await handleAddProject(pickedPath, true, closeProjectView);
+    await handleAddProject(pickedPath, true, projectView);
   };
 
   const submitButtonId = useId();

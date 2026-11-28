@@ -1,17 +1,16 @@
-import { displayedPlanMarkdown, proposedPlanTitle } from "@onicode/shared/proposedPlanText";
+import type { DisplayedPlan } from "@onicode/shared/proposedPlanText";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
-  planMarkdown: string,
+  { title, markdown, separatorLine }: DisplayedPlan,
   options?: {
     maxLines?: number;
   },
   resolve: MessageResolver = m,
 ): string {
   const maxLines = options?.maxLines ?? 8;
-  const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
   const lines = markdown
     .trimEnd()
     .split(/\r?\n/)
@@ -52,7 +51,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (previewLines.length === 0) {
-    return proposedPlanTitle(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
+    return title ?? resolve(msg("Plan preview unavailable."));
   }
 
   if (openFence !== null) {
@@ -75,8 +74,7 @@ function sanitizePlanFileSegment(input: string): string {
   return sanitized.length > 0 ? sanitized : "plan";
 }
 
-export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {
-  const title = proposedPlanTitle(planMarkdown);
+export function buildProposedPlanMarkdownFilename(title: string | null): string {
   return `${sanitizePlanFileSegment(title ?? "plan")}.md`;
 }
 

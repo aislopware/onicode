@@ -3,9 +3,10 @@ import type {
   HostHardwareVolumeUse,
   HostResourcesSnapshot,
 } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
+import { formatCapacity } from "./byteSize.ts";
 import { formatConjunctionList } from "./listFormat.ts";
 
 type HostHardwareLevel = "normal" | "high" | "critical";
@@ -29,22 +30,7 @@ export interface HostHardwareView {
   readonly gauges: ReadonlyArray<HostHardwareGauge>;
 }
 
-const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
-
-/** Binary units under their everyday names, without trailing zeros: 48 GB, 16.8 GB, 1.82 TB. */
-export function formatCapacity(bytes: number): string {
-  let value = Math.max(0, bytes);
-  let unit = 0;
-  const rounded = () => Number(value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2));
-  // Pick the unit after rounding, so 1023.9 GB reads "1 TB", not "1024 GB".
-  while (rounded() >= 1024 && unit < UNITS.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${rounded()} ${UNITS[unit]}`;
-}
-
-function capitalize(text: string, locale: string): string {
+function capitalize(text: string, locale: string | undefined): string {
   return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
 }
 
@@ -133,7 +119,7 @@ function usedFraction(total: number, available: number): number | null {
 function describeCores(
   hardware: HostHardwareSnapshot,
   resolve: MFunctionType,
-  locale: string,
+  locale: string | undefined,
 ): string {
   const { logicalCores, physicalCores, coreGroups } = hardware.cpu;
   const cores = physicalCores ?? logicalCores;
@@ -211,7 +197,7 @@ const VOLUME_USE_LABELS: Record<HostHardwareVolumeUse, string> = {
 function describeVolumeUses(
   uses: ReadonlyArray<HostHardwareVolumeUse>,
   resolve: MFunctionType,
-  locale: string,
+  locale: string | undefined,
 ): string {
   return capitalize(
     formatConjunctionList(
@@ -223,11 +209,14 @@ function describeVolumeUses(
   );
 }
 
-/** One layout for desktop and mobile: the machine's name, a few facts, and a gauge per resource. */
+/**
+ * One layout for desktop and mobile: the machine's name, a few facts, and a gauge per resource.
+ * `locale` is the app's formatting locale; undefined formats in the host's.
+ */
 export function describeHostHardware(
   hardware: HostHardwareSnapshot,
-  resolve: MFunctionType = mFallback,
-  locale = "en",
+  resolve: MFunctionType,
+  locale: string | undefined,
 ): HostHardwareView {
   const { usage } = hardware;
   const name = hardware.model ?? hardware.hostname ?? hardware.os;
@@ -254,7 +243,7 @@ export function describeHostHardware(
     usage.availableMemoryBytes,
     LOW_LIMITS.memory,
   );
-  const memoryUsed = formatCapacity(memoryTotal - usage.availableMemoryBytes);
+  const memoryUsed = formatCapacity(memoryTotal - usage.availableMemoryBytes, locale, resolve);
 
   const gauges: Array<HostHardwareGauge> = [
     {
@@ -280,7 +269,11 @@ export function describeHostHardware(
     {
       kind: "memory",
       key: "memory",
-      title: resolve(msg("{capacity} memory", { capacity: formatCapacity(hardware.memoryBytes) })),
+      title: resolve(
+        msg("{capacity} memory", {
+          capacity: formatCapacity(hardware.memoryBytes, locale, resolve),
+        }),
+      ),
       detail:
         memoryFraction === null
           ? resolve(msg("Usage unavailable"))
@@ -288,7 +281,7 @@ export function describeHostHardware(
             ? resolve(
                 msg("{used} used of {usable} usable", {
                   used: memoryUsed,
-                  usable: formatCapacity(memoryTotal),
+                  usable: formatCapacity(memoryTotal, locale, resolve),
                 }),
               )
             : resolve(msg("{used} used", { used: memoryUsed })),
@@ -297,7 +290,7 @@ export function describeHostHardware(
           ? null
           : resolve(
               msg("{capacity} available", {
-                capacity: formatCapacity(usage.availableMemoryBytes),
+                capacity: formatCapacity(usage.availableMemoryBytes, locale, resolve),
               }),
             ),
       fraction: memoryFraction,
@@ -306,10 +299,12 @@ export function describeHostHardware(
     ...hardware.volumes.map((volume): HostHardwareGauge => {
       const fraction = usedFraction(volume.totalBytes, volume.availableBytes);
       const used = resolve(
-        msg("{used} used", { used: formatCapacity(volume.totalBytes - volume.availableBytes) }),
+        msg("{used} used", {
+          used: formatCapacity(volume.totalBytes - volume.availableBytes, locale, resolve),
+        }),
       );
-      const total = formatCapacity(volume.totalBytes);
-      const available = formatCapacity(volume.availableBytes);
+      const total = formatCapacity(volume.totalBytes, locale, resolve);
+      const available = formatCapacity(volume.availableBytes, locale, resolve);
       const level = lowLevel(volume.totalBytes, volume.availableBytes, LOW_LIMITS.storage);
       return {
         kind: "storage",

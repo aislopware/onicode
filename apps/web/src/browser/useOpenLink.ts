@@ -22,8 +22,8 @@ import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPrevie
 import {
   isLoopbackUnreachableError,
   LoopbackUnreachableError,
-  useOpenInSystemBrowser,
-} from "./useOpenInSystemBrowser";
+  openInSystemBrowser,
+} from "./openInSystemBrowser";
 
 const NO_MODIFIER = { metaKey: false, ctrlKey: false } as const;
 
@@ -40,7 +40,6 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   },
 ) => Promise<void> {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   return async (link, options = {}) => {
     const url = canonicalLinkUrl(link);
     const targetThreadRef = options.threadRef ?? threadRef;
@@ -67,7 +66,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
       // The forward belongs to this hook's environment; another one gets only a direct address.
       await (targetThreadRef && targetThreadRef.environmentId !== threadRef?.environmentId
         ? openAtDirectAddress(targetThreadRef.environmentId, url)
-        : openInSystemBrowser(url));
+        : openInSystemBrowser(threadRef?.environmentId ?? null, url));
     } catch (error) {
       // Without a forward or a direct address, the in-app preview still reaches the server.
       if (

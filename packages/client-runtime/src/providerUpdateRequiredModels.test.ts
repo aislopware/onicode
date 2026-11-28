@@ -1,4 +1,5 @@
 import { ProviderDriverKind } from "@onicode/contracts";
+import { mFallback } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -24,25 +25,35 @@ describe("formatProviderUpdateRequiredNotice", () => {
       },
     };
 
-    const notice = formatProviderUpdateRequiredNotice(homebrewClaude);
+    const notice = formatProviderUpdateRequiredNotice(homebrewClaude, "", mFallback, "en");
 
     expect(notice).toBe(
       "Using Claude Fable 5.2 requires Claude Code v2.1.321 or newer, but the claude-code Homebrew cask only has v2.1.311. Switch to the claude-code@latest cask: brew uninstall --cask claude-code && brew install --cask claude-code@latest",
     );
     expect(providerUpdateChannelLags(homebrewClaude)).toBe(true);
     expect(
-      formatProviderUpdateRequiredNotice({
-        ...homebrewClaude,
-        versionAdvisory: { ...homebrewClaude.versionAdvisory, updateCommand: null },
-      }),
+      formatProviderUpdateRequiredNotice(
+        {
+          ...homebrewClaude,
+          versionAdvisory: { ...homebrewClaude.versionAdvisory, updateCommand: null },
+        },
+        "",
+        mFallback,
+        "en",
+      ),
     ).toBe(
       "Using Claude Fable 5.2 requires Claude Code v2.1.321 or newer, but the newest this install can update to is v2.1.311. Install Claude Code another way or wait for a newer release.",
     );
     expect(
-      formatProviderUpdateRequiredNotice({
-        ...homebrewClaude,
-        versionAdvisory: { ...homebrewClaude.versionAdvisory, latestVersion: "2.1.330" },
-      }),
+      formatProviderUpdateRequiredNotice(
+        {
+          ...homebrewClaude,
+          versionAdvisory: { ...homebrewClaude.versionAdvisory, latestVersion: "2.1.330" },
+        },
+        "",
+        mFallback,
+        "en",
+      ),
     ).toBe("Update Claude Code to v2.1.321 or newer to use Claude Fable 5.2.");
     expect(
       providerUpdateChannelLags({
@@ -59,7 +70,7 @@ describe("formatProviderUpdateRequiredNotice", () => {
       ],
       versionAdvisory: { ...homebrewClaude.versionAdvisory, updateCommand: null },
     };
-    expect(formatProviderUpdateRequiredNotice(mixed)).toBe(
+    expect(formatProviderUpdateRequiredNotice(mixed, "", mFallback, "en")).toBe(
       "Update Claude Code to v2.1.300 or newer to use Claude Opus 5.5. Using Claude Fable 5.2 requires Claude Code v2.1.321 or newer, but the newest this install can update to is v2.1.311. Install Claude Code another way or wait for a newer release.",
     );
     expect(providerUpdateChannelLags(mixed)).toBe(false);

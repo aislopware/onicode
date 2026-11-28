@@ -363,7 +363,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(undefined, {
+                new Date(props.checkedAt).toLocaleString(props.locale, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",

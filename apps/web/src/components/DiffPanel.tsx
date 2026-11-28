@@ -908,25 +908,27 @@ export default function DiffPanel({
   };
   const renderImagePreview = (filePath: string) => {
     const absolutePath = workingTreeImagePath(filePath);
-    if (!routeThreadRef || !activeCwd || absolutePath === null) return null;
+    if (!panelThreadRef || !activeCwd || absolutePath === null) return null;
     const resource = workspaceAssetResource({
       kind: "workspace-file",
-      threadRef: routeThreadRef,
-      draft: false,
-      workspaceRoot: activeCwd,
+      threadRef: panelThreadRef,
+      // A draft has no server thread, so the checkout holding the file scopes it; a thread's own
+      // workspace stays the root that picks its workspace-file or media-file scope.
+      draft: routeThreadRef === null,
+      workspaceRoot: routeThreadRef === null ? (gitRepository?.cwd ?? activeCwd) : activeCwd,
       absolutePath,
     });
-    return resource._tag === "workspace-file" || resource._tag === "media-file" ? (
+    return (
       <div className="flex justify-center p-3">
         <ChatMarkdownAssetImage
-          environmentId={routeThreadRef.environmentId}
+          environmentId={panelThreadRef.environmentId}
           resource={resource}
           alt={filePath}
           workspaceRoot={activeCwd}
           workspaceMutationId={workspaceMutationId}
         />
       </div>
-    ) : null;
+    );
   };
   const openDiffFile = (filePath: string) => {
     const repositoryFile = repositoryFileTarget(filePath);

@@ -10,7 +10,7 @@ import {
 import {
   useProjects,
   useQuietThreadShell,
-  useServerConfigs,
+  useServerConfig,
   useThreadShells,
 } from "~/state/entities";
 import {
@@ -867,11 +867,10 @@ function PullRequestSurfaceIcon({
     (identity?.provider
       ? sourceControlClients.changeRequestHost(identity, identity.provider)
       : null);
-  const configs = useServerConfigs();
-  const capabilities =
-    resolvedEnvironmentId === null
-      ? undefined
-      : configs.get(resolvedEnvironmentId)?.environment.capabilities;
+  const capabilities = useServerConfig(
+    resolvedEnvironmentId,
+    (config) => config?.environment.capabilities,
+  );
   const linkedSnapshot =
     capabilities !== undefined
       ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)?.snapshot ?? null)

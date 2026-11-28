@@ -2,6 +2,7 @@ import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
+  DesktopPreviewAuthRequest,
   DesktopPreviewFindResultEvent,
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
@@ -1160,6 +1161,110 @@ describe("PreviewManager", () => {
 
         yield* manager.stopFindInPage("tab_find");
         expect(stopFindInPage).toHaveBeenCalledExactlyOnceWith("clearSelection");
+      }),
+    ),
+  );
+
+  effectIt.effect("holds a tab's HTTP auth challenges until the person answers them", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_auth");
+        yield* manager.registerWebview("tab_auth", 42);
+        const reports = yield* Queue.unbounded<ReadonlyArray<DesktopPreviewAuthRequest>>();
+        yield* manager.subscribeAuthRequests((requests) =>
+          Queue.offer(reports, requests).pipe(Effect.asVoid),
+        );
+        const login = preview.listeners.get("login")!;
+        const challenge = { isProxy: false, host: "localhost", port: 3200, realm: "Staging" };
+        const challenged = (url: string, callback: () => void, authInfo: object = challenge) => {
+          const event = { preventDefault: vi.fn() };
+          login(event as never, { url } as never, authInfo as never, callback as never);
+          return event.preventDefault;
+        };
+        // A guest torn down mid-answer throws; the other challenges still get theirs.
+        const page = vi.fn(() => {
+          throw new Error("Object has been destroyed");
+        });
+        const script = vi.fn();
+        const proxy = vi.fn();
+        expect(challenged("http://localhost:3200/", page)).toHaveBeenCalledOnce();
+        yield* Queue.take(reports);
+        challenged("http://localhost:3200/app.js", script);
+        // Proxy sign-in stays with LoopbackTunnel.
+        const proxyChallenge = { ...challenge, isProxy: true };
+        expect(challenged("http://localhost:3200/", proxy, proxyChallenge)).not.toHaveBeenCalled();
+        const pending = yield* Queue.take(reports);
+        expect(pending).toEqual([
+          expect.objectContaining({ tabId: "tab_auth", origin: "http://localhost:3200" }),
+          expect.objectContaining({ tabId: "tab_auth", realm: "Staging" }),
+        ]);
+        // A window that loads after the push reads what is already waiting.
+        expect(yield* manager.listAuthRequests).toEqual(pending);
+
+        yield* manager.resolveAuthRequest(pending[0]!.requestId, {
+          username: "ada",
+          password: "secret",
+        });
+        expect(page).toHaveBeenCalledExactlyOnceWith("ada", "secret");
+        expect(script).toHaveBeenCalledExactlyOnceWith("ada", "secret");
+        expect(yield* Queue.take(reports)).toEqual([]);
+        expect(proxy).not.toHaveBeenCalled();
+
+        // Navigating away abandons an unanswered challenge.
+        const abandoned = vi.fn();
+        challenged("http://localhost:3200/", abandoned);
+        expect(yield* Queue.take(reports)).toHaveLength(1);
+        preview.listeners.get("did-start-navigation")!({
+          isMainFrame: true,
+          isSameDocument: false,
+        } as never);
+        expect(yield* Queue.take(reports)).toEqual([]);
+        expect(abandoned).toHaveBeenCalledExactlyOnceWith();
+
+        // A popup the page opens asks on its tab, until the popup closes.
+        const openPopup = (id: number, options?: { readonly destroyed?: boolean }) => {
+          const listeners = new Map<string, (...args: Array<unknown>) => void>();
+          const register = (name: string, listener: (...args: Array<unknown>) => void) =>
+            listeners.set(name, listener);
+          const popup = {
+            id,
+            on: register,
+            once: register,
+            off: (name: string, listener: (...args: Array<unknown>) => void) => {
+              if (options?.destroyed) throw new Error("Object has been destroyed");
+              if (listeners.get(name) === listener) listeners.delete(name);
+            },
+            setIgnoreMenuShortcuts: vi.fn(),
+            setWindowOpenHandler: vi.fn(),
+          };
+          preview.listeners.get("did-create-window")!({ webContents: popup } as never);
+          const callback = vi.fn();
+          const event = { preventDefault: vi.fn() };
+          listeners.get("login")!(event, { url: "http://localhost:3200/sso" }, challenge, callback);
+          expect(event.preventDefault).toHaveBeenCalledOnce();
+          return { listeners, callback };
+        };
+        const popup = openPopup(77);
+        expect(yield* Queue.take(reports)).toEqual([
+          expect.objectContaining({ tabId: "tab_auth", origin: "http://localhost:3200" }),
+        ]);
+        popup.listeners.get("destroyed")!();
+        expect(yield* Queue.take(reports)).toEqual([]);
+        expect(popup.callback).toHaveBeenCalledExactlyOnceWith();
+
+        // A popup that outlives its tab stops asking on the closed tab's behalf, even when another
+        // popup's teardown throws.
+        const destroyed = openPopup(78, { destroyed: true });
+        expect(yield* Queue.take(reports)).toHaveLength(1);
+        const orphan = openPopup(79);
+        expect(yield* Queue.take(reports)).toHaveLength(2);
+        yield* manager.closeTab("tab_auth");
+        expect(yield* Queue.poll(reports)).toEqual(Option.some([]));
+        expect(destroyed.callback).toHaveBeenCalledExactlyOnceWith();
+        expect(orphan.callback).toHaveBeenCalledExactlyOnceWith();
+        expect([...orphan.listeners.keys()]).not.toContain("login");
       }),
     ),
   );

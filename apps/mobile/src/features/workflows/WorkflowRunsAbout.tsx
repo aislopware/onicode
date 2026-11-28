@@ -12,7 +12,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
@@ -26,7 +26,10 @@ export function WorkflowRunsAbout(props: {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const enabled = useServerConfigs().get(props.environmentId)?.settings.workflowsEnabled === true;
+  const enabled = useServerConfig(
+    props.environmentId,
+    (config) => config?.settings.workflowsEnabled === true,
+  );
   const about = useEnvironmentQuery(
     enabled
       ? serverEnvironment.workflowRunsAbout({

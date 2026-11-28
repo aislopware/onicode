@@ -94,7 +94,9 @@ function AutomaticProjectFavicon(input: Parameters<typeof ProjectFavicon>[0]) {
 
   if (!src || isProjectFaviconFallbackUrl(src)) {
     const [nextProject, ...laterProjects] = input.fallbackProjects ?? [];
-    if (nextProject) {
+    // Asks the next project only once this one is known to have none, so a member's icon never
+    // flashes in before this project's own.
+    if (nextProject && src !== undefined) {
       return (
         <ProjectFavicon
           project={nextProject}

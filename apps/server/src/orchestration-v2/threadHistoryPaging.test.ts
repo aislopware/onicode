@@ -977,6 +977,68 @@ describe("threadHistoryPaging", () => {
     },
   );
 
+  it("keeps the task list clients show when it is outside the window", () => {
+    const start = makeTurnStart(0, "user");
+    const scheduledPrompt = {
+      ...start,
+      item: { ...start.item, runId: "run-scheduled", scheduledTaskId: "task-hourly" },
+    } as OrchestrationV2ProjectedTurnItem;
+    const todoList = (id: string, runId: string, status: "active" | "completed") => ({
+      id,
+      threadId: THREAD,
+      runId,
+      nodeId: `node-${id}`,
+      kind: "todo_list",
+      status,
+      steps: [{ id: "step", text: id, status: status === "active" ? "pending" : "completed" }],
+    });
+    const base = makeProjection([scheduledPrompt]);
+    const projection = {
+      ...base,
+      runs: [
+        { id: "run-main", ordinal: 1, providerThreadId: "provider-main", startedAt: NOW },
+        {
+          id: "run-scheduled",
+          ordinal: 2,
+          providerThreadId: "provider-scheduled",
+          startedAt: NOW,
+          freshContext: true,
+        },
+      ],
+      plans: [
+        todoList("plan-main", "run-main", "completed"),
+        todoList("plan-side", "run-scheduled", "active"),
+      ],
+    } as unknown as typeof base;
+
+    const bounded = buildBoundedThreadProjection({ projection, snapshotSequence: 9 });
+
+    expect(bounded.projection.plans.map((plan) => plan.id)).toEqual(["plan-main", "plan-side"]);
+
+    // Plan ids are random, so a run's replacement lists order by their paged-out items.
+    const todoItem = (planId: string, ordinal: number) =>
+      ({
+        ...makeRow(ordinal).item,
+        id: `item-${planId}`,
+        type: "todo_list",
+        runId: "run-main",
+        planId,
+        steps: [],
+      }) as unknown as OrchestrationV2TurnItem;
+    const replaced = buildBoundedThreadProjection({
+      projection: {
+        ...projection,
+        turnItems: [...projection.turnItems, todoItem("plan-older", 3), todoItem("plan-newer", 5)],
+        plans: [
+          todoList("plan-newer", "run-main", "completed"),
+          todoList("plan-older", "run-main", "completed"),
+        ],
+      } as unknown as typeof base,
+      snapshotSequence: 9,
+    });
+    expect(replaced.projection.plans.map((plan) => plan.id)).toEqual(["plan-newer"]);
+  });
+
   it("keeps paged historical plan detail in the turn item and only status in its artifact", () => {
     const detail = "Implement the historical plan exactly.\n".repeat(1_000);
     const item = {

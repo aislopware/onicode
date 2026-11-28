@@ -23,6 +23,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
 import { useThreadShells } from "../../state/entities";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../state/project-icon-fallbacks";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   clearComposerDraft,
@@ -154,6 +159,11 @@ function ProjectOverviewContent(props: {
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const threads = useThreadShells();
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const iconFallbacks =
+    useProjectIconFallbacksByKey(sidebarProjectGroupingMode).get(
+      `${representative.environmentId}:${representative.id}`,
+    ) ?? NO_PROJECT_ICON_FALLBACKS;
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
@@ -334,6 +344,7 @@ function ProjectOverviewContent(props: {
           faviconPath={representative.faviconPath}
           projectIcon={representative.projectIcon}
           size={48}
+          fallbackProjects={iconFallbacks}
         />
         <View className="min-w-0 flex-1">
           <Text className="text-xl font-oni-semibold text-foreground" numberOfLines={2}>

@@ -225,6 +225,7 @@ export interface SnoozePresetOptions {
 }
 
 function snoozeTimeOfDayLabel(date: Date): string {
+  // oxlint-disable-next-line onicode/no-system-locale-format -- a time of day follows the device clock
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
