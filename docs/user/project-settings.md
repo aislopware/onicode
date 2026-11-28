@@ -83,6 +83,13 @@ to override its environment defaults. Worktree directories keep their original n
 If generation fails, or a custom name is invalid or already taken, the temporary
 branch name remains.
 
+## Projects inside another repository
+
+A project folder that sits inside a repository without being committed to it can't get a worktree
+of that repository: Onicode names the repository's root instead of checking out the whole parent
+tree. Add the repository root as the project, or run `git init` in the folder and create an initial
+commit. Repositories inside the project folder still get their own worktrees.
+
 ## Scheduled tasks on mobile
 
 Open **Settings → Scheduled tasks** to create scheduled tasks or manage existing
