@@ -5088,3 +5088,4 @@ a2332bc105	take	test CONFLICT beside Onicode's liveThoughtLine block: both kept;
 ee43aabaa6	take	production change as is; the test mocks PdfViewer, since Onicode renders PDFs with PDF.js and has no native PDF iframe
 d3b350537b	take	CONFLICT beside Onicode's import slot return: upstream's purge-and-recreate path taken, a commit that writes nothing still returns its slot
 ea571c5c26	take	taken as is
+ac0ea0f7e1	take	taken as is
