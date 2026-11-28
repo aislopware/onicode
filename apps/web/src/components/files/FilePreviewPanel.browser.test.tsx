@@ -8,6 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { strToU8, zipSync } from "fflate";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
@@ -208,6 +209,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
+import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
@@ -1652,6 +1654,79 @@ describe("table preview select all", () => {
     expect(selection).toContain("city");
     expect(selection).toContain("London");
     expect(selection).not.toContain("Transcript text from the chat thread.");
+  });
+
+  it("selects only the table, headers included, in archive and SQLite previews", async () => {
+    using _style = withAppCss();
+    const selectAll = isMacPlatform(navigator.platform)
+      ? "{Meta>}a{/Meta}"
+      : "{Control>}a{/Control}";
+    const archiveSrc = URL.createObjectURL(new Blob([zipSync({ "readme.txt": strToU8("hello") })]));
+    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+      import("sql.js"),
+      import("sql.js/dist/sql-wasm.wasm?url"),
+    ]);
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const database = new SQL.Database();
+    database.run(
+      "CREATE TABLE products (name TEXT, price INTEGER); INSERT INTO products VALUES ('Widget Alpha', 29)",
+    );
+    const sqliteSrc = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
+    database.close();
+    try {
+      {
+        await using screen = await render(
+          <>
+            <p>Transcript text from the chat thread.</p>
+            {sized(<BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />)}
+          </>,
+        );
+        await expect.element(screen.getByText("readme.txt")).toBeVisible();
+        await userEvent.click(screen.getByText("1 KB"));
+        await userEvent.keyboard(selectAll);
+        const selection = window.getSelection()?.toString() ?? "";
+        expect(selection).toContain("Name");
+        expect(selection).toContain("readme.txt");
+        expect(selection).not.toContain("Archive contents");
+        expect(selection).not.toContain("Transcript text from the chat thread.");
+      }
+
+      {
+        await using screen = await render(
+          <>
+            <p>Transcript text from the chat thread.</p>
+            {sized(<BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />)}
+          </>,
+        );
+        await expect.element(screen.getByText("Widget Alpha")).toBeVisible();
+        await userEvent.click(screen.getByText("Widget Alpha"));
+        await userEvent.keyboard(selectAll);
+        const selection = window.getSelection()?.toString() ?? "";
+        expect(selection).toContain("price");
+        expect(selection).toContain("Widget Alpha");
+        expect(selection).not.toContain("Read-only.");
+        expect(selection).not.toContain("Transcript text from the chat thread.");
+
+        window.getSelection()?.removeAllRanges();
+        const scroller = screen
+          .getByRole("table", { name: "catalog.sqlite: products" })
+          .element().parentElement;
+        await act(() =>
+          screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
+        );
+        await userEvent.tab();
+        expect(document.activeElement).toBe(scroller);
+        await userEvent.keyboard(selectAll);
+        const tabSelection = window.getSelection()?.toString() ?? "";
+        expect(tabSelection).toContain("price");
+        expect(tabSelection).toContain("Widget Alpha");
+        expect(tabSelection).not.toContain("Read-only.");
+        expect(tabSelection).not.toContain("Transcript text from the chat thread.");
+      }
+    } finally {
+      URL.revokeObjectURL(archiveSrc);
+      URL.revokeObjectURL(sqliteSrc);
+    }
   });
 });
 
