@@ -266,6 +266,15 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
 
+  it("copies bracketed prose that does not read back as display math", () => {
+    const value = "Tags [WIP] and [done]";
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)), {
+      math: true,
+    });
+    expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+  });
+
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
     const el = (tag: string, ...children: Array<FakeElement | string>) =>
       new FakeElement(tag).append(
@@ -417,6 +426,7 @@ describe("serializeRenderedMarkdownFragment", () => {
   it.each([
     ["C:\\Users\\me\\", "[C:\\Users\\me\\\\](https://example.com)"],
     ["C:\\app\\[id]\\page.tsx", "[C:\\app\\[id\\]\\page.tsx](https://example.com)"],
+    ["C:\\repo\\file[1].ts", "[C:\\repo\\file\\[1\\].ts](https://example.com)"],
     ["C:\\Users\\me\\ ", "[C:\\Users\\me\\\\](https://example.com)"],
     ["C:\\work`a", "[C:\\work\\`a](https://example.com)"],
   ])("keeps a drive path label inside its link: %s", (label, expected) => {
