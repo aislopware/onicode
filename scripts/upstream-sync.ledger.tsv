@@ -5026,3 +5026,4 @@ bee3da5ed5	take	CONFLICT: kept Onicode's namespace-declaration rule (full key on
 9432afcae7	take	CONFLICT: Onicode collects references per chunk in withFootnoteRefs, so the oversized-chunk rule went there; scenario ported (desktop target)
 4dac459d91	take	taken as is
 516fe91a50	take	test switched to Onicode's async setup()
+fcb8c05266	take	DocumentText VERSION 34
