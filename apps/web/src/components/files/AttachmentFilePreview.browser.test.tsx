@@ -2548,6 +2548,42 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   expect(screen.getByText("Unable to load file preview.")).toBeInTheDocument();
 });
 
+it("shows a manual refresh's failure while the loaded page's grant renews", async () => {
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  const preview = (refreshRevision: number) => (
+    <WorkspaceBrowserPreview
+      environmentId={EnvironmentId.make("test")}
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      draft={false}
+      workspaceRoot="/repo"
+      absolutePath="/repo/report.html"
+      title="Report"
+      workspaceMutationId="first"
+      refreshRevision={refreshRevision}
+    />
+  );
+  refresh.mockReset();
+  using _timers = fakeTimers();
+  vi.setSystemTime(0);
+  assetUrlState.mockReturnValue({
+    _tag: "Success",
+    url: "data:text/html,original",
+    expiresAt: 60 * 60_000,
+    fileRevision: "one",
+  });
+  await using screen = await render(preview(0));
+  refresh.mockRejectedValue(new Error("offline"));
+  await act(() => vi.advanceTimersByTime(60 * 60_000));
+  assetUrlState.mockReturnValue({ _tag: "Failure" });
+  await screen.rerender(preview(0));
+  expect(screen.container.querySelector("iframe")).not.toBeNull();
+
+  // Refreshing the workspace files asks for the file again, so its failure is the file's.
+  await screen.rerender(preview(1));
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  expect(screen.getByText("Unable to load file preview.")).toBeInTheDocument();
+});
+
 function planningPdf(
   titles = ["Quarterly outlook", "Delivery milestones", "Budget and risks"],
   firstHeight = 140,

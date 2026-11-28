@@ -314,7 +314,7 @@ export function WorkspaceBrowserPreview(props: {
     readonly attempt: number;
     /** The page was still loading fine when its grant began to end, so a failed ask keeps it. */
     readonly keep: boolean;
-    readonly workspaceMutationId: string | null;
+    readonly assetRevision: string | null;
   } | null>(null);
   const grantEnding = frame !== null && endingGrant?.url === frame.url;
   if (
@@ -335,7 +335,7 @@ export function WorkspaceBrowserPreview(props: {
             url,
             attempt: 0,
             keep: assetUrl._tag !== "Failure",
-            workspaceMutationId: props.workspaceMutationId,
+            assetRevision,
           },
     );
     // A command may have minted the next URL already; otherwise ask for it.
@@ -358,13 +358,14 @@ export function WorkspaceBrowserPreview(props: {
     const timer = setTimeout(() => renewGrant(frame.url), delay);
     return () => clearTimeout(timer);
   }, [frame, endingGrant]);
-  // A failed renewal keeps the loaded page while it asks again; a failure a command caused does not.
+  // A failed renewal keeps the loaded page while it asks again; a failure a command or a refresh
+  // caused does not.
   const keptFrame =
     !pdf &&
     frame !== null &&
     endingGrant?.url === frame.url &&
     endingGrant.keep &&
-    endingGrant.workspaceMutationId === props.workspaceMutationId &&
+    endingGrant.assetRevision === assetRevision &&
     assetUrl._tag === "Failure"
       ? frame
       : null;
