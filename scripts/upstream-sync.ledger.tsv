@@ -5046,3 +5046,4 @@ ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (ide
 182361580f	take	CONFLICT: upstream's shell option walk on Onicode's canonicalFlag
 ed547854e8	take	message reads 'An Onicode service definition'
 4fe5997e23	take	taken as is
+6b8883d32f	take	CONFLICT beside Onicode's provider session views, kept both; the test sets the 1400x900 viewport the file's other AppRoot composer tests use (the default hides the composer)
