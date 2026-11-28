@@ -5109,3 +5109,4 @@ e65c4c3fc4	skip	kept Onicode's provider rail tooltips: they use the app-root Sha
 cac54a90a5	take	taken as is; long-press delete reuses confirmDeleteThread
 b9ca1a69c8	skip	no-op here: Onicode already merged these duplicate imports (56b35272a1, sync 0356)
 6b5ace1f8b	take	CONFLICT: kept Onicode's AgentElapsed timing/modelSource props, added upstream's remote prop
+d17a9c432a	take	taken as is
