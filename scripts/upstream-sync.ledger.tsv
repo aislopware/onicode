@@ -5040,3 +5040,4 @@ ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (ide
 153f9cf707	take	taken; scenario ported to the desktop target (fflate in place of JSZip, ControlOrMeta+p)
 5b2b76650a	take	taken as is
 8844a69bc8	take	adopted upstream over Onicode's prose guard (lastIndexOf '[' before the close, from the 413f05f81f port): the balanced-bracket scan already rejects '[ see [recording](…)' and the guard rejected nested labels
+799952446f	take	taken as is
