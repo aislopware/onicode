@@ -311,7 +311,9 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
               ? `Queued a restart of the Onicode service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
               : status.otherBaseDir !== undefined
                 ? `The Onicode service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
-                : "Onicode service is not installed.",
+                : status.installed
+                  ? `An Onicode service definition was found, but its Onicode home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+                  : "Onicode service is not installed.",
         );
       }),
     ),
