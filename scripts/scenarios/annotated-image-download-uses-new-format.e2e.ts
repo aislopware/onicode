@@ -49,21 +49,11 @@ test(
     const dialogImage = '[role="dialog"] img';
     await browser.locator(dialogImage).waitFor();
     await screen.getByRole("button", "Close image preview").waitFor();
-    await browser.evaluate((selector) => {
-      const image = document.querySelector(selector)!;
-      const bounds = image.getBoundingClientRect();
-      image.dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          button: 2,
-          clientX: bounds.x + bounds.width / 2,
-          clientY: bounds.y + bounds.height / 2,
-        }),
-      );
-      return null;
-    }, dialogImage);
-    const save = screen.getByRole("menuitem", "Save image");
+    // The desktop app's media context menu is native, so this saves from the preview's toolbar,
+    // which runs the same media action.
+    const save = screen
+      .getByRole("toolbar", "Media controls")
+      .getByRole("button", "Save image", { exact: true });
     await save.waitFor();
     await app.screenshot("save-edited-image-from-preview");
     const download = await browser.waitForDownload(() => save.tap().then(() => undefined));
