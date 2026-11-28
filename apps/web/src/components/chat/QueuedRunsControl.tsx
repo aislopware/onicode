@@ -389,41 +389,36 @@ export function QueuedRunsControl({
                   </>
                 ) : (
                   <>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            size="icon-xs"
-                            variant="ghost-muted"
-                            aria-label={gt("Edit queued message")}
-                            disabled={item.runId === null || busyRunId !== null}
-                            aria-disabled={props.editBlockedReason !== null || undefined}
-                            onClick={() => {
-                              if (props.editBlockedReason !== null) return;
-                              if (item.runId !== null && item.messageId !== null) {
-                                props.onEditQueuedRun({
-                                  runId: item.runId,
-                                  messageId: item.messageId,
-                                  text: item.text,
-                                  attachments: item.attachments,
-                                });
-                              }
-                            }}
-                          />
-                        }
-                      >
-                        <PencilIcon />
-                      </TooltipTrigger>
-                      <TooltipPopup
-                        shortcut={
-                          props.editBlockedReason === null && item.serverIndex === queued.length - 1
-                            ? props.editShortcutLabel
-                            : null
-                        }
-                      >
-                        {props.editBlockedReason ?? gt("Edit in the composer")}
-                      </TooltipPopup>
-                    </Tooltip>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          aria-label={gt("Edit queued message")}
+                          disabled={item.runId === null || busyRunId !== null}
+                          aria-disabled={props.editBlockedReason !== null || undefined}
+                          onClick={() => {
+                            if (props.editBlockedReason !== null) return;
+                            if (item.runId !== null && item.messageId !== null) {
+                              props.onEditQueuedRun({
+                                runId: item.runId,
+                                messageId: item.messageId,
+                                text: item.text,
+                                attachments: item.attachments,
+                              });
+                            }
+                          }}
+                        />
+                      }
+                      label={props.editBlockedReason ?? gt("Edit in the composer")}
+                      shortcut={
+                        props.editBlockedReason === null && item.serverIndex === queued.length - 1
+                          ? props.editShortcutLabel
+                          : null
+                      }
+                    >
+                      <PencilIcon />
+                    </SharedTooltipTrigger>
                     <SharedTooltipTrigger
                       render={
                         <Button

@@ -91,8 +91,9 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@onicode/client-runtime/state/threads";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider } from "../ui/toast";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
@@ -515,4 +516,49 @@ it("tells the user why Send now was rejected", async () => {
 
   await page.getByRole("button", { name: "Send now" }).click();
   await vi.waitFor(() => expect(page.getByText(reason).element()).toBeVisible());
+});
+
+it("shares the hover tooltip between Remove and Edit and keeps it when Edit is blocked", async () => {
+  setup();
+  const reason = "Answer the question to edit queued messages";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        attachments: [],
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} editBlockedReason={reason} />
+    </SharedTooltipProvider>,
+  );
+  using _timers = fakeTimers();
+
+  const editButton = screen.getByRole("button", { name: "Edit queued message", exact: true });
+  const removeButton = screen.getByRole("button", { name: "Remove queued message", exact: true });
+  expect(editButton.element()).toHaveAttribute("aria-disabled", "true");
+
+  await userEvent.hover(editButton);
+  await act(() => vi.advanceTimersByTime(600));
+  expect(page.getByText(reason).element()).toBeVisible();
+
+  await userEvent.hover(removeButton);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Remove from queue").element()).toBeVisible();
+  expect(page.getByText(reason).query()).toBeNull();
+
+  await screen.rerender(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} />
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(editButton);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Edit in the composer").element()).toBeVisible();
+  expect(page.getByText("Remove from queue").query()).toBeNull();
 });
