@@ -2690,6 +2690,69 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "a reftable checkout the watches never reported publishes on the watcher's own check",
+    () =>
+      Effect.gen(function* () {
+        const info = yield* (yield* FileSystem.FileSystem).stat(process.cwd());
+        const headPath = "/repo/.git/HEAD";
+        const reftableDir = "/repo/.git/reftable";
+        let tablesInode = 1n;
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          headPath,
+          // Reftable keeps a static HEAD placeholder; a checkout replaces tables.list instead.
+          fileSystem: FileSystem.makeNoop({
+            realPath: (target) => Effect.succeed(target),
+            exists: () => Effect.succeed(true),
+            stat: (target) =>
+              target === reftableDir
+                ? Effect.succeed(fakeDirectoryInfo)
+                : target === headPath
+                  ? Effect.succeed({ ...info, ino: Option.some(1n) })
+                  : target === `${reftableDir}/tables.list`
+                    ? Effect.sync(() => ({ ...info, ino: Option.some(tablesInode) }))
+                    : Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "NotFound",
+                          module: "FileSystem",
+                          method: "stat",
+                        }),
+                      ),
+            watch: (_target, options) =>
+              Stream.never.pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+          }),
+        };
+
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          const subscribed = yield* Deferred.make<void>();
+          const checkedOut = yield* Deferred.make<void>();
+          let clientState: VcsStatusResult | null = null;
+          yield* Stream.runForEach(
+            broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+            (event) =>
+              Effect.gen(function* () {
+                clientState = applyGitStatusStreamEvent(clientState, event);
+                yield* Deferred.succeed(subscribed, undefined);
+                if (clientState.refName === "repro") yield* Deferred.succeed(checkedOut, undefined);
+              }),
+          ).pipe(Effect.forkScoped);
+          yield* Deferred.await(subscribed);
+
+          state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
+          tablesInode = 2n;
+          yield* TestClock.adjust("250 millis");
+          yield* Deferred.await(checkedOut);
+        }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("a branch read that a checkout overtakes does not confirm the old branch", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<FileSystem.WatchEvent>();

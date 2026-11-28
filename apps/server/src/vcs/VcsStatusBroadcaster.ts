@@ -1361,20 +1361,6 @@ export const make = Effect.gen(function* () {
     const headPath = yield* workflow.headPath(cwd);
     if (headPath === null) return;
     const headDirectory = path.dirname(headPath);
-    const headIdentity = fs.stat(headPath).pipe(
-      Effect.map(
-        (info) =>
-          `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`,
-      ),
-      Effect.orElseSucceed(() => UNREADABLE_HEAD),
-    );
-    const seenHead = yield* SubscriptionRef.make(yield* headIdentity);
-    let checkoutAwaitsLock = false;
-    const watching = yield* Deferred.make<void>();
-    // Subscribers wait for the watch and for the check that covers its start.
-    const covered = Deferred.await(watching).pipe(
-      Effect.andThen(Deferred.succeed(ready, undefined)),
-    );
     const isDir = (dir: string) =>
       fs.stat(dir).pipe(
         Effect.map((info) => info.type === "Directory"),
@@ -1390,6 +1376,24 @@ export const make = Effect.gen(function* () {
       );
       if (common && common !== headReftable && (yield* isDir(common))) reftableDirs.push(common);
     }
+    // Reftable repos keep a static HEAD placeholder, so the check also covers each tables.list.
+    const identityFiles = [headPath, ...reftableDirs.map((dir) => path.join(dir, "tables.list"))];
+    const headIdentity = Effect.forEach(identityFiles, (file) =>
+      fs.stat(file).pipe(
+        Effect.map(
+          (info) =>
+            `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`,
+        ),
+        Effect.orElseSucceed(() => UNREADABLE_HEAD),
+      ),
+    ).pipe(Effect.map((ids) => (ids.includes(UNREADABLE_HEAD) ? UNREADABLE_HEAD : ids.join("|"))));
+    const seenHead = yield* SubscriptionRef.make(yield* headIdentity);
+    let checkoutAwaitsLock = false;
+    const watching = yield* Deferred.make<void>();
+    // Subscribers wait for the watch and for the check that covers its start.
+    const covered = Deferred.await(watching).pipe(
+      Effect.andThen(Deferred.succeed(ready, undefined)),
+    );
     const readyDirs = new Set<string>();
     const markReady = (dir: string) => {
       readyDirs.add(dir);
@@ -1472,17 +1476,21 @@ export const make = Effect.gen(function* () {
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
         ),
-        // An event for a HEAD change the check above already published is dropped here; index and
-        // reftable updates always refresh.
+        // An event for a HEAD or tables.list change the check above already published is dropped
+        // here; index updates always refresh.
         Stream.filterEffect((kind) =>
-          kind === "index" || kind === "reftable"
+          kind === "index"
             ? Effect.succeed(true)
             : Effect.gen(function* () {
                 const head = yield* headIdentity;
                 const reported =
                   head !== UNREADABLE_HEAD && head === (yield* SubscriptionRef.get(seenHead));
                 if (!reported) yield* SubscriptionRef.set(seenHead, head);
-                const next = nextHeadWatch(kind, reported, checkoutAwaitsLock);
+                const next = nextHeadWatch(
+                  kind === "reftable" ? "poll" : kind,
+                  reported,
+                  checkoutAwaitsLock,
+                );
                 checkoutAwaitsLock = next.checkoutAwaitsLock;
                 return next.refresh;
               }),
