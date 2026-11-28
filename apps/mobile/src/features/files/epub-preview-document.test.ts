@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  EPUB_PREVIEW_GLOBAL,
   epubChapterOptions,
   epubPreviewBaseUrl,
   epubPreviewBytes,
+  epubPreviewCall,
+  epubPreviewMessage,
   epubSelectedOption,
 } from "./epub-preview-document";
 
@@ -60,5 +63,23 @@ describe("EPUB preview", () => {
       { index: 1, title: "Chapter 2" },
       { index: 2, anchor: "part", title: "Part" },
     ]);
+  });
+
+  it("hands the page a typed password exactly, whatever it contains", () => {
+    const password = `a"b\\c\n</script>\u2028'); alert(1); ('`;
+    const calls: unknown[][] = [];
+    const reader = { unlock: (...args: unknown[]) => calls.push(args) };
+    new Function("window", epubPreviewCall("unlock", password))({ [EPUB_PREVIEW_GLOBAL]: reader });
+    expect(calls).toEqual([[password]]);
+  });
+
+  it("reads the page's password and narration messages", () => {
+    expect(epubPreviewMessage('{"type":"password","incorrect":true}')).toEqual({
+      type: "password",
+      incorrect: true,
+    });
+    expect(
+      epubPreviewMessage('{"type":"narration","available":true,"playing":false,"failed":true}'),
+    ).toEqual({ type: "narration", available: true, playing: false, failed: true });
   });
 });

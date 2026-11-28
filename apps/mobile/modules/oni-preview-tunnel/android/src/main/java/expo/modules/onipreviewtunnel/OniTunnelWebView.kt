@@ -43,6 +43,7 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
   private val onAuthRequest by EventDispatcher()
   private val onAuthCancel by EventDispatcher()
   private val authChallenges = AuthChallenges()
+  private val requestedOrigins = RequestedOrigins()
 
   /** Main-frame requests so far, counted on WebView's thread before each one goes out. */
   private val pages = AtomicInteger()
@@ -89,11 +90,23 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
         view: WebView,
         request: WebResourceRequest
       ): WebResourceResponse? {
+        val page: Int
         if (request.isForMainFrame) {
-          val page = pages.incrementAndGet()
+          page = pages.incrementAndGet()
           main.post { cancelled(authChallenges.cancelBefore(page)) }
+        } else {
+          page = pages.get()
         }
+        requestedOrigins.add(page, request.url.scheme, request.url.encodedAuthority)
         return null
+      }
+
+      // Redirects skip shouldInterceptRequest, and a main-frame one can change the port.
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        if (request.isForMainFrame && request.isRedirect) {
+          requestedOrigins.add(pages.get(), request.url.scheme, request.url.encodedAuthority)
+        }
+        return false
       }
 
       override fun onPageFinished(view: WebView, url: String?) = report(false)
@@ -129,9 +142,11 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
   /**
    * WebView names only the challenging host, not its scheme or port (Chromium passes
    * `challenger.host()`), so one page's servers on two ports with one realm share a prompt.
+   * JavaScript names the scheme and port from the page's requested origins when one matches.
    */
   private fun askAuth(handler: HttpAuthHandler, host: String, realm: String) {
-    val requestId = authChallenges.add(pages.get(), host, realm) { credentials ->
+    val page = pages.get()
+    val requestId = authChallenges.add(page, host, realm) { credentials ->
       // Cancelled, the page shows the site's own 401 response.
       if (credentials == null) {
         handler.cancel()
@@ -139,7 +154,14 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
         handler.proceed(credentials.username, credentials.password)
       }
     } ?: return
-    onAuthRequest(mapOf("requestId" to requestId, "origin" to host, "realm" to realm))
+    onAuthRequest(
+      mapOf(
+        "requestId" to requestId,
+        "origin" to host,
+        "realm" to realm,
+        "origins" to requestedOrigins.of(page)
+      )
+    )
   }
 
   /** Tells JavaScript to close the prompts of asks cancelled here. */

@@ -21,6 +21,7 @@ import {
   type TunnelNavigation,
   type TunnelWebViewRef,
 } from "./TunnelWebView";
+import { tunnelAuthServer } from "./tunnelAuthServer";
 import { useLocalPreviewBlocker } from "./useOpenLocalPreview";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
@@ -289,7 +290,7 @@ function TunnelPage({
       {ask ? (
         <SignInDialog
           key={ask.requestId}
-          title={gt("Sign in to {server}", { server: ask.origin })}
+          title={gt("Sign in to {server}", { server: tunnelAuthServer(ask) })}
           message={ask.realm || undefined}
           onSignIn={(username, password) => answer(ask.requestId, username, password)}
           onCancel={() => answer(ask.requestId, null, null)}

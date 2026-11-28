@@ -58,8 +58,6 @@ export interface FilePreviewViewerProps {
   readonly source: ResolvedFilePreviewSource;
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
-  /** Called once the viewer hands its file to a native presentation, with a check for its close. */
-  readonly onPresent?: (isFinished: () => boolean) => void;
   /** Draws on the image at this index of `source.images`, in place of calling `onRequestClose`. */
   readonly onDraw?: (index: number) => void;
 }

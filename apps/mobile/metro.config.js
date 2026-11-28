@@ -130,7 +130,13 @@ async function prepareStreamScripts() {
       ["apps/web/src", ["epubWebView.ts"], generateEpubPreviewScript],
       [
         "apps/web/src/components/files",
-        ["epubPreview.ts", "epubSource.ts", "epubMedia.ts", "documentPreviewXml.ts"],
+        [
+          "epubPreview.ts",
+          "epubSource.ts",
+          "epubMedia.ts",
+          "epubNarrationPlayer.ts",
+          "documentPreviewXml.ts",
+        ],
         generateEpubPreviewScript,
       ],
     ]) {

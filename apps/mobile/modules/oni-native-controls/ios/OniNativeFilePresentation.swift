@@ -34,7 +34,6 @@ final class OniNativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   let identifier: String
   private var controller: FilePreviewController?
   private let completion: (Error?) -> Void
-  private let onFinish: () -> Void
   private weak var sources: OniPresentationSources?
   private let sourceIdentifier: String
   private var file: URL?
@@ -47,11 +46,10 @@ final class OniNativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   private var finished = false
 
   init(identifier: String, sources: OniPresentationSources, sourceIdentifier: String,
-       onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
+       completion: @escaping (Error?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifier = sourceIdentifier
-    self.onFinish = onFinish
     self.completion = completion
     super.init()
   }
@@ -199,8 +197,6 @@ final class OniNativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     file = nil
     item = nil
     DispatchQueue.main.async { [completion, openError] in completion(openError) }
-    // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
-    onFinish()
   }
 
   private static func remove(_ file: URL) {

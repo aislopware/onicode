@@ -66,6 +66,12 @@ describe("footnotes", () => {
     );
   });
 
+  it("leave a call inside raw HTML literal, as desktop and GitHub do", () => {
+    const rendered = render("<div>Raw[^a]</div>\n\nText[^b].\n\n[^a]: Ay.\n\n[^b]: Bee.");
+    expect(rendered).toContain("Raw[^a]");
+    expect(rendered).toMatch(/Text¹\.\n\n---\n\n1\. Bee\.$/);
+  });
+
   it("close an unfinished fence before the list", () => {
     expect(render("Note[^1].\n\n[^1]: Detail.\n\n```ts\nconst a = 1;")).toBe(
       "Note¹.\n\n```ts\nconst a = 1;\n```\n\n---\n\n1. Detail.",

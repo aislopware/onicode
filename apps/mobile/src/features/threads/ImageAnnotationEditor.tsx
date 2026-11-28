@@ -69,8 +69,8 @@ interface SaveAttempt {
 
 // The desktop Draw tool paints 4 screen pixels wide; a finger draws a little wider.
 const STROKE_SCREEN_WIDTH = 5;
-// react-native-svg's Image reports no load failure on either platform, so a capture copy that
-// never loads gives up and lets the user try again.
+// react-native-svg's Image reports no load failure on either platform. A probe through the same
+// loaders (RCTImageLoader, Fresco) fails fast; this is the last resort for a copy that never draws.
 const CAPTURE_LOAD_TIMEOUT_MS = 20_000;
 const STROKE_COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#ffffff", "#000000"];
 
@@ -129,7 +129,7 @@ function ImageAnnotationEditor(props: {
   const [history, setHistory] = useState<ReadonlyArray<ReadonlyArray<DrawnStroke>>>([]);
   const [liveStroke, setLiveStroke] = useState<LiveStroke | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState<"load" | "save" | null>(null);
   const activeRef = useRef<ActiveStroke | null>(null);
   const nextStrokeId = useRef(0);
   const captureRef = useRef<Svg>(null);
@@ -220,11 +220,11 @@ function ImageAnnotationEditor(props: {
     ]);
   };
 
-  const failSave = (signal: AbortSignal) => {
+  const failSave = (signal: AbortSignal, reason: "load" | "save" = "save") => {
     if (saveAttempt.current?.controller.signal !== signal) return;
     abandonSave(saveAttempt);
     setSaving(false);
-    setSaveFailed(true);
+    setSaveFailed(reason);
   };
 
   const cancel = () => {
@@ -277,18 +277,22 @@ function ImageAnnotationEditor(props: {
   };
 
   const done = () => {
-    if (saving || activeRef.current) return;
+    if (saving || activeRef.current || !image) return;
     if (strokes.length === 0) {
       props.onCancel();
       return;
     }
     const controller = new AbortController();
-    saveAttempt.current = {
+    const attempt: SaveAttempt = {
       controller,
       loadTimeout: setTimeout(() => failSave(controller.signal), CAPTURE_LOAD_TIMEOUT_MS),
       captureStarted: false,
     };
-    setSaveFailed(false);
+    saveAttempt.current = attempt;
+    void RNImage.getSize(image.uri).catch(() => {
+      if (!attempt.captureStarted) failSave(controller.signal, "load");
+    });
+    setSaveFailed(null);
     setSaving(true);
   };
 
@@ -400,7 +404,11 @@ function ImageAnnotationEditor(props: {
         </View>
         {saveFailed ? (
           <Text accessibilityRole="alert" className="px-4 pt-2 text-center text-danger-foreground">
-            {gt("The drawing could not be saved. Try again or cancel.")}
+            {saveFailed === "load"
+              ? gt(
+                  "The image could not be loaded, so the drawing was not saved. Try again or cancel.",
+                )
+              : gt("The drawing could not be saved. Try again or cancel.")}
           </Text>
         ) : null}
         <View

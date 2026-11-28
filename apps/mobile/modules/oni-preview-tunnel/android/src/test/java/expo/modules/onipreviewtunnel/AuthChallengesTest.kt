@@ -42,4 +42,19 @@ class AuthChallengesTest {
     challenges.resolve(fresh!!, AuthCredentials("ada", "pw"))
     assertEquals(listOf("old cancelled", "new ada"), answers)
   }
+
+  @Test
+  fun requestedOriginsKeepOnlyTheNewestPagesWebOrigins() {
+    val origins = RequestedOrigins()
+    origins.add(1, "http", "localhost:3000")
+    origins.add(2, "HTTP", "ada:pw@localhost:5173")
+    origins.add(2, "http", "localhost:5173")
+    origins.add(2, "blob", "localhost:5173")
+    // A request of the page before arrives late.
+    origins.add(1, "http", "localhost:3000")
+    origins.add(2, "https", "[::1]:8443")
+
+    assertEquals(listOf("http://localhost:5173", "https://[::1]:8443"), origins.of(2))
+    assertEquals(emptyList<String>(), origins.of(1))
+  }
 }
