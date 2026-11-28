@@ -5102,3 +5102,4 @@ e65c4c3fc4	skip	kept Onicode's provider rail tooltips: they use the app-root Sha
 98d00da284	take	taken as is
 7ef2893c88	take	taken as is
 1068d8a6c6	take	taken as is (tier-1 Antigravity)
+5cd015b78d	take	CONFLICT: kept Onicode's toLocaleString(locale) (same result, locale also feeds formatAttachmentSize); took upstream's test
