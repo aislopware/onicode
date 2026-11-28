@@ -1375,10 +1375,56 @@ export const make = Effect.gen(function* () {
     const covered = Deferred.await(watching).pipe(
       Effect.andThen(Deferred.succeed(ready, undefined)),
     );
+    const isDir = (dir: string) =>
+      fs.stat(dir).pipe(
+        Effect.map((info) => info.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      );
+    const reftableDirs: Array<string> = [];
+    const headReftable = path.resolve(headDirectory, "reftable");
+    if (yield* isDir(headReftable)) {
+      reftableDirs.push(headReftable);
+      const common = yield* fs.readFileString(path.join(headDirectory, "commondir")).pipe(
+        Effect.map((v) => (v.trim() ? path.resolve(headDirectory, v.trim(), "reftable") : null)),
+        Effect.orElseSucceed(() => null),
+      );
+      if (common && common !== headReftable && (yield* isDir(common))) reftableDirs.push(common);
+    }
+    const readyDirs = new Set<string>();
+    const markReady = (dir: string) => {
+      readyDirs.add(dir);
+      if (readyDirs.size >= 1 + reftableDirs.length) Deferred.doneUnsafe(watching, Exit.void);
+    };
+    const watchReftable = (dir: string) =>
+      fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
+        Stream.takeUntilEffect((e) =>
+          e._tag === "Remove"
+            ? fs.exists(dir).pipe(Effect.map((ok) => !ok))
+            : Effect.succeed(false),
+        ),
+        Stream.filter((e) => path.basename(e.path) === "tables.list" && e._tag !== "Remove"),
+        Stream.catchIf(
+          (e) => e.reason._tag === "NotFound",
+          () => Stream.empty,
+        ),
+        Stream.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Stream.failCause(cause)
+            : Stream.drain(
+                Stream.fromEffect(
+                  Effect.logWarning("VCS reftable watch failed", {
+                    cwdLength: cwd.length,
+                    ...remoteRefreshFailureDiagnostics(cause),
+                  }),
+                ),
+              ),
+        ),
+        Stream.ensuring(Effect.sync(() => markReady(dir))),
+      );
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
       .watch(headDirectory, {
-        onReady: () => Deferred.doneUnsafe(watching, Exit.void),
+        onReady: () => markReady(headDirectory),
       })
       .pipe(
         // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
@@ -1403,10 +1449,19 @@ export const make = Effect.gen(function* () {
               ? ("index" as const)
               : ("lock" as const);
         }),
-        // A checkout made as the watch starts raises no event on macOS.
+        // A checkout made as the watch starts raises no event on macOS. Reftable repos keep a static
+        // HEAD placeholder and replace tables.list (and commondir's in worktrees) instead.
         Stream.merge(
-          pollUnreportedChanges(headIdentity, seenHead, covered).pipe(
-            Stream.map(() => "poll" as const),
+          Stream.mergeAll(
+            [
+              pollUnreportedChanges(headIdentity, seenHead, covered).pipe(
+                Stream.map(() => "poll" as const),
+              ),
+              ...reftableDirs.map((dir) =>
+                watchReftable(dir).pipe(Stream.map(() => "reftable" as const)),
+              ),
+            ],
+            { concurrency: "unbounded" },
           ),
           { haltStrategy: "left" },
         ),
@@ -1417,9 +1472,10 @@ export const make = Effect.gen(function* () {
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
         ),
-        // An event for a HEAD change the check above already published is dropped here; index updates always refresh.
+        // An event for a HEAD change the check above already published is dropped here; index and
+        // reftable updates always refresh.
         Stream.filterEffect((kind) =>
-          kind === "index"
+          kind === "index" || kind === "reftable"
             ? Effect.succeed(true)
             : Effect.gen(function* () {
                 const head = yield* headIdentity;
