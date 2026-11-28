@@ -741,7 +741,7 @@ describe("bounded binary previews", () => {
       import("sql.js"),
       import("sql.js/dist/sql-wasm.wasm?url"),
     ]);
-    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl, useOldExtensionFunctions: false });
     const database = new SQL.Database();
     database.run(
       "CREATE TABLE items (id INTEGER); WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1050) INSERT INTO items SELECT x FROM cnt;",
