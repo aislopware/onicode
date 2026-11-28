@@ -37,6 +37,7 @@ import "~/index.css";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { TooltipProvider } from "../ui/tooltip";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -3052,4 +3053,39 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByRole("button", { name: "Open the current tab", exact: true }))
     .toBeVisible();
+});
+
+it("opens adjacent subagent previews without repeating the hover delay", async () => {
+  const entries = ["Review implementation", "Check edge cases"].map((title, index) => ({
+    kind: "event" as const,
+    id: `hover-agent-${index}`,
+    createdAt: CREATED_AT,
+    projectedItem: v2Item("subagent", {
+      id: `hover-item-${index}`,
+      subagentId: `hover-agent-${index}`,
+      title,
+      providerInstanceId: "codex",
+      driver: "codex",
+      origin: "app_owned",
+      childThreadId: `child-${index}`,
+      result: `Result for ${title}`,
+    }),
+  }));
+  // The app root's TooltipProvider groups the previews.
+  await using screen = await renderElement(
+    <TooltipProvider>
+      <MessagesTimeline {...baseProps()} timelineEntries={entries as Entry[]} />
+    </TooltipProvider>,
+  );
+  await screen.getByRole("button", { name: /Worked for/ }).click();
+  await screen.getByRole("button", { name: "2 subagents", exact: true }).click();
+  using _timers = fakeTimers();
+  const first = screen.getByRole("button", { name: "Open Review implementation" });
+  const second = screen.getByRole("button", { name: "Open Check edge cases" });
+  await userEvent.hover(first);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(first.element()).toHaveAttribute("data-popup-open");
+  await userEvent.hover(second);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(second.element()).toHaveAttribute("data-popup-open");
 });
