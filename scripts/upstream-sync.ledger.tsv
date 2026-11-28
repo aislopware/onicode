@@ -5111,3 +5111,4 @@ b9ca1a69c8	skip	no-op here: Onicode already merged these duplicate imports (56b3
 6b5ace1f8b	take	CONFLICT: kept Onicode's AgentElapsed timing/modelSource props, added upstream's remote prop
 d17a9c432a	take	taken as is
 b23736897a	take	migration renumbered 120 -> 130 (next free); reconcileV2PreviewMigration + test toMigrationInclusive updated
+cb2e4f4ad7	take	contracts adds constants only (same strings, wire-compatible); kept Onicode's checkpointCaptureEffectId beside the removed USER_STOP_REASON

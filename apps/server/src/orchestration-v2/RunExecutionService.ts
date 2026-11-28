@@ -2418,9 +2418,3 @@ export const layer: Layer.Layer<
 /** Names the attempt: a steering restart can supersede one whose capture was already enqueued. */
 export const checkpointCaptureEffectId = (runId: RunId, attemptId: RunAttemptId | null) =>
   `effect:checkpoint.capture:${runId}:${attemptId ?? "none"}`;
-
-/**
- * Clients send Stop without a reason; server callers acting for an agent
- * always set one, so a missing reason means a person stopped the run.
- */
-export const USER_STOP_REASON = "Stopped by user";
