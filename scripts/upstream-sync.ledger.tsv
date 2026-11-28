@@ -5117,3 +5117,4 @@ cb2e4f4ad7	take	contracts adds constants only (same strings, wire-compatible); k
 fd421e7b85	take	taken; test uses await using setup() as the rest of Onicode's file
 1f2df01d81	take	taken as is
 9bd6a89561	take	taken as is
+ed05f8719b	take	kept Onicode's graphemeFloor (also keeps ZWJ emoji and flags whole); took upstream's combining-mark test
