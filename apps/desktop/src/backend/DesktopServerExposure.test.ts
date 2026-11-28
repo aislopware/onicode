@@ -292,6 +292,11 @@ describe("DesktopServerExposure", () => {
         const backendConfig = yield* serverExposure.backendConfig;
         assert.equal(backendConfig.bindHost, "0.0.0.0");
         assert.isTrue(backendConfig.tailnetOnly);
+        // Another CGNAT VPN's address is no tailnet address, so it is not offered for pairing.
+        assert.deepEqual(
+          (yield* serverExposure.getAdvertisedEndpoints).map((endpoint) => endpoint.httpBaseUrl),
+          ["http://127.0.0.1:4173/"],
+        );
 
         Object.assign(networkInterfaces, tailnetNetworkInterfaces);
 

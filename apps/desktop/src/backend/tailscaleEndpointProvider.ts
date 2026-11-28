@@ -53,6 +53,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   readonly port: number;
   readonly networkInterfaces: NetworkInterfaces;
   readonly status: TailscaleStatus | null;
+  readonly tailnetOnly?: boolean;
 }): readonly AdvertisedEndpoint[] {
   const seen = new Set<string>();
   const endpoints: AdvertisedEndpoint[] = [];
@@ -78,7 +79,8 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       if (seen.has(address.address)) continue;
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
-      if (!isTailscaleAddress && hostRunsTailscale) continue;
+      // Tailnet-only access promises Tailscale peers, so another VPN's address is never offered.
+      if (!isTailscaleAddress && (hostRunsTailscale || input.tailnetOnly === true)) continue;
       seen.add(address.address);
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;
@@ -164,6 +166,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     /** Why the backend left Serve off, as it reported. */
     readonly serveProblem?: string;
     readonly networkInterfaces: NetworkInterfaces;
+    readonly tailnetOnly?: boolean;
     readonly statusJson?: string | null;
     readonly readStatus?: Effect.Effect<
       TailscaleStatus | null,

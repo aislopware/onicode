@@ -681,6 +681,7 @@ export const make = Effect.gen(function* () {
       servePort: state.tailscaleServePort,
       ...(serveProblem === undefined ? {} : { serveProblem }),
       networkInterfaces: currentNetworkInterfaces,
+      tailnetOnly: state.mode === "tailnet-only",
       readStatus: Cache.get(
         tailscaleStatusCache,
         tailscaleIpv4AddressKey(currentNetworkInterfaces),
