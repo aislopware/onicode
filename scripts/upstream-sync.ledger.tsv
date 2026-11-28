@@ -5029,3 +5029,4 @@ bee3da5ed5	take	CONFLICT: kept Onicode's namespace-declaration rule (full key on
 fcb8c05266	take	DocumentText VERSION 34
 53e2d9f168	take	taken as is
 a212307c92	take	taken as is
+b651c65ab4	take	CONFLICT in VirtualTablePreview: column labels use Calc positions inside Onicode's CellText; test archive built as a Map (Onicode dropped JSZip from fixtures)
