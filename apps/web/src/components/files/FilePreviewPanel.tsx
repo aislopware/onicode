@@ -2212,18 +2212,15 @@ export function WorkspaceLargeTextPreview(props: {
     });
   };
   // Each workspace mutation or manual refresh re-mints the URL, so an edited file loads its new bytes.
-  const assetUrl = useAssetUrlState(
-    props.environmentId,
-    resource,
-    withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0),
-  );
+  const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
+  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
+  // A reported file revision keeps an unchanged file's download cached across a refresh.
   const contentRevision = JSON.stringify([
     props.environmentId,
     resource,
-    assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : null,
+    assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? assetRevision) : null,
     revision,
-    props.refreshRevision ?? 0,
   ]);
   const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
   if (assetUrl._tag === "Success" && !assetUrl.waiting && loaded?.revision !== contentRevision) {
