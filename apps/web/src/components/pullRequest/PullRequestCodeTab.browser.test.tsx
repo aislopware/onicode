@@ -565,6 +565,53 @@ it("keeps a source file expanded when a background refresh changes another file"
   await expect.element(await diffToggle("early-0.ts")).toHaveAttribute("aria-expanded", "true");
 });
 
+it("keeps a Viewed source file folded under Expand all when a background refresh changes another file", async () => {
+  setup({ paged: false });
+  mocks.withTestFile = true;
+  mocks.viewedPaths = new Set();
+  // Its own registry, so the refreshed patch an earlier test cached is not the starting diff.
+  const backgroundTab = (backgroundRefreshToken: number) => (
+    <RegistryProvider>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={EnvironmentId.make("environment")}
+        reference={detail}
+        detail={detail}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+        backgroundRefreshToken={backgroundRefreshToken}
+      />
+    </RegistryProvider>
+  );
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(backgroundTab(0), { container });
+  await expect.element(screen.getByText("3 files", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
+  const fileHost = async (path: string) => {
+    const header = screen.getByText(path, { exact: true }).first();
+    await expect.element(header).toBeVisible();
+    return page.elementLocator((header.element().getRootNode() as ShadowRoot).host);
+  };
+  const early = await fileHost("early-0.ts");
+  const toggle = early.getByRole("button", { name: /^(Expand|Collapse) diff$/ });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  early.getByRole("checkbox", { name: "Viewed" }).element().focus();
+  await userEvent.keyboard(" ");
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+
+  mocks.refreshed = true;
+  await screen.rerender(backgroundTab(1));
+
+  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
+  await expect
+    .element(
+      (await fileHost("early-0.ts")).getByRole("button", { name: /^(Expand|Collapse) diff$/ }),
+    )
+    .toHaveAttribute("aria-expanded", "false");
+});
+
 // Two short pages of a source and a test file each; the next page loads only through the file tree.
 async function renderShortPages(stack: AsyncDisposableStack) {
   setup({ paged: true });
