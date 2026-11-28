@@ -5020,3 +5020,4 @@ a14a7cfb2b	take	test archive built as a Map (Onicode dropped JSZip from fixtures
 7df779833d	take	taken as is, with its mobile-behavior case
 c6bc226997	take	kept Onicode's per-candidate sanitize fallback (a name that sanitizes to nothing falls through), added upstream's python3 kernelspec name fallback; both test tables kept
 da0636af94	take	adapted: no electron prop, the pane header is always a drag region with the WCO inset (Onicode is desktop-only, as its WorkspacePageHeader)
+057a419ab4	take	CONFLICT in the palette test setup and scripts/scenarios/onicode.ts resolved keeping both sides; scenario ported to the desktop target (ControlOrMeta+k)
