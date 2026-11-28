@@ -5042,3 +5042,4 @@ ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (ide
 8844a69bc8	take	adopted upstream over Onicode's prose guard (lastIndexOf '[' before the close, from the 413f05f81f port): the balanced-bracket scan already rejects '[ see [recording](…)' and the guard rejected nested labels
 799952446f	take	taken as is
 1237bd9d9a	take	CONFLICT beside Onicode's commandItemPending, kept both (OpenCode, tier 2, follows upstream)
+9a5c9ddc7d	take	kept Onicode's stricter URL host pattern (a query or fragment never joins the host, from Onicode's credential work): the two host-only test URLs are no clone URLs here, so the test expects null for HTTPS too
