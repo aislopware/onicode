@@ -5047,3 +5047,4 @@ ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (ide
 ed547854e8	take	message reads 'An Onicode service definition'
 4fe5997e23	take	taken as is
 6b8883d32f	take	CONFLICT beside Onicode's provider session views, kept both; the test sets the 1400x900 viewport the file's other AppRoot composer tests use (the default hides the composer)
+1f754784c1	take	taken; DocumentText VERSION 34 -> 35 so older DOCX text is extracted again
