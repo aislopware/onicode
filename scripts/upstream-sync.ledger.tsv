@@ -5079,3 +5079,4 @@ a4338716ea	take	test CONFLICT beside Onicode's reformatted sandbox test; the new
 9a3bcf5a15	take	taken as is
 4d4ff79f74	take	kept Onicode's toLocaleString(locale) from f3027bd84d over upstream's per-render Intl.NumberFormat: same output with no formatter object; took upstream's test, which Onicode's fix lacked
 e5c3c63a21	take	CONFLICT next to Onicode's keepSubagentModelCopy (export and import): both kept; restoring keeps the projection's identity when nothing was hidden, so cached threads do not re-render
+76acabd0a3	take	test CONFLICT beside Onicode's pwsh -v row: both kept
