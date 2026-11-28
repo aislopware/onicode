@@ -434,15 +434,14 @@ function buildFileDiffFoldKey(fileDiff: FileDiffMetadata): string {
   return buildFileDiffIdentityKey(fileDiff);
 }
 
-const viewedTestFoldKeys = new WeakMap<FileDiffMetadata, string>();
+const viewedFoldKeys = new WeakMap<FileDiffMetadata, string>();
 
-// A test folded by Viewed stays folded until its own diff changes, wherever it lands on the page.
+// A file folded by Viewed stays folded until its own diff changes, wherever it lands on the page.
 function buildViewedFoldKey(fileDiff: FileDiffMetadata): string {
-  if (!isTestChangedFile(resolveFileDiffPath(fileDiff))) return buildFileDiffRenderKey(fileDiff);
-  let key = viewedTestFoldKeys.get(fileDiff);
+  let key = viewedFoldKeys.get(fileDiff);
   if (key === undefined) {
     key = `${buildFileDiffIdentityKey(fileDiff)}@${buildFileDiffContentVersion(fileDiff)}`;
-    viewedTestFoldKeys.set(fileDiff, key);
+    viewedFoldKeys.set(fileDiff, key);
   }
   return key;
 }
