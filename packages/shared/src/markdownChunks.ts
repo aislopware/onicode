@@ -796,6 +796,8 @@ function scanMarkdown(
   };
   const withFootnoteRefs = (piece: MarkdownChunk, start: number, end: number): MarkdownChunk => {
     if (bodyLines === null || !piece.text.includes("[^")) return piece;
+    // Oversized chunks display as source, so their references have no anchors.
+    if (piece.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return piece;
     const refs: string[] = [];
     let block: string[] = [];
     for (let at = start; at <= end; at++) {
