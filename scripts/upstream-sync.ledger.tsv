@@ -5075,3 +5075,4 @@ b0459492bd	take	docs CONFLICT: Onicode's prose layout kept, the note added as it
 f26393ec85	take	taken as is
 919b316eb3	take	taken as is; a plain-folder task folder records null as before unless an ancestor folder holds a repository, whose branch it then records (queued for the batch fix with the task-folder branch gap)
 c1ae0e9401	take	taken as is; both pinned indexes exist (migrations 055, 075); the shell's pending-item read gains one indexed UNION branch, plan asserted by the new ProjectionStore test
+a4338716ea	take	test CONFLICT beside Onicode's reformatted sandbox test; the new test uses a UUID session id, since Onicode only imports Claude sessions with UUID ids
