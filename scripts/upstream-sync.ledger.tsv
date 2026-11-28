@@ -5122,3 +5122,4 @@ ed05f8719b	take	kept Onicode's graphemeFloor (also keeps ZWJ emoji and flags who
 fa02e0d781	take	adapted: SharedTooltipTrigger on Onicode's aria-disabled Edit button (no span, no guest editable), test hovers the button
 a42b26d5d6	take	taken as is
 d7be1b9a82	take	kept Onicode's empty-state flex classes on the archive/SQLite scrollers and added upstream's tabIndex + select-all handler; test builds its zip with fflate (Onicode dropped jszip)
+b7bd0f545c	take	test adapted: fflate docx fixture (no jszip), await using Onicode's async setup()
