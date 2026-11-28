@@ -18,7 +18,6 @@ import {
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   ONICODE_PROJECT_FILE_NAME,
-  trimAsciiWhitespace,
 } from "@onicode/contracts";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@onicode/shared/git";
@@ -565,14 +564,11 @@ const make = Effect.gen(function* () {
     const resolved = yield* linkedGitDir(checkout);
     if (resolved === null)
       return `${checkout.worktreePath} is not a Git worktree of ${checkout.repositoryPath}`;
-    const head = trimAsciiWhitespace(
-      yield* fileSystem
-        .readFileString(path.join(resolved, "HEAD"))
-        .pipe(Effect.orElseSucceed(() => "")),
-    );
-    return head === `ref: refs/heads/${branch}`
-      ? null
-      : `${checkout.worktreePath} is not on the branch ${branch}`;
+    // Asked of Git: a reftable repository's HEAD file names no branch.
+    const head = yield* git
+      .currentBranch(checkout.worktreePath)
+      .pipe(Effect.orElseSucceed(() => null));
+    return head === branch ? null : `${checkout.worktreePath} is not on the branch ${branch}`;
   });
 
   const mapped = (taskFolder: Pick<TaskFolder, "root" | "anchor">, source: string) =>
