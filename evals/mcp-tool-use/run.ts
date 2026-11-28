@@ -1916,7 +1916,7 @@ export const oniDefault = (
       };
     case "preview_status":
       return {
-        available: false,
+        available: true,
         visible: false,
         tabId: null,
         url: null,
