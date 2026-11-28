@@ -5024,3 +5024,4 @@ da0636af94	take	adapted: no electron prop, the pane header is always a drag regi
 f28b71d95a	take	CONFLICT beside Onicode's looksLikeProviderToken, kept both
 bee3da5ed5	take	CONFLICT: kept Onicode's namespace-declaration rule (full key only for every xmlns declaration in every format, a superset of upstream's DOCX widening); kept Onicode's HIDDEN skip in the merge walk; DocumentText VERSION 33
 9432afcae7	take	CONFLICT: Onicode collects references per chunk in withFootnoteRefs, so the oversized-chunk rule went there; scenario ported (desktop target)
+4dac459d91	take	taken as is
