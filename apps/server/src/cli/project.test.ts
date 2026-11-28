@@ -185,7 +185,7 @@ it.effect(
       yield* persistServerRuntimeState({
         path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", devUrl: undefined },
+          config: { host: "127.0.0.1", dev: false },
           port: 3_773,
         }),
       });
