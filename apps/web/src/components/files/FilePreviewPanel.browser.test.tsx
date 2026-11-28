@@ -30,7 +30,10 @@ const state = vi.hoisted(() => ({
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   assetUrlForRevision: null as
-    | ((revision: string | null | undefined) => import("~/assets/assetUrls").AssetUrlState)
+    | ((
+        revision: string | null | undefined,
+        resource: import("@onicode/contracts").AssetResource | null,
+      ) => import("~/assets/assetUrls").AssetUrlState)
     | null,
   assetResources: [] as Array<import("@onicode/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -89,7 +92,9 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     revision?: string | null,
   ) => {
     if (resource) state.assetResources.push(resource);
-    return state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl;
+    return state.assetUrlForRevision
+      ? state.assetUrlForRevision(revision, resource)
+      : state.assetUrl;
   },
 }));
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
@@ -1637,6 +1642,49 @@ describe("rendered Markdown image refresh", () => {
     await vi.waitFor(() => {
       expect(seenRevisions.at(-1)).toEqual(expect.any(String));
       expect(seenRevisions.at(-1)).not.toBe(loaded);
+    });
+  });
+});
+
+describe("large rendered Markdown image refresh", () => {
+  it("re-mints embedded workspace images when workspace files refresh", async () => {
+    await using _settings = setup();
+    localStorage.setItem("onicode.fileExplorerOpen", "true");
+    const imageRevisions: Array<string | null | undefined> = [];
+    state.assetUrlForRevision = (revision, resource) => {
+      if (!JSON.stringify(resource).includes("diagram.png")) {
+        return {
+          _tag: "Success",
+          url: "/assets/large-image.md",
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        };
+      }
+      imageRevisions.push(revision);
+      return {
+        _tag: "Success",
+        url: `data:image/png;base64,${typeof revision === "string" ? "djI=" : "djE="}`,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+    };
+    const realFetch = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        new URL(String(input), location.href).pathname === "/assets/large-image.md"
+          ? Promise.resolve(new Response("![diagram](diagram.png)\n\nPast the first megabyte\n"))
+          : realFetch(input, init),
+      );
+    await using screen = await render(markdownPreview(true, "![diagram](diagram.png)\n", "big.md"));
+    await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
+    await vi.waitFor(() => expect(imageRevisions).not.toHaveLength(0));
+    const loaded = imageRevisions.at(-1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
+
+    await vi.waitFor(() => {
+      expect(imageRevisions.at(-1)).toEqual(expect.any(String));
+      expect(imageRevisions.at(-1)).not.toBe(loaded);
     });
   });
 });
