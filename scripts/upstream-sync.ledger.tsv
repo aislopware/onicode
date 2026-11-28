@@ -5085,3 +5085,4 @@ a2332bc105	take	test CONFLICT beside Onicode's liveThoughtLine block: both kept;
 37fdaf045c	take	comment conflict, upstream's comment taken; test uses Onicode's async setup() and gets the asset resource from the URL mock (the large preview calls it with a null resource first)
 0276302ba7	take	taken as is
 8f2c090a93	take	test drops upstream's channel input (Onicode ships one channel)
+ee43aabaa6	take	production change as is; the test mocks PdfViewer, since Onicode renders PDFs with PDF.js and has no native PDF iframe
