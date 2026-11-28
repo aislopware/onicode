@@ -5055,3 +5055,4 @@ fa5f73697f	take	taken; CONFLICT in agentContextBudget.json kept Onicode's number
 f6b7c78021	take	CONFLICT in test imports; the new test loads app styles through the file's appStyles() like its other tests, not a global index.css import
 57b5c6d4db	take	CONFLICT in the test file only: kept Onicode's Viewed-test-file fold test beside upstream's new one
 c8f8f8df8f	take	taken as is
+59c044c629	take	CONFLICT: Onicode passes extraData inline (its fragment-click handler and extraData const are gone), so the workspace revision prefix went there; the test uses await using for Onicode's async setup()

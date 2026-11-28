@@ -251,11 +251,12 @@ export function ChunkedMarkdown(props: {
             viewOffset: list.positionAtIndex(list.start) - list.scroll,
           });
         }}
-        extraData={
+        // Rows re-render only when this changes; a new workspace revision re-mints their images.
+        extraData={`${props.workspaceMutationId ?? ""}\0${
           footnotes
             ? `${props.definitions}\0${footnotes.stubs}\0${footnotes.definitions}\0${footnotes.chunkRefs.map((refs) => refs.join(",")).join("|")}`
             : props.definitions
-        }
+        }`}
         keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
         estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
         drawDistance={800}
