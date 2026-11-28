@@ -22,6 +22,7 @@ import {
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
+  selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import {
   compareArchiveRows,
@@ -346,8 +347,10 @@ export default function BinaryViewer(props: {
         ) : null
       ) : archive ? (
         <div
+          tabIndex={-1}
+          onKeyDown={selectRenderedContentOnSelectAll}
           className={cn(
-            "scrollbar-gutter-both min-h-0 flex-1 overflow-auto",
+            "scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none",
             children.size === 0 && "flex flex-col",
           )}
         >
@@ -413,6 +416,8 @@ export default function BinaryViewer(props: {
         </div>
       ) : rows ? (
         <div
+          tabIndex={0}
+          onKeyDown={selectRenderedContentOnSelectAll}
           className={cn(
             "scrollbar-gutter-both min-h-0 flex-1 overflow-auto",
             rows.rows.length === 0 && "flex flex-col",
