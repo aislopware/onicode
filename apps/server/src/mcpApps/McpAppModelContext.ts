@@ -102,7 +102,7 @@ export const layer = Layer.effect(
       // Match by id across fork lineage; later source rollbacks leave the fork's copy intact,
       // while a started /clear (fresh, not scheduled) run on this thread drops older notes. A
       // scheduled fresh session sees only its own notes, and the main conversation none of them.
-      // Runs carry the event sink's `scheduled_session` mark (see migration 130).
+      // Runs carry the event sink's `scheduled_session` mark (see migration 131).
       return yield* sql<McpAppModelContextEntry>`
         WITH target AS (
           -- Mirrors scheduledConversationStart: a session's provider threads name its first run.
