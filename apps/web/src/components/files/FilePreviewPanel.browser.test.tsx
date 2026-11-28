@@ -1367,6 +1367,41 @@ describe("workspace large file preview refresh", () => {
 
     await expect.element(screen.getByText("Updated large body.")).toBeVisible();
   });
+
+  it("keeps an unchanged large file loaded on refresh", async () => {
+    await using _settings = setup();
+    localStorage.setItem("onicode.fileExplorerOpen", "true");
+    state.file = {
+      relativePath: "large.md",
+      contents: "Initial preview.\n",
+      byteLength: 1_200_000,
+      truncated: true,
+    };
+    const assetPath = "/assets/large-refresh-unchanged.md";
+    state.assetUrlForRevision = () => ({
+      _tag: "Success",
+      url: assetPath,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "rev-1",
+    });
+    const realFetch = globalThis.fetch;
+    let downloads = 0;
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname !== assetPath) return realFetch(input, init);
+      downloads += 1;
+      return Promise.resolve(new Response(`Large body ${downloads}.\n`));
+    });
+
+    await using screen = await render(filePreview("large.md", null));
+    await expect.element(screen.getByText("Large body 1.")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await screen.rerender(filePreview("large.md", null));
+
+    await expect.element(screen.getByText("Large body 1.")).toBeVisible();
+    expect(downloads).toBe(1);
+  });
 });
 
 describe("save file", () => {
