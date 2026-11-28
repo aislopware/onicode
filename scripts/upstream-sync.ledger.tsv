@@ -5130,3 +5130,4 @@ e5e6ac0e2c	take	test fixtures use Onicode's TestArchive (no jszip)
 fa7f7e91f4	take	adopted Onicode's graphemeFloor over upstream's combining-mark loop (also keeps ZWJ emoji and flags whole); took upstream's test plus a ZWJ case
 5a591e0321	take	taken as is
 31b782758b	take	taken as is
+32f9669327	take	taken as is; mobile catches up with web's recoverQueuedMessageEdit chip stripping
