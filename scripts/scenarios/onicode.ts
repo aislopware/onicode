@@ -59,6 +59,8 @@ export interface OniThread {
 }
 
 export interface Onicode extends OniState {
+  /** Registers a project created through the UI for deletion during fixture teardown. */
+  readonly trackProject: (id: string) => void;
   /**
    * Opens the app at a path or on a thread `onicode.thread` returned. Opening the thread
    * by its link is the reliable way to reach it: a sidebar row covers its own title text.
@@ -228,6 +230,9 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
 
   return {
     cli,
+    trackProject: (id: string) => {
+      projects.push(ProjectId.make(id));
+    },
     state: {
       project: (title, files = {}) => runPromise(project(title, files)),
       thread: (input) => runPromise(thread(input)),
@@ -313,9 +318,10 @@ export const rpcClient: (
 
 export const test = base.extend<{ onicode: Onicode }>({
   onicode: async ({ app, browser }, use) => {
-    const { state, cleanup } = makeState(ONICODE_HOME);
+    const { state, cleanup, trackProject } = makeState(ONICODE_HOME);
     await use({
       ...state,
+      trackProject,
       // The desktop app is its own server's client, so there is no pairing page to sign in on.
       open: async (target = "/") => {
         if (typeof target === "string") await app.open(target);
