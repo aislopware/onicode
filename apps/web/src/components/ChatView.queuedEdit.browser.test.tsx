@@ -43,6 +43,11 @@ vi.mock(import("~/environments/primary/target"), async (original) => {
   };
 });
 
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
 // Its own file: the app's server config subscription outlives a test, and it must offer usage limits.
 it("Enter in a queued-message edit saves /usage-limits as its text", async () => {
   const history = threadWithHistory("limits-edit", 2);
