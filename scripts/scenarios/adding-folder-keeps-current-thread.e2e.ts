@@ -100,7 +100,7 @@ test(
     });
     await app.screenshot("thread-after-folder-add-reply");
     const openThread = await browser.evaluate(() =>
-      decodeURIComponent(location.pathname.split("/").at(-1) ?? ""),
+      decodeURIComponent(location.hash.split("?")[0]!.split("/").at(-1) ?? ""),
     );
     expect(openThread === other.threadId).toBe(true);
   },
