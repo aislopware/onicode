@@ -5120,3 +5120,4 @@ fd421e7b85	take	taken; test uses await using setup() as the rest of Onicode's fi
 ed05f8719b	take	kept Onicode's graphemeFloor (also keeps ZWJ emoji and flags whole); took upstream's combining-mark test
 5873a7a76e	take	taken as is (Codex, tier 2)
 fa02e0d781	take	adapted: SharedTooltipTrigger on Onicode's aria-disabled Edit button (no span, no guest editable), test hovers the button
+a42b26d5d6	take	taken as is
