@@ -5041,3 +5041,4 @@ ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (ide
 5b2b76650a	take	taken as is
 8844a69bc8	take	adopted upstream over Onicode's prose guard (lastIndexOf '[' before the close, from the 413f05f81f port): the balanced-bracket scan already rejects '[ see [recording](…)' and the guard rejected nested labels
 799952446f	take	taken as is
+1237bd9d9a	take	CONFLICT beside Onicode's commandItemPending, kept both (OpenCode, tier 2, follows upstream)
