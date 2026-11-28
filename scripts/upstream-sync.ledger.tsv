@@ -5126,3 +5126,4 @@ b7bd0f545c	take	test adapted: fflate docx fixture (no jszip), await using Onicod
 ea2437d5a8	take	taken as is
 420314ce41	take	kept Onicode's (?!:) guard after the SCP host colon and took upstream's repeated-slash match and collapse
 a84d7dd8ad	take	taken; test conflict was only Onicode's line wrapping
+e5e6ac0e2c	take	test fixtures use Onicode's TestArchive (no jszip)
