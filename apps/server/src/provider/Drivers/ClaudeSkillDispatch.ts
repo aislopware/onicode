@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@onicode/contracts";
+import { graphemeFloor } from "@onicode/shared/String";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -77,7 +78,7 @@ export function planClaudeSkillDispatch(
       } else if (body) {
         const kept =
           body.length > inlineBudget
-            ? `${body.slice(0, inlineBudget).replace(/[\uD800-\uDBFF]$/, "")}\n[Truncated]`
+            ? `${body.slice(0, graphemeFloor(body, inlineBudget))}\n[Truncated]`
             : body;
         inlineBudget = Math.max(0, inlineBudget - body.length);
         promptWithInlineSlashes += ` [The user invoked this skill. Follow its instructions:\n<skill name="${mention.name}">\n${kept}\n</skill>${archivedFilesNote(mention.skill)}]`;

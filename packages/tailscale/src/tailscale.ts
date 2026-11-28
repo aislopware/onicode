@@ -250,6 +250,27 @@ export function isTailscaleIpv4Address(address: string): boolean {
   return first === 100 && second >= 64 && second <= 127;
 }
 
+// CGNAT is shared with other VPNs; adapter identity works without current CLI status. A stopped
+// Tailscale on Linux keeps tailscale0 with only a link-local address, so the name alone is not enough.
+export const isTailscaleInterface = (
+  interfaceName: string,
+  addresses:
+    | ReadonlyArray<{
+        readonly address: string;
+        readonly family: string | number;
+        readonly internal: boolean;
+      }>
+    | undefined,
+): boolean =>
+  (addresses ?? []).some(
+    (address) =>
+      !address.internal &&
+      (address.family === "IPv6"
+        ? /^fd7a:115c:a1e0:/iu.test(address.address)
+        : /^tailscale(?:\d+|ipv[46])?$/iu.test(interfaceName) &&
+          isTailscaleIpv4Address(address.address)),
+  );
+
 export const parseTailscaleStatus = (
   rawStatusJson: string,
 ): Effect.Effect<TailscaleStatus, TailscaleStatusParseError> =>

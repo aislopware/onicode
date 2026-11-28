@@ -17,6 +17,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   boundAntigravityToolText,
   comparableAntigravityToolText,
@@ -908,7 +909,7 @@ const toolArguments = (args: unknown) =>
     : (args ?? {});
 
 const capText = (value: string, limit: number) =>
-  value.length <= limit ? value : `${value.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+  value.length <= limit ? value : `${value.slice(0, graphemeFloor(value, limit))}…`;
 
 /** Skips the runtime's opening envelope around the launch prompt the view already shows. */
 function transcriptSteps(

@@ -1364,6 +1364,18 @@ const make = Effect.gen(function* () {
       canonicalPaths.set(resolved, key);
       return key;
     });
+    // A project made from a scratch folder works there too, so only the No project's threads count.
+    // The parent's real path is compared, so a symlinked folder is still found, then kept.
+    const isScratchFolder = Effect.fnUntraced(function* (
+      thread: { readonly branch: string | null; readonly worktreePath: string | null },
+      workspaceRoot: string | undefined,
+    ) {
+      if (scratchRoot === null || thread.branch !== null || thread.worktreePath === null)
+        return false;
+      const root = pathKey(scratchRoot);
+      if (workspaceRoot === undefined || (yield* canonical(workspaceRoot)) !== root) return false;
+      return (yield* canonical(path.dirname(path.resolve(thread.worktreePath)))) === root;
+    });
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1378,16 +1390,9 @@ const make = Effect.gen(function* () {
         ),
       ),
       (thread) =>
-        thread.worktreePath === null
-          ? Effect.succeed(false)
-          : thread.branch !== null
-            ? Effect.succeed(true)
-            : canonical(thread.worktreePath).pipe(
-                Effect.map(
-                  (key) =>
-                    scratchRoot !== null && pathKey(path.dirname(key)) === pathKey(scratchRoot),
-                ),
-              ),
+        thread.worktreePath !== null && thread.branch !== null
+          ? Effect.succeed(true)
+          : isScratchFolder(thread, thread.workspaceRoot),
     );
     const snapshot = yield* readThreads();
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
@@ -1451,11 +1456,6 @@ const make = Effect.gen(function* () {
       const worktreeKey = yield* canonical(worktreePath);
       const worktreePaths = [worktreePath, worktreeKey];
       const group = groups.get(worktreeKey) ?? [];
-      // No project threads have no branch; their folders sit directly in the scratch root.
-      const scratch =
-        thread.branch === null &&
-        scratchRoot !== null &&
-        pathKey(path.dirname(worktreeKey)) === pathKey(scratchRoot);
       const activityAt = Math.max(...group.map(storageCleanupActivityAt));
       const deleted = "workspaceRoot" in thread;
       const settlementChain = deleted
@@ -1466,6 +1466,7 @@ const make = Effect.gen(function* () {
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
         : snapshot.projects.find((entry) => entry.id === thread.projectId);
+      const scratch = yield* isScratchFolder(thread, project?.workspaceRoot);
       const entry: StorageCleanupReportEntry = {
         kind: "worktree",
         outcome: "kept",
@@ -1687,7 +1688,7 @@ const make = Effect.gen(function* () {
           );
         });
         if (scratch) {
-          const threadIds = group.map((member) => member.id);
+          const threadIds = members.map((member) => member.id);
           const blocked =
             (yield* scratchKeepReason(worktreePath, threadIds, settings)) ??
             (yield* blockedSinceCheck());
@@ -2072,14 +2073,18 @@ const make = Effect.gen(function* () {
         SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted
         FROM orchestration_v2_projection_threads
       `.pipe(NodeSqliteClient.readOnly);
-      const relative = (threadId: string) =>
-        path.relative(logsRoot, providerThreadLogPath(config.providerEventLogPath, threadId));
+      const relative = (threadId: string) => {
+        const file = providerThreadLogPath(config.providerEventLogPath, threadId);
+        return file === null ? [] : [path.relative(logsRoot, file)];
+      };
       // Thread ids that normalize to the same file name keep it while any of them is live.
-      const live = new Set(rows.filter((row) => !row.deleted).map((row) => relative(row.threadId)));
+      const live = new Set(
+        rows.filter((row) => !row.deleted).flatMap((row) => relative(row.threadId)),
+      );
       return new Set(
         rows
           .filter((row) => row.deleted)
-          .map((row) => relative(row.threadId))
+          .flatMap((row) => relative(row.threadId))
           .filter((file) => !live.has(file)),
       );
     },

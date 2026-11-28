@@ -60,6 +60,7 @@ import {
   sanitizeFeatureBranchName,
 } from "@onicode/shared/git";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -628,10 +629,7 @@ function truncateText(
   if (!value) return undefined;
   if (value.length <= maxLength) return value;
   if (maxLength <= 3) return "...".slice(0, maxLength);
-  return `${value
-    .slice(0, Math.max(0, maxLength - 3))
-    .replace(/[\uD800-\uDBFF]$/u, "")
-    .trimEnd()}...`;
+  return `${value.slice(0, graphemeFloor(value, Math.max(0, maxLength - 3))).trimEnd()}...`;
 }
 
 function withDescription(title: string, description: string | undefined) {
@@ -696,10 +694,7 @@ function sanitizeCommitMessage(
       )
     : trimmedSubject;
   const safeSubject =
-    subject
-      .slice(0, 72)
-      .replace(/[\uD800-\uDBFF]$/u, "")
-      .trimEnd() || "Update project files";
+    subject.slice(0, graphemeFloor(subject, 72)).trimEnd() || "Update project files";
   return {
     subject: safeSubject,
     body: generated.body.trim(),
@@ -715,10 +710,7 @@ function sanitizeProgressText(value: string): string | null {
   if (trimmed.length <= MAX_PROGRESS_TEXT_LENGTH) {
     return trimmed;
   }
-  return trimmed
-    .slice(0, MAX_PROGRESS_TEXT_LENGTH)
-    .replace(/[\uD800-\uDBFF]$/u, "")
-    .trimEnd();
+  return trimmed.slice(0, graphemeFloor(trimmed, MAX_PROGRESS_TEXT_LENGTH)).trimEnd();
 }
 
 interface CommitAndBranchSuggestion {
@@ -3909,6 +3901,8 @@ export const make = Effect.gen(function* () {
         );
     };
     return yield* Effect.gen(function* () {
+      // Before the host or any fetch: a folder no worktree would hold is refused up front.
+      if (input.mode === "worktree") yield* gitCore.checkWorktreeSource({ cwd: input.cwd });
       const normalizedReference = normalizePullRequestReference(input.reference);
       // From a project in a subdirectory, the main checkout is still the repository's top level.
       const rootWorktreePath = yield* gitCore

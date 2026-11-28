@@ -11,7 +11,11 @@ import {
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
 } from "@onicode/contracts";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@onicode/tailscale";
+import {
+  isTailscaleInterface,
+  isTailscaleIpv4Address,
+  readTailscaleStatus,
+} from "@onicode/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -28,10 +32,7 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
-import {
-  isTailscaleInterface,
-  resolveTailscaleAdvertisedEndpoints,
-} from "./tailscaleEndpointProvider.ts";
+import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
 const TAILSCALE_STATUS_CACHE_TTL = Duration.seconds(60);
 

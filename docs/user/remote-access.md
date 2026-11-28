@@ -124,13 +124,14 @@ hardware after it updates.
 When a connected machine is in trouble, a warning icon appears among the icons at the
 bottom of the desktop sidebar and beside the Onicode name on mobile: **Memory is slowing
 agents down** (this can happen before memory runs out), **Almost out of disk space**
-(where Onicode keeps its data and worktrees), or **Machine overloaded** (work waiting for
+(where Onicode keeps its data, worktrees, and project folders, or your home folder), or **Machine overloaded** (work waiting for
 a CPU or for the disk). A machine that is merely busy shows nothing, since agents and
 builds often use every core. One icon covers every machine in trouble. Click it on
 desktop for details, or tap it on mobile to open the machine's page. On Linux the details
-name the agents using the most memory or CPU, and you can force stop one there to free
-the machine for the rest; their threads also show a warning icon in the thread list. On
-Windows, only low disk space warns.
+name the agents and persistent terminals using the most memory or CPU, and you can force
+stop an agent there to free the machine for the rest; their threads also show a warning
+icon in the thread list. On Windows, and on Linux without pressure stall information,
+memory warns when little of it is left available.
 
 ### Balance new threads across machines
 

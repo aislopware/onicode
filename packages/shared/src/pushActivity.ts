@@ -8,6 +8,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import type { AgentAwarenessPhase, AgentAwarenessState } from "./agentAwareness.ts";
+import { graphemeFloor } from "./String.ts";
 
 /** How long finished work stays on the Live Activity and the ongoing notification. */
 export const PUSH_TERMINAL_DISPLAY_MS = 15 * 60_000;
@@ -72,11 +73,8 @@ function fit(value: string, fallback: string, maxLength = TEXT_MAX_LENGTH): stri
   const text = value.replace(/\s+/g, " ").trim();
   if (text.length === 0) return fallback;
   if (text.length <= maxLength) return text;
-  // The gateway counts UTF-16 units, so cut there, stepping back from half a surrogate pair.
-  let end = maxLength - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${text.slice(0, end).trimEnd()}…`;
+  // The gateway counts UTF-16 units, so cut there, stepping back to a whole character.
+  return `${text.slice(0, graphemeFloor(text, maxLength - 1)).trimEnd()}…`;
 }
 
 function row(state: AgentAwarenessState): PushActivityRow {

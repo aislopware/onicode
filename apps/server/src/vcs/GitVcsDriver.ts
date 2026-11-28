@@ -496,6 +496,14 @@ export class GitVcsDriver extends Context.Service<
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    /**
+     * Refuses a worktree from a folder its repository tracks on neither HEAD nor `refName`: one
+     * that only sits inside the repository. A worktree would not hold it.
+     */
+    readonly checkWorktreeSource: (input: {
+      readonly cwd: string;
+      readonly refName?: string;
+    }) => Effect.Effect<void, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

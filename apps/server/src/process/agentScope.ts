@@ -439,23 +439,40 @@ export const make = Effect.gen(function* () {
       if (controlGroup === undefined || controlGroup.length === 0) return undefined;
       sliceControlGroup = controlGroup;
     }
-    const ownedControlGroup = path.join(sliceControlGroup, ownedSlice);
-    const entries = yield* fileSystem
-      .readDirectory(path.join("/sys/fs/cgroup", ownedControlGroup))
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const slice = sliceControlGroup;
+    const ownedControlGroup = path.join(slice, ownedSlice);
+    const list = (controlGroup: string) =>
+      fileSystem
+        .readDirectory(path.join("/sys/fs/cgroup", controlGroup))
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    // Everything the slice's memory.pressure counts: persistent terminals beside the server
+    // slices, and the agents in each server slice.
+    const sliceEntries = yield* list(slice);
+    const groups = [
+      { controlGroup: slice, entries: sliceEntries },
+      ...(yield* Effect.forEach(
+        sliceEntries.filter((entry) => entry.endsWith(".slice")),
+        (entry) => {
+          const controlGroup = path.join(slice, entry);
+          return Effect.map(list(controlGroup), (entries) => ({ controlGroup, entries }));
+        },
+      )),
+    ];
     const threadByUnit = new Map(
       [...scopeByThread].flatMap(([threadId, tracked]) =>
         tracked.shared ? [] : [[tracked.unit, threadId] as const],
       ),
     );
     return {
-      slice: sliceControlGroup,
-      scopes: entries.flatMap((unit) => {
-        const agent = /^onicode-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
-        return agent === undefined
-          ? []
-          : [{ path: path.join(ownedControlGroup, unit), threadId: threadByUnit.get(unit), agent }];
-      }),
+      slice,
+      scopes: groups.flatMap(({ controlGroup, entries }) =>
+        entries.flatMap((unit) => {
+          const agent = /^onicode-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
+          if (agent === undefined) return [];
+          const threadId = controlGroup === ownedControlGroup ? threadByUnit.get(unit) : undefined;
+          return [{ path: path.join(controlGroup, unit), threadId, agent }];
+        }),
+      ),
     } satisfies AgentControlGroups;
   });
 

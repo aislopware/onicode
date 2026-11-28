@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - only node:perf_hooks exposes the event loop delay histogram, and node:os the load average.
-import * as NodeOS from "node:os";
+// @effect-diagnostics nodeBuiltinImport:off - only node:perf_hooks exposes the event loop delay histogram.
 import * as NodePerfHooks from "node:perf_hooks";
 
 import type { ServerEventLoopStall } from "@onicode/contracts";
@@ -16,6 +15,7 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { hostCpuLoad } from "../resourceTelemetry/hostCpuLoad.ts";
 import * as Metrics from "./Metrics.ts";
 
 // Subtract the histogram's timer resolution; this can undercount stalls by up to RESOLUTION_MS.
@@ -55,13 +55,14 @@ export interface EventLoopReadings {
   readonly heapUsedBytes: number;
   /** Wall time the readings cover. */
   readonly elapsedMs: number;
-  /** One-minute load average, undefined on Windows. */
+  /** The lower of the 1- and 5-minute load averages, undefined on Windows. */
   readonly loadAverage: number | undefined;
+  /** Host logical CPUs, which the load average counts whatever a container's quota. */
   readonly cpuCount: number;
 }
 
 // Node skips the first gap after a reset, so a stall right at a sample boundary can be missed.
-const makeNodeSampler = Effect.gen(function* () {
+export const makeNodeSampler = Effect.gen(function* () {
   const histogram = yield* Effect.acquireRelease(
     Effect.sync(() => {
       const histogram = NodePerfHooks.monitorEventLoopDelay({ resolution: RESOLUTION_MS });
@@ -79,6 +80,8 @@ const makeNodeSampler = Effect.gen(function* () {
     const nextUsage = process.resourceUsage();
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
+    // Matches the CPU pressure clients show, so a freeze is not blamed on a load that reads calm.
+    const hostLoad = hostCpuLoad();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
     const readings: EventLoopReadings = {
       delayMaxNs: histogram.max,
@@ -96,8 +99,8 @@ const makeNodeSampler = Effect.gen(function* () {
       heapUsedBytes: memory.heapUsed,
       elapsedMs: nextSampledAt - sampledAt,
       // Windows has no load average and reports 0, which a running process never sees elsewhere.
-      loadAverage: NodeOS.loadavg()[0] || undefined,
-      cpuCount: NodeOS.availableParallelism(),
+      loadAverage: hostLoad.load || undefined,
+      cpuCount: hostLoad.cpuCount,
     };
     histogram.reset();
     elu = nextElu;

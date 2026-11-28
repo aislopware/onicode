@@ -7349,6 +7349,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             forkedFrom: null,
             createdAt: now,
             updatedAt: now,
+            // The event sink marks it from run 2 and its prompt.
+            ...(id === sideThreadId ? { scheduledSession: true } : {}),
           },
         });
       }
@@ -7481,9 +7483,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
       }
 
-      const { projection } = yield* projectionStore.getThreadSnapshotWindow(threadId, {
-        rowLimit: 3,
-      });
+      const { statements, tracer } = traceSqlStatements();
+      const { projection } = yield* projectionStore
+        .getThreadSnapshotWindow(threadId, { rowLimit: 3 })
+        .pipe(Effect.withTracer(tracer));
+      // One seek finds the thread's own conversation, however many scheduled runs came since.
+      const mainSessionPlan = yield* queryPlan(
+        statements.find((statement) => statement.includes("main_session AS MATERIALIZED")),
+      );
+      assert.isTrue(
+        mainSessionPlan.some((detail) =>
+          detail.includes("orchestration_v2_projection_runs_main_session_idx"),
+        ),
+        mainSessionPlan.join("\n"),
+      );
 
       assert.deepEqual(
         {

@@ -348,19 +348,25 @@ it.effect(
         );
       }
 
-      const outsideError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-        "start",
+      yield* fs.writeFileString(path.join(workspaceRoot, "notes.md"), "");
+      for (const identifier of [
         path.join(cwd, "outside", "new.ts"),
-        "Inspect this project",
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, home),
-        Effect.provideService(HostProcess.WorkingDirectory, cwd),
-        Effect.flip,
-      );
-      assert.strictEqual(outsideError._tag, "ThreadProjectNotFoundError");
+        path.join(workspaceRoot, "notes.md", "child.ts"),
+      ]) {
+        const notFound = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+          "start",
+          identifier,
+          "Inspect this project",
+          "--json",
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.WorkingDirectory, cwd),
+          Effect.flip,
+        );
+        assert.strictEqual(notFound._tag, "ThreadProjectNotFoundError", identifier);
+      }
     }).pipe(
       Effect.scoped,
       Effect.provide(

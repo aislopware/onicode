@@ -104,6 +104,7 @@ export class GitWorkflowService extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
+    readonly checkWorktreeSource: GitVcsDriver.GitVcsDriver["Service"]["checkWorktreeSource"];
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
@@ -639,6 +640,11 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((isGitRepository) =>
           isGitRepository ? git.listRefs(input) : Effect.succeed(nonRepositoryListRefs()),
         ),
+      );
+    }),
+    checkWorktreeSource: Effect.fn("GitWorkflowService.checkWorktreeSource")(function (input) {
+      return ensureGitCommand("GitWorkflowService.checkWorktreeSource", input.cwd).pipe(
+        Effect.andThen(git.checkWorktreeSource(input)),
       );
     }),
     createWorktree: Effect.fn("GitWorkflowService.createWorktree")(function (input, options) {

@@ -1341,8 +1341,10 @@ Review triggered.
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
-  it("cuts a long remark in the wake message without splitting an emoji", () => {
-    const body = `${"x".repeat(196)}🚀 and more`;
+  it.each([
+    ["an emoji", `${"x".repeat(196)}🚀 and more`, `"${"x".repeat(196)}..."`],
+    ["a skin tone from its emoji", `${"x".repeat(195)}👍🏽 and more`, `"${"x".repeat(195)}..."`],
+  ])("cuts a long remark in the wake message without splitting %s", (_, body, cut) => {
     const report = evaluatePullRequestWatch(watch(), detail(), [
       remark("reviewer", "2026-10-02T12:06:00Z", body),
     ]);
@@ -1354,7 +1356,7 @@ Review triggered.
       report,
     });
     assert.isTrue(text.isWellFormed());
-    assert.include(text, `"${"x".repeat(196)}..."`);
+    assert.include(text, cut);
   });
 
   it.each([

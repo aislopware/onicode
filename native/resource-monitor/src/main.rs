@@ -124,6 +124,7 @@ struct Capabilities {
     process_start_time: bool,
     process_tree: bool,
     process_identities: bool,
+    memory_pressure: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1161,6 +1162,7 @@ fn main() -> io::Result<()> {
                 process_start_time: true,
                 process_tree: true,
                 process_identities: cfg!(target_os = "macos"),
+                memory_pressure: true,
             },
         },
     )?;

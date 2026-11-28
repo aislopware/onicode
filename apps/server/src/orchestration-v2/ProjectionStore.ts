@@ -2488,21 +2488,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND todo_run.status IN ('queued','preparing','starting','running','waiting')
       ))`;
 
-    // Mirrors latestTaskListPlan: every provider thread of a conversation names its first run, and
-    // that run's first prompt says if a schedule sent it.
-    const scheduledFreshRunAt = (threadId: ThreadId, ordinal: Statement.Fragment) => sql`EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_runs AS fresh
-      WHERE fresh.thread_id = ${threadId} AND fresh.ordinal = ${ordinal}
-        AND json_extract(fresh.payload_json, '$.freshContext') = 1
-        AND (
-          SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
-          FROM orchestration_v2_projection_turn_items AS prompt
-          WHERE prompt.run_id = fresh.run_id AND prompt.type = 'user_message'
-          ORDER BY prompt.ordinal
-          LIMIT 1
-        ) IS NOT NULL
-    )`;
-
     // Start from the few owned provider threads; a thread can have a large settled node history.
     const nodesOwningProviderThreads = (threadId: ThreadId) => sql`
       SELECT owner.node_id
@@ -2724,7 +2709,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status,
                 requested_at,
                 completed_at,
-                payload_json
+                payload_json,
+                scheduled_session
               )
               VALUES (
                 ${event.payload.id},
@@ -2736,7 +2722,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${stringField(payload, "requestedAt")},
                 ${nullableStringField(payload, "completedAt")},
-                ${payloadJson}
+                ${payloadJson},
+                COALESCE((
+                  SELECT json_extract(conversation.payload_json, '$.scheduledSession')
+                  FROM orchestration_v2_projection_provider_threads AS conversation
+                  WHERE conversation.provider_thread_id = ${event.payload.providerThreadId}
+                ), 0)
               )
               ON CONFLICT(run_id)
               DO UPDATE SET
@@ -2745,6 +2736,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 provider = excluded.provider,
                 provider_instance_id = excluded.provider_instance_id,
                 provider_thread_id = excluded.provider_thread_id,
+                scheduled_session = excluded.scheduled_session,
                 status = excluded.status,
                 requested_at = excluded.requested_at,
                 completed_at = excluded.completed_at,
@@ -3014,9 +3006,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 PayloadRow & {
                   readonly first_run_ordinal: number | null;
                   readonly last_run_ordinal: number | null;
+                  readonly scheduled_session: number | null;
                 }
               >`
-                SELECT payload_json, first_run_ordinal, last_run_ordinal
+                SELECT payload_json, first_run_ordinal, last_run_ordinal,
+                  json_extract(payload_json, '$.scheduledSession') AS scheduled_session
                 FROM orchestration_v2_projection_provider_threads
                 WHERE provider_thread_id = ${event.payload.id}
                 LIMIT 1
@@ -3077,6 +3071,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `;
+              // Runs copy the mark when written; these were written before it was known.
+              const scheduledSession = event.payload.scheduledSession === true ? 1 : 0;
+              if (scheduledSession !== (existing?.scheduled_session === 1 ? 1 : 0)) {
+                yield* sql`
+                  UPDATE orchestration_v2_projection_runs
+                  SET scheduled_session = ${scheduledSession}
+                  WHERE provider_thread_id = ${event.payload.id}
+                `;
+              }
               if (
                 event.payload.appThreadId !== null &&
                 !isQueuedProviderThreadPlaceholder(event.payload)
@@ -4250,18 +4253,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 readonly session_run_id: string;
               }>`
                 -- The thread's own conversation, as on the client: a fresh-session schedule's is
-                -- a side one, which a send does not resume.
+                -- a side one, which a send does not resume. Migration 131's partial index spells
+                -- both run terms; changing either walks every scheduled run since the main one.
                 WITH main_session AS MATERIALIZED (
                   SELECT session.run_id, session.provider_thread_id
                   FROM orchestration_v2_projection_runs AS session
-                  LEFT JOIN orchestration_v2_projection_provider_threads AS conversation
-                    ON conversation.provider_thread_id = session.provider_thread_id
                   WHERE session.thread_id = ${threadId}
+                    AND session.scheduled_session = 0
                     AND json_extract(session.payload_json, '$.startedAt') IS NOT NULL
-                    AND NOT ${scheduledFreshRunAt(
-                      threadId,
-                      sql`COALESCE(conversation.first_run_ordinal, session.ordinal)`,
-                    )}
                   ORDER BY session.ordinal DESC
                   LIMIT 1
                 ),
@@ -4876,24 +4875,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           promptRuns === null || (fields !== undefined && !fields.includes("turnItems"))
             ? storedTurnItems
             : yield* commandTurnItems(threadId, runs, promptRuns);
-        // A window can leave out the first prompts that mark these conversations.
+        // Clients older than the provider threads' `scheduledSession` mark need these named.
         const scheduledSessionProviderThreadIds =
           window === undefined || runs.length === 0
             ? []
             : (yield* sql<{ readonly provider_thread_id: ProviderThreadId }>`
-                  WITH conversation AS MATERIALIZED (
-                    SELECT DISTINCT run.provider_thread_id,
-                      COALESCE(provider_thread.first_run_ordinal, run.ordinal) AS first_run_ordinal
-                    FROM orchestration_v2_projection_runs AS run
-                    LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
-                      ON provider_thread.provider_thread_id = run.provider_thread_id
-                    WHERE run.thread_id = ${threadId} AND run.provider_thread_id IS NOT NULL
-                      AND run.run_id IN (
-                        SELECT value FROM json_each(${encodeIdList(runs.map((run) => run.id))})
-                      )
-                  )
-                  SELECT DISTINCT provider_thread_id FROM conversation
-                  WHERE ${scheduledFreshRunAt(threadId, sql`conversation.first_run_ordinal`)}
+                  SELECT DISTINCT provider_thread_id
+                  FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${threadId} AND scheduled_session = 1
+                    AND provider_thread_id IS NOT NULL
+                    AND run_id IN (
+                      SELECT value FROM json_each(${encodeIdList(runs.map((run) => run.id))})
+                    )
                   ORDER BY provider_thread_id ASC
                 `).map((row) => row.provider_thread_id);
         const messageOrdinals = new Map<string, number>();
@@ -8729,6 +8722,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND NOT ${isIdleCompactionMessage(alias)}
         AND (
           json_extract(${payload}, '$.createdBy') = 'user'
+          OR json_extract(${payload}, '$.scheduledTaskId') IS NOT NULL
           OR (
             json_extract(${payload}, '$.createdBy') = 'agent'
             AND json_extract(${payload}, '$.creationSource') = 'mcp'

@@ -6,6 +6,7 @@ import type {
   ThreadPullRequestWatch,
 } from "@onicode/contracts";
 import { HTML_COMMENT } from "@onicode/shared/htmlSyntax";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -445,9 +446,7 @@ function snippet(body: string): string {
   const text = withoutMarkup(body.replaceAll(HTML_COMMENT_RE, " ")).replaceAll(/\s+/g, " ").trim();
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
-  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
-  return `${text.slice(0, end)}...`;
+  return `${text.slice(0, graphemeFloor(text, SNIPPET_LENGTH - 3))}...`;
 }
 
 function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {

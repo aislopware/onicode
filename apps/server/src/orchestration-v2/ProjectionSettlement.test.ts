@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
@@ -371,7 +372,7 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
-it.effect("sql: the resuming message time counts MCP sends and ignores agent notifications", () =>
+it.effect("sql: resuming time counts MCP sends and scheduled runs, not notifications", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* createThread("agent-woken");
@@ -381,6 +382,7 @@ it.effect("sql: the resuming message time counts MCP sends and ignores agent not
       createdBy: "user" | "agent",
       creationSource: "web" | "mcp" | "provider",
       at: DateTime.Utc,
+      scheduledTaskId?: ScheduledTaskId,
     ) =>
       store.apply({
         id: EventId.make(`event:settlement:${id}`),
@@ -390,6 +392,7 @@ it.effect("sql: the resuming message time counts MCP sends and ignores agent not
         payload: {
           createdBy,
           creationSource,
+          ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
           id: MessageId.make(`message:settlement:${id}`),
           threadId,
           runId: null,
@@ -402,18 +405,24 @@ it.effect("sql: the resuming message time counts MCP sends and ignores agent not
           updatedAt: at,
         },
       });
-    const written = DateTime.subtract(now, { hours: 2 });
-    const sent = DateTime.subtract(now, { hours: 1 });
+    const written = DateTime.subtract(now, { hours: 3 });
+    const sent = DateTime.subtract(now, { hours: 2 });
+    const scheduled = DateTime.subtract(now, { hours: 1 });
     yield* message("written", "user", "web", written);
     yield* message("sent", "agent", "mcp", sent);
+    // An MCP edit of a desktop-created task keeps its creation source, so its runs send this pair.
+    yield* message("scheduled", "agent", "web", scheduled, ScheduledTaskId.make("task:edited"));
     yield* message("notification", "agent", "provider", now);
 
     const [candidate] = yield* store.getSettlementCandidates(threadId);
     assert.isDefined(candidate);
     assert.equal(DateTime.formatIso(candidate.latestUserMessageAt!), DateTime.formatIso(now));
-    assert.equal(DateTime.formatIso(candidate.latestResumingMessageAt!), DateTime.formatIso(sent));
+    assert.equal(
+      DateTime.formatIso(candidate.latestResumingMessageAt!),
+      DateTime.formatIso(scheduled),
+    );
     const resumedAt = yield* store.getLatestResumingMessageAt(threadId);
-    assert.equal(DateTime.formatIso(resumedAt!), DateTime.formatIso(sent));
+    assert.equal(DateTime.formatIso(resumedAt!), DateTime.formatIso(scheduled));
     const shellThread = (yield* store.getShellSnapshot()).threads.find(
       (thread) => thread.id === threadId,
     );

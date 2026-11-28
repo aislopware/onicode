@@ -27,6 +27,7 @@ import {
 } from "@onicode/provider-core/server/handoffBudget";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@onicode/shared/orchestrationV2Timeline";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import {
   conversationRuns,
   forkContextSuperseded,
@@ -123,9 +124,7 @@ function compactText(text: string, maxLength = 240): string {
   if (compacted.length <= maxLength) {
     return compacted;
   }
-  const end = maxLength - 3;
-  const last = compacted.charCodeAt(end - 1);
-  return `${compacted.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}...`;
+  return `${compacted.slice(0, graphemeFloor(compacted, maxLength - 3))}...`;
 }
 
 export function visibleDeltaRunOrdinals(
@@ -461,17 +460,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
         bodyStart += nextWhitespace;
       }
     }
-    const codeUnitAtStart = section.body.charCodeAt(bodyStart);
-    const codeUnitBeforeStart = section.body.charCodeAt(bodyStart - 1);
-    if (
-      codeUnitAtStart >= 0xdc00 &&
-      codeUnitAtStart <= 0xdfff &&
-      codeUnitBeforeStart >= 0xd800 &&
-      codeUnitBeforeStart <= 0xdbff
-    ) {
-      bodyStart += 1;
-    }
-    const bodySuffix = section.body.slice(bodyStart).trimStart();
+    const bodySuffix = section.body.slice(graphemeCeil(section.body, bodyStart)).trimStart();
     if (bodySuffix.length === 0) continue;
 
     const suffix = `${prefix}${bodySuffix}`;

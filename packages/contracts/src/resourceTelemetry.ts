@@ -10,7 +10,7 @@ export const HostPressureLevel = Schema.Literals(["none", "elevated", "severe"])
 export type HostPressureLevel = typeof HostPressureLevel.Type;
 
 export const HostPressureAgent = Schema.Struct({
-  /** Null for a process several threads share, such as a Codex app-server. */
+  /** Null where no thread owns it: a process several threads share, or a terminal. */
   threadId: Schema.NullOr(ThreadId),
   /** What launched it, such as `claude` or `codex`. */
   agent: TrimmedNonEmptyString,
@@ -183,6 +183,8 @@ export const ResourceMonitorCapabilities = Schema.Struct({
   processStartTime: Schema.Boolean,
   processTree: Schema.Boolean,
   processIdentities: Schema.optionalKey(Schema.Boolean),
+  /** Answers `memoryPressure`; a monitor built before it rejects the command. */
+  memoryPressure: Schema.optionalKey(Schema.Boolean),
 });
 export type ResourceMonitorCapabilities = typeof ResourceMonitorCapabilities.Type;
 

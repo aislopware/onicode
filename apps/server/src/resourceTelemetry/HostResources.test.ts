@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
@@ -14,36 +15,48 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as Config from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as HostResources from "./HostResources.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
+type Disk = { bavail: number; blocks: number; bsize: number };
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
 const host = vi.hoisted(() => ({
   busy: 0,
   reads: 0,
   load: 0,
+  parallelism: 8,
+  freeMemory: 2 * 1024 ** 3,
   disk: { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 },
-  worktreesDisk: null as { bavail: number; blocks: number; bsize: number } | null,
+  /** Volumes other than the default one (device 1), by the directory suffix that lives on them. */
+  volumes: {} as Record<string, { dev: number; disk: Disk }>,
   hangStatfs: false,
   statfsCalls: 0,
 }));
-vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  statfs: (path: string) => {
-    host.statfsCalls++;
-    if (host.hangStatfs) return new Promise(() => {});
-    const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
-    return Promise.resolve({ ...disk });
-  },
-}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const volumeOf = (path: string) =>
+    Object.entries(host.volumes).find(([suffix]) => path.endsWith(suffix))?.[1];
+  return {
+    ...(await importOriginal<object>()),
+    stat: (path: string) => Promise.resolve({ dev: volumeOf(path)?.dev ?? 1 }),
+    statfs: (path: string) => {
+      host.statfsCalls++;
+      if (host.hangStatfs) return new Promise(() => {});
+      return Promise.resolve({ ...(volumeOf(path)?.disk ?? host.disk) });
+    },
+  };
+});
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeOS>();
   return {
     ...actual,
     totalmem: () => 4 * 1024 ** 3,
+    freemem: () => host.freeMemory,
     // Falling, so a test can tell the 1- and 5-minute averages apart.
     loadavg: () => [host.load, host.load * 0.75, host.load * 0.5],
-    availableParallelism: () => 8,
+    // A container's CPU quota; the load average still counts the whole host.
+    availableParallelism: () => host.parallelism,
     cpus: () => {
       const elapsed = 100 * host.reads++;
       const times = {
@@ -61,8 +74,10 @@ const setup = (busy = 0) => {
   host.busy = busy;
   host.reads = 0;
   host.load = 0;
+  host.parallelism = 8;
+  host.freeMemory = 2 * 1024 ** 3;
   host.disk = { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
-  host.worktreesDisk = null;
+  host.volumes = {};
   host.hangStatfs = false;
   host.statfsCalls = 0;
 };
@@ -88,12 +103,38 @@ const unlimitedCgroup = {
   [`${cgroup}/memory.stat`]: [`anon ${450 * MiB}\ninactive_file ${100 * MiB}\n`],
 };
 
+interface Workspace {
+  readonly worktreesDirectory?: string;
+  readonly projectRoots?: ReadonlyArray<string>;
+}
+
+const layerWorkspace = (workspace: Workspace = {}) =>
+  Layer.mergeAll(
+    Path.layer,
+    Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Effect.succeed({
+        worktreesDirectory: workspace.worktreesDirectory ?? "",
+      } as never),
+    }),
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      listShells: () =>
+        Effect.succeed(
+          (workspace.projectRoots ?? []).map((workspaceRoot) => ({ workspaceRoot })) as never,
+        ),
+    }),
+  );
+
 // Each path serves its values in order and repeats the last one.
-const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
+const linuxHost = (
+  files: Record<string, ReadonlyArray<string>>,
+  workspace: Workspace = {},
+  platform: NodeJS.Platform = "linux",
+) => {
   const reads = new Map<string, number>();
   return HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerWorkspace(workspace),
         FileSystem.layerNoop({
           readFileString: (path) => {
             const values = files[path];
@@ -112,12 +153,12 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
             return Effect.succeed(values[Math.min(index, values.length - 1)]!);
           },
         }),
-        Layer.succeed(HostProcess.Platform, "linux"),
+        Layer.succeed(HostProcess.Platform, platform),
         NativeTelemetryClient.layerTest(),
         layerConfig,
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
+          ChildProcessSpawner.make(() => Effect.die(`HostResources spawned on ${platform}`)),
         ),
       ),
     ),
@@ -249,6 +290,18 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
   );
 
+  it.effect("leaves out a volume whose size is past what a number holds exactly", () =>
+    Effect.gen(function* () {
+      setup();
+      // A FUSE mount reporting 2^65 bytes would fail the snapshot's integer schema.
+      host.disk = { bavail: 2 ** 52, blocks: 2 ** 53, bsize: 4096 };
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.diskFreeBytes, null);
+      assert.strictEqual(snapshot.diskTotalBytes, null);
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
+  );
+
   it.effect("falls back to host load when the cgroup's cpu.stat is unreadable", () =>
     Effect.gen(function* () {
       setup(0.9);
@@ -276,6 +329,8 @@ const quiet: HostResources.PressureSample = {
   cpuSome: 0,
   ioFull: 0,
   loadPerCpu: null,
+  availableMemoryBytes: null,
+  totalMemoryBytes: null,
   diskFreeBytes: 500 * GiB,
   diskTotalBytes: 1000 * GiB,
 };
@@ -287,6 +342,8 @@ const unread: HostResources.PressureSample = {
   cpuSome: null,
   ioFull: null,
   loadPerCpu: null,
+  availableMemoryBytes: null,
+  totalMemoryBytes: null,
   diskFreeBytes: null,
   diskTotalBytes: null,
 };
@@ -383,6 +440,24 @@ describe("pressure levels", () => {
       previous: {},
       sample: { ...unread, darwinMemoryLevel: 4 },
       expected: { memory: "severe" },
+    },
+    {
+      name: "little available memory where neither PSI nor the macOS level is readable",
+      previous: {},
+      sample: { ...unread, availableMemoryBytes: 1.5 * GiB, totalMemoryBytes: 32 * GiB },
+      expected: { memory: "severe" },
+    },
+    {
+      name: "available memory under 4 GiB without PSI",
+      previous: {},
+      sample: { ...unread, availableMemoryBytes: 3 * GiB, totalMemoryBytes: 32 * GiB },
+      expected: { memory: "elevated" },
+    },
+    {
+      name: "calm memory PSI over a small available figure",
+      previous: {},
+      sample: { ...quiet, availableMemoryBytes: GiB, totalMemoryBytes: 32 * GiB },
+      expected: {},
     },
     {
       name: "a busy CPU whose work rarely waits",
@@ -505,7 +580,12 @@ describe("HostResources pressure on Linux", () => {
       setup();
       // 1 GiB of 10 GiB is only elevated; 2 GiB of 1 TiB is severe.
       host.disk = { bavail: 2 * 1024 * 1024, blocks: 20 * 1024 * 1024, bsize: 512 };
-      host.worktreesDisk = { bavail: 4 * 1024 * 1024, blocks: 2048 * 1024 * 1024, bsize: 512 };
+      host.volumes = {
+        "/worktrees": {
+          dev: 2,
+          disk: { bavail: 4 * 1024 * 1024, blocks: 2048 * 1024 * 1024, bsize: 512 },
+        },
+      };
       const pressure = yield* (yield* HostResources.HostResources).readPressure;
       expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
     }).pipe(
@@ -517,11 +597,66 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect.each([
+    { name: "a custom worktrees folder", workspace: { worktreesDirectory: "/mnt/ssd/trees" } },
+    { name: "a project folder", workspace: { projectRoots: ["/mnt/ssd/app"] } },
+  ])("warns about a nearly full volume that holds $name", ({ workspace }) =>
+    Effect.gen(function* () {
+      setup();
+      // 2 GiB free of 1 TiB.
+      const nearlyFull = { dev: 3, disk: { bavail: 4 * 1024 * 1024, blocks: 2 ** 31, bsize: 512 } };
+      host.volumes = { "/mnt/ssd/trees": nearlyFull, "/mnt/ssd/app": nearlyFull };
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          { "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"] },
+          workspace,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("judges load without PSI by its lower average over every host CPU", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      // 12 runnable is severe for a 1-CPU container quota; the 8-CPU host averaged 9 over 5 min.
+      host.parallelism = 1;
+      host.load = 12;
+      expect((yield* hostResources.readPressure).cpu).toBe("none");
+      host.load = 40;
+      expect((yield* hostResources.readPressure).cpu).toBe("severe");
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
+  );
+
+  it.effect("warns on little available memory in the server's cgroup where PSI is missing", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+          [`${cgroup}/memory.current`]: [`${1000 * MiB}\n`],
+          [`${cgroup}/memory.stat`]: [`anon ${1000 * MiB}\ninactive_file 0\n`],
+        }),
+      ),
+    ),
+  );
+
   it.effect("keeps one statfs in flight per directory while a mount hangs", () =>
     Effect.gen(function* () {
       setup();
-      host.hangStatfs = true;
+      host.volumes = { "/worktrees": { dev: 2, disk: host.disk } };
       const hostResources = yield* HostResources.HostResources;
+      // Finds the volumes first; that lookup is cached.
+      yield* hostResources.readPressure;
+      host.statfsCalls = 0;
+      host.hangStatfs = true;
       for (let sample = 0; sample < 3; sample++) {
         const fiber = yield* Effect.forkChild(hostResources.readPressure);
         yield* TestClock.adjust("1 second");
@@ -592,6 +727,7 @@ describe("HostResources memory pressure on macOS", () => {
                 memoryPressureLevel: answersOnce(4),
               }),
               Layer.succeed(HostProcess.Platform, "darwin"),
+              layerWorkspace(),
               FileSystem.layerNoop({}),
               layerConfig,
               // Under pressure a new process may never start, so sampling must not spawn one.
@@ -604,5 +740,16 @@ describe("HostResources memory pressure on macOS", () => {
         ),
       ),
     ),
+  );
+});
+
+describe("HostResources pressure on Windows", () => {
+  it.effect("warns on little available memory, standby pages counted as available", () =>
+    Effect.gen(function* () {
+      setup();
+      host.freeMemory = 150 * MiB;
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.memory).toBe("severe");
+    }).pipe(Effect.provide(linuxHost({}, {}, "win32"))),
   );
 });

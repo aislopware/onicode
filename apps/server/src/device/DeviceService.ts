@@ -108,8 +108,9 @@ const sshProbePrerequisites = new Map([
 
 const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
   if (SshDeviceHost.isSshConnectError(error.cause)) return error.cause.message;
-  const windows = SshDeviceHost.isSshWindowsHostError(error.cause) ? error.cause : null;
-  const cause = windows ? windows.cause : error.cause;
+  // The probe script misreports Windows (npm is npm.cmd there), so its failure lines mislead.
+  if (SshDeviceHost.isSshWindowsHostError(error.cause)) return error.cause.message;
+  const cause = error.cause;
   if (
     !isSshCommandError(cause) ||
     cause.exitCode === null ||
@@ -126,7 +127,6 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
           .find((message) => message !== undefined)
       : undefined;
   if (prerequisite) return prerequisite;
-  if (windows) return windows.message;
 
   return `Connected over SSH, but the device host check failed (exit code ${cause.exitCode}).`;
 };

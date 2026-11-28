@@ -219,6 +219,8 @@ describe("resolveBoundEndpoints", () => {
       tailscale0: vpnInterface("100.70.1.2"),
       CloudflareWARP: vpnInterface("100.96.0.1"),
       utun7: vpnInterface("100.85.0.1"),
+      "tailscale-lab": vpnInterface("100.90.0.1"),
+      tailscale1: vpnInterface("10.8.0.2"),
     };
     expect(
       resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3773, interfaces }),
@@ -227,6 +229,8 @@ describe("resolveBoundEndpoints", () => {
       { kind: "tailnet", httpBaseUrl: "http://100.70.1.2:3773/" },
       { kind: "lan", httpBaseUrl: "http://100.96.0.1:3773/" },
       { kind: "lan", httpBaseUrl: "http://100.85.0.1:3773/" },
+      { kind: "lan", httpBaseUrl: "http://100.90.0.1:3773/" },
+      { kind: "lan", httpBaseUrl: "http://10.8.0.2:3773/" },
     ]);
   });
 

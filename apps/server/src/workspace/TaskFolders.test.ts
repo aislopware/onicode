@@ -1211,6 +1211,15 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       );
       assert.equal(yield* run(late, "symbolic-ref", "--short", "HEAD"), "main");
 
+      // A thread recorded without a branch takes its checkouts' too.
+      state.thread = { worktreePath: root, branch: null };
+      const extra = yield* repository("shop/extra");
+      yield* taskFolders.addRepository({ threadId, repositoryPath: extra });
+      assert.equal(
+        yield* run(path.join(root, "extra"), "symbolic-ref", "--short", "HEAD"),
+        "feature",
+      );
+
       // The link to the original checkout is one this service made; a folder with files is not.
       yield* fileSystem.remove(path.join(root, "taken"));
       yield* fileSystem.makeDirectory(path.join(root, "taken"));
@@ -1225,7 +1234,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           .pipe(Effect.flip);
         assert.include(error.detail, detail);
       }
-      assert.lengthOf((yield* taskFolders.find(root))!.repositories, 3);
+      assert.lengthOf((yield* taskFolders.find(root))!.repositories, 4);
 
       // A repository with no commit gets no worktree, and the link it stood behind comes back.
       const unborn = path.join(shop, "unborn");

@@ -6869,28 +6869,46 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
-  const createWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = Effect.fn(
-    "createWorktree",
-  )(function* (input, options) {
-    yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
-    yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
-    // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
-    const prefix = yield* executeGit(
-      "GitVcsDriver.createWorktree.checkRoot",
-      input.cwd,
-      ["rev-parse", "--show-prefix"],
-      { timeoutMs: 5_000 },
-    );
-    // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
-    if (
-      prefix.stdout.trim() !== "" &&
-      (yield* executeGit(
-        "GitVcsDriver.createWorktree.checkTracked",
+  const checkWorktreeSource: GitVcsDriver.GitVcsDriver["Service"]["checkWorktreeSource"] =
+    Effect.fn("GitVcsDriver.checkWorktreeSource")(function* (input) {
+      // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
+      const prefix = (yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.createWorktree.checkRoot",
         input.cwd,
-        ["rev-parse", "--verify", "--quiet", "HEAD:./"],
-        { timeoutMs: 5_000, allowNonZeroExit: true },
-      )).exitCode !== 0
-    ) {
+        ["rev-parse", "--show-prefix"],
+        { timeoutMs: 5_000 },
+      )).stdout.replace(/\r?\n$/, "");
+      if (prefix === "") return;
+      // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
+      const tracks = (ref: string) =>
+        executeGitWithStableDiagnostics(
+          "GitVcsDriver.createWorktree.checkTracked",
+          input.cwd,
+          ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}:./`],
+          { timeoutMs: 5_000, allowNonZeroExit: true },
+        ).pipe(Effect.map((result) => result.exitCode === 0));
+      if (yield* tracks("HEAD")) return;
+      // The checkout can leave the folder on disk, untracked, where the start point tracks it.
+      if (
+        input.refName !== undefined &&
+        (yield* tracks(input.refName === "-" ? "@{-1}" : input.refName))
+      )
+        return;
+      // A case-insensitive filesystem keeps a folder's old case after Git renames it.
+      if ((yield* readConfigValue(input.cwd, "core.ignorecase"))?.toLowerCase() === "true") {
+        const listed = yield* executeGit(
+          "GitVcsDriver.createWorktree.checkTrackedIgnoringCase",
+          input.cwd,
+          ["ls-files", "--cached", "-z", "--", `:(top,icase,literal)${prefix}`],
+          {
+            timeoutMs: 5_000,
+            allowNonZeroExit: true,
+            maxOutputBytes: 1,
+            appendTruncationMarker: true,
+          },
+        );
+        if (listed.exitCode === 0 && listed.stdout.length > 0) return;
+      }
       const repositoryRoot = yield* readWorktreeRoot(input.cwd);
       return yield* new GitCommandError({
         operation: "GitVcsDriver.createWorktree",
@@ -6898,7 +6916,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cwd: input.cwd,
         detail: `Cannot create a worktree from "${input.cwd}" because it is not tracked by the Git repository at "${repositoryRoot ?? "an ancestor folder"}" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository.`,
       });
-    }
+    });
+
+  const createWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = Effect.fn(
+    "createWorktree",
+  )(function* (input, options) {
+    yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
+    yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
+    yield* checkWorktreeSource({ cwd: input.cwd, refName: input.refName });
     const targetBranch = input.newRefName ?? input.refName;
     // Resolve sub/.. before taking the basename.
     const repoName = path.basename(path.resolve(input.cwd));
@@ -8143,6 +8168,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readBranchBase,
     resolveBranchName,
     listRefs,
+    checkWorktreeSource,
     createWorktree: Effect.fnUntraced(function* (input, options) {
       return yield* createWorktree(input, options).pipe(
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd)),
