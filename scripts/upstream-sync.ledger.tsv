@@ -5068,3 +5068,4 @@ f7d4d8fb64	take	adapted: import conflict in ChunkedMarkdown (kept Onicode's show
 22fdc25d6a	take	taken as is
 0d38e65611	take	adapted: press tracking covers Onicode's several empty areas (header, footer, stage), lets press-less clicks through; drag test aims at the empty header
 b3b67b3186	take	adopted upstream over Onicode's containingRootAbsent/existing===target checks in resolveProject: absent comes from the same realPath call (no extra fs.exists) and a path created mid-call resolves through its real path; Onicode's link tests kept and pass
+9bffdc6c5c	take	taken as is; logs root is logsDir, so provider/events.<thread>.log relative paths match
