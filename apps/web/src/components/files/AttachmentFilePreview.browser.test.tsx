@@ -704,6 +704,89 @@ describe("bounded binary previews", () => {
       }
     }
   });
+
+  it("formats archive and SQLite counts and dates in the app language, not the browser's", async () => {
+    const { persistence } = ensureLocalApi();
+    let savedSettings: ClientSettings | null = null;
+    using _readSettings = vi
+      .spyOn(persistence, "getClientSettings")
+      .mockImplementation(async () => savedSettings);
+    using _writeSettings = vi
+      .spyOn(persistence, "setClientSettings")
+      .mockImplementation(async (settings) => {
+        savedSettings = settings;
+      });
+    __resetClientSettingsPersistenceForTests();
+    const setLanguage = async (language: string) => {
+      await act(async () => {
+        await updateClientSettings({ language });
+        await whenLocaleReady();
+      });
+    };
+    // fflate writes DOS dates in local time, so the date is local too.
+    const date = new Date(2026, 10, 25, 12);
+    const archiveSrc = URL.createObjectURL(
+      new Blob([
+        zipSync(
+          Object.fromEntries(
+            Array.from({ length: 1000 }, (_, i) => [
+              `items/f-${i}.txt`,
+              [new Uint8Array(), { mtime: date, level: 0 }] as const,
+            ]),
+          ),
+        ),
+      ]),
+    );
+    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+      import("sql.js"),
+      import("sql.js/dist/sql-wasm.wasm?url"),
+    ]);
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const database = new SQL.Database();
+    database.run(
+      "CREATE TABLE items (id INTEGER); WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1050) INSERT INTO items SELECT x FROM cnt;",
+    );
+    const sqliteSrc = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
+    database.close();
+    try {
+      startI18n();
+      await setLanguage("de");
+      {
+        await using screen = await render(
+          <I18nProvider>
+            <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />
+          </I18nProvider>,
+        );
+        await vi.waitFor(() => {
+          expect(screen.container.textContent).toContain("1.000 Einträge");
+          expect(
+            [...screen.container.querySelectorAll("tbody td")].map((cell) =>
+              cell.textContent?.trim(),
+            ),
+          ).toContain("25.11.2026");
+        }, 10_000);
+      }
+      {
+        await using screen = await render(
+          <I18nProvider>
+            <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />
+          </I18nProvider>,
+        );
+        await vi.waitFor(() => {
+          expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
+          expect(screen.container.textContent).toContain("1–50 von 1.050");
+          expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
+        }, 10_000);
+      }
+    } finally {
+      URL.revokeObjectURL(archiveSrc);
+      URL.revokeObjectURL(sqliteSrc);
+      await setLanguage("en");
+      __resetClientSettingsPersistenceForTests();
+      // Restore the GT fallback locale for tests that render without an I18nProvider.
+      initializeI18n(() => {});
+    }
+  });
 });
 
 describe("large text preview recovery", () => {
