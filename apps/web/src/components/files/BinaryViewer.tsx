@@ -295,8 +295,10 @@ export default function BinaryViewer(props: {
               {table.count === 0
                 ? gt("0 rows")
                 : gt("{start}–{end} of {total}", {
-                    start: String(page * SQLITE_PAGE_SIZE + 1),
-                    end: String(Math.min(table.count, (page + 1) * SQLITE_PAGE_SIZE)),
+                    start: (page * SQLITE_PAGE_SIZE + 1).toLocaleString(locale),
+                    end: Math.min(table.count, (page + 1) * SQLITE_PAGE_SIZE).toLocaleString(
+                      locale,
+                    ),
                     total: table.count.toLocaleString(locale),
                   })}
             </span>
