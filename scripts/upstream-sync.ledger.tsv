@@ -5037,3 +5037,4 @@ b651c65ab4	take	CONFLICT in VirtualTablePreview: column labels use Calc position
 b8aa769d1a	take	taken as is
 5df0356a02	take	taken as is
 ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (identity dedup, poll, nextHeadWatch kept); tables.list changes are a 'reftable' kind that always refreshes, like index, and the watch counts as started once every directory is watched; the Onicode-only missed-checkout test's fake stat now answers HEAD only
+153f9cf707	take	taken; scenario ported to the desktop target (fflate in place of JSZip, ControlOrMeta+p)
