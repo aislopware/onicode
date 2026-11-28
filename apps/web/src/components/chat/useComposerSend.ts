@@ -2,7 +2,7 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@onicode/shared/composerTrigger";
+import { parseSideChatCommand } from "@onicode/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -100,6 +100,7 @@ import {
   collectInlineContextIds,
   ensureInlineContextReferences,
   formatInlineContextReference,
+  stripInlineContextReferences,
 } from "../../lib/composerContextReferences";
 import {
   buildMessageContext,
@@ -117,6 +118,7 @@ import {
   approvalRedirectNotice,
   type SendAtPress,
   composerDraftContentChanged,
+  composerHoldsNoAttachedContext,
   composerPanelCommand,
   loadBalancingSendWarning,
   multipleModelSendBlock,
@@ -124,7 +126,10 @@ import {
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage, SideChatSource } from "./useSideChat";
-import { type ComposerDispatchMode } from "@onicode/client-runtime/state/composer-dispatch";
+import {
+  composerClearCommand,
+  type ComposerDispatchMode,
+} from "@onicode/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -208,9 +213,13 @@ function withReplyReference(prompt: string, replyTo: ResponseContextRecord | nul
     : prompt;
 }
 
-function draftHasNonPromptContent(target: ComposerThreadTarget) {
+function draftHoldsOnlyText(target: ComposerThreadTarget) {
   const draft = useComposerDraftStore.getState().getComposerDraft(target);
-  return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+  const preparingImageCount = countPreparingComposerImages(composerTargetKey(target));
+  if (draft === null) return preparingImageCount === 0;
+  return (
+    draft.replyTo === null && composerHoldsNoAttachedContext({ ...draft, preparingImageCount })
+  );
 }
 
 type PendingThreadRequests = ReturnType<typeof usePendingThreadRequests>;
@@ -266,6 +275,8 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** The server starts this thread's fresh sessions, so a bare `/clear` never reaches the provider. */
+  readonly freshSessionSupported: boolean;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -373,6 +384,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    freshSessionSupported,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -471,11 +483,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
-    // Images still compressing join the draft, so the prompt alone is not the whole message.
-    const panelOnlyPrompt =
-      !directAnnotation &&
-      !draftHasNonPromptContent(composerDraftTarget) &&
-      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0;
+    const panelOnlyPrompt = !directAnnotation && draftHoldsOnlyText(composerDraftTarget);
     const panelCommand = composerPanelCommand({
       usageLimits:
         panelOnlyPrompt &&
@@ -901,6 +909,16 @@ export function useComposerSend(input: ComposerSendInput) {
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    const holdsNoAttachedContext = composerHoldsNoAttachedContext({
+      images: composerImages,
+      files: composerFiles,
+      preparingImageCount: 0,
+      terminalContexts: composerTerminalContexts,
+      previewAnnotations: composerPreviewAnnotations,
+      reviewComments: composerReviewComments,
+      threadContexts: composerThreadContexts,
+      environmentContexts: composerEnvironmentContexts,
+    });
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -910,6 +928,31 @@ export function useComposerSend(input: ComposerSendInput) {
             title: m(msg("Queued message not updated")),
             description: m(
               msg("A queued message can't move to a side chat. Remove /side or /btw to save it."),
+            ),
+          }),
+        );
+        return;
+      }
+      if (
+        !directAnnotation &&
+        composerClearCommand({
+          commandText: stripInlineContextReferences(promptForSend),
+          holdsOnlyText:
+            holdsNoAttachedContext &&
+            replyTo === null &&
+            (queuedRunEdit.editingAttachments?.length ?? 0) === 0,
+          freshSessionSupported,
+          freshSessionOffered: false,
+        }) === "refuse"
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Queued message not updated")),
+            description: m(
+              msg("A queued message can't start a fresh session. Remove {command} to save it.", {
+                command: "/clear",
+              }),
             ),
           }),
         );
@@ -951,14 +994,7 @@ export function useComposerSend(input: ComposerSendInput) {
         composerEnvironmentContexts.length,
     });
     const feedbackCommand =
-      ctxSelectedProvider === "codex" &&
-      composerImages.length === 0 &&
-      composerFiles.length === 0 &&
-      sendableComposerTerminalContexts.length === 0 &&
-      composerPreviewAnnotations.length === 0 &&
-      composerReviewComments.length === 0 &&
-      composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0
+      ctxSelectedProvider === "codex" && holdsNoAttachedContext
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -1014,16 +1050,27 @@ export function useComposerSend(input: ComposerSendInput) {
 
       return;
     }
-    const composerHoldsOnlyText =
-      composerImages.length === 0 &&
-      composerFiles.length === 0 &&
-      sendableComposerTerminalContexts.length === 0 &&
-      composerPreviewAnnotations.length === 0 &&
-      composerReviewComments.length === 0 &&
-      composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0 &&
-      replyTo === null;
-    if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
+    const clearCommand = composerClearCommand({
+      commandText: trimmed,
+      holdsOnlyText: holdsNoAttachedContext && replyTo === null,
+      freshSessionSupported,
+      freshSessionOffered: freshSessionAvailable,
+    });
+    if (clearCommand === "refuse") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Message not sent")),
+          description: m(
+            msg("Answer the request first, then send {command} to start a fresh session.", {
+              command: "/clear",
+            }),
+          ),
+        }),
+      );
+      return;
+    }
+    if (clearCommand === "fresh-session") {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {

@@ -31,7 +31,7 @@ import {
   type AcpRuntimePolicy,
 } from "@onicode/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
 import {
   ONICODE_MCP_TOOL_NAMES,
   ONICODE_READ_ONLY_MCP_TOOL_NAMES,
@@ -480,8 +480,30 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       attachment.type === "file" &&
       "source" in attachment &&
       attachment.source?._tag === "pasted-text";
-    // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
-    const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    const attachmentPath = input.resolveAttachmentPath(attachment);
+    if (!attachmentPath) {
+      return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+        `Invalid attachment '${attachment.name}'.`,
+      );
+    }
+    const unreadable = () =>
+      EffectAcpErrors.AcpRequestError.invalidParams(
+        `Could not read attachment '${attachment.name}'.`,
+      );
+    const info = yield* fileSystem.stat(attachmentPath).pipe(Effect.mapError(unreadable));
+    if (info.type !== "File") return yield* unreadable();
+    const declaredMimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    // The bytes decide inline or path-only; the declared type counts only for unknown formats.
+    const mimeType =
+      attachment.type === "image" && input.promptCapabilities?.image === true
+        ? (imageMimeTypeFromBytes(
+            yield* fileSystem.stream(attachmentPath, { bytesToRead: IMAGE_SIGNATURE_BYTES }).pipe(
+              Stream.runCollect,
+              Effect.map((chunks) => Buffer.concat(chunks)),
+              Effect.mapError(unreadable),
+            ),
+          ) ?? declaredMimeType)
+        : declaredMimeType;
     const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
     const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);
     const pdf = attachment.type === "file" && mimeType === "application/pdf";
@@ -490,6 +512,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       (mimeType.startsWith("text/") ||
         TEXT_MIME_TYPES.has(mimeType) ||
         TEXT_FILE_EXTENSIONS.has(path.extname(attachment.name).toLowerCase()));
+    // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
     const isPathOnly =
       (attachment.type === "image" && (!image || input.promptCapabilities?.image !== true)) ||
       (attachment.type === "file" &&
@@ -497,26 +520,6 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
           (audio
             ? input.promptCapabilities?.audio !== true
             : !(pdf || textFile) || input.promptCapabilities?.embeddedContext !== true)));
-    const attachmentPath = input.resolveAttachmentPath(attachment);
-    if (!attachmentPath) {
-      return yield* EffectAcpErrors.AcpRequestError.invalidParams(
-        `Invalid attachment '${attachment.name}'.`,
-      );
-    }
-    const info = yield* fileSystem
-      .stat(attachmentPath)
-      .pipe(
-        Effect.mapError(() =>
-          EffectAcpErrors.AcpRequestError.invalidParams(
-            `Could not read attachment '${attachment.name}'.`,
-          ),
-        ),
-      );
-    if (info.type !== "File") {
-      return yield* EffectAcpErrors.AcpRequestError.invalidParams(
-        `Could not read attachment '${attachment.name}'.`,
-      );
-    }
     if (isPathOnly) continue;
     const size = Number(info.size);
     const limit = image
@@ -551,11 +554,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     const bytes = yield* fileSystem.stream(attachmentPath, { bytesToRead: limit + 1 }).pipe(
       Stream.runCollect,
       Effect.map((chunks) => Buffer.concat(chunks)),
-      Effect.mapError(() =>
-        EffectAcpErrors.AcpRequestError.invalidParams(
-          `Could not read attachment '${attachment.name}'.`,
-        ),
-      ),
+      Effect.mapError(unreadable),
     );
     totalBytes += bytes.length - size;
     if (bytes.length > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
@@ -564,11 +563,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (image) {
-      blocks.push({
-        type: "image",
-        data: Buffer.from(bytes).toString("base64"),
-        mimeType: imageMimeTypeFromBytes(bytes) ?? mimeType,
-      });
+      blocks.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else if (audio) {
       blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else {

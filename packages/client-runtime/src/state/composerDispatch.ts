@@ -86,6 +86,22 @@ export function alternateComposerDispatchAction(
   }) as ActiveTurnComposerAction;
 }
 
+/**
+ * A bare `/clear` where the server starts fresh sessions is Onicode's, never the provider's: that
+ * one would clear a session Onicode still treats as live. With a question, approval or queued
+ * edit owning the composer, nothing can carry the fresh session, so the send is refused.
+ */
+export function composerClearCommand(input: {
+  readonly commandText: string;
+  readonly holdsOnlyText: boolean;
+  readonly freshSessionSupported: boolean;
+  readonly freshSessionOffered: boolean;
+}): "fresh-session" | "refuse" | null {
+  if (!input.holdsOnlyText || !isClearComposerCommand(input.commandText)) return null;
+  if (input.freshSessionOffered) return "fresh-session";
+  return input.freshSessionSupported ? "refuse" : null;
+}
+
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;

@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
 } from "@onicode/contracts";
+import { IMAGE_SIGNATURE_BYTES } from "@onicode/shared/image";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -432,25 +433,27 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
     }),
   );
 
-  it.effect("labels an image with the type its bytes have, not the declared one", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeAttachmentFixture();
-      const mislabelled = { ...imageAttachment, name: "screen.jpg", mimeType: "image/jpeg" };
-      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      yield* fixture.write(mislabelled, bytes);
-      const prompt = yield* buildAntigravityPrompt({
-        input: "Explain this image.",
-        attachments: [mislabelled],
-        resolveAttachmentPath: fixture.resolve,
-        promptCapabilities: { image: true, audio: true, embeddedContext: true },
-      });
+  it.effect.each(["image/jpeg", "image/gif", "image/heic"])(
+    "sends PNG bytes declared %s inline as image/png",
+    (mimeType) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAttachmentFixture();
+        const mislabelled = { ...imageAttachment, mimeType };
+        const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        yield* fixture.write(mislabelled, bytes);
+        const prompt = yield* buildAntigravityPrompt({
+          input: "Explain this image.",
+          attachments: [mislabelled],
+          resolveAttachmentPath: fixture.resolve,
+          promptCapabilities: { image: true, audio: true, embeddedContext: true },
+        });
 
-      expect(prompt).toContainEqual({
-        type: "image",
-        data: bytes.toString("base64"),
-        mimeType: "image/png",
-      });
-    }),
+        expect(prompt).toContainEqual({
+          type: "image",
+          data: bytes.toString("base64"),
+          mimeType: "image/png",
+        });
+      }),
   );
 
   it.effect.each(["utf8", "utf16le", "utf16be"] as const)(
@@ -649,28 +652,31 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       }),
   );
 
-  it.effect.each([{ image: true }])(
-    "keeps unsupported image formats path-only with capabilities %s",
-    (promptCapabilities) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeAttachmentFixture();
-        const attachment = { ...imageAttachment, name: "animation.gif", mimeType: "image/gif" };
-        const upload = yield* fixture.write(attachment, "GIF89a");
-        const input = `Analyze the image at ${upload.filePath}`;
-        const prompt = yield* buildAntigravityPrompt({
-          input,
-          attachments: [attachment],
-          resolveAttachmentPath: fixture.resolve,
-          promptCapabilities,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fixture.fs,
-            stream: () => Effect.die("Unsupported images must not be read").pipe(Stream.fromEffect),
-          }),
-        );
+  it.effect.each(["image/gif", "image/png"])("keeps GIF bytes declared %s path-only", (mimeType) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const attachment = { ...imageAttachment, name: "animation.gif", mimeType };
+      const upload = yield* fixture.write(attachment, "GIF89a");
+      const input = `Analyze the image at ${upload.filePath}`;
+      const prompt = yield* buildAntigravityPrompt({
+        input,
+        attachments: [attachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fixture.fs,
+          stream: (filePath, options) =>
+            options?.bytesToRead === IMAGE_SIGNATURE_BYTES
+              ? fixture.fs.stream(filePath, options)
+              : Effect.die("Unsupported images must not be read past their signature").pipe(
+                  Stream.fromEffect,
+                ),
+        }),
+      );
 
-        expect(prompt).toEqual([{ type: "text", text: input }]);
-      }),
+      expect(prompt).toEqual([{ type: "text", text: input }]);
+    }),
   );
 
   it.effect("rejects oversized images using file size instead of upload metadata", () =>

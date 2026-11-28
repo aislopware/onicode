@@ -341,7 +341,8 @@ Send `/clear` on its own, or pick it from the slash menu, to start a fresh sessi
 in the same thread. Your next message goes to a new provider session that doesn't see the
 earlier messages, and the thread marks where it began with **New session**.
 Earlier messages and diffs stay in the thread. Dismiss the notice above the
-composer to keep the current session instead.
+composer to keep the current session instead. `/clear` is not available while the agent
+waits for your answer to a request, or while you edit a queued message.
 
 On desktop, turn on **Context window** in **Settings → Appearance →
 Thread details** to see context usage in the thread details card. It appears

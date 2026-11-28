@@ -20,6 +20,7 @@ it.each([
   ["github.com:Onicode/onicode.git", "Onicode/onicode"],
   ["github.com:/Onicode/onicode.git", "Onicode/onicode"],
   ["gitlab.com:Onicode/platform/onicode", "Onicode/platform/onicode"],
+  ["git@forge.example:Team/My Repo.git", "Team/My Repo"],
   ["hg::user@host:Owner/Repo.git", null],
   ["https://github.com/Onicode/onicode.git", "Onicode/onicode"],
   ["https://github.com/Onicode/onicode.git?view=compact", "Onicode/onicode"],

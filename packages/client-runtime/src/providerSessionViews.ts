@@ -88,6 +88,14 @@ export function providerSessionViews(
   return views;
 }
 
+/** The views a composer opens; a queued edit saves a bare `/context`, `/status`… as its text. */
+export function composerProviderSessionViews(
+  provider: Parameters<typeof providerSessionViews>[0],
+  options: { readonly editingQueuedMessage: boolean },
+): ReadonlyArray<ProviderSessionView> {
+  return providerSessionViews(options.editingQueuedMessage ? null : provider);
+}
+
 /** A bare `/context`, `/mcp`, `/status`… opens the view; with arguments the provider runs the command. */
 export function providerSessionViewForPrompt(
   prompt: string,

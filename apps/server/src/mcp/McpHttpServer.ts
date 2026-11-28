@@ -110,6 +110,7 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 import { IsPublicRequest } from "../publicAccess/publicRequest.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { routineSpan } from "@onicode/shared/observability";
+import { graphemeFloor } from "@onicode/shared/String";
 
 /**
  * Points an outside agent at the OAuth sign-in (RFC 9728), on whichever host it called. Launched
@@ -357,6 +358,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+  // One waiter per thread keeps a lookup alive past the requests that stop waiting for it, and
+  // once a lookup outlives a request's wait, the thread's requests stop waiting until it answers.
+  const forgeLookups = new Map<
+    ThreadId,
+    { readonly fiber: Fiber.Fiber<boolean | undefined>; stalled: boolean }
+  >();
+  const forgeOf = Effect.fn("McpHttpServer.forgeOf")(function* (threadId: ThreadId) {
+    const cached = yield* Cache.getSuccess(forgeOfThread, threadId);
+    if (Option.isSome(cached)) return cached.value;
+    let lookup = forgeLookups.get(threadId);
+    if (lookup === undefined) {
+      const entry = {
+        fiber: yield* Cache.get(forgeOfThread, threadId).pipe(Effect.forkIn(lookupScope)),
+        stalled: false,
+      };
+      forgeLookups.set(threadId, entry);
+      entry.fiber.addObserver(() => {
+        if (forgeLookups.get(threadId) === entry) forgeLookups.delete(threadId);
+      });
+      lookup = entry;
+    }
+    if (lookup.stalled) return undefined;
+    const forge = yield* Fiber.join(lookup.fiber).pipe(Effect.timeoutOption(FORGE_LOOKUP_WAIT));
+    if (Option.isNone(forge)) lookup.stalled = true;
+    return Option.getOrUndefined(forge);
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -395,14 +422,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
     const forge =
-      limited.thread === undefined
-        ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
-            Effect.forkIn(lookupScope),
-            Effect.flatMap(Fiber.join),
-            Effect.timeoutOption(FORGE_LOOKUP_WAIT),
-            Effect.map(Option.getOrUndefined),
-          );
+      limited.thread === undefined ? undefined : yield* forgeOf(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -458,8 +478,7 @@ const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
 const cutText = (text: string, max: number) => {
   if (text.length <= max) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(max - 1);
-  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
+  return `${text.slice(0, graphemeFloor(text, max))}…`;
 };
 
 const cutEntryStrings = <A>(entry: A): A =>

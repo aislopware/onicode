@@ -3542,10 +3542,20 @@ const SUPPORTED_CLAUDE_IMAGE_MIME_TYPES = [
 type SupportedClaudeImageMimeType = (typeof SUPPORTED_CLAUDE_IMAGE_MIME_TYPES)[number];
 const supportedClaudeImageMimeTypes = new Set<string>(SUPPORTED_CLAUDE_IMAGE_MIME_TYPES);
 
-export function isSupportedClaudeImageMimeType(
+function isSupportedClaudeImageMimeType(
   mimeType: string,
 ): mimeType is SupportedClaudeImageMimeType {
   return supportedClaudeImageMimeTypes.has(mimeType);
+}
+
+/** The bytes decide the type; the declared type counts only when they match no known format. */
+export function claudeImageMediaType(
+  bytes: Uint8Array,
+  declaredMimeType: string,
+): SupportedClaudeImageMimeType | undefined {
+  const mimeType =
+    imageMimeTypeFromBytes(bytes) ?? declaredMimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return isSupportedClaudeImageMimeType(mimeType) ? mimeType : undefined;
 }
 
 export function makeClaudeUserMessage(input: {
@@ -3863,12 +3873,6 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   input.pdfReservation.bytes += textBytes;
   for (const [index, attachment] of input.attachments.entries()) {
     if (attachment.type !== "image") continue;
-    if (!isSupportedClaudeImageMimeType(attachment.mimeType)) {
-      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-        driver: CLAUDE_PROVIDER,
-        detail: `Unsupported Claude image attachment type '${attachment.mimeType}'`,
-      });
-    }
     const attachmentPath = resolveAttachmentPath({
       attachmentsDir: input.attachmentsDir,
       attachment,
@@ -3890,19 +3894,18 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
           }),
       ),
     );
+    const mediaType = claudeImageMediaType(bytes, attachment.mimeType);
+    // Formats Claude cannot read, such as HEIC, stay as the path in the message text.
+    if (mediaType === undefined) continue;
     const retainedBytes = claudeImageBlockBytes(bytes.length);
     if (retainedBytes > input.pdfReservation.budget.remainingBytes) continue;
     input.pdfReservation.budget.pending.bytes += retainedBytes;
     input.pdfReservation.bytes += retainedBytes;
-    const sniffedMimeType = imageMimeTypeFromBytes(bytes);
     const block: ClaudeUserContentBlock = {
       type: "image",
       source: {
         type: "base64",
-        media_type:
-          sniffedMimeType !== null && isSupportedClaudeImageMimeType(sniffedMimeType)
-            ? sniffedMimeType
-            : attachment.mimeType,
+        media_type: mediaType,
         data: Buffer.from(bytes).toString("base64"),
       },
     };

@@ -38,6 +38,9 @@ const LOGIN_SHELL_ENV_NAMES = [
   "FNM_MULTISHELL_PATH",
   "JAVA_HOME",
   "PNPM_HOME",
+  "AZURE_CONFIG_DIR",
+  "GH_CONFIG_DIR",
+  "GLAB_CONFIG_DIR",
   "ONICODE_FEATURE_FLAGS",
 ] as const;
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
@@ -86,7 +89,14 @@ function applyLoginShellEnvironment(
   }
   // Android SDK tools are Java programs, and a keg-only JDK (Homebrew's openjdk) is only reachable
   // through the profile's JAVA_HOME. pnpm's global commands refuse to run without PNPM_HOME.
-  for (const name of ["JAVA_HOME", "PNPM_HOME"] as const) {
+  // Source-control CLIs read their login and defaults from the config dirs.
+  for (const name of [
+    "JAVA_HOME",
+    "PNPM_HOME",
+    "AZURE_CONFIG_DIR",
+    "GH_CONFIG_DIR",
+    "GLAB_CONFIG_DIR",
+  ] as const) {
     if (!env[name] && shellEnvironment[name]) {
       env[name] = shellEnvironment[name];
     }

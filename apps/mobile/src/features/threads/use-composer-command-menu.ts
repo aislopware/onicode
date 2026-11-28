@@ -146,6 +146,8 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** Onicode's `/clear` replaces the provider's, which would clear a session Onicode still treats as live. */
     readonly offersFreshSession?: boolean;
+    /** The server starts fresh sessions here, so the provider's `/clear` stays hidden even without Onicode's. */
+    readonly freshSessionSupported?: boolean;
     readonly offersSideChat?: boolean;
     /** Onicode's `/context` and `/mcp` views replace the provider's text output. */
     readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
@@ -206,7 +208,9 @@ export function buildComposerSlashCommandItems(
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
-    if (command.name === "clear" && input.offersFreshSession) continue;
+    if (command.name === "clear" && (input.offersFreshSession || input.freshSessionSupported)) {
+      continue;
+    }
     if (sessionViews.some((view) => view === command.name)) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -309,6 +313,7 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
+  freshSessionSupported = false,
   offersSideChat = false,
   providerSessionViews = NO_PROVIDER_SESSION_VIEWS,
   onProviderSessionView,
@@ -338,6 +343,7 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly freshSessionSupported?: boolean;
   readonly offersSideChat?: boolean;
   readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
   readonly onProviderSessionView?: (view: ProviderSessionView) => void;
@@ -478,6 +484,7 @@ export function useComposerCommandMenu({
           hasCompactableConversation,
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
+          freshSessionSupported,
           offersSideChat,
           providerSessionViews: onProviderSessionView ? providerSessionViews : undefined,
           selectedProviderStatus: selectedProviderStatus

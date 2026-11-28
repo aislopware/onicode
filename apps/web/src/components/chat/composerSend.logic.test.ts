@@ -8,6 +8,7 @@ import { threadContextRecord } from "@onicode/shared/composerContextReferences";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
+  composerHoldsNoAttachedContext,
   composerPanelCommand,
   loadBalancingSendWarning,
   multipleModelSendBlock,
@@ -130,6 +131,29 @@ describe("multipleModelSendBlock", () => {
     { selectionCount: 0 },
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
+  });
+});
+
+describe("composerHoldsNoAttachedContext", () => {
+  const empty = {
+    images: [],
+    files: [],
+    preparingImageCount: 0,
+    terminalContexts: [],
+    previewAnnotations: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+  };
+  it("counts what a send delivers: compressing images, not expired terminal contexts", () => {
+    expect(composerHoldsNoAttachedContext(empty)).toBe(true);
+    expect(composerHoldsNoAttachedContext({ ...empty, terminalContexts: [{ text: "" }] })).toBe(
+      true,
+    );
+    expect(composerHoldsNoAttachedContext({ ...empty, terminalContexts: [{ text: "$ ls" }] })).toBe(
+      false,
+    );
+    expect(composerHoldsNoAttachedContext({ ...empty, preparingImageCount: 1 })).toBe(false);
   });
 });
 

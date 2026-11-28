@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderContextUsage } from "@onicode/contracts";
 
-import { contextUsedCategories, providerSessionViewForPrompt } from "./providerSessionViews.ts";
+import {
+  composerProviderSessionViews,
+  contextUsedCategories,
+  providerSessionViewForPrompt,
+} from "./providerSessionViews.ts";
 
 describe("providerSessionViewForPrompt", () => {
   it.each([
@@ -13,6 +17,17 @@ describe("providerSessionViewForPrompt", () => {
     ["explain /context", ["context"], null],
   ] as const)("%j with %j opens %j", (prompt, views, expected) => {
     expect(providerSessionViewForPrompt(prompt, views)).toBe(expected);
+  });
+});
+
+describe("composerProviderSessionViews", () => {
+  it("leaves a queued edit's bare /context to save as its text", () => {
+    const claude = { reportsContextUsage: true, managesMcpServers: true };
+    expect(composerProviderSessionViews(claude, { editingQueuedMessage: false })).toEqual([
+      "context",
+      "mcp",
+    ]);
+    expect(composerProviderSessionViews(claude, { editingQueuedMessage: true })).toEqual([]);
   });
 });
 

@@ -656,6 +656,10 @@ const CACHED_ENV_NAMES = [
   "HOMEBREW_REPOSITORY",
   "JAVA_HOME",
   "PNPM_HOME",
+  // The server's first gh/glab lookups run before discovery and cache what they get.
+  "AZURE_CONFIG_DIR",
+  "GH_CONFIG_DIR",
+  "GLAB_CONFIG_DIR",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",

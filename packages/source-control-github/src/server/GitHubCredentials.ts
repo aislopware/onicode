@@ -230,11 +230,13 @@ export const make = Effect.gen(function* () {
       Effect.map((token) => token.trim() || null),
     );
 
+  // The desktop can hand the server GH_CONFIG_DIR after start; a new folder is a new gh login.
   const cacheKey = (host: string, account: string | undefined) =>
-    account === undefined ? host : `${host}\u0000${account}`;
+    [host, account ?? "", environment.GH_CONFIG_DIR ?? ""].join("\u0000");
 
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
-    const [host = key, choice] = key.split("\u0000");
+    const [host = key, account = ""] = key.split("\u0000");
+    const choice = account === "" ? undefined : account;
     const fromEnv = environmentToken(host, environment);
     const token =
       fromEnv ??
