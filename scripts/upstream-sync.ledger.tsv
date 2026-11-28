@@ -5050,3 +5050,4 @@ ed547854e8	take	message reads 'An Onicode service definition'
 1f754784c1	take	taken; DocumentText VERSION 34 -> 35 so older DOCX text is extracted again
 331bed0dc9	take	taken as is
 66c4b889e2	take	taken as is
+b08cfebf90	take	CONFLICT with Onicode's prewarm silence (081276250b): kept it (prewarmed tabs still emit no navigation events) and adopted upstream's active-slot gate over Onicode's 'a tab being left reports its root hidden' case: the tab that appears reports its own root visibility, so that test segment was dropped
