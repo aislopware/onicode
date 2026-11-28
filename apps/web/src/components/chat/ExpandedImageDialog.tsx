@@ -113,6 +113,9 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
   );
 }
 
+const isMediaBackdrop = (target: EventTarget) =>
+  target instanceof Element && target.hasAttribute("data-media-backdrop");
+
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
@@ -164,9 +167,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
   };
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  // Where the press behind the next click started; null once it ended elsewhere, so a drag across
-  // an empty area does not close. A click with no press (keyboard, scripted) has none to check.
-  const pressTargetRef = useRef<EventTarget | null | undefined>(undefined);
+  // Whether the current press started and, so far, ended on the empty area. A drag from or onto
+  // the media does not close; the empty area spans several elements, so a seam between them does.
+  const backdropPressRef = useRef(false);
   const imageCount = preview.images.length;
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
@@ -216,9 +219,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   };
 
   const closeFromBackdrop = (event: MouseEvent) => {
-    const pressTarget = pressTargetRef.current;
-    pressTargetRef.current = undefined;
-    if (pressTarget !== undefined && pressTarget !== event.target) return;
+    // A click with no press (detail 0: keyboard or scripted) has no drag to rule out.
+    if (event.detail > 0 && !backdropPressRef.current) return;
     if (event.target === event.currentTarget && !editing) close();
   };
 
@@ -313,18 +315,23 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         }}
         finalFocus={() => returnFocus.target}
         onPointerDown={(event) => {
-          pressTargetRef.current = event.target;
+          backdropPressRef.current = isMediaBackdrop(event.target);
         }}
-        // A press released elsewhere still clicks their common ancestor.
+        // A press released on the media still clicks their common ancestor.
         onPointerUp={(event) => {
-          if (event.target !== pressTargetRef.current) pressTargetRef.current = null;
+          if (!isMediaBackdrop(event.target)) backdropPressRef.current = false;
         }}
+        data-media-backdrop
         onClick={closeFromBackdrop}
       >
         <DialogTitle className="sr-only">
           {isVideo ? gt("Expanded video preview") : gt("Expanded image preview")}
         </DialogTitle>
-        <div className="mb-2 flex h-9 shrink-0 items-center gap-3" onClick={closeFromBackdrop}>
+        <div
+          className="mb-2 flex h-9 shrink-0 items-center gap-3"
+          data-media-backdrop
+          onClick={closeFromBackdrop}
+        >
           {/* First in Tab order, and outside the media menu so its context menu is not the media's. */}
           <Button
             type="button"
@@ -346,6 +353,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           {/* The drawing tools float into this row over a fitted image, so they take its place. */}
           <div
             className={cn("flex min-w-0 flex-1 items-center gap-2 text-sm", editing && "invisible")}
+            data-media-backdrop
             onClick={closeFromBackdrop}
           >
             <span className="flex min-w-0 items-center gap-2" aria-live="polite" aria-atomic="true">
@@ -400,6 +408,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 } as CSSProperties)
               : undefined
           }
+          data-media-backdrop
           onClick={closeFromBackdrop}
         >
           {stage && (
@@ -459,6 +468,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         </div>
         <div
           className="mt-2 flex h-10 shrink-0 items-center justify-center max-sm:px-12"
+          data-media-backdrop
           onClick={closeFromBackdrop}
         >
           {(showsZoomableImage || canSave) && (

@@ -399,12 +399,17 @@ describe("ExpandedImageDialog", () => {
   });
 
   it.each([
-    { gesture: "backdrop to image", closes: false },
-    { gesture: "image to backdrop", closes: false },
-    { gesture: "backdrop to backdrop", closes: true },
-  ])(
-    "a press dragged from the $gesture closes the preview: $closes",
-    async ({ gesture, closes }) => {
+    { from: "header", to: "image", closes: false },
+    { from: "image", to: "header", closes: false },
+    { from: "stage", to: "image", closes: false },
+    { from: "image", to: "stage", closes: false },
+    { from: "header", to: "header", closes: true },
+    { from: "stage", to: "stage", closes: true },
+    // The empty area spans several elements; crossing between them is still a plain click.
+    { from: "stage", to: "header", closes: true },
+  ] as const)(
+    "a press dragged from the $from to the $to closes the preview: $closes",
+    async ({ from, to, closes }) => {
       await page.viewport(1280, 800);
       const onClose = vi.fn();
       await using screen = await render(
@@ -417,17 +422,21 @@ describe("ExpandedImageDialog", () => {
       );
       const image = screen.getByRole("img", { name: "shot.png", exact: true });
       await expect.element(image).toBeVisible();
-      const close = screen.getByRole("button", { name: "Close image preview" }).element();
-      const closeBox = close.getBoundingClientRect();
+      const closeBox = screen
+        .getByRole("button", { name: "Close image preview" })
+        .element()
+        .getBoundingClientRect();
       const imageBox = image.element().getBoundingClientRect();
-      // The empty header beside Close, which closes on a plain click like the header test above.
-      const empty = { x: closeBox.left - 30, y: closeBox.top + closeBox.height / 2 };
-      const onImage = {
-        x: imageBox.left + imageBox.width / 2,
-        y: imageBox.top + imageBox.height / 2,
+      const points = {
+        // Beside Close, and beside the fitted image: both empty, so a plain click closes.
+        header: { x: closeBox.left - 30, y: closeBox.top + closeBox.height / 2 },
+        stage: { x: imageBox.left - 8, y: imageBox.top + imageBox.height / 2 },
+        image: { x: imageBox.left + imageBox.width / 2, y: imageBox.top + imageBox.height / 2 },
       };
-      const from = gesture.startsWith("image") ? onImage : empty;
-      const to = gesture.endsWith("image") ? onImage : empty;
+      for (const area of ["header", "stage"] as const) {
+        const element = document.elementFromPoint(points[area].x, points[area].y);
+        expect(element?.hasAttribute("data-media-backdrop"), area).toBe(true);
+      }
       const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
       const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
         cdp().send("Input.dispatchMouseEvent", {
@@ -439,9 +448,9 @@ describe("ExpandedImageDialog", () => {
           clickCount: 1,
         });
 
-      await mouse("mousePressed", from.x, from.y);
-      await mouse("mouseMoved", to.x, to.y);
-      await mouse("mouseReleased", to.x, to.y);
+      await mouse("mousePressed", points[from].x, points[from].y);
+      await mouse("mouseMoved", points[to].x, points[to].y);
+      await mouse("mouseReleased", points[to].x, points[to].y);
 
       if (closes) await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       else {
