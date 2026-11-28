@@ -5097,3 +5097,4 @@ bd31380b5a	take	CONFLICT in mobile CommandPalette: kept Onicode's project icon f
 be869a0f49	take	CONFLICT: adopted upstream's !isResolving over Onicode's debounced-reference guard (covers refetches too)
 a9f5749484	take	taken as is; Sidebar row-render test green
 79355c03b2	take	taken as is; app window keeps its native UA
+e65c4c3fc4	skip	kept Onicode's provider rail tooltips: they use the app-root SharedTooltipProvider, which already reopens at once within TOOLTIP_WARM_MS; a nested TooltipProvider adds nothing
