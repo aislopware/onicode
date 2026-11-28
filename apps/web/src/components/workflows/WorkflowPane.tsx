@@ -83,11 +83,11 @@ export default function WorkflowPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-b ps-2 pe-2">
+      <div className="drag-region flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-b ps-2 pe-2 wco:pr-(--workspace-native-controls-inset)">
         <div
           role="tablist"
           aria-label={gt("Open beside the run")}
-          className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto"
+          className="me-auto flex min-w-0 gap-0.5 overflow-x-auto [-webkit-app-region:no-drag]"
         >
           {tabs.map((tab, index) => (
             <div
