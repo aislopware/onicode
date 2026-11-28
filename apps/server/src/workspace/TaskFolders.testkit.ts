@@ -4,6 +4,7 @@ import {
   ProjectId,
   type ProjectTrackedFolder,
   type TaskFolderError,
+  trimAsciiWhitespace,
 } from "@onicode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -62,7 +63,11 @@ export const layerTaskFoldersWithGit = (
       const succeeds = (cwd: string, args: ReadonlyArray<string>) =>
         git
           .execute({ operation: "task-folders-test", cwd, args, allowNonZeroExit: true })
-          .pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
+          .pipe(
+            Effect.map((result) =>
+              result.exitCode === 0 ? trimAsciiWhitespace(result.stdout) : null,
+            ),
+          );
       return Layer.mock(GitWorkflowService.GitWorkflowService)({
         createWorktree: (input, options) =>
           Effect.suspend(() => state.beforeCreateWorktree ?? Effect.void).pipe(
