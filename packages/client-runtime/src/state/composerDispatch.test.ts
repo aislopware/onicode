@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   compactionBlocksSteering,
+  composerClearCommand,
   composerRunsDraftLocally,
   resolveComposerDispatchMode,
 } from "./composerDispatch.ts";
@@ -76,6 +77,23 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, text: "fix the bug" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
+});
+
+it("never lets a bare /clear reach a provider whose session Onicode can start fresh", () => {
+  const clear = (input: Partial<Parameters<typeof composerClearCommand>[0]> = {}) =>
+    composerClearCommand({
+      commandText: "/clear",
+      holdsOnlyText: true,
+      freshSessionSupported: true,
+      freshSessionOffered: true,
+      ...input,
+    });
+  expect(clear()).toBe("fresh-session");
+  // A question, approval or queued edit owns the composer.
+  expect(clear({ freshSessionOffered: false })).toBe("refuse");
+  expect(clear({ freshSessionOffered: false, freshSessionSupported: false })).toBeNull();
+  expect(clear({ holdsOnlyText: false })).toBeNull();
+  expect(clear({ commandText: "/clear the cache" })).toBeNull();
 });
 
 it.each([

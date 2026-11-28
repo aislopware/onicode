@@ -159,7 +159,7 @@ effectIt.effect("keeps mise's PATH record with the login shell PATH", () =>
 );
 
 effectIt.effect(
-  "hydrates missing JAVA_HOME, PNPM_HOME and feature flags from the login shell and keeps explicit ones",
+  "hydrates missing JAVA_HOME, PNPM_HOME, CLI config dirs and feature flags from the login shell and keeps explicit ones",
   () =>
     Effect.acquireUseRelease(
       Effect.sync(() =>
@@ -176,6 +176,15 @@ effectIt.effect(
               "__ONICODE_ENV_PNPM_HOME_START__",
               "/home/user/.local/share/pnpm",
               "__ONICODE_ENV_PNPM_HOME_END__",
+              "__ONICODE_ENV_AZURE_CONFIG_DIR_START__",
+              "/home/user/.config/azure",
+              "__ONICODE_ENV_AZURE_CONFIG_DIR_END__",
+              "__ONICODE_ENV_GH_CONFIG_DIR_START__",
+              "/home/user/.config/gh-work",
+              "__ONICODE_ENV_GH_CONFIG_DIR_END__",
+              "__ONICODE_ENV_GLAB_CONFIG_DIR_START__",
+              "/home/user/.config/glab-work",
+              "__ONICODE_ENV_GLAB_CONFIG_DIR_END__",
               "__ONICODE_ENV_ONICODE_FEATURE_FLAGS_START__",
               "tanstack_source",
               "__ONICODE_ENV_ONICODE_FEATURE_FLAGS_END__",
@@ -190,6 +199,9 @@ effectIt.effect(
             PATH: "/usr/bin",
             JAVA_HOME: "/custom/jdk",
             PNPM_HOME: "/custom/pnpm",
+            AZURE_CONFIG_DIR: "/custom/azure",
+            GH_CONFIG_DIR: "/custom/gh",
+            GLAB_CONFIG_DIR: "/custom/glab",
             ONICODE_FEATURE_FLAGS: "",
           };
 
@@ -205,6 +217,12 @@ effectIt.effect(
           assert.equal(explicit.JAVA_HOME, "/custom/jdk");
           assert.equal(missing.PNPM_HOME, "/home/user/.local/share/pnpm");
           assert.equal(explicit.PNPM_HOME, "/custom/pnpm");
+          assert.equal(missing.AZURE_CONFIG_DIR, "/home/user/.config/azure");
+          assert.equal(explicit.AZURE_CONFIG_DIR, "/custom/azure");
+          assert.equal(missing.GH_CONFIG_DIR, "/home/user/.config/gh-work");
+          assert.equal(explicit.GH_CONFIG_DIR, "/custom/gh");
+          assert.equal(missing.GLAB_CONFIG_DIR, "/home/user/.config/glab-work");
+          assert.equal(explicit.GLAB_CONFIG_DIR, "/custom/glab");
           assert.equal(missing.ONICODE_FEATURE_FLAGS, "tanstack_source");
           assert.equal(explicit.ONICODE_FEATURE_FLAGS, "");
         }),

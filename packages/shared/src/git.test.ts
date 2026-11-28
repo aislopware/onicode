@@ -158,10 +158,15 @@ describe("normalizeGitRemoteUrl", () => {
 
 describe("parseGitRemoteRepository", () => {
   it("drops an encoded .git suffix like a literal one", () => {
-    expect(parseGitRemoteRepository("ssh://git@gitlab.com/team/repo%2Egit")).toEqual({
-      host: "gitlab.com",
-      path: "team/repo",
-    });
+    for (const remote of [
+      "ssh://git@gitlab.com/team/repo%2Egit",
+      "git@gitlab.com:team/repo%2Egit",
+    ]) {
+      expect(parseGitRemoteRepository(remote)).toEqual({
+        host: "gitlab.com",
+        path: "team/repo",
+      });
+    }
     // A non-bare repository's `.git` directory names the checkout it sits in.
     for (const remote of [
       "ssh://me@myserver/home/me/project/.git",
@@ -172,6 +177,10 @@ describe("parseGitRemoteRepository", () => {
         path: "home/me/project",
       });
     }
+  });
+
+  it("reads a remote helper address as naming no host", () => {
+    expect(parseGitRemoteRepository("ext::ssh -i /key host %S/repo")).toBeNull();
   });
 });
 
@@ -300,9 +309,9 @@ describe("parseOriginUrlFromGitConfig", () => {
     ).toBe("https://github.com/acme/\t\trepo.git");
   });
 
-  // Git skips only ASCII whitespace around `=`, so a leading separator stays in the value.
-  it.each(["\u2028", "\u2029", "\u00a0"])(
-    "preserves Unicode separators in remote urls: %j",
+  // Git skips only spaces, tabs and line ends around `=`, so a leading separator stays in the value.
+  it.each(["\u2028", "\u2029", "\u00a0", "\f", "\v"])(
+    "preserves separators Git does not skip in remote urls: %j",
     (separator) => {
       const url = `${separator}ssh://git@forge.example/org/first${separator}last.git${separator}`;
       for (const gap of ["\n", "\r\n", " "]) {

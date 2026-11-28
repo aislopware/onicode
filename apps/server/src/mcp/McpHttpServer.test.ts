@@ -2057,10 +2057,11 @@ it.effect(
 );
 
 // Claude retries an MCP request after 5 seconds and gives up on the server after 30.
-it.effect("admits an MCP request while the thread's forge lookup has not answered", () =>
+it.effect("admits MCP requests while the thread's forge lookup has not answered", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const lookupStarted = yield* Deferred.make<void>();
+      let lookups = 0;
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: "hungForgeToken",
@@ -2091,7 +2092,10 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
             // A `gh auth token` stuck on the secret service never hands back an answer in time.
             Layer.mock(PullRequestService.PullRequestService)({
               servesProject: () =>
-                Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+                Effect.sync(() => lookups++).pipe(
+                  Effect.andThen(Deferred.succeed(lookupStarted, undefined)),
+                  Effect.andThen(Effect.never),
+                ),
             }),
             Layer.mock(GitManager.GitManager)({}),
             Layer.mock(Orchestrator.OrchestratorV2)({}),
@@ -2108,22 +2112,24 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const initialize = yield* httpClient
-        .post("/mcp", {
+      const initialize = (id: number) =>
+        httpClient.post("/mcp", {
           headers: {
             accept: "application/json, text/event-stream",
             authorization: "Bearer hungForgeToken",
           },
           body: HttpBody.text(
-            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            `{"jsonrpc":"2.0","id":${id},"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
             "application/json",
           ),
-        })
-        .pipe(Effect.forkChild);
+        });
+      const first = yield* initialize(1).pipe(Effect.forkChild);
       yield* Deferred.await(lookupStarted);
       yield* TestClock.adjust("1 second");
-      const response = yield* Fiber.join(initialize);
-      expect(response.status).toBe(200);
+      expect((yield* Fiber.join(first)).status).toBe(200);
+      // The clock stays put: a retry no longer waits on the lookup that already kept one waiting.
+      expect((yield* initialize(2)).status).toBe(200);
+      expect(lookups).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

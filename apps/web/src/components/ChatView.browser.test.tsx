@@ -58,6 +58,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { environmentThreadDetails } from "~/state/threads";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerAssetUrls,
@@ -1997,7 +1998,7 @@ it("/clear with a still-compressing image offers to steer or queue during a runn
   compressed.resolve();
 });
 
-it("picking /clear while editing a queued message does not arm a fresh session", async () => {
+it("a queued-message edit neither offers, shows nor saves /clear", async () => {
   await page.viewport(1400, 900);
   const name = "clear-queued-edit";
   const history = threadWithHistory(name, 2);
@@ -2009,7 +2010,10 @@ it("picking /clear while editing a queued message does not arm a fresh session",
     ],
     items: history.items.filter((item) => item.id !== `${name}-assistant-1`),
   };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [{ ...CODEX_PROVIDER, slashCommands: [{ name: "clear" }] }],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -2022,18 +2026,30 @@ it("picking /clear while editing a queued message does not arm a fresh session",
     // AppRoot brings its own router.
     router: false,
   });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("/clear ");
+  await userEvent.keyboard("{Enter}");
+  const armed = page.getByText("Your next message starts a fresh session");
+  await expect.element(armed).toBeVisible();
+
+  // The queued edit owns the composer, as on mobile; saving it does not consume the armed session.
   await page.getByRole("button", { name: "Edit queued message" }).click();
   await expect.element(page.getByText("Editing in the composer")).toBeVisible();
-  const editor = page.getByTestId("composer-editor");
+  await expect.element(armed).not.toBeInTheDocument();
   await userEvent.click(editor);
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
   await insertText("/");
   await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
-
-  // The queued edit owns the composer, as on mobile, so /clear must not arm the next send.
+  // Neither Onicode's /clear nor the provider's, which would clear the session behind Onicode's back.
   expect(page.getByRole("option", { name: /^\/clear/ }).query()).toBeNull();
-  await expect.element(page.getByText("Editing in the composer")).toBeVisible();
+
+  await insertText("clear ");
+  await userEvent.keyboard("{Enter}");
   await expect
-    .element(page.getByText("Your next message starts a fresh session"))
-    .not.toBeInTheDocument();
+    .element(
+      page.getByText("A queued message can't start a fresh session. Remove /clear to save it."),
+    )
+    .toBeVisible();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("queued-run.edit");
 });

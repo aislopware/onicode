@@ -10,6 +10,7 @@ import type {
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
+import { filterTerminalContextsWithText } from "../../lib/terminalContext";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
 /** Compare immutable user content without copying image bytes or upload metadata. */
@@ -103,6 +104,30 @@ export function multipleModelSendBlock(input: {
     return "needs-new-git-thread";
   }
   return null;
+}
+
+/**
+ * Only text goes out with this draft, so a command in it can run locally. A send waits for
+ * compressing images and drops expired terminal contexts, so those count and these do not.
+ */
+export function composerHoldsNoAttachedContext(draft: {
+  readonly images: ReadonlyArray<unknown>;
+  readonly files: ReadonlyArray<unknown>;
+  readonly preparingImageCount: number;
+  readonly terminalContexts: ReadonlyArray<{ readonly text: string }>;
+  readonly previewAnnotations: ReadonlyArray<unknown>;
+  readonly reviewComments: ReadonlyArray<unknown>;
+  readonly threadContexts: ReadonlyArray<unknown>;
+  readonly environmentContexts: ReadonlyArray<unknown>;
+}): boolean {
+  return (
+    draft.images.length + draft.files.length + draft.preparingImageCount === 0 &&
+    filterTerminalContextsWithText(draft.terminalContexts).length === 0 &&
+    draft.previewAnnotations.length === 0 &&
+    draft.reviewComments.length === 0 &&
+    draft.threadContexts.length === 0 &&
+    draft.environmentContexts.length === 0
+  );
 }
 
 /**

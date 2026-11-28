@@ -31,8 +31,8 @@ import {
   isUsageLimitsCommand,
 } from "@onicode/shared/usageLimits";
 import {
+  composerProviderSessionViews,
   providerSessionViewForPrompt,
-  providerSessionViews,
   type ProviderSessionView,
 } from "@onicode/client-runtime/provider-session-views";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
@@ -126,6 +126,7 @@ import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
+  composerClearCommand,
   composerRunsDraftLocally,
   type ActiveTurnComposerAction,
 } from "@onicode/client-runtime/state/composer-dispatch";
@@ -434,13 +435,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
     );
-  const sessionViews =
-    props.isDraft || onProviderSessionView === undefined
-      ? providerSessionViews(null)
-      : providerSessionViews(selectedProviderStatus);
+  const sessionViews = composerProviderSessionViews(
+    props.isDraft || onProviderSessionView === undefined ? null : selectedProviderStatus,
+    { editingQueuedMessage: queuedEdit !== null },
+  );
+  const freshSessionSupported =
+    !props.isDraft &&
+    props.selectedThread.latestRun != null &&
+    props.serverConfig?.environment.capabilities.freshContext === true;
+  // A send waits for converting images, so they count as attached.
+  const holdsOnlyText = draftAttachments.length === 0 && !imagesConverting;
   const draftRunsLocally = composerRunsDraftLocally({
     text: draftMessage,
-    holdsOnlyText: draftAttachments.length === 0,
+    holdsOnlyText,
     // A redirect's text answers its approval, so `/side` there is that text.
     sideChat: !props.redirectsApproval,
     usageLimits: usageLimitsOffered,
@@ -508,12 +515,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hasCompactableConversation: props.hasCompactableConversation,
     onChangeDraftMessage,
     offersUsageLimits: usageLimitsOffered,
-    onUsageLimits:
-      usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
+    onUsageLimits: usageLimitsOffered && holdsOnlyText ? openUsageLimits : undefined,
     onOpenModelPicker: settingsSheetPresentation.open,
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
+    freshSessionSupported,
     offersSideChat: props.offersSideChat === true,
     providerSessionViews: sessionViews,
     ...(onProviderSessionView === undefined ? {} : { onProviderSessionView }),
@@ -663,7 +670,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
     // A send left while away runs on the last render, from before its images joined the draft.
-    const { text: draftText, attachments } = getComposerDraftSnapshot(composerDraftKey);
+    const { text: draftText, attachments, context } = getComposerDraftSnapshot(composerDraftKey);
     if (usageLimitsOffered && isUsageLimitsCommand(draftText) && attachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
@@ -672,6 +679,33 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (sessionView !== null && attachments.length === 0 && onProviderSessionView) {
       onChangeDraftMessage("");
       onProviderSessionView(sessionView);
+      return;
+    }
+    const clearCommand = composerClearCommand({
+      commandText: draftText,
+      holdsOnlyText:
+        attachments.length === 0 &&
+        context === undefined &&
+        (queuedEdit?.existingAttachments.length ?? 0) === 0,
+      freshSessionSupported,
+      freshSessionOffered: props.onFreshSession !== undefined,
+    });
+    if (clearCommand === "refuse") {
+      if (queuedEdit !== null) {
+        Dialog.alert(
+          gt("Queued message not updated"),
+          gt("A queued message can't start a fresh session. Remove {command} to save it.", {
+            command: "/clear",
+          }),
+        );
+      } else {
+        Dialog.alert(
+          gt("Message not sent"),
+          gt("Answer the request first, then send {command} to start a fresh session.", {
+            command: "/clear",
+          }),
+        );
+      }
       return;
     }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);

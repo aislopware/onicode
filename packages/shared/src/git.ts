@@ -188,13 +188,13 @@ export function parseGitRemoteRepository(
   // A userless one-letter prefix is a Windows drive, not an SCP host.
   const scpStyleHostAndPath = /^[a-z]:/i.test(normalized)
     ? null
-    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?((?:[^/\s]| )+(?:\/(?:[^/\s]| )+)+)$/i.exec(
+    : /^(?:[^-@/\\:\s][^/\\:\s]*@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):(?!:)\/?((?:[^/\s]| )+(?:\/(?:[^/\s]| )+)+)$/i.exec(
         normalized,
       );
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  const path = canonicalRepositoryPath(dropSuffix(scpPath).replace(/\/+$/, ""));
+  const path = dropSuffix(canonicalRepositoryPath(scpPath)).replace(/\/+$/, "");
   if (!scpHost.startsWith("[")) return { host: scpHost, path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
@@ -266,16 +266,19 @@ function parseGitConfigValue(raw: string): string {
   return trimGitWhitespace(out);
 }
 
-// Git trims only ASCII whitespace; String#trim and `\s` would also drop U+00A0 and U+2028/U+2029.
-function trimGitWhitespace(value: string): string {
+// Git's isspace: String#trim and `\s` would also drop U+00A0 and U+2028/U+2029, and form
+// feeds and vertical tabs stay in config values.
+const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
+// A ref name cannot hold any ASCII control character.
+const REF_WHITESPACE = new Set([...GIT_WHITESPACE, "\f", "\v"]);
+
+function trimGitWhitespace(value: string, whitespace = GIT_WHITESPACE): string {
   let start = 0;
   let end = value.length;
-  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
-  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
+  while (start < end && whitespace.has(value[start]!)) start += 1;
+  while (end > start && whitespace.has(value[end - 1]!)) end -= 1;
   return value.slice(start, end);
 }
-
-const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
 
 function isTrueGitConfigValue(value: string): boolean {
   if (value === "true" || value === "yes" || value === "on") return true;
@@ -347,7 +350,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
 export function sanitizeNewRefName(rawName: string): string {
-  return trimGitWhitespace(rawName).replace(/[ \t\n\r\f\v]+/g, "-");
+  return trimGitWhitespace(rawName, REF_WHITESPACE).replace(/[ \t\n\r\f\v]+/g, "-");
 }
 
 export function dedupeRemoteBranchesWithLocalMatches(

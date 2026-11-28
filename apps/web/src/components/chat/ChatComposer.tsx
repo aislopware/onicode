@@ -260,7 +260,11 @@ import {
   isComposerSubmissionBlocked,
   submitComposerDraft,
 } from "./composerSubmission";
-import type { ComposerModelSettings, SendAtPress } from "./composerSend.logic";
+import {
+  composerHoldsNoAttachedContext,
+  type ComposerModelSettings,
+  type SendAtPress,
+} from "./composerSend.logic";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { importComposerThreadAttachment } from "./composerThreadImport";
@@ -448,6 +452,8 @@ export interface ChatComposerProps {
   sideChatDisabledReason?: string | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** The server starts this thread's fresh sessions, so the provider's own `/clear` stays hidden. */
+  freshSessionSupported?: boolean;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -1325,6 +1331,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    freshSessionSupported: props.freshSessionSupported === true,
     compactSlashCommandAvailable,
     providerSessionViews: props.providerSessionViews ?? NO_PROVIDER_SESSION_VIEWS,
     selectedProvider,
@@ -2904,14 +2911,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
   const replyTo = composerDraft?.replyTo ?? null;
-  // A send waits for compressing images, so they count as attached.
-  const holdsNoAttachedContext =
-    composerImages.length + composerFiles.length + allPreparingComposerImages.length === 0 &&
-    composerSendState.sendableTerminalContexts.length === 0 &&
-    composerPreviewAnnotations.length === 0 &&
-    composerReviewComments.length === 0 &&
-    composerThreadContexts.length === 0 &&
-    composerEnvironmentContexts.length === 0;
+  const holdsNoAttachedContext = composerHoldsNoAttachedContext({
+    images: composerImages,
+    files: composerFiles,
+    preparingImageCount: allPreparingComposerImages.length,
+    terminalContexts: composerTerminalContexts,
+    previewAnnotations: composerPreviewAnnotations,
+    reviewComments: composerReviewComments,
+    threadContexts: composerThreadContexts,
+    environmentContexts: composerEnvironmentContexts,
+  });
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,

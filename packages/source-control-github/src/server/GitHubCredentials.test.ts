@@ -140,6 +140,20 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("asks gh again once the desktop hands over another GH_CONFIG_DIR", () => {
+    vi.stubEnv("GH_CONFIG_DIR", "");
+    const { layer, calls } = harness();
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      yield* credentials.get("github.com");
+      yield* credentials.get("github.com");
+      expect(calls).toHaveLength(1);
+      vi.stubEnv("GH_CONFIG_DIR", "/home/user/.config/gh-work");
+      yield* credentials.get("github.com");
+      expect(calls).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("falls back to the active login when the pinned one is no longer signed in", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);
     return Effect.gen(function* () {

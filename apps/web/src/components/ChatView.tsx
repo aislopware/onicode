@@ -70,7 +70,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { ProviderSessionDialogs } from "./chat/ProviderSessionDialogs";
 import { ProviderSessionSettingsDialog } from "./chat/ProviderSessionSettingsDialog";
 import {
-  providerSessionViews,
+  composerProviderSessionViews,
   type ProviderSessionView,
 } from "@onicode/client-runtime/provider-session-views";
 import { useProviderSessionViewStore } from "../providerSessionViewStore";
@@ -2772,8 +2772,10 @@ export default function ChatView(props: ChatViewProps) {
     activePendingApproval === null &&
     pendingUserInputs.length === 0 &&
     !queuedRunEdit.isEditing;
-  const sessionViews =
-    isServerThread && activeThreadKey !== null ? providerSessionViews(activeProviderStatus) : [];
+  const sessionViews = composerProviderSessionViews(
+    isServerThread && activeThreadKey !== null ? activeProviderStatus : null,
+    { editingQueuedMessage: queuedRunEdit.isEditing },
+  );
   const openSessionViewStable = useStableCallback((view: ProviderSessionView) => {
     if (activeThreadKey !== null)
       useProviderSessionViewStore.getState().show(activeThreadKey, view);
@@ -2893,9 +2895,9 @@ export default function ChatView(props: ChatViewProps) {
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
-    // An approval's feedback goes to that approval; the armed session waits for the next message.
+    // The armed session waits while a question, approval or queued edit owns the composer.
     const freshSessionItems =
-      freshSessionPending && activePendingApproval === null
+      freshSessionPending && freshSessionCommandAvailable
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
         : [];
     const heldSendItems = composerSendHeld
@@ -3261,6 +3263,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    freshSessionSupported: freshSessionAvailable,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -3992,12 +3995,11 @@ export default function ChatView(props: ChatViewProps) {
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
+                                freshSessionSupported={freshSessionAvailable}
                                 providerSessionViews={sessionViews}
                                 onProviderSessionView={openSessionViewStable}
                                 onUsageLimitsCommand={
-                                  usageLimitsOffered &&
-                                  usageLimitsKey !== null &&
-                                  !composerHasNonPromptContent
+                                  usageLimitsOffered && usageLimitsKey !== null
                                     ? openUsageLimits
                                     : undefined
                                 }

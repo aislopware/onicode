@@ -255,6 +255,21 @@ describe("pull request body segmentation", () => {
       { id: "markdown:0", kind: "markdown", text: "- ```js`x", sourceOffset: 0 },
       actual,
     ]);
+    const relativeCloser =
+      "- ```text\n  code\n     ```\n  ```\n  https://example.com/sample.mp4\n  ```";
+    expect(split(`${relativeCloser}\n\nhttps://example.com/actual.mp4`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: relativeCloser, sourceOffset: 0 },
+      actual,
+    ]);
+    // A line short of the item's content ends the item, so a ``` there opens a top-level fence.
+    for (const dedented of [
+      "1. Step\n   ```bash\n   npm test\n```\nhttps://example.com/sample.mp4",
+      "10. ```text\n    code\n   ```\nhttps://example.com/sample.mp4",
+    ]) {
+      expect(split(dedented)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: dedented, sourceOffset: 0 },
+      ]);
+    }
     const shown = "```markdown\n- ```\nhttps://example.com/sample.mp4\n```";
     expect(split(`${shown}\n\nhttps://example.com/actual.mp4`)).toEqual([
       { id: "markdown:0", kind: "markdown", text: shown, sourceOffset: 0 },
@@ -269,7 +284,16 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
-  it("does not close a fence opened at the margin on a tab-indented marker", () => {
+  it("does not open or close a fence at the margin on a tab-indented marker", () => {
+    expect(split("\t```text\nhttps://example.com/demo.mp4")).toEqual([
+      { id: "markdown:0", kind: "markdown", text: "\t```text", sourceOffset: 0 },
+      {
+        id: "attachment:1",
+        kind: "attachment",
+        url: "https://example.com/demo.mp4",
+        media: "video",
+      },
+    ]);
     const code = "```\n\t```\nhttps://example.com/sample.mp4\n```";
     expect(split(`${code}\n\nhttps://example.com/demo.mp4`)).toEqual([
       { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
@@ -567,6 +591,12 @@ describe("media on custom hosts", () => {
     ],
     ["[`[`](https://example.com/demo.mp4)", "https://example.com/demo.mp4", "video", "`[`"],
     [
+      "[![a](https://example.com/b]c.png)](https://example.com/demo.mp4)",
+      "https://example.com/demo.mp4",
+      "video",
+      "![a](https://example.com/b]c.png)",
+    ],
+    [
       "[Demo](https://example.com/demo\\(1\\).mp4)",
       "https://example.com/demo(1).mp4",
       "video",
@@ -612,10 +642,28 @@ describe("media on custom hosts", () => {
   it.each([
     "See [recording](https://drop.example.com/a.mp4) for context.\n\n```md\nhttps://drop.example.com/a.png\n```",
     "[ see [recording](https://drop.example.com/a.mp4)",
+    "[see [PR #123](https://github.com/org/repo/pull/123)](https://example.com/demo.mp4)",
+    "[\\![PR](https://github.com/org/repo/pull/123)](https://example.com/demo.mp4)",
+    "[see [PR][1]](https://example.com/demo.mp4)\n\n[1]: https://github.com/org/repo/pull/123",
+    "[see [PR][]](https://example.com/demo.mp4)\n\n[pr]: https://github.com/org/repo/pull/123",
+    "[see [p  R]](https://example.com/demo.mp4)\n\n[P r]: https://github.com/org/repo/pull/123",
   ])("keeps inline links and media examples in code as prose: %s", (body) => {
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
+  });
+
+  it.each([
+    ["[see [PR]](https://example.com/demo.mp4)\n\n[other]: https://example.com/a", "see [PR]"],
+    ["[see [PR][2]](https://example.com/demo.mp4)\n\n[pr]: https://example.com/a", "see [PR][2]"],
+  ])("lifts %j, whose inner brackets name no definition", (body, label) => {
+    expect(split(body)[0]).toEqual({
+      id: "attachment:0",
+      kind: "attachment",
+      url: "https://example.com/demo.mp4",
+      media: "video",
+      label,
+    });
   });
 });
 

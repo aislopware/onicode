@@ -9,7 +9,6 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { type ClaudeSettings, TextGenerationError } from "@onicode/contracts";
-import { imageMimeTypeFromBytes } from "@onicode/shared/image";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import { deepMerge } from "@onicode/shared/Struct";
 
@@ -44,7 +43,7 @@ import {
 import {
   CLAUDE_ATTACHMENT_MAX_BYTES,
   claudeImageBlockBytes,
-  isSupportedClaudeImageMimeType,
+  claudeImageMediaType,
   readClaudeLaunchArgSettings,
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
@@ -54,7 +53,7 @@ import * as ServerConfig from "../config.ts";
 const CLAUDE_TIMEOUT_MS = 180_000;
 /** `--tools` takes bare names; patterns go in the allow list. */
 const CLAUDE_INVESTIGATION_TOOLS = "Read,Grep,Glob,Bash";
-/** In dontAsk mode every call outside this list, Bash included, is refused; investigationSettings keeps settings from adding to it. */
+/** In dontAsk mode every call outside this list, Bash included, is refused; isolatedSettings keeps settings from adding to it. */
 const CLAUDE_INVESTIGATION_ALLOWED = [
   "Read",
   "Grep",
@@ -67,12 +66,12 @@ const CLAUDE_INVESTIGATION_ALLOWED = [
 const CLAUDE_INVESTIGATION_DENIED = ["Bash(git * --output*)", "Bash(git * -o *)"].join(",");
 
 /**
- * Settings for an investigation, which runs with `--setting-sources ""`: the user's settings file
- * and the launch argument's settings as Claude Code would merge them, keeping from `permissions`
- * only the deny rules. Allow rules, extra directories and a default mode would approve calls
- * beyond the investigation's own list.
+ * Settings for a run with `--setting-sources ""`: the user's settings file and the launch
+ * argument's settings as Claude Code would merge them, keeping from `permissions` only the deny
+ * rules. Allow rules, extra directories and a default mode would approve calls beyond the run's
+ * own tool list.
  */
-function investigationSettings(
+function isolatedSettings(
   userSettings: Record<string, unknown> | undefined,
   launchArgSettings: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
@@ -218,9 +217,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     }> = [];
     let remainingBytes = CLAUDE_ATTACHMENT_MAX_BYTES - Buffer.byteLength(prompt);
     for (const attachment of attachments ?? []) {
-      if (attachment.type !== "image" || !isSupportedClaudeImageMimeType(attachment.mimeType)) {
-        continue;
-      }
+      if (attachment.type !== "image") continue;
       const attachmentPath = resolveAttachmentPath({
         attachmentsDir: serverConfig.attachmentsDir,
         attachment,
@@ -235,6 +232,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         .readFile(attachmentPath)
         .pipe(Effect.orElseSucceed(() => null));
       if (!bytes) continue;
+      const mediaType = claudeImageMediaType(bytes, attachment.mimeType);
+      if (mediaType === undefined) continue;
       const blockBytes = claudeImageBlockBytes(bytes.length);
       if (blockBytes > remainingBytes) continue;
       remainingBytes -= blockBytes;
@@ -242,7 +241,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         type: "image",
         source: {
           type: "base64",
-          media_type: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+          media_type: mediaType,
           data: Buffer.from(bytes).toString("base64"),
         },
       });
@@ -263,17 +262,19 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     TextGenerationError,
     S["DecodingServices"] | Scope.Scope
   > {
+    const title = operation === "generateThreadTitle";
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
-    const workingDirectory =
-      operation === "generateThreadTitle"
-        ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
-            Effect.as(titleDirectory),
-            Effect.mapError((cause) =>
-              normalizeCliError("claude", operation, cause, "Failed to create title directory"),
-            ),
-          )
-        : cwd;
+    // A title loads no settings files, so CLAUDE.md and settings above its folder stay out.
+    const isolated = investigate !== undefined || title;
+    const workingDirectory = title
+      ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
+          Effect.as(titleDirectory),
+          Effect.mapError((cause) =>
+            normalizeCliError("claude", operation, cause, "Failed to create title directory"),
+          ),
+        )
+      : cwd;
     // The investigated checkout holds the change under review, not the user's files.
     const settingsCwd = investigate?.projectCwd ?? workingDirectory;
     const configDir = claudeEnvironment.CLAUDE_CONFIG_DIR?.trim();
@@ -329,8 +330,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
     );
     const settings = {
-      ...(investigate
-        ? investigationSettings(
+      ...(isolated
+        ? isolatedSettings(
             yield* readClaudeUserSettings(claudeSettings, settingsCwd, runEnvironment).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
@@ -339,6 +340,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           )
         : launchArgSettings),
       disableAllHooks: true,
+      // Also leaves out the git status snapshot of a repository above the title folder.
+      ...(title ? { includeGitInstructions: false } : {}),
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(typeof ultracode === "boolean" ? { ultracode } : {}),
@@ -349,7 +352,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       "Failed to encode Claude CLI settings.",
     );
     // The user's settings can hold credentials; a file keeps them out of the process list.
-    const settingsArgument = investigate
+    const settingsArgument = isolated
       ? yield* fileSystem
           .makeTempFileScoped({ prefix: "onicode-claude-settings-", suffix: ".json" })
           .pipe(
@@ -409,7 +412,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 CLAUDE_INVESTIGATION_DENIED,
               ]
             : ["--tools", ""]),
-          ...(investigate ? ["--setting-sources", ""] : []),
+          ...(isolated ? ["--setting-sources", ""] : []),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.

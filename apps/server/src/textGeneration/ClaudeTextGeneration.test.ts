@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
 
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { processProbeSource } from "../testUtils/processProbe.ts";
 import {
@@ -283,37 +284,62 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
   );
 
   it.effect(
-    "generates thread titles outside the project with tools, skills, and hooks disabled",
+    "generates thread titles outside the project with tools, skills, hooks, and settings files disabled",
     () =>
-      withFakeClaudeEnv(
-        {
-          output: JSON.stringify({
-            structured_output: {
-              title:
-                '  "Reconnect failures after restart because the session state does not recover"  ',
-            },
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-claude-title-" });
+        const home = path.join(root, "home");
+        yield* fs.makeDirectory(home);
+        yield* fs.writeFileString(
+          path.join(home, "settings.json"),
+          JSON.stringify({
+            env: { ENDPOINT: "user" },
+            permissions: { allow: ["Bash(touch:*)"] },
           }),
-          cwdMustNotBe: process.cwd(),
-          stdinMustContain: "/call-script",
-        },
-        (textGeneration) =>
-          Effect.gen(function* () {
-            const generated = yield* textGeneration.generateThreadTitle({
-              cwd: process.cwd(),
-              message: "/call-script",
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+        );
+        const settingsLog = path.join(root, "settings.json");
+        yield* withFakeClaudeEnv(
+          {
+            output: JSON.stringify({
+              structured_output: {
+                title:
+                  '  "Reconnect failures after restart because the session state does not recover"  ',
               },
-            });
+            }),
+            cwdMustNotBe: process.cwd(),
+            stdinMustContain: "/call-script",
+            // CLAUDE.md and settings files above the title folder stay out.
+            argsMustContain: "--setting-sources  --disable-slash-commands",
+            argsMustNotContain: "ENDPOINT",
+            settingsLog,
+            claudeConfig: { homePath: home },
+          },
+          (textGeneration) =>
+            Effect.gen(function* () {
+              const generated = yield* textGeneration.generateThreadTitle({
+                cwd: process.cwd(),
+                message: "/call-script",
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("claudeAgent"),
+                  model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+                },
+              });
 
-            expect(generated.title).toBe(
-              sanitizeThreadTitle(
-                '"Reconnect failures after restart because the session state does not recover"',
-              ),
-            );
-          }),
-      ),
+              expect(generated.title).toBe(
+                sanitizeThreadTitle(
+                  '"Reconnect failures after restart because the session state does not recover"',
+                ),
+              );
+            }),
+        );
+        expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
+          env: { ENDPOINT: "user" },
+          disableAllHooks: true,
+          includeGitInstructions: false,
+        });
+      }),
   );
 
   it.effect("sends thread title instructions to the provider prompt", () =>
@@ -335,46 +361,53 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
-  it.effect("sends image attachments to Claude, not only their metadata", () =>
-    withFakeClaudeEnv(
-      {
-        output: JSON.stringify({
-          type: "result",
-          structured_output: { branch: "fix/login-button" },
-        }),
-        stdinMustContain: Buffer.from("hello").toString("base64"),
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-          const attachmentId = "thread-1-claude-attachment";
-          const imagePath = path.join(attachmentsDir, `${attachmentId}.png`);
-          yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-          yield* fs.writeFile(imagePath, Buffer.from("hello"));
+  it.effect.each([
+    { mimeType: "image/png", bytes: Buffer.from("hello"), sentAs: "image/png" },
+    {
+      mimeType: "IMAGE/PNG",
+      bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      sentAs: "image/png",
+    },
+    { mimeType: "image/heic", bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0]), sentAs: "image/jpeg" },
+  ])(
+    "sends an image declared $mimeType to Claude as $sentAs, not only its metadata",
+    ({ mimeType, bytes, sentAs }) =>
+      withFakeClaudeEnv(
+        {
+          output: JSON.stringify({
+            type: "result",
+            structured_output: { branch: "fix/login-button" },
+          }),
+          stdinMustContain: `"media_type":"${sentAs}","data":"${bytes.toString("base64")}"`,
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+            const attachment = {
+              type: "image" as const,
+              id: "thread-1-claude-attachment",
+              name: "screen.png",
+              mimeType,
+              sizeBytes: bytes.length,
+            };
+            const imagePath = resolveAttachmentPath({ attachmentsDir, attachment })!;
+            yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+            yield* fs.writeFile(imagePath, bytes);
 
-          yield* textGeneration
-            .generateBranchName({
-              cwd: process.cwd(),
-              message: "fix this",
-              attachments: [
-                {
-                  type: "image",
-                  id: attachmentId,
-                  name: "screen.png",
-                  mimeType: "image/png",
-                  sizeBytes: 5,
+            yield* textGeneration
+              .generateBranchName({
+                cwd: process.cwd(),
+                message: "fix this",
+                attachments: [attachment],
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("claudeAgent"),
+                  model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
                 },
-              ],
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-              },
-            })
-            .pipe(Effect.ensuring(fs.remove(imagePath).pipe(Effect.ignore)));
-        }),
-    ),
+              })
+              .pipe(Effect.ensuring(fs.remove(imagePath).pipe(Effect.ignore)));
+          }),
+      ),
   );
 
   it.effect("leaves out images Claude cannot take or that overflow the request budget", () =>
@@ -628,32 +661,42 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
   );
 
   it.effect("passes --settings from the instance launch args to Claude text generation", () =>
-    withFakeClaudeEnv(
-      {
-        output: JSON.stringify({
-          structured_output: {
-            title: "Use instance settings",
-          },
-        }),
-        argsMustContain: `"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}`,
-        claudeConfig: {
-          launchArgs: `--settings '{"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}}'`,
-        },
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const generated = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "thread title",
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-claude-title-" });
+      const settingsLog = path.join(root, "settings.json");
+      yield* withFakeClaudeEnv(
+        {
+          output: JSON.stringify({
+            structured_output: {
+              title: "Use instance settings",
             },
-          });
+          }),
+          settingsLog,
+          claudeConfig: {
+            homePath: path.join(root, "home"),
+            launchArgs: `--settings '{"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}}'`,
+          },
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const generated = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "thread title",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+            });
 
-          expect(generated.title).toBe(sanitizeThreadTitle("Use instance settings"));
-        }),
-    ),
+            expect(generated.title).toBe(sanitizeThreadTitle("Use instance settings"));
+          }),
+      );
+      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toMatchObject({
+        env: { ANTHROPIC_VERTEX_PROJECT_ID: "vertex-project-a" },
+      });
+    }),
   );
 
   it.effect("retries without --no-session-persistence when the Claude CLI rejects it", () =>

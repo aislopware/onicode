@@ -131,16 +131,23 @@ describe("mobile slash commands", () => {
       driver: ProviderDriverKind.make("claudeAgent"),
       slashCommands: [{ name: "clear", description: "Clear conversation history" }],
     };
-    const build = (offersFreshSession: boolean, atMessageStart = true) =>
+    const build = (
+      offersFreshSession: boolean,
+      atMessageStart = true,
+      freshSessionSupported = true,
+    ) =>
       buildComposerSlashCommandItems({
         query: "cle",
         atMessageStart,
         hasThread: true,
         offersFreshSession,
+        freshSessionSupported,
         selectedProviderStatus: claude,
       }).map((item) => item.id);
     expect(build(true)).toEqual(["cmd:clear"]);
-    expect(build(false)).toEqual(["pcmd:clear"]);
+    // A question, approval or queued edit hides Onicode's /clear; the provider's stays hidden too.
+    expect(build(false)).toEqual([]);
+    expect(build(false, true, false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
 

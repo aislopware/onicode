@@ -49,6 +49,9 @@ export function imageMimeType(attachment: {
       ) ?? null);
 }
 
+/** How many leading bytes imageMimeTypeFromBytes reads at most. */
+export const IMAGE_SIGNATURE_BYTES = 12;
+
 // Providers reject an image whose declared type disagrees with its bytes, and the image stays in thread history.
 export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
   const startsWith = (signature: readonly number[], offset = 0) =>

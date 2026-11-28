@@ -483,6 +483,9 @@ describe("DesktopShellEnvironment", () => {
             __MISE_DIFF: "cached-mise",
             JAVA_HOME: "/cached/java",
             PNPM_HOME: "/cached/pnpm",
+            AZURE_CONFIG_DIR: "/cached/azure",
+            GH_CONFIG_DIR: "/cached/gh",
+            GLAB_CONFIG_DIR: "/cached/glab",
             NODE_EXTRA_CA_CERTS: "/cached/ca.pem",
             SSL_CERT_FILE: "/cached/cert.pem",
             SSL_CERT_DIR: "/cached/certs",
@@ -514,6 +517,8 @@ describe("DesktopShellEnvironment", () => {
               if (Option.isSome(replay)) {
                 assert.equal(replay.value.environment.JAVA_HOME, "/launcher/java");
                 assert.equal(replay.value.environment.NODE_EXTRA_CA_CERTS, "/launcher/ca.pem");
+                assert.equal(replay.value.environment.GH_CONFIG_DIR, "/cached/gh");
+                assert.equal(replay.value.environment.GLAB_CONFIG_DIR, "/cached/glab");
               }
               return yield* service.awaitDiscovery;
             }),
@@ -523,6 +528,9 @@ describe("DesktopShellEnvironment", () => {
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
         assert.equal(env.PNPM_HOME, "/cached/pnpm");
+        assert.equal(env.AZURE_CONFIG_DIR, "/cached/azure");
+        assert.equal(env.GH_CONFIG_DIR, "/cached/gh");
+        assert.equal(env.GLAB_CONFIG_DIR, "/cached/glab");
         assert.equal(env.NODE_EXTRA_CA_CERTS, "/launcher/ca.pem");
         assert.equal(env.SSL_CERT_FILE, "");
         assert.equal(env.SSL_CERT_DIR, "/cached/certs");

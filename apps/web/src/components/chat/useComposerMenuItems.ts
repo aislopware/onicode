@@ -86,6 +86,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  freshSessionSupported,
   compactSlashCommandAvailable,
   providerSessionViews,
   selectedProvider,
@@ -107,6 +108,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly freshSessionSupported: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly providerSessionViews: ReadonlyArray<ProviderSessionView>;
   readonly selectedProvider: ProviderDriverKind;
@@ -359,11 +361,12 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : ""),
       }));
-      // Onicode's `/clear` replaces the provider's, which would clear a session Onicode still treats as live.
+      // Onicode's `/clear` replaces the provider's, which would clear a session Onicode still treats
+      // as live, even while a question, approval or queued edit hides Onicode's.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          (item.command.name !== "clear" || !freshSessionAvailable) &&
+          (item.command.name !== "clear" || !freshSessionSupported) &&
           !providerSessionViews.some((view) => view === item.command.name),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

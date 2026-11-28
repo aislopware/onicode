@@ -36,9 +36,10 @@ type PullRequestBodyTableCell = {
 
 // `.` stops at the `\r` of a CRLF body, which is how GitHub stores one written in its web editor.
 // The marker is the whole run, so a line that is no fence is given up on in one pass.
-// A fence may open right after a list marker: `- ```ts` starts code inside the item.
-const FENCE_PATTERN = /^\s{0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
-const LIST_ITEM_PATTERN = /^\s{0,3}(?:[-+*]|\d{1,9}[.)]) /u;
+// A fence may open right after a list marker: `- ```ts` starts code inside the item. Indentation
+// is checked against the enclosing list item's content, so any amount matches here.
+const FENCE_PATTERN = /^[ \t]*((?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
+const LIST_ITEM_PATTERN = /^[ \t]*([-+*]|\d{1,9}[.)])( +)(?=\S)/u;
 
 /** Tabs advance to the next multiple of four, as Markdown measures indentation. */
 function indentColumns(line: string): number {
@@ -184,19 +185,64 @@ function codeSpanEnd(text: string, start: number): number {
   return open;
 }
 
-function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
+/** Whether the body defines a reference label, matched as CommonMark matches labels. */
+type IsDefinedLabel = (label: string) => boolean;
+
+const LINK_LABEL_PATTERN = /\[((?:[^\\[\]]|\\.){0,999})\]/uy;
+const DEFINITION_LABEL_PATTERN = /^\s*\[((?:[^\\[\]]|\\.){1,999})\]:/u;
+
+function normalizedLabel(label: string): string {
+  return label
+    .replace(/[\t\n\r ]+/gu, " ")
+    .replace(/^ | $/gu, "")
+    .toLowerCase()
+    .toUpperCase();
+}
+
+function standaloneMarkdownLink(
+  trimmed: string,
+  isDefined: IsDefinedLabel,
+): { label: string; url: string } | null {
   if (!trimmed.startsWith("[")) return null;
+  const scanDestination = markdownLinkDestinationScanner(trimmed);
   // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
+  // An inner bracket holding another cannot be a reference label.
+  const openers: { start: number; image: boolean; nested: boolean }[] = [];
+  let escaped = -1;
   let closeBracket = -1;
-  for (let index = 1, depth = 0; index < trimmed.length && closeBracket < 0; index += 1) {
+  for (let index = 1; index < trimmed.length && closeBracket < 0; index += 1) {
     const character = trimmed[index];
-    if (character === "\\") index += 1;
+    if (character === "\\") escaped = ++index;
     else if (character === "`") index = codeSpanEnd(trimmed, index) - 1;
-    else if (character === "[") depth += 1;
-    else if (character === "]" && depth-- === 0) closeBracket = index;
+    else if (character === "[") {
+      if (openers.length > 0) openers.at(-1)!.nested = true;
+      const image = trimmed[index - 1] === "!" && escaped < index - 1;
+      openers.push({ start: index, image, nested: false });
+    } else if (character === "]" && openers.length === 0) closeBracket = index;
+    else if (character === "]") {
+      const opener = openers.pop()!;
+      let end = scanDestination(index + 1)?.end;
+      if (end === undefined) {
+        // A full reference names its label, while a collapsed `[]` or shortcut reuses the text.
+        LINK_LABEL_PATTERN.lastIndex = index + 1;
+        const reference = LINK_LABEL_PATTERN.exec(trimmed);
+        const label =
+          reference?.[1] ||
+          (opener.nested || index - opener.start > 1000
+            ? undefined
+            : trimmed.slice(opener.start + 1, index));
+        if (label !== undefined && isDefined(label)) {
+          end = reference === null ? index + 1 : reference.index + reference[0].length;
+        }
+      }
+      if (end === undefined) continue;
+      // A link cannot contain a link, so one in the label leaves these brackets as text.
+      if (!opener.image) return null;
+      index = end - 1;
+    }
   }
   if (closeBracket < 0 || trimmed[closeBracket + 1] !== "(") return null;
-  const destination = markdownLinkDestinationScanner(trimmed)(closeBracket + 1);
+  const destination = scanDestination(closeBracket + 1);
   if (destination === null || destination.end !== trimmed.length) return null;
   let hasCharacterReference = false;
   const url = trimmed
@@ -211,9 +257,10 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
 
 function attachmentFromLine(
   line: string,
+  isDefined: IsDefinedLabel,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
-  const link = standaloneMarkdownLink(trimmed);
+  const link = standaloneMarkdownLink(trimmed, isDefined);
   const url = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
   if (url === undefined) return null;
   // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
@@ -261,7 +308,7 @@ type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
  * Cells of a table made only of rows and cells, or null when anything else is in it: a caption,
  * text between cells, a nested table. Cell contents are split on their own, so tables never nest.
  */
-function tableRows(html: string, htmlOffset: number): TableRows | null {
+function tableRows(html: string, htmlOffset: number, isDefined: IsDefinedLabel): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
   let cell: { tag: string; contentStart: number } | null = null;
@@ -279,7 +326,7 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, isDefined),
       });
       cell = null;
     } else {
@@ -314,6 +361,7 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
+  isDefined: IsDefinedLabel,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
@@ -327,7 +375,7 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset);
+  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, isDefined);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -388,11 +436,24 @@ export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0);
+  // Found only once something needs them: most bodies define nothing a media line could use.
+  let found: ReadonlyArray<string> | undefined;
+  const bodyDefinitions = () => (found ??= body.includes("]:") ? findDefinitions(body) : []);
+  let labels: ReadonlySet<string> | undefined;
+  const isDefined = (label: string) => {
+    labels ??= new Set(
+      bodyDefinitions().map((definition) =>
+        normalizedLabel(DEFINITION_LABEL_PATTERN.exec(definition)?.[1] ?? ""),
+      ),
+    );
+    const key = normalizedLabel(label);
+    return key !== "" && labels.has(key);
+  };
+  const segments = splitBodyAt(body, 0, isDefined);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
-  const definitions = findDefinitions(body);
+  const definitions = bodyDefinitions();
   if (definitions.length === 0) return segments;
   const leading = `${definitions.join("\n")}\n\n`;
   // Past the budget the body renders as one document: its media stays links, its references resolve.
@@ -411,16 +472,21 @@ export function splitPullRequestBody(
 }
 
 /** `baseOffset` is where `body` starts in the whole body, so a table cell's edits write back. */
-function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
+function splitBodyAt(
+  body: string,
+  baseOffset: number,
+  isDefined: IsDefinedLabel,
+): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
   let markdownStart = 0;
   let openFence: {
     readonly marker: string;
-    readonly flushLeft: boolean;
-    /** Columns of a list item the fence opened in; a less indented line ends the item and fence. */
-    readonly itemIndent: number;
+    /** Content column of the list item it opened in; a less indented line ends item and fence. */
+    readonly indent: number;
   } | null = null;
+  /** Content columns of the list items a line may continue, innermost last. */
+  const listItems: number[] = [];
   // A comment opened mid-line is inline HTML, so it hides nothing past the end of its paragraph.
   let openComment: OpenComment | null = null;
 
@@ -455,55 +521,53 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       markdown.push(line);
       continue;
     }
-    if (
-      openFence !== null &&
-      openFence.itemIndent > 0 &&
-      line.trim() &&
-      indentColumns(line) < openFence.itemIndent
-    ) {
-      openFence = null;
+    const indent = indentColumns(line);
+    const blank = line.trim().length === 0;
+    if (openFence !== null && !blank && indent < openFence.indent) openFence = null;
+    if (openFence === null && !blank) {
+      while (indent < (listItems.at(-1) ?? 0)) listItems.pop();
+      const item = LIST_ITEM_PATTERN.exec(line);
+      if (item !== null && indent - (listItems.at(-1) ?? 0) <= 3) {
+        listItems.push(indent + item[1]!.length + (item[2]!.length > 4 ? 1 : item[2]!.length));
+      }
     }
     const fenceMatch = FENCE_PATTERN.exec(line);
-    // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
-    // A span that runs past this line is left an opener, so its lines stay out of media.
-    const isInlineCode =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      (fenceMatch[2]!.match(/`+/gu) ?? []).some((run) => run.length === fenceMatch[1]!.length);
-    // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
-    const isListText =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      fenceMatch[2]!.includes("`") &&
-      LIST_ITEM_PATTERN.test(line);
-    if (fenceMatch !== null && !isInlineCode && !isListText) {
-      const fence = fenceMatch[1]!;
-      // A fence closes only on the same marker, at least as long as the one that opened it,
-      // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
-      // info string opening a nested fence, not a close. Under a fence opened at the margin, an
-      // indented-code line is content too: a tab-indented ``` there is part of the example.
-      const closes =
-        openFence !== null &&
-        fence[0] === openFence.marker[0] &&
-        fence.length >= openFence.marker.length &&
-        fenceMatch[2]!.trim().length === 0 &&
-        !LIST_ITEM_PATTERN.test(line) &&
-        !(openFence.flushLeft && INDENTED_CODE_PATTERN.test(line)) &&
-        // A closer may sit at most three columns past its list item's content.
-        !(openFence.itemIndent > 0 && indentColumns(line) > openFence.itemIndent + 3);
-      if (openFence === null) {
-        openFence = {
-          marker: fence,
-          flushLeft: line.startsWith(fence),
-          itemIndent: LIST_ITEM_PATTERN.test(line) ? line.indexOf(fence) : 0,
-        };
-      } else if (closes) {
+    if (openFence !== null) {
+      // A fence closes only on the same marker, at least as long as the one that opened it, with
+      // nothing after it and at most three columns past its item's content: `~~~` cannot end a
+      // ``` block, ```` ```ts ```` opens a nested fence, and a tab-indented ``` is content.
+      if (
+        fenceMatch !== null &&
+        fenceMatch[1] === undefined &&
+        fenceMatch[2]![0] === openFence.marker[0] &&
+        fenceMatch[2]!.length >= openFence.marker.length &&
+        fenceMatch[3]!.trim().length === 0 &&
+        indent - openFence.indent <= 3
+      ) {
         openFence = null;
       }
       markdown.push(line);
       continue;
     }
-    if (openFence !== null || INDENTED_CODE_PATTERN.test(line)) {
+    // On a list marker `indent` is the marker's, left of the content of the item it opened.
+    const container = listItems.at(-1) ?? 0;
+    if (fenceMatch !== null && indent - container <= 3) {
+      const fence = fenceMatch[2]!;
+      // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
+      // A span that runs past this line is left an opener, so its lines stay out of media.
+      const isInlineCode =
+        fence[0] === "`" &&
+        (fenceMatch[3]!.match(/`+/gu) ?? []).some((run) => run.length === fence.length);
+      // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
+      const isListText =
+        fence[0] === "`" && fenceMatch[3]!.includes("`") && fenceMatch[1] !== undefined;
+      if (!isInlineCode && !isListText) {
+        openFence = { marker: fence, indent: container };
+        markdown.push(line);
+        continue;
+      }
+    }
+    if (INDENTED_CODE_PATTERN.test(line)) {
       markdown.push(line);
       continue;
     }
@@ -516,7 +580,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart);
+      const table = mediaTableAt(lines, index, lineStart, isDefined);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -526,7 +590,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       }
     }
 
-    const bareAttachment = attachmentFromLine(line);
+    const bareAttachment = attachmentFromLine(line, isDefined);
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });

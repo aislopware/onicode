@@ -5687,6 +5687,66 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const heicBytes = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic")]);
+  it.effect.each([
+    { mimeType: "IMAGE/PNG", bytes: pngBytes, sentAs: "image/png" },
+    { mimeType: "image/jpg", bytes: pngBytes, sentAs: "image/png" },
+    { mimeType: "image/heic", bytes: pngBytes, sentAs: "image/png" },
+    { mimeType: "image/heic", bytes: heicBytes, sentAs: undefined },
+  ] as const)(
+    "sends an image declared $mimeType by the type its bytes have, or as its path only",
+    ({ mimeType, bytes, sentAs }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const harness = yield* makeWakeHarness;
+        const image = ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make("declared-image"),
+          name: "photo.img",
+          mimeType,
+          sizeBytes: bytes.length,
+        });
+        const imagePath = path.join(harness.attachmentsDir, attachmentRelativePath(image)!);
+        yield* fileSystem.writeFile(imagePath, bytes);
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("declared-image-turn"),
+            text: "What is in this photo?",
+            attachments: [image],
+          }),
+        );
+        const content = harness.offeredMessages[0]?.message.content;
+        assert.isArray(content);
+        if (!Array.isArray(content)) return;
+        assert.deepEqual(
+          content.filter((block) => block.type === "image"),
+          sentAs === undefined
+            ? []
+            : [
+                {
+                  type: "image",
+                  source: { type: "base64", media_type: sentAs, data: bytes.toString("base64") },
+                },
+              ],
+        );
+        assert.include(encodeJsonString(content), JSON.stringify(imagePath).slice(1, -1));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   const attachmentBudgetOutcomes = [
     "resume",
     "legacy",
