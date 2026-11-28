@@ -5078,3 +5078,4 @@ c1ae0e9401	take	taken as is; both pinned indexes exist (migrations 055, 075); th
 a4338716ea	take	test CONFLICT beside Onicode's reformatted sandbox test; the new test uses a UUID session id, since Onicode only imports Claude sessions with UUID ids
 9a3bcf5a15	take	taken as is
 4d4ff79f74	take	kept Onicode's toLocaleString(locale) from f3027bd84d over upstream's per-render Intl.NumberFormat: same output with no formatter object; took upstream's test, which Onicode's fix lacked
+e5c3c63a21	take	CONFLICT next to Onicode's keepSubagentModelCopy (export and import): both kept; restoring keeps the projection's identity when nothing was hidden, so cached threads do not re-render
