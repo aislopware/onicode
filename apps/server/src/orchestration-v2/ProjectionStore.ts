@@ -2488,7 +2488,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND todo_run.status IN ('queued','preparing','starting','running','waiting')
       ))`;
 
-    // Mirrors latestMainConversationRun and migration 130: a marked provider thread's runs, or,
+    // Mirrors latestMainConversationRun and migration 131: a marked provider thread's runs, or,
     // where the provider thread records no first run, a fresh run whose own first prompt a schedule
     // sent.
     const runScheduledSession = (run: {

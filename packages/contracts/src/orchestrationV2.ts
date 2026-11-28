@@ -1330,7 +1330,7 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   updatedAt: Schema.DateTimeUtc,
   /**
    * True when a fresh-session schedule started this conversation; absent otherwise and from older
-   * servers. It stays last: migration 130 appends it to stored payloads, which conditional writes
+   * servers. It stays last: migration 131 appends it to stored payloads, which conditional writes
    * compare byte for byte.
    */
   scheduledSession: Schema.optional(Schema.Boolean),
