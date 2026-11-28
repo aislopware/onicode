@@ -5131,3 +5131,4 @@ fa7f7e91f4	take	adopted Onicode's graphemeFloor over upstream's combining-mark l
 5a591e0321	take	taken as is
 31b782758b	take	taken as is
 32f9669327	take	taken as is; mobile catches up with web's recoverQueuedMessageEdit chip stripping
+867da42053	take	taken; test-table conflict resolved keeping both sides
