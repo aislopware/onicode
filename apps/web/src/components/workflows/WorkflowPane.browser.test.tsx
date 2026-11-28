@@ -76,4 +76,26 @@ describe("WorkflowPane", () => {
       .element(screen.getByRole("button", { name: "Open as a full thread" }))
       .not.toBeInTheDocument();
   });
+
+  it("keeps its header buttons clear of Windows window controls", async () => {
+    state.linked = [];
+    state.openThreadPage = vi.fn();
+    document.documentElement.classList.add("wco");
+    document.documentElement.style.setProperty("--workspace-native-controls-inset", "140px");
+    try {
+      await using screen = await render(pane(undefined));
+      const tablist = screen.getByRole("tablist").element();
+      const header = tablist.parentElement;
+      expect(header).not.toBeNull();
+      expect(header!.classList.contains("drag-region")).toBe(true);
+      expect(tablist.classList.contains("[-webkit-app-region:no-drag]")).toBe(true);
+      const close = screen.getByRole("button", { name: "Close the pane" }).element();
+      expect(close.getBoundingClientRect().right).toBeLessThanOrEqual(
+        header!.getBoundingClientRect().right - 140,
+      );
+    } finally {
+      document.documentElement.classList.remove("wco");
+      document.documentElement.style.removeProperty("--workspace-native-controls-inset");
+    }
+  });
 });
