@@ -2498,14 +2498,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     }) => sql`COALESCE(
       (
         SELECT CASE
-          WHEN json_extract(conversation.payload_json, '$.scheduledSession') = 1 THEN 1
+          WHEN CASE WHEN json_valid(conversation.payload_json)
+            THEN json_extract(conversation.payload_json, '$.scheduledSession') END = 1 THEN 1
           WHEN conversation.first_run_ordinal IS NOT NULL THEN 0
         END
         FROM orchestration_v2_projection_provider_threads AS conversation
         WHERE conversation.provider_thread_id = ${run.providerThreadId}
       ),
       CASE WHEN json_extract(${run.payloadJson}, '$.freshContext') = 1 AND (
-        SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
+        SELECT CASE WHEN json_valid(prompt.payload_json)
+          THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
         FROM orchestration_v2_projection_turn_items AS prompt
         WHERE prompt.run_id = ${run.id} AND prompt.type = 'user_message'
         ORDER BY prompt.ordinal
@@ -4293,7 +4295,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT session.run_id, session.provider_thread_id
                   FROM orchestration_v2_projection_runs AS session
                   WHERE session.thread_id = ${threadId}
-                    AND session.scheduled_session = 0
+                    AND session.scheduled_session = 0 AND json_valid(session.payload_json)
                     AND json_extract(session.payload_json, '$.startedAt') IS NOT NULL
                   ORDER BY session.ordinal DESC
                   LIMIT 1
