@@ -1,3 +1,7 @@
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../hooks/useProjectIconFallbacks";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 import { fileDisplayName } from "@onicode/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
@@ -403,6 +407,9 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
 
 function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
   const gt = useGT();
+  const iconFallbacksByKey = useProjectIconFallbacksByKey();
+  const iconFallbacksOf = (group: SidebarProjectSnapshot) =>
+    iconFallbacksByKey.get(`${group.environmentId}:${group.id}`) ?? NO_PROJECT_ICON_FALLBACKS;
   const selected = groups.find((group) => group.projectKey === value.project);
   const projects = projectScopeMenuGroups(groups, value).map((group) => ({
     group,
@@ -411,7 +418,15 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   return (
     <ScopeMenu
       ariaLabel={gt("Project scope")}
-      icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
+      icon={
+        selected ? (
+          <ProjectFavicon
+            project={selected}
+            className="size-3.5 shrink-0"
+            fallbackProjects={iconFallbacksOf(selected)}
+          />
+        ) : null
+      }
       label={
         selected?.displayName ?? (value.project ? gt("Unavailable project") : gt("All projects"))
       }
@@ -439,7 +454,13 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
           secondary: group.archived
             ? [gt("Archived", { $context: "project state" }), location].filter(Boolean).join(" · ")
             : location,
-          icon: <ProjectFavicon project={group} className="size-3.5 shrink-0" />,
+          icon: (
+            <ProjectFavicon
+              project={group}
+              className="size-3.5 shrink-0"
+              fallbackProjects={iconFallbacksOf(group)}
+            />
+          ),
         };
       })}
     />

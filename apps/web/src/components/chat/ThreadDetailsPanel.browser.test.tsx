@@ -10,6 +10,20 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const SCRATCH_ROOT = "/home/user/.onicode/scratch";
+const serverConfigs = (loaded: boolean) =>
+  new Map(
+    loaded
+      ? [
+          [
+            EnvironmentId.make("environment"),
+            {
+              scratchWorkspaceRoot: SCRATCH_ROOT,
+              environment: { capabilities: { pullRequests: true } },
+            },
+          ],
+        ]
+      : [],
+  );
 
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
@@ -89,20 +103,9 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           branch: null,
           pullRequests: state.pullRequests,
         }) as never,
-  useServerConfigs: (() =>
-    new Map(
-      state.configLoaded
-        ? [
-            [
-              EnvironmentId.make("environment"),
-              {
-                scratchWorkspaceRoot: SCRATCH_ROOT,
-                environment: { capabilities: { pullRequests: true } },
-              },
-            ],
-          ]
-        : [],
-    )) as never,
+  useServerConfigs: (() => serverConfigs(state.configLoaded)) as never,
+  useServerConfig: ((id: string, select: (config: unknown) => unknown) =>
+    select(serverConfigs(state.configLoaded).get(id as EnvironmentId))) as never,
 }));
 // Neither folder is a repository, which is what the server reports for both.
 vi.mock(import("~/state/vcs"), async (importOriginal) => {

@@ -72,14 +72,16 @@ export function useNewProject() {
     void suggestAppAccessForRemote(input.environmentId, result.value.remoteUrl);
   };
 
-  return async (
-    input: {
-      readonly environmentId: EnvironmentId;
-      readonly name: string;
-      readonly publishTo: NewProjectPublishTarget | null;
-    },
-    openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
-  ): Promise<boolean> => {
+  return async (input: {
+    readonly environmentId: EnvironmentId;
+    readonly name: string;
+    readonly publishTo: NewProjectPublishTarget | null;
+    readonly mayOpenProject: () => boolean;
+    readonly openProject: (
+      projectRef: ScopedProjectRef,
+      project: EnvironmentProject,
+    ) => Promise<void>;
+  }): Promise<boolean> => {
     const result = await createNew({
       environmentId: input.environmentId,
       input: { name: input.name },
@@ -126,9 +128,11 @@ export function useNewProject() {
       });
     }
 
+    if (!input.mayOpenProject()) return true;
     const projectRef = scopeProjectRef(input.environmentId, projectId);
     // Wait for the stored project path; drafts use it as their key.
     const project = await waitForProject(projectRef).catch((error: unknown) => {
+      if (!input.mayOpenProject()) return null;
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -142,8 +146,8 @@ export function useNewProject() {
       );
       return null;
     });
-    if (project === null) return true;
-    await openProject(projectRef, project).catch((error: unknown) => {
+    if (project === null || !input.mayOpenProject()) return true;
+    await input.openProject(projectRef, project).catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",

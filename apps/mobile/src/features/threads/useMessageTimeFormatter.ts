@@ -1,11 +1,15 @@
 import { requireNativeModule } from "expo";
 import { useMemo, useSyncExternalStore } from "react";
-import { AppState, Platform } from "react-native";
+import { AppState } from "react-native";
+
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { createMessageTimeFormatter } from "./messageTimestamp";
 
 function systemUses24HourClock() {
-  if (Platform.OS !== "android") return undefined;
-  return requireNativeModule<{ is24HourFormat(): boolean }>("OniNativeControls").is24HourFormat();
+  // iOS builds from before the function existed leave it to the device locale's hour cycle.
+  return requireNativeModule<{ is24HourFormat?(): boolean }>(
+    "OniNativeControls",
+  ).is24HourFormat?.();
 }
 
 // Work log rows read the clock too, so every reader shares one native read and one listener.
@@ -16,7 +20,7 @@ const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (Platform.OS === "android" && appStateSubscription === null) {
+  if (appStateSubscription === null) {
     appStateSubscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
       const next = systemUses24HourClock();
@@ -43,12 +47,13 @@ function snapshot() {
   return is24Hour;
 }
 
-/** Android's 24-hour clock setting, which Intl ignores; undefined elsewhere, where the locale has it. */
+/** The system's 24-hour clock setting, which Intl never sees; undefined on builds that can't read it. */
 export function useSystem24HourClock(): boolean | undefined {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
 export function useMessageTimeFormatter() {
   const is24Hour = useSystem24HourClock();
-  return useMemo(() => createMessageTimeFormatter(is24Hour), [is24Hour]);
+  const locale = useFormattingLocale();
+  return useMemo(() => createMessageTimeFormatter(is24Hour, locale), [is24Hour, locale]);
 }

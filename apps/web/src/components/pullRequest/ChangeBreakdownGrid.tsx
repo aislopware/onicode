@@ -1,6 +1,7 @@
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@onicode/contracts";
 import { msg, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 const KIND_LABELS = {
   code: msg("Code", { $context: "kind of changed file" }),
@@ -49,14 +50,15 @@ export function ChangeBreakdownGrid({
 }
 
 function BreakdownRow({ label, additions, deletions }: DiffTotals & { label: string }) {
+  const locale = useFormattingLocale();
   return (
     <>
       <span className="font-sans">{label}</span>
       <span className="text-right text-diff-addition-foreground">
-        +{formatDiffCount(additions)}
+        +{formatDiffCount(additions, locale)}
       </span>
       <span className="text-right text-diff-deletion-foreground">
-        −{formatDiffCount(deletions)}
+        −{formatDiffCount(deletions, locale)}
       </span>
     </>
   );

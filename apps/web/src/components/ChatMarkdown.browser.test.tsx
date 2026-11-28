@@ -472,6 +472,30 @@ describe("Markdown fence previews", () => {
     await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} previewMarkdownFences />);
     expect(buttonsLabelled(screen.container, "Show rendered markdown")).toHaveLength(1);
   });
+
+  it("keeps the message's actions inside the rendered preview", async () => {
+    setup();
+    const onRunShellCommand = vi.fn();
+    const onUseArtifactTemplate = vi.fn();
+    const template =
+      '::artifact-template{artifact_kind="document" display_name="Doc" skill_directory="/s" skill_name="artifact-template-doc"}';
+    await using screen = await render(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={["````md", "```bash", "echo preview", "```", "", template, "````"].join("\n")}
+        onRunShellCommand={onRunShellCommand}
+        onUseArtifactTemplate={onUseArtifactTemplate}
+        previewMarkdownFences
+      />,
+    );
+    await screen.getByRole("button", { name: "Show rendered markdown" }).click();
+    await screen.getByRole("button", { name: "Run in terminal" }).click();
+    expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo preview");
+    await screen.getByRole("button", { name: "Use template" }).click();
+    expect(onUseArtifactTemplate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ displayName: "Doc", skillName: "artifact-template-doc" }),
+    );
+  });
 });
 
 describe("ChatMarkdown favicon privacy", () => {

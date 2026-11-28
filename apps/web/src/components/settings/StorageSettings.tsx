@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -22,6 +22,7 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import { Input } from "../ui/input";
@@ -129,6 +130,7 @@ function RetentionControl({
   minimum?: number;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
   // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft.
@@ -228,7 +230,7 @@ function RetentionControl({
                   // skips an unedited value, so an untouched draft is committed here.
                   const input = event.currentTarget;
                   const shown =
-                    draft !== null && input.value === new Intl.NumberFormat().format(draft);
+                    draft !== null && input.value === new Intl.NumberFormat(locale).format(draft);
                   if (enabling === "draft" && shown) commit(draft);
                   input.blur();
                 } else if (event.key === "Escape" && (held || typeof enabling === "string")) {
@@ -296,6 +298,8 @@ function CleanupResults({
   environmentLabel: string;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <>
       {report.entries.map((entry, index) => {
@@ -356,10 +360,10 @@ function CleanupResults({
                     entry.kind !== "worktree" && entry.files !== null
                       ? gt("{count, plural, one {{formatted} file} other {{formatted} files}}", {
                           count: entry.files,
-                          formatted: entry.files.toLocaleString(),
+                          formatted: entry.files.toLocaleString(locale),
                         })
                       : null,
-                    entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                    entry.bytes !== null ? formatBytes(entry.bytes, locale, messages) : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -376,7 +380,7 @@ function CleanupResults({
             {
               omitted: report.omittedCount,
               environment: environmentLabel,
-              count: report.omittedCount.toLocaleString(),
+              count: report.omittedCount.toLocaleString(locale),
             },
           )}
         </p>
@@ -403,6 +407,7 @@ const storageCleanupPermissionsAtom = environmentAtomList(
 
 function CleanupSection() {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const setting = useSearchableSetting();
   const gt = useGT();
   const nowMinute = useNowMinute();
@@ -465,12 +470,12 @@ function CleanupSection() {
               {
                 count: report.counts.failed,
                 when: formatRelativeTimeLabel(report.finishedAt, nowMs, messages),
-                bytes: formatBytes(report.bytesFreed),
+                bytes: formatBytes(report.bytesFreed, locale, messages),
               },
             )
           : gt("Last run {when}. {bytes} recovered.", {
               when: formatRelativeTimeLabel(report.finishedAt, nowMs, messages),
-              bytes: formatBytes(report.bytesFreed),
+              bytes: formatBytes(report.bytesFreed, locale, messages),
             })
         : query?.failed
           ? gt("Could not load the last run.")

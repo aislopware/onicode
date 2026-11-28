@@ -19,6 +19,7 @@ import type { ConnectionTarget } from "@onicode/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
 import { m } from "../i18n/messages";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -43,8 +44,14 @@ const portForwardsAtom = Atom.make(
         ),
         (unsubscribe) => Effect.sync(unsubscribe),
       );
-      const initial = yield* Effect.promise(() => bridge.listPortForwards());
-      if (!changed) Queue.offerUnsafe(queue, initial);
+      // A failed read leaves the pushes flowing.
+      const initial = yield* Effect.option(
+        Effect.tryPromise({
+          try: () => bridge.listPortForwards(),
+          catch: () => "unavailable" as const,
+        }),
+      );
+      if (!changed && Option.isSome(initial)) Queue.offerUnsafe(queue, initial.value);
       return yield* Effect.never;
     }),
   ),
@@ -128,6 +135,11 @@ const NO_LOCALITY = Atom.make<ForwardLocality>("unknown").pipe(
 /** Pass `null` for an environment the desktop doesn't tunnel to; that one never probes. */
 export function useForwardLocality(environmentId: EnvironmentId | null): ForwardLocality {
   return useAtomValue(environmentId === null ? NO_LOCALITY : localityAtom(environmentId));
+}
+
+/** The locality now, for handlers; an unprobed environment starts its probe and reads "pending". */
+export function readForwardLocality(environmentId: EnvironmentId): ForwardLocality {
+  return appAtomRegistry.get(localityAtom(environmentId));
 }
 
 export const forwardLocalitiesAtom = environmentAtomList(

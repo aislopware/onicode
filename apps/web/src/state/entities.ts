@@ -1,6 +1,7 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentServerConfig } from "@onicode/client-runtime/connection";
 import type {
   EnvironmentProject,
   EnvironmentThread,
@@ -111,6 +112,16 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
 /** Providers are left out; read them with `useEnvironmentProviders()`. */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
+}
+
+/** One environment's entry of `useServerConfigs()`; re-renders only when `select` returns anew. */
+export function useServerConfig<A>(
+  environmentId: EnvironmentId | null | undefined,
+  select: (config: EnvironmentServerConfig | undefined) => A,
+): A {
+  return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
+    select(environmentId == null ? undefined : configs.get(environmentId)),
+  );
 }
 
 export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
@@ -384,10 +395,9 @@ export function waitForThreadShellRemoval(
 }
 
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
-  const configs = useServerConfigs();
-  return (
-    environmentId !== null &&
-    configs.get(environmentId)?.environment.capabilities.serverBrowser === true
+  return useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.serverBrowser === true,
   );
 }
 

@@ -74,7 +74,7 @@ describe("formatCpuTime", () => {
 
 describe("formatSamplingStatus", () => {
   it("reads an idle interval as on demand rather than every 0 ms", () => {
-    expect([0, 500, 2_000].map((intervalMs) => formatSamplingStatus(intervalMs))).toEqual([
+    expect([0, 500, 2_000].map((intervalMs) => formatSamplingStatus(intervalMs, "en-US"))).toEqual([
       "Sampling on demand",
       "Sampling every 500 ms",
       "Sampling every 2 seconds",

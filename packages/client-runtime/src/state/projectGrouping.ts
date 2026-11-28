@@ -8,6 +8,9 @@ import {
 } from "@onicode/contracts";
 import type { ClientSettings } from "@onicode/contracts/settings";
 
+import { Atom } from "effect/reactivity";
+
+import { arrayElementsEqual } from "./entities.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
 import { mFallback, msg } from "gt-i18n";
@@ -110,12 +113,71 @@ export function selectRepositoryCounterpart<
  * A repository root often has none while a project nested in it does.
  */
 export function groupIconFallbacks<
-  TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
 >(members: ReadonlyArray<TProject>, representative: Pick<TProject, "environmentId" | "id">) {
   return members.filter(
     (member) =>
-      member.environmentId !== representative.environmentId || member.id !== representative.id,
+      isPickableProjectMember(member) &&
+      (member.environmentId !== representative.environmentId || member.id !== representative.id),
   );
+}
+
+/**
+ * Each grouped project's `groupIconFallbacks`, by scoped project key, grouped as the thread lists
+ * group. An array whose members are unchanged since `previous` keeps its identity, and so does the
+ * map when none changed, so rows and selectors skip re-rendering when another project changes.
+ */
+export function projectIconFallbacksByKey<TProject extends EnvironmentProject>(
+  input: {
+    readonly projects: ReadonlyArray<TProject>;
+    readonly settings: ProjectGroupingSettings;
+  },
+  previous: ReadonlyMap<string, ReadonlyArray<TProject>> = new Map(),
+): ReadonlyMap<string, ReadonlyArray<TProject>> {
+  const fallbacks = new Map<string, ReadonlyArray<TProject>>();
+  let reused = true;
+  const groups = buildProjectGroups({
+    projects: input.projects,
+    settings: input.settings,
+    groupScratchProjects: true,
+  });
+  for (const group of groups) {
+    if (group.members.length < 2) continue;
+    const members = group.members.map((member) => member.project);
+    for (const member of members) {
+      const key = scopedProjectKey(scopeProjectRef(member.environmentId, member.id));
+      const next = groupIconFallbacks(members, member);
+      const before = previous.get(key);
+      const kept = before !== undefined && arrayElementsEqual(before, next);
+      if (!kept) reused = false;
+      fallbacks.set(key, kept ? before : next);
+    }
+  }
+  return reused && fallbacks.size === previous.size ? previous : fallbacks;
+}
+
+/** `projectIconFallbacksByKey` over a client's projects atom, one atom per grouping setting. */
+export function createProjectIconFallbacksAtom(
+  projectsAtom: Atom.Atom<ReadonlyArray<EnvironmentProject>>,
+) {
+  const family = Atom.family((settingsKey: string) => {
+    const [sidebarProjectGroupingMode, sidebarProjectGroupingOverrides] = JSON.parse(
+      settingsKey,
+    ) as [SidebarProjectGroupingMode, Record<string, SidebarProjectGroupingMode>];
+    const settings = { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides };
+    let previous: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>> = new Map();
+    return Atom.make((get) => {
+      previous = projectIconFallbacksByKey({ projects: get(projectsAtom), settings }, previous);
+      return previous;
+    }).pipe(Atom.withLabel(`project-icon-fallbacks:${settingsKey}`));
+  });
+  return (settings: ProjectGroupingSettings) =>
+    family(
+      JSON.stringify([
+        settings.sidebarProjectGroupingMode,
+        settings.sidebarProjectGroupingOverrides,
+      ]),
+    );
 }
 
 export function derivePhysicalProjectKeyFromPath(environmentId: string, cwd: string): string {

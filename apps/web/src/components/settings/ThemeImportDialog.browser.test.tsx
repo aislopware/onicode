@@ -347,10 +347,10 @@ it("names an oversized file in a batch import in the UI language", async () => {
   using _themes = isolateThemes();
   const translations = await getTranslationsSnapshot("de");
   // Mirrors the runtime: `m()` reads the active locale once its catalog is loaded.
-  setActiveLocale("de");
+  setActiveLocale("de", "de");
   using _locale = {
     [Symbol.dispose]() {
-      setActiveLocale("en");
+      setActiveLocale("en", undefined);
       // GTProvider leaves its locale in a cookie; this sets it back to English.
       initializeI18n(() => {});
     },
@@ -374,7 +374,7 @@ it("names an oversized file in a batch import in the UI language", async () => {
   await expect
     .element(page.getByRole("alert"))
     .toHaveTextContent(
-      "huge.json: Diese Datei ist 1.00 MB groß. Design-Dateien haben nur wenige KB, daher wurde sie nicht gelesen (Limit 256 KB).",
+      "huge.json: Diese Datei ist 1,00 MB groß. Design-Dateien haben nur wenige KB, daher wurde sie nicht gelesen (Limit 256 KB).",
     );
 });
 

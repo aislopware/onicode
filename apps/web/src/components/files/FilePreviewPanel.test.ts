@@ -245,6 +245,13 @@ describe("document preview contents", () => {
     expect(html(word)).toBe(
       "<p data-rtf-whitespace>The shipment left.<sup>1</sup> Finance booked revenue.<br></p><hr><p data-rtf-whitespace><sup>1</sup> Inspect the seals.</p>",
     );
+    expect(
+      html(
+        String.raw`{\rtf1\ansi\trowd\cellx1000\pard\intbl Apples\chftn{\footnote First\par Second}\cell\row}`,
+      ),
+    ).toBe(
+      "<p data-rtf-whitespace>Apples<sup>1</sup>\t<br></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    );
   });
 
   it.each(["?", String.raw`\'3f`, String.raw`\\`])(
@@ -422,6 +429,7 @@ Third}`;
     expect(html(textEdit.replaceAll("\n", "\r\n"))).toEqual(expected);
     const lineBreak = html(String.raw`{\rtf1\ansi First line\line Second line}`);
     expect(lineBreak).toEqual(["<p data-rtf-whitespace>First line<br>Second line</p>"]);
+    expect(html(String.raw`{\rtf1\ansi\intbl0 First line\line Second line}`)).toEqual(lineBreak);
     expect(html(String.raw`{\rtf1\ansi{\v\line\line\line}First line\line Second line}`)).toEqual(
       lineBreak,
     );
@@ -454,11 +462,43 @@ Third}`;
   });
 
   it.each([
+    ["inside a paragraph", "", "", "Before<br>Box<br>After<br>"],
+    [
+      "after line breaks in its shape instructions",
+      "\r\n".repeat(40),
+      "",
+      "Before<br>Box<br>After<br>",
+    ],
+    [
+      "before the paragraph mark that anchors it",
+      "",
+      String.raw`\par `,
+      "Before<br>Box<br>After<br>",
+    ],
+    // TextEdit ends a paragraph with a backslash before the line break.
+    ["before a TextEdit paragraph mark", "", "\\\n", "Before<br>Box<br>After<br>"],
+    ["before a blank line", "", String.raw`\par\par `, "Before<br>Box<br><br>After<br>"],
+  ])("puts a rich text box %s on a line of its own", (_kind, breaks, after, expected) => {
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi Before{\shp{\*` +
+          breaks +
+          String.raw`\shpinst{\shptxt\pard Box}}}` +
+          after +
+          String.raw`After\par}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${expected}</p>`);
+  });
+
+  it.each([
     ["paragraphs", String.raw`\pard\intbl Apples\par\pard\intbl green\cell`],
     // TextEdit ends a paragraph with a backslash before the line break.
     ["TextEdit paragraphs", "\\pard\\intbl\\itap1 Apples\\\ngreen\\cell "],
     ["line breaks", String.raw`\pard\intbl Apples\line green\cell`],
     ["TextEdit line breaks", String.raw`\pard\intbl Apples\uc0\u8232 green\cell`],
+    ["text box", String.raw`\pard\intbl Apples{\shp{\*\shpinst{\shptxt\pard\plain green}}}\cell`],
   ])("keeps the %s of a rich text table cell in its row", (_kind, cell) => {
     const result = openRtf(
       bytes(
@@ -775,6 +815,17 @@ Third}`;
     expect(() => openNotebook(bytes('{"nbformat":3,"cells":[]}'))).toThrow(
       expect.objectContaining({ code: "notebook-unsupported" }),
     );
+    const record = { output_type: "stream", name: "stdout", text: "x".repeat(200_000) };
+    expect(() =>
+      openNotebook(
+        bytes(
+          JSON.stringify({
+            nbformat: 4,
+            cells: [{ cell_type: "code", source: "", outputs: [record, record] }],
+          }),
+        ),
+      ),
+    ).toThrow(expect.objectContaining({ code: "notebook-cell-too-large" }));
     expect(() =>
       openNotebook(
         bytes(JSON.stringify({ nbformat: 4, cells: Array.from({ length: 501 }, () => ({})) })),
@@ -876,7 +927,7 @@ Third}`;
     ]);
   });
 
-  it("keeps the text of shapes anchored to an ODS cell out of its value", async () => {
+  it("keeps shapes, comments and hidden text of an ODS cell out of its value", async () => {
     const inlineShape =
       '<draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Recount on Monday</text:p></draw:text-box></draw:frame>';
     const archive = new Map(
@@ -885,8 +936,9 @@ Third}`;
           '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><office:spreadsheet><table:table table:name="Stock">' +
           '<table:table-row><table:table-cell><text:p>Apples</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p><draw:custom-shape table:end-cell-address="Stock.D4"><text:p>Recount on Monday</text:p></draw:custom-shape></table:table-cell></table:table-row>' +
           '<table:table-row><table:table-cell><text:p>Pears</text:p></table:table-cell><table:table-cell><draw:frame table:end-cell-address="Stock.D6"><draw:text-box><text:p>Supplier late</text:p></draw:text-box></draw:frame></table:table-cell></table:table-row>' +
-          `<table:table-row><table:table-cell><text:p>Plums</text:p></table:table-cell><table:table-cell><text:list><text:list-item><text:p>Low<text:s/><text:span>${inlineShape}stock</text:span></text:p></text:list-item></text:list></table:table-cell></table:table-row>` +
+          `<table:table-row><table:table-cell><text:p>Plums</text:p></table:table-cell><table:table-cell><text:list><text:list-item><text:p>Low<text:s/><text:span>${inlineShape}stock</text:span></text:p><office:annotation><text:p>Check later</text:p></office:annotation></text:list-item></text:list></table:table-cell></table:table-row>` +
           `<table:table-row><table:table-cell><text:p>Figs</text:p></table:table-cell><table:table-cell office:value-type="string" office:string-value="Available"><text:p>${inlineShape}</text:p><text:p>${inlineShape}</text:p></table:table-cell></table:table-row>` +
+          '<table:table-row><table:table-cell><text:p>Gate</text:p></table:table-cell><table:table-cell><text:p>Use the <text:hidden-text text:condition="true" text:string-value="x">west </text:hidden-text><text:hidden-text text:condition="false" text:string-value="north"/> entrance</text:p><text:p>Retired<text:hidden-paragraph text:condition="true"/></text:p><text:section text:display="none"><text:p>Old timetable</text:p></text:section></table:table-cell></table:table-row>' +
           "</table:table></office:spreadsheet></office:body></office:document-content>",
       }),
     );
@@ -897,6 +949,7 @@ Third}`;
       ["Pears"],
       ["Plums", "Low stock"],
       ["Figs", "Available"],
+      ["Gate", "Use the north entrance"],
     ]);
   });
 
@@ -1245,6 +1298,50 @@ Third}`;
       );
     },
   );
+
+  const inCell = (markup: string) =>
+    `<table:table><table:table-row><table:table-cell>${markup}</table:table-cell></table:table-row></table:table>`;
+  it.each([
+    {
+      name: "a text box list inside the continued list",
+      between: "",
+      inside:
+        '<draw:frame><draw:text-box><text:list text:style-name="Steps"><text:list-item><text:p>Note</text:p></text:list-item></text:list></draw:text-box></draw:frame>',
+      continued: (list: string) => list,
+    },
+    {
+      name: "a table cell list between the two parts",
+      between: inCell(
+        '<text:list text:style-name="Steps"><text:list-item><text:p>Cell</text:p></text:list-item></text:list>',
+      ),
+      inside: "",
+      continued: (list: string) => list,
+    },
+    {
+      name: "a shape list between the two parts",
+      between:
+        '<text:p><draw:custom-shape><text:list text:style-name="Steps"><text:list-item><text:p>Shape</text:p></text:list-item></text:list></draw:custom-shape></text:p>',
+      inside: "",
+      continued: (list: string) => list,
+    },
+    {
+      name: "a table cell that names the list it continues",
+      between: "",
+      inside: "",
+      continued: (list: string) =>
+        inCell(list.replace('text:continue-numbering="true"', 'text:continue-list="list1"')),
+    },
+  ])("continues ODT list numbering past $name", async ({ between, inside, continued }) => {
+    const list = (items: string[], attrs = "") =>
+      `<text:list ${attrs} text:style-name="Steps">${items.map((item, index) => `<text:list-item><text:p>${item}${index === 0 ? inside : ""}</text:p></text:list-item>`).join("")}</text:list>`;
+    const content =
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xml="http://www.w3.org/XML/1998/namespace">' +
+      '<office:automatic-styles><text:list-style style:name="Steps"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style></office:automatic-styles>' +
+      `<office:body><office:text>${list(["Review", "Send"], 'xml:id="list1"')}<text:p>Wait for a reply.</text:p>${between}${continued(list(["Merge", "Deploy"], 'text:continue-numbering="true"'))}</office:text></office:body></office:document-content>`;
+    const result = await openDocument(new TestArchive().file("content.xml", content), "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html.match(/<ol[^>]*>(?=<li><p>Merge)/)?.[0]).toBe('<ol start="3">');
+  });
 
   // LibreOffice writes every index as the templates it was built from, then the built index.
   const indexes = [

@@ -1,6 +1,7 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@onicode/contracts";
 import { T, useGT } from "gt-react";
 
+import { useProjectIconFallbacks } from "../hooks/useProjectIconFallbacks";
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import type { Project } from "../types";
@@ -29,9 +30,18 @@ interface ProjectItemsInput {
   readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }
 
-function projectFaviconIcon(project: Project) {
-  return <ProjectFavicon project={project} className={ITEM_ICON_CLASS} />;
+function PaletteProjectFavicon(props: { readonly project: Project }) {
+  const fallbackProjects = useProjectIconFallbacks(props.project);
+  return (
+    <ProjectFavicon
+      project={props.project}
+      className={ITEM_ICON_CLASS}
+      fallbackProjects={fallbackProjects}
+    />
+  );
 }
+
+const projectFaviconIcon = (project: Project) => <PaletteProjectFavicon project={project} />;
 
 /** Projects as root search results; a grouped project matches on every member. */
 export function buildProjectSearchItems(input: ProjectItemsInput, resolve: MessageResolver = m) {

@@ -12,13 +12,18 @@ import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 import { createWidgetTheme } from "./widgetTheme";
 import { useSettledLocale } from "../i18n/I18nProvider";
+import { useFormattingLocale } from "../i18n/formattingLocale";
 import type { MessageResolver } from "../i18n/messages";
 
 // Isolate quota changes from the much busier thread/config presentation stream.
 // One atom per UI language and clock, so switching either republishes the widget's copy.
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver, is24Hour: boolean | undefined) {
+function makeSnapshotAtom(
+  resolve: MessageResolver,
+  is24Hour: boolean | undefined,
+  formattingLocale: string,
+) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
@@ -26,15 +31,21 @@ function makeSnapshotAtom(resolve: MessageResolver, is24Hour: boolean | undefine
       Platform.OS === "android" ? Infinity : 6,
       resolve,
       is24Hour,
+      formattingLocale,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
 
-function snapshotAtom(locale: string, resolve: MessageResolver, is24Hour: boolean | undefined) {
-  const key = `${locale}:${is24Hour}`;
+function snapshotAtom(
+  locale: string,
+  formattingLocale: string,
+  resolve: MessageResolver,
+  is24Hour: boolean | undefined,
+) {
+  const key = `${locale}:${formattingLocale}:${is24Hour}`;
   let atom = snapshotAtoms.get(key);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve, is24Hour);
+    atom = makeSnapshotAtom(resolve, is24Hour, formattingLocale);
     snapshotAtoms.set(key, atom);
   }
   return atom;
@@ -50,9 +61,10 @@ export function SubscriptionUsageCoordinator() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const resolve = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const languageReady = useSettledLocale() !== null;
   const is24Hour = useSystem24HourClock();
-  const snapshot = useAtomValue(snapshotAtom(locale, resolve, is24Hour));
+  const snapshot = useAtomValue(snapshotAtom(locale, formattingLocale, resolve, is24Hour));
   const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- publishes subscription usage and theme to the native home screen widget
   useEffect(() => {

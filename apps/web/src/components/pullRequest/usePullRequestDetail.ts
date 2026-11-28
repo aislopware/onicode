@@ -11,7 +11,7 @@ import {
 import { useState } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
-import { useServerConfigs } from "~/state/entities";
+import { useServerConfig } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import {
@@ -86,9 +86,10 @@ export function usePullRequestDetail(
   const activityQuery = useEnvironmentQuery(
     pullRequestEnvironment.activity({ environmentId, input: reference }),
   );
-  const serverConfigs = useServerConfigs();
-  const supportsChecks =
-    serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
+  const supportsChecks = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.pullRequestChecks === true,
+  );
   const checksQuery = useEnvironmentQuery(
     supportsChecks && detailQuery.data !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })

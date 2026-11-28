@@ -187,7 +187,7 @@ import { sourceControlClients } from "@onicode/client-runtime/source-control-cli
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
-import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
+import { loopbackWebPort, openInSystemBrowser } from "../browser/openInSystemBrowser";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import {
@@ -667,7 +667,7 @@ function useChatMarkdownState(
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
-  const downloadFile = useFileDownload(environmentId);
+  const downloadFile = useFileDownload(environmentId, threadRef?.threadId ?? null);
   const canUseShellActions =
     canOperateHost &&
     canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
@@ -810,9 +810,8 @@ function useChatMarkdownState(
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
-  const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
-    openInSystemBrowser(href).catch((cause: unknown) => {
+    openInSystemBrowser(environmentId, href).catch((cause: unknown) => {
       reportMarkdownActionFailure({ operation: "open-link-external", target: href }, cause);
       toastManager.add(
         stackedThreadToast({
@@ -2018,9 +2017,22 @@ function PreviewableMarkdownFence({
   const gt = useGT();
   const [showPreview, setShowPreview] = useState(false);
   const rendered = showPreview && !isStreaming;
-  const { agentDirectories, cwd, expandMedia, headingLevelOffset, resolvedTheme, threadRef } = use(
-    ChatMarkdownRendererContext,
-  );
+  const {
+    agentDirectories,
+    cwd,
+    environmentId,
+    expandMedia,
+    headingLevelOffset,
+    imageBaseDir,
+    onRunShellCommand,
+    onUseArtifactTemplate,
+    resolvedTheme,
+    skills,
+    sourceControlMedia,
+    sourceControlMediaRepository,
+    threadRef,
+    workspaceMutationId,
+  } = use(ChatMarkdownRendererContext);
   const label = rendered ? gt("Show markdown source") : gt("Show rendered markdown");
 
   return (
@@ -2057,6 +2069,14 @@ function PreviewableMarkdownFence({
           cwd={cwd}
           agentDirectories={agentDirectories}
           threadRef={threadRef}
+          environmentId={environmentId ?? undefined}
+          imageBaseDir={imageBaseDir}
+          workspaceMutationId={workspaceMutationId}
+          sourceControlMedia={sourceControlMedia}
+          sourceControlMediaRepository={sourceControlMediaRepository}
+          skills={skills}
+          onUseArtifactTemplate={onUseArtifactTemplate}
+          onRunShellCommand={onRunShellCommand}
           headingLevelOffset={headingLevelOffset}
           onImageExpand={expandMedia}
           className="mt-1 border-t border-border/70 bg-background px-3 py-3"

@@ -23,6 +23,8 @@ import {
   DesktopPreviewCreateTabInputSchema,
   DesktopPreviewTabInputSchema,
   DesktopPreviewTunnelAccessResolutionInputSchema,
+  DesktopPreviewAuthRequestSchema,
+  DesktopPreviewAuthResolutionInputSchema,
   DesktopPortForwardInputSchema,
   DesktopPortForwardSchema,
   DesktopSharesLoopbackInputSchema,
@@ -58,23 +60,26 @@ export const installPreviewEventForwarding = Effect.fn(
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const manager = yield* PreviewManager.PreviewManager;
   yield* manager.subscribeStateChanges((tabId, state) =>
-    electronWindow.sendAll(IpcChannels.PREVIEW_STATE_CHANGE_CHANNEL, tabId, state),
+    electronWindow.sendMain(IpcChannels.PREVIEW_STATE_CHANGE_CHANNEL, tabId, state),
   );
   yield* manager.subscribeRecordingInputs((event) =>
-    electronWindow.sendAll(IpcChannels.PREVIEW_RECORDING_INPUT_CHANNEL, event),
+    electronWindow.sendMain(IpcChannels.PREVIEW_RECORDING_INPUT_CHANNEL, event),
   );
   yield* manager.subscribePointerEvents((event) =>
-    electronWindow.sendAll(IpcChannels.PREVIEW_POINTER_EVENT_CHANNEL, event),
+    electronWindow.sendMain(IpcChannels.PREVIEW_POINTER_EVENT_CHANNEL, event),
   );
   yield* manager.subscribeOpenLinks((event) =>
-    electronWindow.sendAll(IpcChannels.PREVIEW_OPEN_LINK_CHANNEL, event),
+    electronWindow.sendMain(IpcChannels.PREVIEW_OPEN_LINK_CHANNEL, event),
   );
   yield* manager.subscribeFindResults((event) =>
-    electronWindow.sendAll(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, event),
+    electronWindow.sendMain(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, event),
+  );
+  yield* manager.subscribeAuthRequests((requests) =>
+    electronWindow.sendMain(IpcChannels.PREVIEW_AUTH_REQUESTS_CHANNEL, requests),
   );
   const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
   yield* tunnel.subscribeForwards((forwards) =>
-    electronWindow.sendAll(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, forwards),
+    electronWindow.sendMain(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, forwards),
   );
 });
 
@@ -421,6 +426,26 @@ const resolveTunnelAccess = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const listAuthRequests = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_AUTH_LIST_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Array(DesktopPreviewAuthRequestSchema),
+  handler: Effect.fn("desktop.ipc.preview.listAuthRequests")(function* () {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.listAuthRequests;
+  }),
+});
+
+const resolveAuthRequest = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_AUTH_RESOLVE_CHANNEL,
+  payload: DesktopPreviewAuthResolutionInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.resolveAuthRequest")(function* (input) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.resolveAuthRequest(input.requestId, input.credentials);
+  }),
+});
+
 const forwardPort = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PORT_FORWARD_START_CHANNEL,
   payload: DesktopPortForwardInputSchema,
@@ -607,6 +632,8 @@ export const methods = [
   clearCache,
   getPreviewConfig,
   resolveTunnelAccess,
+  listAuthRequests,
+  resolveAuthRequest,
   forwardPort,
   stopPortForward,
   listPortForwards,

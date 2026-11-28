@@ -2,6 +2,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@onicode/contracts";
 
 import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useState, type ReactNode } from "react";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
@@ -105,6 +106,7 @@ function OpenContentSearchDialog(props: {
 }) {
   const { target } = props;
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
@@ -243,13 +245,13 @@ function OpenContentSearchDialog(props: {
             </span>
           ) : search.truncated ? (
             gt("{results}+ results in {files} files", {
-              results: matches.length.toLocaleString(),
-              files: fileCount.toLocaleString(),
+              results: matches.length.toLocaleString(locale),
+              files: fileCount.toLocaleString(locale),
             })
           ) : (
             gt("{results} results in {files} files", {
-              results: matches.length.toLocaleString(),
-              files: fileCount.toLocaleString(),
+              results: matches.length.toLocaleString(locale),
+              files: fileCount.toLocaleString(locale),
             })
           )}
         </div>

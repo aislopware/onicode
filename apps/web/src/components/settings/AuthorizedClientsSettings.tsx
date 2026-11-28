@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@onicode/shared/authScopeOptions";
@@ -154,6 +155,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const gt = useGT();
   const m = useMessages();
   const nowMs = useNowSecond();
+  const locale = useFormattingLocale();
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
   const [isRevealDialogOpen, setIsRevealDialogOpen] = useState(false);
   const [isQrPanelOpen, setIsQrPanelOpen] = useState(defaultShareOpen);
@@ -238,7 +240,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     if (credential) copyPairingValue(credential, "code");
   };
 
-  const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt);
+  const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt, locale);
 
   const primaryLabel = pairingLink.label ?? gt("Pairing link");
   const selectedQrOption = selectQrEndpointOption(
@@ -259,7 +261,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
               tooltipText={gt("Link created at {time}", {
-                time: formatAccessTimestamp(pairingLink.createdAt),
+                time: formatAccessTimestamp(pairingLink.createdAt, locale),
               })}
               dotClassName="bg-warning"
             />
@@ -488,6 +490,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   const gt = useGT();
   const m = useMessages();
   const nowMs = useNowSecond();
+  const locale = useFormattingLocale();
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
   const statusTooltip = isLive
@@ -497,10 +500,10 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
         })
       : gt("Connected")
     : lastConnectedAt
-      ? gt("Last connected at {time}", { time: formatAccessTimestamp(lastConnectedAt) })
+      ? gt("Last connected at {time}", { time: formatAccessTimestamp(lastConnectedAt, locale) })
       : // Agents use /mcp, which records no connection, so one in use may have none.
         clientSession.client.deviceType === "bot"
-        ? gt("Added {time}", { time: formatAccessTimestamp(clientSession.issuedAt) })
+        ? gt("Added {time}", { time: formatAccessTimestamp(clientSession.issuedAt, locale) })
         : gt("Not connected yet.");
   const deviceInfoBits = [
     clientSession.client.deviceType !== "unknown"

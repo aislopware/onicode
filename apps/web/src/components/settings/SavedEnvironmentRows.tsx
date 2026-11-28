@@ -17,8 +17,6 @@ import {
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
-  localEnvironmentMcpUrl,
-  type ConnectionCatalogEntry,
 } from "@onicode/client-runtime/connection";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -50,6 +48,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import { type EnvironmentPresentation, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePublicAccess } from "./publicAccess";
+import { mcpUrlRowState } from "./SavedEnvironmentRows.logic";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { APP_VERSION } from "~/branding";
@@ -466,68 +465,101 @@ export function SavedBackendListRow({
   );
 }
 
-/** Copying the host's own MCP address, for hosted agents or agents on this machine. */
-export function LocalEnvironmentMcpUrlRow({
+/** Copying an environment's MCP address, for hosted agents or agents that can reach it. */
+export function EnvironmentMcpUrlRow({
   environmentId,
-  entry,
+  environment,
   publicAccess,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly entry: ConnectionCatalogEntry;
+  readonly environment: EnvironmentPresentation;
   /** Whether the server has public access; older servers have no status to subscribe to. */
   readonly publicAccess: boolean;
 }) {
   return publicAccess ? (
-    <PublicAccessMcpUrlRow environmentId={environmentId} entry={entry} />
+    <PublicAccessMcpUrlRow environmentId={environmentId} environment={environment} />
   ) : (
-    <McpUrlRow entry={entry} publicMcpUrl={null} />
+    <McpUrlRow environmentId={environmentId} environment={environment} publicAccess={null} />
   );
 }
 
 function PublicAccessMcpUrlRow({
   environmentId,
-  entry,
+  environment,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly entry: ConnectionCatalogEntry;
+  readonly environment: EnvironmentPresentation;
 }) {
-  // Public access through Funnel is the address hosted agents can reach.
-  const publicMcpUrl = usePublicAccess(environmentId).mcpUrl;
-  return <McpUrlRow entry={entry} publicMcpUrl={publicMcpUrl} />;
+  const { agents, status } = usePublicAccess(environmentId);
+  return (
+    <McpUrlRow
+      environmentId={environmentId}
+      environment={environment}
+      publicAccess={{ agents, status }}
+    />
+  );
 }
 
 function McpUrlRow({
-  entry,
-  publicMcpUrl,
+  environmentId,
+  environment,
+  publicAccess,
 }: {
-  readonly entry: ConnectionCatalogEntry;
-  readonly publicMcpUrl: string | null;
+  readonly environmentId: EnvironmentId;
+  readonly environment: EnvironmentPresentation;
+  readonly publicAccess: Parameters<typeof mcpUrlRowState>[0]["publicAccess"];
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const m = useMessages();
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
-  const mcpUrl = publicMcpUrl ?? localEnvironmentMcpUrl({ entry });
-  if (mcpUrl === null) return null;
-  const loopback = isLocalLoopbackHost(new URL(mcpUrl).hostname);
-  return (
-    <SettingsRow
-      {...setting("mcp-url")}
-      description={
-        publicMcpUrl !== null
-          ? gt("Give this URL to a hosted agent, such as ChatGPT: {url}", { url: mcpUrl })
-          : loopback
-            ? gt("Give this URL to an agent running on this machine: {url}", { url: mcpUrl })
-            : gt("Give this URL to an agent that can reach this environment: {url}", {
-                url: mcpUrl,
-              })
-      }
-      control={
-        <Button size="sm" variant="outline" onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
-          <T>Copy</T>
-        </Button>
-      }
-    />
+  const prepared = usePreparedConnection(environmentId);
+  const connected = environment.connection.phase === "connected";
+  const state = mcpUrlRowState(
+    {
+      entry: environment.entry,
+      connectedTarget: connected && prepared._tag === "Some" ? prepared.value.target : null,
+      publicAccess,
+    },
+    m,
   );
+  switch (state._tag) {
+    case "hidden":
+      return null;
+    case "pending":
+      return (
+        <SettingsRow
+          {...setting("mcp-url")}
+          description={state.description}
+          control={
+            <Button size="sm" variant="outline" disabled>
+              <T>Copy</T>
+            </Button>
+          }
+        />
+      );
+    case "public":
+    case "environment": {
+      const { url } = state;
+      return (
+        <SettingsRow
+          {...setting("mcp-url")}
+          description={
+            state._tag === "public"
+              ? gt("Give this URL to a hosted agent, such as ChatGPT: {url}", { url })
+              : isLocalLoopbackHost(new URL(url).hostname)
+                ? gt("Give this URL to an agent running on this machine: {url}", { url })
+                : gt("Give this URL to an agent that can reach this environment: {url}", { url })
+          }
+          control={
+            <Button size="sm" variant="outline" onClick={() => copyMcpUrl(url, { url })}>
+              <T>Copy</T>
+            </Button>
+          }
+        />
+      );
+    }
+  }
 }
 
 export function EmptyRemoteEnvironments() {

@@ -30,14 +30,17 @@ import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@onicode/shared/projectSettings";
-import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale, m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 /** Abbreviated weekday name, 0 = Sunday. */
-export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
+export function weekdayShortLabel(
+  day: number,
+  locale: string | undefined = getFormattingLocale(),
+): string {
   // 2024-01-07 was a Sunday.
   return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
     new Date(Date.UTC(2024, 0, 7 + day)),
@@ -50,7 +53,7 @@ export function scheduleLabel(
   timeZone?: string,
   runAt?: string | null,
   resolve: MessageResolver = m,
-  locale: string = getActiveLocale(),
+  locale: string | undefined = getFormattingLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {

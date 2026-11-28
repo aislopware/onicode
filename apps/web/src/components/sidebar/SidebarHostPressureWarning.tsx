@@ -9,11 +9,13 @@ import {
   severeHostPressureKinds,
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
 import { memo } from "react";
 
-import { formatBytes } from "../../lib/formatBytes";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import type { MessageResolver } from "../../i18n/messages";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -135,7 +137,13 @@ function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string 
 }
 
 /** Without a single machine's reading, the disk explanation leaves out the free space. */
-function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure | null): string {
+function kindExplanation(
+  gt: GT,
+  kind: HostPressureKind,
+  pressure: HostPressure | null,
+  locale: string | undefined,
+  messages: MessageResolver,
+): string {
   switch (kind) {
     case "memory":
       return gt(
@@ -146,7 +154,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
         ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
         : gt(
             "{free} left where Onicode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
-            { free: formatBytes(pressure.diskFreeBytes) },
+            { free: formatBytes(pressure.diskFreeBytes, locale, messages) },
           );
     case "cpu":
       return gt("Work waits for a free CPU most of the time, so agents and builds run slowly.");
@@ -161,11 +169,13 @@ function KindExplanations(props: {
   readonly machineName: string | null;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
       <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
-        {kindExplanation(gt, kind, props.pressure)}
+        {kindExplanation(gt, kind, props.pressure, locale, messages)}
       </p>
     </div>
   ));
@@ -222,9 +232,11 @@ export function hostPressureAgentUsage(
   gt: GT,
   agent: HostPressureAgent,
   rankedBy: "memory" | "cpu",
+  locale: string | undefined,
+  messages: MessageResolver,
 ): string {
   return rankedBy === "memory" || agent.cpuCores === null
-    ? formatBytes(agent.memoryBytes)
+    ? formatBytes(agent.memoryBytes, locale, messages)
     : gt("{count, plural, one {{count} core} other {{count} cores}}", { count: agent.cpuCores });
 }
 
@@ -234,6 +246,8 @@ function HostPressureAgentRow(props: {
   readonly rankedBy: "memory" | "cpu";
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   const navigate = useNavigate();
   const threadId = props.agent.threadId;
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
@@ -261,7 +275,7 @@ function HostPressureAgentRow(props: {
         </span>
       )}
       <span className="shrink-0 text-muted-foreground tabular-nums">
-        {hostPressureAgentUsage(gt, props.agent, props.rankedBy)}
+        {hostPressureAgentUsage(gt, props.agent, props.rankedBy, locale, messages)}
       </span>
       {threadId !== null && forceStop.canForceStop ? (
         <InlineButton

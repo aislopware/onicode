@@ -711,6 +711,47 @@ describe("local project navigation", () => {
     }
   });
 
+  it("does not explain a projection timeout after the user went back", async () => {
+    const { created, projected, submit } = setup();
+    const navigation = mountProjectFlow(false);
+    const submission = submit();
+    created.resolve(AsyncResult.success(undefined));
+    await created.promise;
+    navigation.back();
+    projected.resolve(null);
+    await submission;
+
+    expect(state.projects).toEqual(["/tmp/oni-mobile-audit-fixture"]);
+    expect(state.alert).not.toHaveBeenCalled();
+    expect(state.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("does not announce an existing project after the user went back", async () => {
+    state.existingProjects = [
+      {
+        environmentId: "environment",
+        id: "existing",
+        title: "bike-documents",
+        workspaceRoot: "/home/tester/projects/bike-documents",
+      },
+    ];
+    try {
+      const { submit } = setup("~/projects/bike-documents/");
+      state.scopes.add(AuthFilesystemReadScope);
+      const navigation = mountProjectFlow(false);
+      // The home path lookup is a server round trip, so the user can leave before it answers.
+      const submission = submit();
+      navigation.back();
+      await submission;
+
+      expect(state.projects).toEqual([]);
+      expect(state.alert).not.toHaveBeenCalled();
+      expect(state.dispatch).not.toHaveBeenCalled();
+    } finally {
+      state.existingProjects = [];
+    }
+  });
+
   it("does not replace a reopened flow when the previous submission finishes", async () => {
     const { created, projected, submit } = setup();
     const navigation = mountProjectFlow(false);

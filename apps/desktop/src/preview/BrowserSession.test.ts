@@ -809,24 +809,34 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("cuts a long certificate name without splitting an emoji", () =>
+  it.effect("cuts a long certificate name without splitting an emoji sequence", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
       const partition = yield* browserSessions.getPartition("scope-a");
       yield* browserSessions.getSession("scope-a");
       const browserSession = sessions.get(partition);
 
-      showMessageBox.mockReset();
-      showMessageBox.mockReturnValue(1);
-      const longName = `${"a".repeat(119)}\u{1F600} dev certificate`;
-      const prompt = certificateError(browserSession, {
-        url: "https://localhost:18443/",
-        certificate: { ...selfSignedCertificate, subjectName: longName },
-      });
-      assert.isFalse(yield* prompt.trusted);
-      const detail = showMessageBox.mock.calls[0]?.[0].detail ?? "";
-      const issuedTo = detail.split("\n").find((line) => line.startsWith("Issued to: "));
-      assert.strictEqual(issuedTo, `Issued to: ${"a".repeat(119)}…`);
+      // Each sequence's first code point fits under the cut and the rest does not.
+      const cases: ReadonlyArray<readonly [number, string]> = [
+        [119, "\u{1F600}"],
+        [118, "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
+        [118, "\u{1F1FB}\u{1F1F3}"],
+        [118, "\u{1F44D}\u{1F3FD}"],
+        [119, "\u2764\uFE0F"],
+      ];
+      for (const [kept, emoji] of cases) {
+        showMessageBox.mockReset();
+        showMessageBox.mockReturnValue(1);
+        const longName = `${"a".repeat(kept)}${emoji} dev certificate`;
+        const prompt = certificateError(browserSession, {
+          url: "https://localhost:18443/",
+          certificate: { ...selfSignedCertificate, subjectName: longName },
+        });
+        assert.isFalse(yield* prompt.trusted);
+        const detail = showMessageBox.mock.calls[0]?.[0].detail ?? "";
+        const issuedTo = detail.split("\n").find((line) => line.startsWith("Issued to: "));
+        assert.strictEqual(issuedTo, `Issued to: ${"a".repeat(kept)}…`);
+      }
     }).pipe(Effect.provide(layer)),
   );
 

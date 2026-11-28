@@ -1,5 +1,6 @@
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { toServerClock } from "@onicode/client-runtime/clock";
@@ -748,6 +749,7 @@ function MessageAttachmentFile(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const sourceIdentifier = useId();
   const navigation = useNavigation();
   const { selectedThread } = useThreadSelection();
@@ -763,7 +765,7 @@ function MessageAttachmentFile(props: {
     ? "PDF"
     : (attachment.name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase() ??
       gt("File", { $context: "generic file type label" }));
-  const sizeLabel = formatAttachmentSize(attachment.sizeBytes, messages);
+  const sizeLabel = formatAttachmentSize(attachment.sizeBytes, locale, messages);
   const httpBaseUrl = Option.isSome(preparedConnection)
     ? preparedConnection.value.httpBaseUrl
     : null;
@@ -1382,6 +1384,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const { mathRenderingEnabled } = useAppearancePreferences();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
@@ -1404,7 +1407,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     Dialog.alert(
       gt("Quote is too long"),
       gt("Select up to {max} characters to cite.", {
-        max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(),
+        max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(locale),
       }),
       [{ text: gt("OK"), onPress: closeChoices }],
       { onDismiss: closeChoices },
@@ -2908,6 +2911,7 @@ type UserMessageContentProps = {
 function UserMessageContent(props: UserMessageContentProps) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
   const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
@@ -3013,8 +3017,12 @@ function UserMessageContent(props: UserMessageContentProps) {
           },
           linkCustomization: (href) =>
             withChipIcon(
-              enrichedContextLinkCustomization(href, props.context?.records ?? [], messages) ??
-                props.linkHandlers.linkCustomization?.(href),
+              enrichedContextLinkCustomization(
+                href,
+                props.context?.records ?? [],
+                messages,
+                locale,
+              ) ?? props.linkHandlers.linkCustomization?.(href),
               threadIcons.get(href),
             ),
         }}

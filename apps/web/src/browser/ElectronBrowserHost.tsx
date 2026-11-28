@@ -28,6 +28,7 @@ import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
+import { PreviewAuthDialog } from "./PreviewAuthDialog";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
@@ -163,6 +164,15 @@ export function ElectronBrowserHost() {
           />
         );
       })}
+      <PreviewAuthDialog
+        tabTitle={(tabId) => {
+          const navStatus = sessions.find((session) => session.runtimeTabId === tabId)?.snapshot
+            .navStatus;
+          return navStatus && navStatus._tag !== "Idle" && navStatus.title.trim().length > 0
+            ? navStatus.title
+            : null;
+        }}
+      />
     </div>
   );
 }

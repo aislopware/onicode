@@ -3,15 +3,14 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
-import { useServerConfigs } from "./entities";
+import { useServerConfig } from "./entities";
 import { usePrimaryEnvironmentId } from "./environments";
 
 /** The policy an environment's administrator applies, or undefined when it is unmanaged. */
 export function useManagedPolicy(
   environmentId: EnvironmentId | null | undefined,
 ): ManagedPolicySummary | undefined {
-  const serverConfigs = useServerConfigs();
-  return environmentId == null ? undefined : serverConfigs.get(environmentId)?.managedPolicy;
+  return useServerConfig(environmentId, (config) => config?.managedPolicy);
 }
 
 export function usePrimaryManagedPolicy(): ManagedPolicySummary | undefined {

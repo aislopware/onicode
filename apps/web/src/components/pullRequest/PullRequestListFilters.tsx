@@ -31,6 +31,10 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "~/hooks/useProjectIconFallbacks";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Button } from "../ui/button";
 
@@ -72,6 +76,7 @@ export interface PullRequestFilterOption<Value extends string> {
   readonly label: string;
   readonly Icon: ElementType<{ className?: string }>;
   readonly project?: ProjectFaviconProject;
+  readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconProject>;
   readonly unavailable?: string | undefined;
 }
 
@@ -81,7 +86,11 @@ export function PullRequestFilterOptionIcon<Value extends string>({
   option: PullRequestFilterOption<Value>;
 }) {
   return option.project ? (
-    <ProjectFavicon project={option.project} className="size-3.5" />
+    <ProjectFavicon
+      project={option.project}
+      fallbackProjects={option.projectIconFallbacks ?? NO_PROJECT_ICON_FALLBACKS}
+      className="size-3.5"
+    />
   ) : (
     <option.Icon aria-hidden className="size-3.5" />
   );
@@ -581,6 +590,7 @@ export function PullRequestFiltersMenu({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const iconFallbacksByKey = useProjectIconFallbacksByKey();
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
   const filterCount = [
     state !== "open",
@@ -621,6 +631,9 @@ export function PullRequestFiltersMenu({
         label: project.title,
         Icon: FolderGit2Icon,
         project,
+        projectIconFallbacks:
+          iconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ??
+          NO_PROJECT_ICON_FALLBACKS,
         ...(unavailable.has(pullRequestProjectKey(project))
           ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
           : {}),

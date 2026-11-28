@@ -16,7 +16,8 @@ import {
 } from "@onicode/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@onicode/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -205,7 +206,7 @@ export function ThreadDetailsContext({
       : null;
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens);
   const target = breakdown && expanded ? breakdown : null;
   const query = useContextUsageBreakdown(target, usage.updatedAt);
@@ -260,7 +261,7 @@ export function ThreadDetailsContext({
               ) : null}
               {threshold !== null && threshold > 0 ? (
                 <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
+                  {formatContextWindowCompactionMessage(threshold, m, locale)}
                 </span>
               ) : null}
               {breakdown ? (

@@ -2,6 +2,7 @@
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -55,6 +56,7 @@ export default function NotebookPreview(props: {
   readonly sizeBytes?: number | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const more = useMoreCharactersLabel();
   const positionKey = useContext(PreviewPositionKey);
@@ -136,11 +138,11 @@ export default function NotebookPreview(props: {
       >
         {gt("{count, plural, one {{formatted} cell} other {{formatted} cells}}", {
           count: props.notebook.cells.length,
-          formatted: props.notebook.cells.length.toLocaleString(),
+          formatted: props.notebook.cells.length.toLocaleString(locale),
         })}{" "}
         · {props.notebook.language}
         {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(props.sizeBytes, messages)}`
+          ? ` · ${props.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(props.sizeBytes, locale, messages)}`
           : ""}
       </div>
       <FileSurfaceNotice>

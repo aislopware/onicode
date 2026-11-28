@@ -13,7 +13,7 @@ import {
 } from "@onicode/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -65,7 +65,7 @@ const WEEKDAY_DATES: Record<Exclude<SnoozePresetDay, "today" | "tomorrow">, Date
 function whenLabel(
   value: "after" | SnoozePresetDay,
   resolve: (message: string) => string,
-  locale: string,
+  locale: string | undefined,
 ): string {
   if (value === "after" || value === "today" || value === "tomorrow") {
     return resolve(WHEN_LABELS[value]);
@@ -328,9 +328,7 @@ function SnoozePresetList(props: {
         );
       })}
       <p className="text-xs text-muted-foreground">
-        {menuOrder.length === 0
-          ? gt("Menus offer only Custom…")
-          : gt("Menu now: {options}", { options: menuOrder.join(" · ") })}
+        {gt("Menu now: {options}", { options: menuOrder.join(" · ") })}
       </p>
       <div>
         <Button
@@ -361,7 +359,7 @@ function SnoozePresetFields(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const { preset, onChange } = props;
   const when = preset.kind === "after" ? "after" : preset.day;
   // Switching between a duration and a set time keeps the other kind's last value, so a

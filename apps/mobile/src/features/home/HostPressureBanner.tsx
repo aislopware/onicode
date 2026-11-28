@@ -10,14 +10,16 @@ import {
   hostPressureRanking,
   severeHostPressureKinds,
 } from "@onicode/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
-import { formatBytes } from "../../lib/formatBytes";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import type { MessageResolver } from "../../i18n/messages";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { hostPressureAlertAtom, type StrainedHost } from "../../state/presentation";
@@ -81,7 +83,13 @@ function WarningTitle(props: { readonly title: string }) {
 }
 
 /** Without a single machine's reading, the disk explanation leaves out the free space. */
-function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure | null): string {
+function kindExplanation(
+  gt: GT,
+  kind: HostPressureKind,
+  pressure: HostPressure | null,
+  locale: string,
+  resolve: MessageResolver,
+): string {
   switch (kind) {
     case "memory":
       return gt(
@@ -92,7 +100,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
         ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
         : gt(
             "{free} left where Onicode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
-            { free: formatBytes(pressure.diskFreeBytes) },
+            { free: formatBytes(pressure.diskFreeBytes, locale, resolve) },
           );
     case "cpu":
       return gt("Work waits for a free CPU most of the time, so agents and builds run slowly.");
@@ -103,6 +111,8 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
 
 function SingleMachineDetails(props: { readonly entry: StrainedHost }) {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
   const { pressure } = props.entry;
   return (
     <>
@@ -110,7 +120,7 @@ function SingleMachineDetails(props: { readonly entry: StrainedHost }) {
         <View key={kind} className="gap-1">
           <WarningTitle title={kindTitle(gt, kind, null)} />
           <AppText textRole="caption" className="text-muted-foreground">
-            {kindExplanation(gt, kind, pressure)}
+            {kindExplanation(gt, kind, pressure, locale, resolve)}
           </AppText>
         </View>
       ))}
@@ -125,6 +135,8 @@ function MachinesDetails(props: {
   readonly onOpenEnvironment: (environmentId: EnvironmentId) => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
   const kinds = (["memory", "disk", "cpu", "io"] as const).filter((kind) =>
     props.strained.some((entry) => entry.pressure[kind] === "severe"),
   );
@@ -139,7 +151,7 @@ function MachinesDetails(props: {
             </AppText>
           ) : null}
           <AppText textRole="caption" className="text-muted-foreground">
-            {kindExplanation(gt, kind, null)}
+            {kindExplanation(gt, kind, null, locale, resolve)}
           </AppText>
         </View>
       ))}
@@ -201,6 +213,8 @@ function HostPressureAgentRow(props: {
   readonly canForceStop: boolean;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
   const threadId = props.agent.threadId;
   const thread = useQuietThreadShell(
     threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
@@ -216,7 +230,7 @@ function HostPressureAgentRow(props: {
   const name =
     thread?.title ??
     (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
-  const usage = hostPressureAgentUsage(gt, props.agent, props.rankedBy);
+  const usage = hostPressureAgentUsage(gt, props.agent, props.rankedBy, locale, resolve);
   const forceStop = async (target: NonNullable<typeof threadId>, runId: RunId | null) => {
     setStopping(true);
     const result = await forceStopThread({

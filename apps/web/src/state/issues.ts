@@ -15,7 +15,7 @@ import { useMessages } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useServerConfigs } from "./entities";
+import { useServerConfig } from "./entities";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
 import { pullRequestEnvironment } from "./pullRequests";
 
@@ -37,11 +37,10 @@ export function useIssueSummary(
   input: IssueRef | null,
   mountScope?: IssueReadScope,
 ): IssueSummary | null {
-  const configs = useServerConfigs();
-  const capabilities =
-    environmentId === null || input === null
-      ? undefined
-      : configs.get(environmentId)?.environment.capabilities;
+  const capabilities = useServerConfig(
+    input === null ? null : environmentId,
+    (config) => config?.environment.capabilities,
+  );
   const target =
     environmentId === null || input === null || capabilities?.issues !== true
       ? null
@@ -98,8 +97,7 @@ export function useSidebarLinkedIssue(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const configs = useServerConfigs();
-  const capabilities = configs.get(environmentId)?.environment.capabilities;
+  const capabilities = useServerConfig(environmentId, (config) => config?.environment.capabilities);
   // Without summaries a group would read every issue's full detail just to pick an icon.
   const readable =
     capabilities?.issues === true && (capabilities.issueSummaries === true || links?.length === 1);

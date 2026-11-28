@@ -16,11 +16,12 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
-import { isTriagePrompt } from "@onicode/shared/triagePrompt";
 import {
-  groupIconFallbacks,
-  pickableProjectGroups,
-} from "@onicode/client-runtime/state/project-grouping";
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "~/hooks/useProjectIconFallbacks";
+import { isTriagePrompt } from "@onicode/shared/triagePrompt";
+import { pickableProjectGroups } from "@onicode/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
@@ -88,6 +89,7 @@ export function DraftHeroHeadline({
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey();
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
@@ -283,7 +285,11 @@ export function DraftHeroHeadline({
                 ) : entry ? (
                   <ProjectFavicon
                     project={entry.group}
-                    fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
+                    fallbackProjects={
+                      projectIconFallbacksByKey.get(
+                        `${entry.group.environmentId}:${entry.group.id}`,
+                      ) ?? NO_PROJECT_ICON_FALLBACKS
+                    }
                     className="size-4 shrink-0"
                   />
                 ) : null}

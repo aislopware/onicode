@@ -109,7 +109,7 @@ describe("resolveThreadListV2SnoozePresets", () => {
     { locale: "en", is24Hour: true, hourCycle: "h23" },
     { locale: "en", is24Hour: false, hourCycle: "h12" },
   ] as const)(
-    "names a wake's weekday in the app locale $locale and its time on the system clock ($is24Hour)",
+    "names a wake in the app locale $locale, its hour on the device clock ($is24Hour)",
     ({ locale, is24Hour, hourCycle }) => {
       const lateEvening = new Date(2026, 4, 8, 23, 30);
       const wake = new Date(2026, 4, 9, 0, 30);
@@ -122,10 +122,13 @@ describe("resolveThreadListV2SnoozePresets", () => {
         is24Hour,
       });
 
-      const time = wake.toLocaleTimeString(undefined, {
+      // Unknown, the system setting falls back to the device locale's own hour cycle.
+      const device = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
+      const time = wake.toLocaleTimeString(locale, {
         hour: "numeric",
         minute: "2-digit",
-        ...(hourCycle ? { hourCycle } : {}),
+        hourCycle:
+          hourCycle ?? (device.hourCycle === "h23" || device.hourCycle === "h24" ? "h23" : "h12"),
       });
       expect(presets[0]?.whenLabel).toBe(
         `${wake.toLocaleDateString(locale, { weekday: "short" })} ${time}`,

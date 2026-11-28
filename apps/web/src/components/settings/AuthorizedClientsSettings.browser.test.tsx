@@ -30,6 +30,10 @@ vi.mock(import("../../state/entities"), async (original) => ({
         { managedPolicy },
       ]),
     )) as never,
+  useServerConfig: ((id: string | null | undefined, select: (config: unknown) => unknown) =>
+    select(
+      id != null && state.policies.has(id) ? { managedPolicy: state.policies.get(id) } : undefined,
+    )) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),

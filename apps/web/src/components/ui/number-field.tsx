@@ -1,6 +1,7 @@
 import { NumberField as NumberFieldPrimitive } from "@base-ui/react/number-field";
 import { MinusIcon, PlusIcon } from "lucide-react";
 import * as React from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
 export function NumberField({
@@ -13,12 +14,14 @@ export function NumberField({
 }): React.ReactElement {
   const generatedId = React.useId();
   const fieldId = id ?? generatedId;
+  const locale = useFormattingLocale();
   return (
     <NumberFieldPrimitive.Root
       className={cn("flex w-full flex-col items-start gap-2", className)}
       data-size={size}
       data-slot="number-field"
       id={fieldId}
+      locale={locale}
       {...props}
     />
   );

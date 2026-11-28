@@ -5,10 +5,10 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId } from "@onicode/contracts";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
+import { displayedPlanMarkdown } from "@onicode/shared/proposedPlanText";
 import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -31,6 +31,8 @@ export function ProposedPlanCard(props: {
   const [saving, setSaving] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
+  // One Markdown parse per plan text, not per parent render.
+  const plan = useMemo(() => displayedPlanMarkdown(props.markdown), [props.markdown]);
 
   const save = async (path: string) => {
     const relativePath = path.trim();
@@ -61,11 +63,11 @@ export function ProposedPlanCard(props: {
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="flex-row items-center gap-2">
         <Text accessibilityRole="header" className="flex-1 font-oni-bold text-base text-foreground">
-          {proposedPlanTitle(props.markdown) ?? gt("Proposed plan")}
+          {plan.title ?? gt("Proposed plan")}
         </Text>
         <CopyTextButton accessibilityLabel={gt("Copy plan")} text={contents} />
       </View>
-      {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
+      {props.renderMarkdown(plan.markdown)}
       <View className="flex-row">
         <Button
           label={saving ? gt("Saving…") : gt("Save to workspace")}

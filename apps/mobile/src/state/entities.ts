@@ -132,13 +132,13 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
       get(serverEnvironment.configValueAtom(ref.environmentId))?.scratchWorkspaceRoot,
       () =>
         project
-          ? get(
+          ? (get(
               projectFaviconUrlAtom({
                 environmentId: ref.environmentId,
                 cwd: project.workspaceRoot,
                 faviconPath: project.faviconPath,
               }),
-            )
+            ) ?? null)
           : null,
     );
     if (!icon) return null;
@@ -318,6 +318,16 @@ export function useEnvironmentServerConfig(
 
 export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
   return useAtomValue(environmentServerConfigsAtom);
+}
+
+/** One environment's entry of `useServerConfigs()`; re-renders only when `select` returns anew. */
+export function useServerConfig<A>(
+  environmentId: EnvironmentId | null | undefined,
+  select: (config: ServerConfig | undefined) => A,
+): A {
+  return useAtomValue(environmentServerConfigsAtom, (configs) =>
+    select(environmentId == null ? undefined : configs.get(environmentId)),
+  );
 }
 
 const selectReportedModelSelection = (thread: EnvironmentThread | null) =>

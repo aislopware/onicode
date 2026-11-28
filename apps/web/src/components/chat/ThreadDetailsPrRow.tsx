@@ -2,6 +2,7 @@ import { resolvePullRequestDetailChecks } from "@onicode/client-runtime/pull-req
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -23,7 +24,7 @@ import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
-import { useServerConfigs } from "~/state/entities";
+import { useServerConfig } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
@@ -111,9 +112,9 @@ export function ThreadDetailsPrRow({
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const m = useMessages();
-  const serverConfigs = useServerConfigs();
-  const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
+  const supportsPullRequests = useServerConfig(environmentId, (config) => config !== undefined);
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
   const reference: PullRequestRef | null =
     supportsPullRequests && project !== null
@@ -133,8 +134,10 @@ export function ThreadDetailsPrRow({
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
-  const supportsChecks =
-    serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
+  const supportsChecks = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.pullRequestChecks === true,
+  );
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
@@ -374,7 +377,7 @@ export function ThreadDetailsPrRow({
               <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/80">
                 {gt("{count, plural, one {{formatted} file} other {{formatted} files}}", {
                   count: detail.changedFiles,
-                  formatted: detail.changedFiles.toLocaleString(),
+                  formatted: detail.changedFiles.toLocaleString(locale),
                 })}
                 <PullRequestDiffStat additions={detail.additions} deletions={detail.deletions} />
               </div>

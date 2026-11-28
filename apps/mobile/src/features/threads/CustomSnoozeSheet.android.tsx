@@ -26,13 +26,12 @@ import {
   resolveCustomSnooze,
   type CustomSnoozeInput,
 } from "@onicode/client-runtime/state/thread-settled";
-import { requireNativeModule } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
-import { AppState, useWindowDimensions } from "react-native";
+import { useState } from "react";
+import { useWindowDimensions } from "react-native";
 
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import {
@@ -41,6 +40,7 @@ import {
   snoozeDateToPickerDate,
   snoozePickerLabels,
 } from "./customSnoozeDate";
+import { useSystem24HourClock } from "./useMessageTimeFormatter";
 
 type Props = {
   readonly onClose: () => void;
@@ -59,23 +59,12 @@ const units = [
   { value: "days", label: msg("Days") },
 ] as const;
 
-function systemUses24HourClock() {
-  return requireNativeModule<{ is24HourFormat(): boolean }>("OniNativeControls").is24HourFormat();
-}
-
 export function CustomSnoozeSheet(props: Props) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
-  const [is24Hour, setIs24Hour] = useState(systemUses24HourClock);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- subscribes to AppState to re-read the native 24-hour clock setting when the app resumes
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") setIs24Hour(systemUses24HourClock());
-    });
-    return () => subscription.remove();
-  }, []);
+  const is24Hour = useSystem24HourClock();
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
   const { width: windowWidth } = useWindowDimensions();
@@ -280,7 +269,7 @@ export function CustomSnoozeSheet(props: Props) {
 function SnoozeDateTimePicker(props: {
   readonly date: Date;
   readonly picker: "date" | "time";
-  readonly is24Hour: boolean;
+  readonly is24Hour: boolean | undefined;
   readonly colors: React.ComponentProps<typeof DateTimePicker>["elementColors"];
   readonly onChange: (date: Date) => void;
 }) {

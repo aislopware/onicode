@@ -28,7 +28,7 @@ import {
 } from "./composerContextReferences.ts";
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@onicode/contracts";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { displayedPlanMarkdown } from "./proposedPlanText.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -212,10 +212,8 @@ export function searchablePlanSegments(
   cwd?: string,
   theme?: "dark" | "light",
 ): readonly string[] {
-  return [
-    proposedPlanTitle(markdown) ?? "Proposed plan",
-    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), { cwd, theme }),
-  ];
+  const plan = displayedPlanMarkdown(markdown);
+  return [plan.title ?? "Proposed plan", ...markdownThreadFindText(plan.markdown, { cwd, theme })];
 }
 
 export function searchableMessageSegments(

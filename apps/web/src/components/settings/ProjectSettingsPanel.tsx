@@ -27,6 +27,7 @@ import {
 import { carryFanoutSelections } from "../chat/draftFanoutSelections";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
+import { useProjectIconFallbacks } from "../../hooks/useProjectIconFallbacks";
 import { derivePhysicalProjectKey } from "@onicode/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
@@ -276,6 +277,7 @@ function ProjectDetail({
   hasOtherMembers: boolean;
 }) {
   const gt = useGT();
+  const iconFallbacks = useProjectIconFallbacks(group);
   const navigate = useNavigate({ from: "/settings" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -625,7 +627,11 @@ function ProjectDetail({
             }
             control={
               <div className="flex items-center gap-2">
-                <ProjectFavicon project={group} className="size-6" />
+                <ProjectFavicon
+                  project={group}
+                  className="size-6"
+                  fallbackProjects={iconFallbacks}
+                />
                 <Button
                   size="sm"
                   variant="outline"

@@ -489,6 +489,16 @@ describe("resolveThreadStatusPill", () => {
         pulse: status === "working",
       });
       expect(thread.runtime.status).toBe("running");
+      // A brief disconnect must not pop receded working rows to full contrast.
+      expect(
+        shouldRecedeSidebarThread({
+          status: resolveSidebarThreadStatus(thread),
+          isUnread: false,
+          isWoke: false,
+          isActive: false,
+          isSelected: false,
+        }),
+      ).toBe(true);
     },
   );
 

@@ -2,7 +2,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
-import { useServerConfigs } from "../../state/entities";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -356,22 +356,22 @@ export function SettingsRow({
     ? context.connectedEnvironments.length > 0 &&
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
-  const serverConfigs = useServerConfigs();
+  const primaryManagedPolicy = useManagedPolicy(primaryEnvironmentId);
   // An administrator's lock on any target wins over every other reason a control is inert.
   const lockablePaths = [...settingKeys, ...managedPaths];
   const managedBy =
     lockablePaths.length === 0
       ? undefined
       : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-          )?.organization;
+          ? context.connectedEnvironments.map(
+              (environment) => environment.serverConfig?.managedPolicy,
+            )
+          : [primaryManagedPolicy]
+        ).find(
+          (policy) =>
+            policy !== undefined &&
+            lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+        )?.organization;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =

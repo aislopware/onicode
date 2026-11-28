@@ -2488,6 +2488,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND todo_run.status IN ('queued','preparing','starting','running','waiting')
       ))`;
 
+    // Mirrors latestTaskListPlan: every provider thread of a conversation names its first run, and
+    // that run's first prompt says if a schedule sent it.
+    const scheduledFreshRunAt = (threadId: ThreadId, ordinal: Statement.Fragment) => sql`EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs AS fresh
+      WHERE fresh.thread_id = ${threadId} AND fresh.ordinal = ${ordinal}
+        AND json_extract(fresh.payload_json, '$.freshContext') = 1
+        AND (
+          SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
+          FROM orchestration_v2_projection_turn_items AS prompt
+          WHERE prompt.run_id = fresh.run_id AND prompt.type = 'user_message'
+          ORDER BY prompt.ordinal
+          LIMIT 1
+        ) IS NOT NULL
+    )`;
+
     // Start from the few owned provider threads; a thread can have a large settled node history.
     const nodesOwningProviderThreads = (threadId: ThreadId) => sql`
       SELECT owner.node_id
@@ -4232,12 +4247,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 readonly run_id: string;
                 readonly provider_thread_id: string | null;
                 readonly last_plan_id: string;
+                readonly session_run_id: string;
               }>`
-                WITH latest_owner AS MATERIALIZED (
-                  SELECT plan.plan_id, owner.run_id, owner.provider_thread_id
+                -- The thread's own conversation, as on the client: a fresh-session schedule's is
+                -- a side one, which a send does not resume.
+                WITH main_session AS MATERIALIZED (
+                  SELECT session.run_id, session.provider_thread_id
+                  FROM orchestration_v2_projection_runs AS session
+                  LEFT JOIN orchestration_v2_projection_provider_threads AS conversation
+                    ON conversation.provider_thread_id = session.provider_thread_id
+                  WHERE session.thread_id = ${threadId}
+                    AND json_extract(session.payload_json, '$.startedAt') IS NOT NULL
+                    AND NOT ${scheduledFreshRunAt(
+                      threadId,
+                      sql`COALESCE(conversation.first_run_ordinal, session.ordinal)`,
+                    )}
+                  ORDER BY session.ordinal DESC
+                  LIMIT 1
+                ),
+                latest_owner AS MATERIALIZED (
+                  SELECT plan.plan_id, owner.run_id, owner.provider_thread_id,
+                    main_session.run_id AS session_run_id
                   FROM orchestration_v2_projection_plans AS plan
                   INNER JOIN orchestration_v2_projection_runs AS owner
                     ON owner.thread_id = plan.thread_id AND owner.run_id = plan.run_id
+                  INNER JOIN main_session
+                    ON owner.provider_thread_id IS main_session.provider_thread_id
                   WHERE plan.thread_id = ${threadId}
                     AND plan.kind = 'todo_list' AND plan.status <> 'superseded'
                   ORDER BY owner.ordinal DESC, plan.plan_id DESC
@@ -4264,7 +4299,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (
                   SELECT MAX(plan_id) FROM orchestration_v2_projection_plans
                   WHERE thread_id = ${threadId} AND run_id = owner.run_id
-                ) AS last_plan_id
+                ) AS last_plan_id, owner.session_run_id
                 FROM latest_owner AS owner
               `;
 
@@ -4376,15 +4411,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }
                 -- Queued or cancelled turns must not hide the latest actual session.
                 OR run_id = ${latestTodoList?.run_id ?? null}
-                OR run_id = (
-                  SELECT run_id FROM orchestration_v2_projection_runs
-                  WHERE thread_id = ${threadId}
-                    AND provider_thread_id IS NOT NULL
-                    AND json_extract(payload_json, '$.startedAt') IS NOT NULL
-                    AND ${latestTodoList?.plan_id ?? null} IS NOT NULL
-                  ORDER BY ordinal DESC
-                  LIMIT 1
-                ))
+                OR run_id = ${latestTodoList?.session_run_id ?? null})
             ORDER BY ordinal ASC
           `,
           (fields !== undefined && !fields.includes("attempts")) ||
@@ -4849,6 +4876,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           promptRuns === null || (fields !== undefined && !fields.includes("turnItems"))
             ? storedTurnItems
             : yield* commandTurnItems(threadId, runs, promptRuns);
+        // A window can leave out the first prompts that mark these conversations.
+        const scheduledSessionProviderThreadIds =
+          window === undefined || runs.length === 0
+            ? []
+            : (yield* sql<{ readonly provider_thread_id: ProviderThreadId }>`
+                  WITH conversation AS MATERIALIZED (
+                    SELECT DISTINCT run.provider_thread_id,
+                      COALESCE(provider_thread.first_run_ordinal, run.ordinal) AS first_run_ordinal
+                    FROM orchestration_v2_projection_runs AS run
+                    LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
+                      ON provider_thread.provider_thread_id = run.provider_thread_id
+                    WHERE run.thread_id = ${threadId} AND run.provider_thread_id IS NOT NULL
+                      AND run.run_id IN (
+                        SELECT value FROM json_each(${encodeIdList(runs.map((run) => run.id))})
+                      )
+                  )
+                  SELECT DISTINCT provider_thread_id FROM conversation
+                  WHERE ${scheduledFreshRunAt(threadId, sql`conversation.first_run_ordinal`)}
+                  ORDER BY provider_thread_id ASC
+                `).map((row) => row.provider_thread_id);
         const messageOrdinals = new Map<string, number>();
         // Only user items can name a user message, so a user-only read needs no assistant items.
         const userOnly = messages.every((message) => message.role === "user");
@@ -4908,6 +4955,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           contextHandoffs,
           contextTransfers,
           visibleTurnItems: [],
+          ...(scheduledSessionProviderThreadIds.length === 0
+            ? {}
+            : { scheduledSessionProviderThreadIds }),
           updatedAt: thread.updatedAt,
         } satisfies OrchestrationV2ThreadProjection;
         return projection;

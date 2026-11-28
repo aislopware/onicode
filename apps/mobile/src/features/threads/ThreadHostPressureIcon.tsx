@@ -5,11 +5,12 @@ import {
   hostPressureCulprit,
   hostPressureRanking,
 } from "@onicode/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { environmentPresentations } from "../../state/presentation";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage";
 
@@ -24,6 +25,8 @@ export function useThreadHostPressureNote(
   threadId: ThreadId,
 ): ThreadHostPressureNote | null {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
   // Selects the server's own agent object and primitives, so only culprit rows re-render.
   const agent = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
     hostPressureCulprit(configs.get(environmentId)?.hostPressure, threadId),
@@ -37,7 +40,7 @@ export function useThreadHostPressureNote(
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
   if (agent === null || !connected) return null;
-  const usage = hostPressureAgentUsage(gt, agent, rankedBy);
+  const usage = hostPressureAgentUsage(gt, agent, rankedBy, locale, resolve);
   return rankedBy === "memory"
     ? {
         title: gt("Memory is slowing agents down"),

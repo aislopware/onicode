@@ -5,11 +5,12 @@ import type {
   EnvironmentMachineKind,
   HostHardwareSnapshot,
 } from "@onicode/contracts";
-import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -87,7 +88,7 @@ export function EnvironmentHardwareSection(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   // The query polls, so it runs only while this screen is the one on top.
   const focused = useIsFocused();
   const { data, error } = useEnvironmentQuery(

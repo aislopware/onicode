@@ -5,15 +5,18 @@ import {
   hostPressureCulprit,
   hostPressureRanking,
 } from "@onicode/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { environmentPresentations } from "../../state/presentation";
 import { hostPressureAgentUsage } from "./SidebarHostPressureWarning";
 
 /** Selects primitives and the server's own agent object, so only culprit rows re-render. */
 function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: ThreadId) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   const agent = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
     hostPressureCulprit(configs.get(environmentId)?.hostPressure, threadId),
   );
@@ -26,7 +29,7 @@ function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: Threa
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
   if (agent === null || !connected) return null;
-  const usage = hostPressureAgentUsage(gt, agent, rankedBy);
+  const usage = hostPressureAgentUsage(gt, agent, rankedBy, locale, messages);
   return rankedBy === "memory"
     ? gt("Using {usage} while memory is slowing agents down. Stopping it helps the rest.", {
         usage,

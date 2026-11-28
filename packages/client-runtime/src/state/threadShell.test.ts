@@ -117,6 +117,35 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps idle thread shells when their environment's connection flickers", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness();
+    const working = {
+      ...v2ThreadShell,
+      id: ThreadId.make("working"),
+      status: "running" as const,
+      activeRunId: RunId.make("run-working"),
+      latestRunId: RunId.make("run-working"),
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [v2ThreadShell, working],
+    });
+    const idleRef = { environmentId, threadId: v2ThreadShell.id };
+    const dispose = registry.mount(
+      Atom.make((get) => [get(threads.threadShellAtom(idleRef)), get(threads.threadShellsAtom)]),
+    );
+    const idle = registry.get(threads.threadShellAtom(idleRef));
+    for (const phase of ["reconnecting", "connected"] as const) {
+      registry.set(connectionPhaseAtom(environmentId), phase);
+      expect(registry.get(threads.threadShellAtom(idleRef))).toBe(idle);
+      const [listedIdle, listedWorking] = registry.get(threads.threadShellsAtom);
+      expect(listedIdle).toBe(idle);
+      expect(listedWorking?.connectionPhase).toBe(phase);
+    }
+    dispose();
+    registry.dispose();
+  });
+
   it("builds no child index while no child asks for input", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     let parentIdReads = 0;

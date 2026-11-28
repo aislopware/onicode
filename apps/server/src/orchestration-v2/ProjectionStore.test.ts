@@ -28,6 +28,7 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ThreadPullRequestLink,
@@ -47,6 +48,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@onicode/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
+import { findLatestTaskList } from "@onicode/shared/orchestrationV2TaskList";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -7259,6 +7261,226 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(
         snapshot.projection.providerThreads.map((thread) => thread.id),
         [ProviderThreadId.make(`provider-thread:${targetThreadId}`)],
+      );
+    }),
+  );
+
+  it.effect("hands a window the task list of the thread's own conversation", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:window-own-task-list");
+      const mainThreadId = ProviderThreadId.make("provider-thread:window-own-task-list:main");
+      const sideThreadId = ProviderThreadId.make("provider-thread:window-own-task-list:scheduled");
+      yield* projectionStore.apply({
+        id: EventId.make("event:window-own-task-list:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:window-own-task-list"),
+          title: "Scheduled fresh sessions",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: sideThreadId,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      for (const [id, firstRunOrdinal] of [
+        [mainThreadId, 1],
+        [sideThreadId, 2],
+      ] as const) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:window-own-task-list:${id}`),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id,
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      // Run 2 is an hourly schedule's fresh session, and run 3 a wake in it.
+      const runId = (ordinal: number) => RunId.make(`run:window-own-task-list:${ordinal}`);
+      for (const [ordinal, providerThreadId] of [
+        [1, mainThreadId],
+        [2, sideThreadId],
+        [3, sideThreadId],
+      ] as const) {
+        const rootNodeId = NodeId.make(`node:window-own-task-list:${ordinal}`);
+        yield* projectionStore.apply({
+          id: EventId.make(`event:window-own-task-list:run:${ordinal}`),
+          type: "run.created",
+          threadId,
+          runId: runId(ordinal),
+          nodeId: rootNodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: runId(ordinal),
+            threadId,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId: MessageId.make(`message:window-own-task-list:${ordinal}`),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+            ...(ordinal === 2 ? { freshContext: true } : {}),
+          },
+        });
+        if (ordinal === 1) continue;
+        yield* projectionStore.apply({
+          id: EventId.make(`event:window-own-task-list:prompt:${ordinal}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: runId(ordinal),
+          nodeId: rootNodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:window-own-task-list:prompt:${ordinal}`),
+            threadId,
+            runId: runId(ordinal),
+            nodeId: rootNodeId,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "system",
+            creationSource: "server",
+            messageId: MessageId.make(`message:window-own-task-list:${ordinal}`),
+            ...(ordinal === 2 ? { scheduledTaskId: ScheduledTaskId.make("task:hourly") } : {}),
+            inputIntent: "queued_turn",
+            text: ordinal === 2 ? "Check the build" : "A delegated task finished",
+            attachments: [],
+          },
+        });
+      }
+      for (const [name, ordinal] of [
+        ["main", 1],
+        ["scheduled", 3],
+      ] as const) {
+        const nodeId = NodeId.make(`node:window-own-task-list:${name}-todo`);
+        yield* projectionStore.apply({
+          id: EventId.make(`event:window-own-task-list:plan:${name}`),
+          type: "plan.updated",
+          threadId,
+          runId: runId(ordinal),
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: PlanId.make(`plan:window-own-task-list:${name}`),
+            threadId,
+            runId: runId(ordinal),
+            nodeId,
+            kind: "todo_list",
+            status: "active",
+            steps: [{ id: "step", text: name, status: "pending" }],
+          },
+        });
+      }
+
+      // The wake's work pages the schedule's run and prompt out of a short window.
+      for (const ordinal of [4, 5, 6]) {
+        const id = TurnItemId.make(`item:window-own-task-list:work:${ordinal}`);
+        yield* projectionStore.apply({
+          id: EventId.make(`event:window-own-task-list:work:${ordinal}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: runId(3),
+          nodeId: NodeId.make("node:window-own-task-list:3"),
+          driver,
+          occurredAt: now,
+          payload: {
+            id,
+            threadId,
+            runId: runId(3),
+            nodeId: NodeId.make("node:window-own-task-list:3"),
+            providerThreadId: sideThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: "Check the build",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "vp run check",
+            output: "ok",
+            exitCode: 0,
+          },
+        });
+      }
+
+      const { projection } = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+        rowLimit: 3,
+      });
+
+      assert.deepEqual(
+        {
+          plans: projection.plans.map((plan) => plan.id),
+          runs: projection.runs.map((run) => run.id),
+          providerThreads: projection.providerThreads.map((thread) => thread.id),
+          sideConversations: projection.scheduledSessionProviderThreadIds,
+        },
+        {
+          plans: [PlanId.make("plan:window-own-task-list:main")],
+          runs: [runId(1), runId(3)],
+          providerThreads: [mainThreadId, sideThreadId],
+          sideConversations: [sideThreadId],
+        },
+      );
+      // Clients pick the same list from the window as the server did from the whole history.
+      assert.strictEqual(
+        findLatestTaskList(projection)?.id,
+        PlanId.make("plan:window-own-task-list:main"),
       );
     }),
   );

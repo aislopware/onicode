@@ -5,6 +5,7 @@ import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { PR_ROW_EXIT, PR_ROW_LAYOUT } from "../pullRequestAnimations";
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { hourCycleOption } from "../../threads/messageTimestamp";
 import { useSystem24HourClock } from "../../threads/useMessageTimeFormatter";
 import { guideNoticeState } from "./reviewGuideState";
@@ -16,6 +17,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
   const gt = useGT();
   const messages = useMessages();
   const is24Hour = useSystem24HourClock();
+  const locale = useFormattingLocale();
   const notice = guideNoticeState(state, messages);
   if (notice.kind === "ready") return null;
   const compact = state.data?.guide != null;
@@ -66,7 +68,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
             <T>
               Started{" "}
               <Var>
-                {new Date(state.data.run.startedAt).toLocaleTimeString([], {
+                {new Date(state.data.run.startedAt).toLocaleTimeString(locale, {
                   hour: "2-digit",
                   minute: "2-digit",
                   ...hourCycleOption(is24Hour),

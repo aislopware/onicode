@@ -107,8 +107,20 @@ const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
 
 const MAX_PROMPT_URL_LENGTH = 300;
 
-const truncateForPrompt = (text: string): string =>
-  text.length > MAX_PROMPT_URL_LENGTH ? `${text.slice(0, MAX_PROMPT_URL_LENGTH)}…` : text;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Cuts on a grapheme boundary, so an emoji sequence or flag is never split. */
+const truncateText = (text: string, maxLength: number): string => {
+  if (text.length <= maxLength) return text;
+  let cut = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (index + segment.length > maxLength) break;
+    cut = index + segment.length;
+  }
+  return `${text.slice(0, cut)}…`;
+};
+
+const truncateForPrompt = (text: string): string => truncateText(text, MAX_PROMPT_URL_LENGTH);
 
 const permissionOrigin = (rawUrl: string | undefined): string | null => {
   if (!rawUrl) return null;
@@ -163,7 +175,7 @@ const CERTIFICATE_APPROVALS_FILE = "onicode-certificate-approvals.json";
 /** Server-chosen certificate names must not add lines or flood the prompt. */
 const promptCertificateName = (name: string): string => {
   const flat = name.replace(/\s+/g, " ").trim();
-  return flat.length > 120 ? `${flat.slice(0, 120).replace(/\p{Surrogate}$/u, "")}…` : flat;
+  return truncateText(flat, 120);
 };
 
 const promptCertificateDate = (seconds: number): string =>

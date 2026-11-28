@@ -18,7 +18,7 @@ import { normalizeThreadPullRequestKey } from "@onicode/client-runtime/thread-pu
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
-  useServerConfigs,
+  useServerConfig,
   useThreadShell,
 } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -45,11 +45,10 @@ interface PullRequestThreadLinksProps {
 }
 
 export function PullRequestThreadLinks(props: PullRequestThreadLinksProps) {
-  const configs = useServerConfigs();
-  if (
-    threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) ===
-    "unsupported"
-  ) {
+  const mode = useServerConfig(props.environmentId, (config) =>
+    threadPullRequestLinkMode(config?.environment.capabilities),
+  );
+  if (mode === "unsupported") {
     return null;
   }
   return <EnabledPullRequestThreadLinks key={`${props.environmentId}:${props.url}`} {...props} />;

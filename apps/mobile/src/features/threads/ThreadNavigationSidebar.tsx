@@ -1,6 +1,10 @@
 import type { EnvironmentId } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../state/project-icon-fallbacks";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@onicode/client-runtime/state/project-grouping";
@@ -189,6 +193,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(options.projectGroupingMode);
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -362,6 +367,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
+    projectIconFallbacksByKey,
     projectTitleByProjectKey,
     savedConnectionsById,
     listEnvironments,
@@ -397,6 +403,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 ) === selectedThreadKey)
             }
             project={projectByKey.get(pendingScopeKey) ?? null}
+            projectIconFallbacks={
+              projectIconFallbacksByKey.get(pendingScopeKey) ?? NO_PROJECT_ICON_FALLBACKS
+            }
             environmentLabel={
               Object.keys(savedConnectionsById).length > 1
                 ? (savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ?? null)
@@ -430,6 +439,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
             project={projectByKey.get(scopeKey) ?? null}
+            projectIconFallbacks={
+              projectIconFallbacksByKey.get(scopeKey) ?? NO_PROJECT_ICON_FALLBACKS
+            }
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={

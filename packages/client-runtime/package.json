@@ -103,6 +103,10 @@
       "types": "./src/hostHardware.ts",
       "default": "./src/hostHardware.ts"
     },
+    "./byteSize": {
+      "types": "./src/byteSize.ts",
+      "default": "./src/byteSize.ts"
+    },
     "./load-balancing": {
       "types": "./src/load-balancing.ts",
       "default": "./src/load-balancing.ts"
@@ -466,6 +470,10 @@
     "./state/thread-repositories": {
       "types": "./src/state/threadRepositories.ts",
       "default": "./src/state/threadRepositories.ts"
+    },
+    "./state/task-list": {
+      "types": "./src/state/taskList.ts",
+      "default": "./src/state/taskList.ts"
     },
     "./state/thread-execution": {
       "types": "./src/state/threadExecution.ts",

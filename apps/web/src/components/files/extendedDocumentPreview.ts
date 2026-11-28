@@ -104,6 +104,21 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
   if (/^true$/i.test(condition)) return true;
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(condition) ? Number(condition) !== 0 : undefined;
 }
+// A frame or note anchored in a paragraph holds its own paragraphs, whose fields do not hide this one.
+function odfParagraphHidden(paragraph: XmlNode): boolean {
+  const ownFields = (parent: XmlNode): XmlNode[] =>
+    parent.children.flatMap((child) =>
+      child.name === "text:hidden-paragraph"
+        ? [child]
+        : child.name === "text:p" || child.name === "text:h"
+          ? []
+          : ownFields(child),
+    );
+  const fields = ownFields(paragraph);
+  return fields.length > 0 && fields.every((field) => odfFieldHidden(field));
+}
+const odfSectionHidden = (node: XmlNode) =>
+  node.name === "text:section" && node.attrs["text:display"]?.trim() === "none";
 async function odfHtml(
   node: XmlNode,
   archive: OfficeArchive,
@@ -113,6 +128,7 @@ async function odfHtml(
   list: [string, number] = ["", 0],
   inOrderedList = false,
   listEnds = new Map<string, number>(),
+  listIds = new Map<string, number>(),
   hidden = false,
 ): Promise<string> {
   if (
@@ -135,19 +151,7 @@ async function odfHtml(
     if (fieldHidden === false && value !== undefined)
       return hidden ? "" : pipe(value, escape, boundedMarkup);
   }
-  if (node.name === "text:p" || node.name === "text:h") {
-    // A frame or note anchored here holds its own paragraphs, whose fields do not hide this one.
-    const ownFields = (parent: XmlNode): XmlNode[] =>
-      parent.children.flatMap((child) =>
-        child.name === "text:hidden-paragraph"
-          ? [child]
-          : child.name === "text:p" || child.name === "text:h"
-            ? []
-            : ownFields(child),
-      );
-    const fields = ownFields(node);
-    if (fields.length && fields.every((field) => odfFieldHidden(field))) return "";
-  }
+  if ((node.name === "text:p" || node.name === "text:h") && odfParagraphHidden(node)) return "";
   if (node.name === "text:note") {
     const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
     const [body] = find(node, "text:note-body");
@@ -185,7 +189,7 @@ async function odfHtml(
       "text:bibliography-source",
       "table:covered-table-cell",
     ].includes(node.name) ||
-    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none")
+    odfSectionHidden(node)
   )
     return "";
   const childImageAlt =
@@ -228,6 +232,23 @@ async function odfHtml(
               !!level.attrs["style:num-format"],
           )
       : undefined;
+  // A list split by a paragraph continues the one it names, or the last one in its style and level.
+  // Read before the children so a list nested inside this one cannot stand in for the one before it.
+  // A list named by its xml:id continues across cells and shapes; style and level do not.
+  const styleKey = `${nextList[0]}\n${nextList[1]}`;
+  const continueList = node.attrs["text:continue-list"];
+  const continuedFrom = !numberingLevel
+    ? undefined
+    : continueList !== undefined
+      ? listIds.get(continueList)
+      : node.attrs["text:continue-numbering"] === "true"
+        ? listEnds.get(styleKey)
+        : undefined;
+  // A cell or shape numbers its lists apart from the flow around it, as notes do.
+  const childListEnds =
+    node.name === "table:table-cell" || node.name.startsWith("draw:")
+      ? new Map<string, number>()
+      : listEnds;
   for (const child of node.children)
     children += await odfHtml(
       child,
@@ -237,7 +258,8 @@ async function odfHtml(
       repeatedRow,
       nextList,
       numberingLevel !== undefined,
-      listEnds,
+      childListEnds,
+      listIds,
       childHidden,
     );
   if (paragraph && childHidden && !children) return "";
@@ -263,12 +285,6 @@ async function odfHtml(
       : tag === "td"
         ? repeat(node.attrs["table:number-columns-repeated"], TABLE_PREVIEW_MAX_COLUMNS)
         : 1;
-  // A list split by a paragraph continues the one it names, or the last one in its style and level.
-  const styleKey = `${nextList[0]}\n${nextList[1]}`;
-  const continueKey =
-    node.attrs["text:continue-list"] ??
-    (node.attrs["text:continue-numbering"] === "true" ? styleKey : undefined);
-  const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   const start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
@@ -278,7 +294,7 @@ async function odfHtml(
     for (const item of node.children)
       if (item.name === "text:list-item") last = odfListStart(item) ?? last + 1;
     listEnds.set(styleKey, last);
-    if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
+    if (node.attrs["xml:id"]) listIds.set(node.attrs["xml:id"], last);
   }
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
@@ -297,23 +313,33 @@ async function odfHtml(
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
-// A drawing can contain paragraphs of its own, even when anchored inside cell text.
-function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
-  if (node.name.startsWith("draw:")) return undefined;
-  let children: XmlNode[] | undefined;
-  for (const [index, child] of node.children.entries()) {
-    const content = withoutOdsDrawings(child);
-    if (content !== child) children ??= node.children.slice(0, index);
-    if (content) children?.push(content);
+// Comments and shapes anchored to a cell float over the sheet, even inside its text; their text
+// is not the cell's value.
+const odsCellAside = (node: XmlNode) =>
+  node.name === "office:annotation" || node.name.startsWith("draw:");
+function odsCellParagraphs(node: XmlNode): XmlNode[] {
+  return node.children.flatMap((child) =>
+    odsCellAside(child) || odfSectionHidden(child)
+      ? []
+      : child.name === "text:p"
+        ? odfParagraphHidden(child)
+          ? []
+          : [child]
+        : odsCellParagraphs(child),
+  );
+}
+function odsParagraphText(node: XmlNode): string {
+  if (odsCellAside(node)) return "";
+  if (node.name === "text:hidden-text") {
+    const fieldHidden = odfFieldHidden(node);
+    const value = node.attrs["text:string-value"];
+    if (fieldHidden) return "";
+    if (fieldHidden === false && value !== undefined) return value;
   }
-  return children ? { ...node, children } : node;
+  return node.children.length ? node.children.map(odsParagraphText).join("") : text(node);
 }
 function odsCellText(cell: XmlNode): string {
-  const paragraphs = cell.children
-    .filter((child) => child.name !== "office:annotation")
-    .map(withoutOdsDrawings)
-    .flatMap((child) => (!child ? [] : child.name === "text:p" ? [child] : find(child, "text:p")))
-    .map(text);
+  const paragraphs = odsCellParagraphs(cell).map(odsParagraphText);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
 }
 export async function openDocument(
@@ -521,7 +547,8 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: terminalOutputCollapseRedraws(terminalOutputPlainText(group.text)),
+            // The cap applies to the merged stream, not to each saved record of it.
+            text: terminalOutputCollapseRedraws(terminalOutputPlainText(notebookText(group.text))),
           };
         }
         const output = record(group.output);
@@ -614,6 +641,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     deleted: false,
     hiddenText: false,
     inTable: false,
+    // A text box in a cell resets its paragraphs with \pard but stays on the row.
+    inCell: false,
+    textBox: false,
     bold: false,
     italic: false,
     underline: false,
@@ -648,13 +678,32 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     completedLength += html.length;
     html = notes = "";
     nestedRowEnd = -1;
+    textBoxEnd = -1;
   };
   let nestedRowEnd = -1;
   let run = "";
   let fallback = 0;
   const hidden = () => state.skip || state.deleted || state.hiddenText;
+  const onRow = () => state.inTable || state.inCell;
   // A table cell's lines share its column, so the row stays on one line.
-  const lineBreak = () => (state.inTable ? " " : "<br>");
+  const lineBreak = () => (onRow() ? " " : "<br>");
+  // A text box holds its own paragraphs: its edges start a line, or space it from text on a row.
+  let softSpace = false;
+  // Where a text box ended its line, so a paragraph mark right after it adds no blank line.
+  let textBoxEnd = -1;
+  const textBoxEdge = (closing = false) => {
+    if (hidden()) return;
+    if (onRow()) softSpace = true;
+    else {
+      if (html && !html.endsWith("<br>")) html += "<br>";
+      if (closing) textBoxEnd = html.length;
+    }
+  };
+  // Only the first paragraph mark after a text box is the one the box already ended.
+  const paragraphMark = () => {
+    if (html.length === textBoxEnd) textBoxEnd = -1;
+    else html += lineBreak();
+  };
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
   const decodeBytes = () => {
@@ -671,6 +720,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (completedLength + html.length + run.length > 8 * 1024 * 1024)
       throw new PreviewError({ code: "rtf-too-much-content" });
     if (!run) return;
+    if (softSpace && /^\S/.test(run) && html && !/(?:\s|<br>)$/.test(html)) html += " ";
+    softSpace = false;
     let span = run;
     if (state.bold) span = `<strong>${span}</strong>`;
     if (state.italic) span = `<em>${span}</em>`;
@@ -696,6 +747,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (!hidden()) encoded[encodedLength++] = value;
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
+  const keptDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![a-z])/iy;
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
@@ -714,10 +766,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         completedLength += html.length;
         html = noteParent;
         noteDepth = undefined;
+        textBoxEnd = -1;
       }
       const parent = stack.pop();
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
+      const textBox = state.textBox;
       state = parent;
+      if (textBox && !state.textBox) textBoxEdge(true);
     } else if (char === "\\") {
       const next = source[i];
       if (next === "'") {
@@ -738,12 +793,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (fallback === 0 && !/^uc?-?\d/.test(source.slice(i, i + 4))) flush();
       if (next === "*") {
         // Optional destinations are skipped, but a text box or footnote keeps its text there.
-        const keptDestination = /^\*[\r\n]*\\(?:shpinst|footnote)(?![a-z])/i.test(
-          source.slice(i, i + 16),
-        );
+        keptDestination.lastIndex = i;
+        const keep = keptDestination.test(source);
         i++;
         if (fallback > 0) fallback--;
-        else if (!keptDestination) state.skip = true;
+        else if (!keep) state.skip = true;
         continue;
       }
       const match = /^([a-z]+)(-?\d+)? ?/i.exec(source.slice(i));
@@ -753,7 +807,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         // Any control symbol is one character of a Unicode fallback.
         else if (fallback > 0) fallback--;
         // A backslash before a line break is \par; TextEdit ends paragraphs this way.
-        else if ((next === "\n" || next === "\r") && !hidden()) html += lineBreak();
+        else if ((next === "\n" || next === "\r") && !hidden()) paragraphMark();
         i++;
         continue;
       }
@@ -853,8 +907,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "deleted") state.deleted = arg !== 0;
       else if (word === "v") state.hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
-      else if (word === "intbl" || word === "pard") state.inTable = word === "intbl";
-      else if (word === "plain")
+      else if (word === "intbl" || word === "pard") state.inTable = word === "intbl" && arg !== 0;
+      else if (word === "shptxt") {
+        state.inCell ||= state.inTable;
+        state.textBox = true;
+        textBoxEdge();
+      } else if (word === "plain")
         state = {
           ...state,
           deleted: false,
@@ -878,7 +936,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fallback = state.uc;
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
-        else [noteDepth, noteParent, html] = [stack.length, html, ""];
+        else {
+          // The note's text sits below the page, apart from the table row that cites it.
+          [noteDepth, noteParent, html, textBoxEnd] = [stack.length, html, "", -1];
+          state = { ...state, inTable: false, inCell: false };
+        }
       } else if (word === "chftn" && !hidden())
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
       else if (!hidden() && word === "page") finishPage();
@@ -892,7 +954,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           html = html.slice(0, nestedRowEnd);
         else html += "<br>";
         nestedRowEnd = -1;
-      } else if (!hidden() && (word === "par" || word === "line")) html += lineBreak();
+      } else if (!hidden() && word === "par") paragraphMark();
+      else if (!hidden() && word === "line") html += lineBreak();
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
       else if (!hidden() && (word === "sect" || word === "column")) {
         if (html && !html.endsWith("<br>")) html += "<br>";

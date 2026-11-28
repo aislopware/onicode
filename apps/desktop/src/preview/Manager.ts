@@ -10,6 +10,7 @@ import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
+  DesktopPreviewAuthRequest,
   DesktopPreviewColorScheme,
   DesktopPreviewFavicon,
   DesktopPreviewFindResultEvent,
@@ -448,6 +449,21 @@ type OpenLinkListener = (event: DesktopPreviewOpenLinkEvent) => Effect.Effect<vo
 
 type FindResultListener = (event: DesktopPreviewFindResultEvent) => Effect.Effect<void>;
 
+type AuthRequestsListener = (
+  requests: ReadonlyArray<DesktopPreviewAuthRequest>,
+) => Effect.Effect<void>;
+
+interface PendingAuth {
+  readonly request: DesktopPreviewAuthRequest;
+  readonly webContentsId: number;
+  readonly answer: (username?: string, password?: string) => void;
+}
+
+interface AuthCredentials {
+  readonly username: string;
+  readonly password: string;
+}
+
 const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["command"]> = new Set([
   "preview.find",
   "preview.zoomIn",
@@ -590,6 +606,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pointerEventListenersRef = yield* Ref.make<ReadonlySet<PointerEventListener>>(new Set());
   const openLinkListenersRef = yield* Ref.make<ReadonlySet<OpenLinkListener>>(new Set());
   const findResultListenersRef = yield* Ref.make<ReadonlySet<FindResultListener>>(new Set());
+  const authRequestsListenersRef = yield* Ref.make<ReadonlySet<AuthRequestsListener>>(new Set());
+  // Electron calls login handlers on the main thread, so a plain map needs no lock.
+  const pendingAuth = new Map<string, PendingAuth>();
+  let nextAuthRequestId = 0;
   const recordingInputListenersRef = yield* Ref.make<ReadonlySet<RecordingInputListener>>(
     new Set(),
   );
@@ -857,7 +877,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   const deliverEvent = (
-    eventKind: "state-change" | "recording-input" | "pointer-event" | "open-link" | "find-result",
+    eventKind:
+      | "state-change"
+      | "recording-input"
+      | "pointer-event"
+      | "open-link"
+      | "find-result"
+      | "auth-requests",
     tabId: string,
     delivery: () => Effect.Effect<void>,
   ) =>
@@ -872,6 +898,60 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
+
+  const listAuthRequests = Effect.sync(() =>
+    Array.from(pendingAuth.values(), ({ request }) => request),
+  );
+  const publishAuthRequests = Effect.fn("PreviewManager.publishAuthRequests")(function* (
+    tabId: string,
+  ) {
+    const requests = yield* listAuthRequests;
+    const listeners = yield* Ref.get(authRequestsListenersRef);
+    yield* Effect.forEach(
+      listeners,
+      (listener) => deliverEvent("auth-requests", tabId, () => listener(requests)),
+      { discard: true },
+    );
+  });
+  /** Answers every pending challenge that matches; null cancels. */
+  const settleAuth = (
+    matches: (pending: PendingAuth) => boolean,
+    credentials: AuthCredentials | null,
+  ): boolean => {
+    let settled = false;
+    for (const [requestId, pending] of pendingAuth) {
+      if (!matches(pending)) continue;
+      pendingAuth.delete(requestId);
+      settled = true;
+      try {
+        if (credentials === null) pending.answer();
+        else pending.answer(credentials.username, credentials.password);
+      } catch (cause) {
+        runFork(
+          Effect.logWarning("Could not answer a preview HTTP auth challenge.", {
+            requestId,
+            cause,
+          }),
+        );
+      }
+    }
+    return settled;
+  };
+  const resolveAuthRequest = Effect.fn("PreviewManager.resolveAuthRequest")(function* (
+    requestId: string,
+    credentials: AuthCredentials | null,
+  ) {
+    const pending = pendingAuth.get(requestId);
+    if (pending === undefined) return;
+    const { tabId, origin, realm } = pending.request;
+    // As in Chrome, one answer serves every challenge of the tab for the same realm.
+    settleAuth(
+      ({ request }) =>
+        request.tabId === tabId && request.origin === origin && request.realm === realm,
+      credentials,
+    );
+    yield* publishAuthRequests(tabId);
+  });
 
   const emit = Effect.fn("PreviewManager.emit")(function* (tabId: string, state: PreviewTabState) {
     const listeners = yield* Ref.get(listenersRef);
@@ -1278,11 +1358,53 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
         }),
       );
+    /** Detaches each open popup's listeners, by its webContents id. */
+    const popups = new Map<number, () => void>();
+    const dropAuthRequests = (contentsId?: number) =>
+      settleAuth(
+        ({ webContentsId }) =>
+          contentsId === undefined
+            ? webContentsId === wc.id || popups.has(webContentsId)
+            : webContentsId === contentsId,
+        null,
+      )
+        ? publishAuthRequests(tabId)
+        : Effect.void;
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
-      if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+      if (event.isMainFrame && !event.isSameDocument) {
+        cancelFaviconCapture();
+        // A challenge never follows its own navigation's start, so a pending one is abandoned.
+        runFork(dropAuthRequests(wc.id));
+      }
     };
+    // A popup's challenges are shown on the tab that opened it.
+    const loginFor =
+      (contents: Electron.WebContents) =>
+      (
+        event: Electron.Event,
+        details: Electron.AuthenticationResponseDetails,
+        authInfo: Electron.AuthInfo,
+        callback: (username?: string, password?: string) => void,
+      ) => {
+        // Proxy challenges stay with LoopbackTunnel and Electron's default.
+        if (authInfo.isProxy) return;
+        event.preventDefault();
+        const requestId = `preview-auth-${nextAuthRequestId++}`;
+        pendingAuth.set(requestId, {
+          request: {
+            requestId,
+            tabId,
+            origin: safeHttpOrigin(details.url) ?? `${authInfo.host}:${authInfo.port}`,
+            realm: authInfo.realm,
+          },
+          webContentsId: contents.id,
+          answer: callback,
+        });
+        runFork(publishAuthRequests(tabId));
+      };
+    const login = loginFor(wc);
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
     ) => runFork(syncTabAudible(tabId, wc, event.audible));
@@ -1563,6 +1685,27 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
+      const popup = window.webContents;
+      const popupId = popup.id;
+      const popupLogin = loginFor(popup);
+      const popupNavigationStarted = (
+        event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+      ) => {
+        if (event.isMainFrame && !event.isSameDocument) runFork(dropAuthRequests(popupId));
+      };
+      const popupDestroyed = () => {
+        popups.delete(popupId);
+        runFork(dropAuthRequests(popupId));
+      };
+      popup.on("login", popupLogin);
+      popup.on("did-start-navigation", popupNavigationStarted);
+      popup.once("destroyed", popupDestroyed);
+      // A popup can outlive its opener; it stops asking on the closed tab's behalf.
+      popups.set(popupId, () => {
+        popup.off("login", popupLogin);
+        popup.off("did-start-navigation", popupNavigationStarted);
+        popup.off("destroyed", popupDestroyed);
+      });
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {
@@ -1653,6 +1796,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("did-fail-load", failed as never);
         wc.off("audio-state-changed", audioStateChanged);
         wc.off("found-in-page", foundInPage as never);
+        wc.off("login", login);
         wc.off("did-create-window", windowCreated);
         wc.off("before-input-event", beforeInput);
         wc.off("before-mouse-event", beforeMouse);
@@ -1661,6 +1805,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys();
       }).pipe(Effect.ignore),
+    );
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.gen(function* () {
+        const dropped = dropAuthRequests();
+        for (const [popupId, detach] of popups) {
+          yield* attempt(
+            { operation: "detachPopupListeners", tabId, webContentsId: popupId },
+            detach,
+          ).pipe(Effect.ignore);
+        }
+        popups.clear();
+        yield* dropped;
+      }),
     );
     const install = Effect.fn("PreviewManager.installWebContentsListeners")(function* () {
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
@@ -1676,6 +1834,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.on("did-fail-load", failed as never);
         wc.on("audio-state-changed", audioStateChanged);
         wc.on("found-in-page", foundInPage as never);
+        wc.on("login", login);
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
@@ -3737,6 +3896,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         Ref.set(pointerEventListenersRef, new Set()),
         Ref.set(openLinkListenersRef, new Set()),
         Ref.set(findResultListenersRef, new Set()),
+        Ref.set(authRequestsListenersRef, new Set()),
         Ref.set(recordingInputListenersRef, new Set()),
       ],
       { discard: true },
@@ -3794,6 +3954,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     subscribeOpenLinks: (listener: OpenLinkListener) => subscribe(openLinkListenersRef, listener),
     subscribeFindResults: (listener: FindResultListener) =>
       subscribe(findResultListenersRef, listener),
+    subscribeAuthRequests: (listener: AuthRequestsListener) =>
+      subscribe(authRequestsListenersRef, listener),
+    listAuthRequests,
+    resolveAuthRequest,
     subscribeRecordingInputs: (listener: RecordingInputListener) =>
       subscribe(recordingInputListenersRef, listener),
     subscribeStateChanges: (listener: Listener) => subscribe(listenersRef, listener),
@@ -4051,6 +4215,15 @@ export class PreviewManager extends Context.Service<
     readonly subscribeFindResults: (
       listener: FindResultListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    /** Every pending HTTP auth challenge, on each change. */
+    readonly subscribeAuthRequests: (
+      listener: AuthRequestsListener,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly listAuthRequests: Effect.Effect<ReadonlyArray<DesktopPreviewAuthRequest>>;
+    readonly resolveAuthRequest: (
+      requestId: string,
+      credentials: AuthCredentials | null,
+    ) => Effect.Effect<void>;
     readonly subscribeRecordingInputs: (
       listener: RecordingInputListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
@@ -4205,6 +4378,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,
     subscribeFindResults: operations.subscribeFindResults,
+    subscribeAuthRequests: operations.subscribeAuthRequests,
+    listAuthRequests: operations.listAuthRequests,
+    resolveAuthRequest: operations.resolveAuthRequest,
     subscribeRecordingInputs: operations.subscribeRecordingInputs,
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));

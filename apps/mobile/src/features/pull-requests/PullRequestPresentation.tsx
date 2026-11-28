@@ -8,6 +8,7 @@ import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -82,18 +83,19 @@ export function PullRequestDiffStats(props: {
   readonly compact?: boolean;
 }) {
   const textSize = props.compact ? "text-2xs" : "text-xs";
+  const locale = useFormattingLocale();
   return (
     <View className="shrink-0 flex-row items-center gap-2">
       {!props.compact || props.additions > 0 ? (
         <Text
           className={cn(textSize, "font-oni-medium tabular-nums text-adaptive-emerald-600-400")}
         >
-          +{props.additions.toLocaleString()}
+          +{props.additions.toLocaleString(locale)}
         </Text>
       ) : null}
       {!props.compact || props.deletions > 0 ? (
         <Text className={cn(textSize, "font-oni-medium tabular-nums text-danger-foreground")}>
-          −{props.deletions.toLocaleString()}
+          −{props.deletions.toLocaleString(locale)}
         </Text>
       ) : null}
     </View>

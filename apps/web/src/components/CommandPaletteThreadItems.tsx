@@ -34,6 +34,10 @@ import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../hooks/useProjectIconFallbacks";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
@@ -127,6 +131,7 @@ function useThreadActionItems(input: {
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
   const { projectByKey } = useProjectLookups();
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey();
   return buildThreadActionItems(
     {
       threads,
@@ -157,6 +162,10 @@ function useThreadActionItems(input: {
         return (
           <ThreadCommandSubtitle
             project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+            projectIconFallbacks={
+              projectIconFallbacksByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+              NO_PROJECT_ICON_FALLBACKS
+            }
             projectTitle={projectTitle ?? null}
             environmentLabel={
               projectEnvironmentLocationById.get(thread.environmentId)?.label ??

@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m, type MessageResolver } from "~/i18n/messages";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -132,6 +133,7 @@ export function AttachmentFilePreview(props: {
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const more = useMoreCharactersLabel();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -429,7 +431,7 @@ export function AttachmentFilePreview(props: {
           </span>
           {props.sizeBytes > 0 ? (
             <span className="ml-2 shrink-0 text-muted-foreground">
-              {formatAttachmentSize(props.sizeBytes, messages)}
+              {formatAttachmentSize(props.sizeBytes, locale, messages)}
             </span>
           ) : null}
         </div>
@@ -522,7 +524,7 @@ export function AttachmentFilePreview(props: {
           {props.sizeBytes > 0
             ? gt(
                 "Preview limited to the first 1 MB of a {size} byte file. Save the file to read it in full.",
-                { size: props.sizeBytes.toLocaleString() },
+                { size: props.sizeBytes.toLocaleString(locale) },
               )
             : gt("Preview limited to the first 1 MB. Save the file to read it in full.")}
         </FileSurfaceNotice>

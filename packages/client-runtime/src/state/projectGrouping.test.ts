@@ -8,6 +8,7 @@ import {
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
   pickableProjectGroups,
+  projectIconFallbacksByKey,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
@@ -653,11 +654,41 @@ describe("sortProjectsByGroupOrder", () => {
 });
 
 describe("groupIconFallbacks", () => {
-  it("lists the group's other members in order, leaving out its representative", () => {
+  it("lists the group's other open members in order, leaving out its representative", () => {
     const remote = EnvironmentId.make("remote");
     const root = makeProject("root", "/work/onicode");
     const web = makeProject("web", "/work/onicode/apps/web");
     const remoteRoot = makeProject("root", "/work/onicode", { environmentId: remote });
-    expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
+    const archived = makeProject("docs", "/work/onicode/apps/docs", {
+      archivedAt: "2026-07-02T00:00:00.000Z",
+    });
+    expect(groupIconFallbacks([web, archived, root, remoteRoot], root)).toEqual([web, remoteRoot]);
+  });
+
+  it("keys grouped members' fallbacks by project and keeps arrays whose members are unchanged", () => {
+    const root = makeProject("root", "/work/onicode");
+    const web = makeProject("web", "/work/onicode/apps/web");
+    const alone = makeProject("alone", "/work/alone", { repositoryIdentity: null });
+    const grouping = settings("repository");
+    const first = projectIconFallbacksByKey({ projects: [root, web, alone], settings: grouping });
+    expect(first).toEqual(
+      new Map([
+        [`${environmentId}:root`, [web]],
+        [`${environmentId}:web`, [root]],
+      ]),
+    );
+
+    const renamedAlone = { ...alone, title: "Alone" };
+    expect(
+      projectIconFallbacksByKey({ projects: [root, web, renamedAlone], settings: grouping }, first),
+    ).toBe(first);
+
+    const renamedWeb = { ...web, title: "Web" };
+    const next = projectIconFallbacksByKey(
+      { projects: [root, renamedWeb, renamedAlone], settings: grouping },
+      first,
+    );
+    expect(next.get(`${environmentId}:root`)).toEqual([renamedWeb]);
+    expect(next.get(`${environmentId}:web`)).toBe(first.get(`${environmentId}:web`));
   });
 });

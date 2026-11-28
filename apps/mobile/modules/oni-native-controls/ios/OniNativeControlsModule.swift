@@ -104,6 +104,12 @@ public final class OniNativeControlsModule: Module {
 
     Function("timerClockFrames") { OniTimerClockSleep.frames }
 
+    // Hermes builds each Intl locale from an identifier, which drops the 24-Hour Time setting.
+    Function("is24HourFormat") { () -> Bool in
+      let cycle = Locale.autoupdatingCurrent.hourCycle
+      return cycle == .zeroToTwentyThree || cycle == .oneToTwentyFour
+    }
+
     // A tap can reach JS before the old viewer's close does; this tells it whether that viewer is gone.
     // A presentation main has not started yet reads as still open.
     Function("isFilePreviewFinished") { (identifier: String) -> Bool in

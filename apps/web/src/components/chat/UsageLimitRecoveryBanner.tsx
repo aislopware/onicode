@@ -8,6 +8,7 @@ import {
 } from "@onicode/contracts";
 import { type TimestampFormat } from "@onicode/contracts/settings";
 import { deadlineStore } from "@onicode/client-runtime/clock";
+import { isIndefiniteSnooze } from "@onicode/client-runtime/state/thread-settled";
 import {
   limitRecoveryOwnsSnooze,
   limitRecoveryResumeTiming,
@@ -107,13 +108,15 @@ export function usageLimitRecoveryBannerItem(
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
   const resetDescription =
-    formattedTime !== null
-      ? resumesUpcoming
-        ? resolve(msg("Resumes {time}", { time: formattedTime }))
-        : resetPassed
-          ? resolve(msg("Reset {time}", { time: formattedTime }))
-          : resolve(msg("Resets {time}", { time: formattedTime }))
-      : resolve(msg("Reset time unavailable; retry manually"));
+    resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt)
+      ? resolve(msg("Resumes when woken", { $context: "an indefinitely snoozed thread" }))
+      : formattedTime !== null
+        ? resumesUpcoming
+          ? resolve(msg("Resumes {time}", { time: formattedTime }))
+          : resetPassed
+            ? resolve(msg("Reset {time}", { time: formattedTime }))
+            : resolve(msg("Resets {time}", { time: formattedTime }))
+        : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,

@@ -150,7 +150,7 @@ import { PublicAccessSettings } from "./PublicAccessSettings";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import {
   EmptyRemoteEnvironments,
-  LocalEnvironmentMcpUrlRow,
+  EnvironmentMcpUrlRow,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
@@ -1420,10 +1420,10 @@ function ConnectionsSettingsContent({
             {accessServerConfig?.environment.capabilities.tailnetDevices === true
               ? renderTailnetSignInRow()
               : null}
-            {isPrimaryAccess && accessEnvironment && accessEnvironmentId !== null ? (
-              <LocalEnvironmentMcpUrlRow
+            {accessEnvironment && accessEnvironmentId !== null ? (
+              <EnvironmentMcpUrlRow
                 environmentId={accessEnvironmentId}
-                entry={accessEnvironment.entry}
+                environment={accessEnvironment}
                 publicAccess={
                   accessServerConfig?.environment.capabilities.webhookSchedules === true
                 }

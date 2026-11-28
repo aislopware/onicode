@@ -6,7 +6,7 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@onicode/contracts";
+import type { ContextMenuSource, EnvironmentId, ProjectEntry, ThreadId } from "@onicode/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@onicode/shared/composerTrigger";
@@ -56,6 +56,8 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
+  /** The thread whose workspace this is; null while it is a draft. */
+  threadId?: ThreadId | null;
   cwd: string;
   projectName: string;
   selectedPath: string | null;
@@ -187,6 +189,7 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostFolder = false,
   answersPanelFind = false,
+  threadId = null,
 }: FileBrowserPanelProps) {
   const panelPath = (relativePath: string) =>
     hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
@@ -195,7 +198,7 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
-  const downloadFile = useFileDownload(environmentId);
+  const downloadFile = useFileDownload(environmentId, threadId);
   const {
     entries: directoryEntries,
     load,
@@ -289,7 +292,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, relativePath);
+          void downloadFile?.(cwd, joinHostPath(cwd, relativePath));
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {

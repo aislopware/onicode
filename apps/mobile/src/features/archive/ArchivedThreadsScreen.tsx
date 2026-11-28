@@ -30,6 +30,11 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../state/project-icon-fallbacks";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
@@ -128,6 +133,7 @@ type ArchivedThreadListItem =
       readonly environmentLabel: string | null;
       readonly environmentMachine: EnvironmentMachineKind;
       readonly project: EnvironmentProject;
+      readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
     }
   | {
       readonly kind: "thread";
@@ -142,6 +148,7 @@ function ProjectGroupLabel(props: {
   readonly environmentLabel: string | null;
   readonly environmentMachine: EnvironmentMachineKind;
   readonly project: EnvironmentProject;
+  readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
 }) {
   return (
     <View className="flex-row items-center gap-2.5 px-1 pb-2">
@@ -152,6 +159,7 @@ function ProjectGroupLabel(props: {
         projectTitle={props.project.title}
         size={18}
         workspaceRoot={props.project.workspaceRoot}
+        fallbackProjects={props.projectIconFallbacks}
       />
       <Text
         className="flex-1 text-xs font-oni-medium tracking-[0.5px] uppercase text-foreground-muted"
@@ -317,6 +325,8 @@ export function ArchivedThreadsScreen(props: {
     [props.environments],
   );
   const serverConfigs = useServerConfigs();
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
     for (const group of props.groups) {
@@ -329,6 +339,9 @@ export function ArchivedThreadsScreen(props: {
           serverConfigs.get(group.project.environmentId) ?? null,
         ),
         project: group.project,
+        projectIconFallbacks:
+          projectIconFallbacksByKey.get(`${group.project.environmentId}:${group.project.id}`) ??
+          NO_PROJECT_ICON_FALLBACKS,
       });
 
       group.threads.forEach((thread, index) => {
@@ -343,7 +356,7 @@ export function ArchivedThreadsScreen(props: {
       });
     }
     return items;
-  }, [environmentLabelsById, props.groups, serverConfigs]);
+  }, [environmentLabelsById, projectIconFallbacksByKey, props.groups, serverConfigs]);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();
@@ -365,6 +378,7 @@ export function ArchivedThreadsScreen(props: {
             environmentLabel={item.environmentLabel}
             environmentMachine={item.environmentMachine}
             project={item.project}
+            projectIconFallbacks={item.projectIconFallbacks}
           />
         </View>
       );

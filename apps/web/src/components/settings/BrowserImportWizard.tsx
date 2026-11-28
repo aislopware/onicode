@@ -5,6 +5,7 @@ import type { BROWSER_IMPORT_FAILURE_COPY, BrowserImportSource } from "@onicode/
 import { ArrowDownIcon, ArrowRightIcon, CheckIcon, HardDriveIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { cn, randomUUID } from "~/lib/utils";
@@ -222,13 +223,17 @@ function QuitStep({
   );
 }
 
-function cookieCountLabel(count: number | undefined, resolve: MessageResolver): string | undefined {
+function cookieCountLabel(
+  count: number | undefined,
+  resolve: MessageResolver,
+  locale: string | undefined,
+): string | undefined {
   if (count === undefined) return undefined;
   if (count === 0) return resolve(msg("no cookies"));
   return resolve(
     msg("{count, plural, one {{formatted} cookie} other {{formatted} cookies}}", {
       count,
-      formatted: count.toLocaleString(),
+      formatted: count.toLocaleString(locale),
     }),
   );
 }
@@ -361,6 +366,7 @@ function ConfigureStep({
 }: ConfigureStepProps) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const targetMissing =
     target.kind === "existing" &&
     !targetProfiles.some((profile) => profile.id === target.profileId);
@@ -397,7 +403,7 @@ function ConfigureStep({
                 key={profile.directory}
                 selected={sourceProfileDirectory === profile.directory}
                 title={profile.name}
-                subtitle={cookieCountLabel(profile.cookieCount, m)}
+                subtitle={cookieCountLabel(profile.cookieCount, m, locale)}
                 onSelect={() => onSourceProfileChange(profile.directory)}
               />
             ))}
@@ -565,6 +571,7 @@ function DoneStep({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const environment = destinationEnvironmentName;
   return (
     <>
@@ -573,12 +580,12 @@ function DoneStep({
           {imported > 0
             ? gt(
                 "{count, plural, one {Imported {formatted} cookie} other {Imported {formatted} cookies}}",
-                { count: imported, formatted: imported.toLocaleString() },
+                { count: imported, formatted: imported.toLocaleString(locale) },
               )
             : skipped > 0
               ? gt(
                   "{count, plural, one {Skipped {formatted} cookie} other {Skipped {formatted} cookies}}",
-                  { count: skipped, formatted: skipped.toLocaleString() },
+                  { count: skipped, formatted: skipped.toLocaleString(locale) },
                 )
               : gt("No cookies found")}
         </DialogTitle>
@@ -589,7 +596,7 @@ function DoneStep({
                   "{count, plural, one {Added to {target} for {environment}. {formatted} cookie skipped.} other {Added to {target} for {environment}. {formatted} cookies skipped.}}",
                   {
                     count: skipped,
-                    formatted: skipped.toLocaleString(),
+                    formatted: skipped.toLocaleString(locale),
                     target: targetName,
                     environment,
                   },

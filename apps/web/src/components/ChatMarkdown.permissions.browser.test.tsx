@@ -122,7 +122,7 @@ vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state
 vi.mock(import("../state/portForwards"), async (original) => ({
   ...(await original()),
   canForwardPorts: () => true,
-  useForwardLocality: () => "remote" as const,
+  readForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
   forwardPort: (async (environmentId: string, remotePort: number) => ({
     environmentId,
@@ -132,7 +132,7 @@ vi.mock(import("../state/portForwards"), async (original) => ({
 }));
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: (() => ({
+  readEnvironment: (() => ({
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,

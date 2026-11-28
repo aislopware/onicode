@@ -25,6 +25,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { reviewEnvironment } from "../../state/review";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   filterPullRequestTestFiles,
@@ -125,21 +126,24 @@ function logReviewDiffDiagnostic(message: string, details?: Record<string, unkno
 
 function formatHeaderDiffSummary(
   parsedDiff: ReviewParsedDiff,
-  files?: ReviewSectionItem["files"],
+  files: ReviewSectionItem["files"] | undefined,
+  locale: string,
 ): {
   readonly additions: string | null;
   readonly deletions: string | null;
 } {
   if (files) {
+    const additions = files.reduce((total, file) => total + file.additions, 0);
+    const deletions = files.reduce((total, file) => total + file.deletions, 0);
     return {
-      additions: `+${formatDiffCount(files.reduce((total, file) => total + file.additions, 0))}`,
-      deletions: `-${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
+      additions: `+${formatDiffCount(additions, locale)}`,
+      deletions: `-${formatDiffCount(deletions, locale)}`,
     };
   }
   if (parsedDiff.kind !== "files") return { additions: null, deletions: null };
   return {
-    additions: `+${formatDiffCount(parsedDiff.additions)}`,
-    deletions: `-${formatDiffCount(parsedDiff.deletions)}`,
+    additions: `+${formatDiffCount(parsedDiff.additions, locale)}`,
+    deletions: `-${formatDiffCount(parsedDiff.deletions, locale)}`,
   };
 }
 
@@ -158,6 +162,7 @@ export function useReviewDiffData(input: {
   const { draftMessage, draftContext, selectedSection, threadKey } = input;
   const messages = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const selectedSectionId = selectedSection?.id ?? null;
   const source = selectedSection?.source;
   const lazySource = source?.truncated && source.files ? source : null;
@@ -281,8 +286,8 @@ export function useReviewDiffData(input: {
     };
   }, [lazySource, previewDiff, selectedSection, patches, messages, locale]);
   const headerDiffSummary = useMemo(
-    () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files),
-    [parsedDiff, selectedSection?.files],
+    () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files, formattingLocale),
+    [parsedDiff, selectedSection?.files, formattingLocale],
   );
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
   const selectedSectionInlineComments = useMemo(() => {

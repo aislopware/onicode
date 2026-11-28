@@ -4,7 +4,7 @@ import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { useEffect, useRef, useState } from "react";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
@@ -26,7 +26,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeSearchSection } from "./ThemeSearchSection";
 import { msg, T, useGT } from "gt-react";
-import { m } from "../../i18n/messages";
+import { getFormattingLocale, m } from "../../i18n/messages";
 
 /**
  * The guard runs on the size before the bytes are ever read: a large file
@@ -43,7 +43,10 @@ function describeOversizedThemeFile(bytes: number): string | null {
   return m(
     msg(
       "That file is {size}. Theme files are only a few KB, so this one was not read (limit {limit}).",
-      { size: formatBytes(bytes), limit: formatBytes(MAX_THEME_FILE_BYTES) },
+      {
+        size: formatBytes(bytes, getFormattingLocale(), m),
+        limit: formatBytes(MAX_THEME_FILE_BYTES, getFormattingLocale(), m),
+      },
     ),
   );
 }

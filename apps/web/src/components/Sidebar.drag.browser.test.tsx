@@ -130,6 +130,7 @@ it("keeps focus in the search box when a click picks a search result", async () 
           isSettled={false}
           thread={makeThreadFixture({ title: "Invoice export" })}
           project={null}
+          projectIconFallbacks={[]}
           projectDisplayName={null}
           environmentLabel={null}
           environmentMachine="server"

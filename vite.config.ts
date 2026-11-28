@@ -307,6 +307,7 @@ export default defineConfig({
       "onicode/no-test-in-loop": "error",
       "onicode/no-test-timeout-or-unreasoned-skip": "error",
       "onicode/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }],
+      "onicode/no-system-locale-format": "error",
       "onicode/no-unscoped-has": "error",
       "onicode/no-wall-clock-in-tests": "error",
       "onicode/namespace-node-imports": "error",
@@ -323,6 +324,18 @@ export default defineConfig({
           "packages/provider-testing/**",
         ],
         rules: { "onicode/prefer-effect-fn": "off" },
+      },
+      {
+        // The server, desktop main process, and scripts have no UI language; tests compare with
+        // the system locale on purpose.
+        files: [
+          "apps/server/**",
+          "apps/desktop/**",
+          "scripts/**",
+          "**/*.{test,spec,bench}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/{test,tests,testkit,testing,fixtures}/**",
+        ],
+        rules: { "onicode/no-system-locale-format": "off" },
       },
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],

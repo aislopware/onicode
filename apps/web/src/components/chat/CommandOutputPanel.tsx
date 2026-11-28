@@ -5,7 +5,7 @@ import { T, useMessages, Var } from "gt-react";
 import { useLayoutEffect, useRef } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfig } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
@@ -13,8 +13,9 @@ import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext
 const FOLLOW_SLACK_PX = 8;
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return (
-    useServerConfigs().get(environmentId)?.environment.capabilities.commandOutputStreaming === true
+  return useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.commandOutputStreaming === true,
   );
 }
 

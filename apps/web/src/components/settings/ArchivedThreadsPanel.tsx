@@ -23,7 +23,11 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import {
+  NO_PROJECT_ICON_FALLBACKS,
+  useProjectIconFallbacksByKey,
+} from "../../hooks/useProjectIconFallbacks";
 
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -99,6 +103,7 @@ export function ArchivedThreadsPanel() {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
+  const projectIconFallbacksByKey = useProjectIconFallbacksByKey();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -160,6 +165,7 @@ export function ArchivedThreadsPanel() {
       string,
       {
         readonly project: (typeof archivedProjects)[number];
+        readonly iconFallbacks: ReadonlyArray<ProjectFaviconProject>;
         readonly title: string;
         readonly threads: Array<(typeof threads)[number]>;
       }
@@ -183,6 +189,8 @@ export function ArchivedThreadsPanel() {
         } else {
           groups.set(groupKey, {
             project,
+            iconFallbacks:
+              projectIconFallbacksByKey.get(physicalProjectKey) ?? NO_PROJECT_ICON_FALLBACKS,
             title: logicalGroup?.displayName ?? project.title,
             threads: projectThreads,
           });
@@ -352,30 +360,32 @@ export function ArchivedThreadsPanel() {
           />
         </SettingsSection>
       ) : (
-        archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
-          <SettingsSection
-            key={key}
-            id={index === 0 ? searchableSetting("archive").id : undefined}
-            title={title}
-            icon={<ProjectFavicon project={project} />}
-          >
-            {Array.from(
-              { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
-              (_, chunkIndex) => {
-                const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
-                const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
-                return (
-                  <ArchivedThreadChunk
-                    key={chunkIndex}
-                    rowCount={rows.length}
-                    initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
-                    renderRows={() => rows.map(renderRow)}
-                  />
-                );
-              },
-            )}
-          </SettingsSection>
-        ))
+        archivedGroups.map(
+          ({ key, project, iconFallbacks, title, firstRow, threads: projectThreads }, index) => (
+            <SettingsSection
+              key={key}
+              id={index === 0 ? searchableSetting("archive").id : undefined}
+              title={title}
+              icon={<ProjectFavicon project={project} fallbackProjects={iconFallbacks} />}
+            >
+              {Array.from(
+                { length: Math.ceil(projectThreads.length / ARCHIVED_ROW_CHUNK_SIZE) },
+                (_, chunkIndex) => {
+                  const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
+                  const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+                  return (
+                    <ArchivedThreadChunk
+                      key={chunkIndex}
+                      rowCount={rows.length}
+                      initiallyMounted={firstRow + start < ARCHIVED_ROW_CHUNK_SIZE}
+                      renderRows={() => rows.map(renderRow)}
+                    />
+                  );
+                },
+              )}
+            </SettingsSection>
+          ),
+        )
       )}
     </SettingsPageContainer>
   );

@@ -22,6 +22,7 @@ import { deriveThreadQueueWorkflowState } from "@onicode/client-runtime/state/th
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
+import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -31,6 +32,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { toastManager } from "../ui/toast";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m } from "../../i18n/messages";
 import { replaceComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { memo, use, useRef, useState, type ReactNode } from "react";
@@ -75,7 +77,6 @@ import {
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
-import { formatBytes } from "../../lib/formatBytes";
 import {
   asKnownContextRecord,
   resolveUserMessageContext,
@@ -129,6 +130,7 @@ function UserFileCard({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const pastedText = file.source?._tag === "pasted-text";
   const label = userMessageFileLabel(file, m);
   const extension =
@@ -149,7 +151,7 @@ function UserFileCard({
           ) : (
             <>
               {!pastedText && `${extension} · `}
-              {formatBytes(file.sizeBytes)}
+              {formatAttachmentSize(file.sizeBytes, locale, m)}
             </>
           )}
         </span>
@@ -478,6 +480,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   // A linked environment's agent sent it from a thread there.
@@ -1028,7 +1031,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                             {file.downloadable === false ? (
                               <T>Sending…</T>
                             ) : (
-                              formatBytes(file.sizeBytes)
+                              formatAttachmentSize(file.sizeBytes, locale, m)
                             )}
                           </span>
                         ) : null}

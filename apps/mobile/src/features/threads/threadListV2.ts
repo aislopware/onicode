@@ -83,10 +83,7 @@ export function resolveThreadListV2SnoozePresets(
     : [];
 }
 
-/**
- * The app's formatting locale names the weekday; times follow the device locale and its 24-hour
- * setting (undefined: the locale decides), like the app's other time labels.
- */
+/** The app's formatting locale names the weekday and time; the hour follows the device clock. */
 interface SnoozeLabelFormat {
   readonly locale?: string;
   readonly is24Hour?: boolean | undefined;
@@ -100,7 +97,7 @@ function presetOptions(
     ...(presets ? { presets } : {}),
     locale,
     formatTime: (date: Date) =>
-      date.toLocaleTimeString(undefined, {
+      date.toLocaleTimeString(locale, {
         hour: "numeric",
         minute: "2-digit",
         ...hourCycleOption(is24Hour),

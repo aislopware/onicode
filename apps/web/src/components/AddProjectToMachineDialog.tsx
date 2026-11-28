@@ -22,10 +22,11 @@ import {
 } from "@onicode/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
@@ -35,7 +36,7 @@ import {
   addProjectToMachine,
   isDefaultCopiedFile,
 } from "../lib/addProjectToMachine";
-import { formatBytes } from "../lib/formatBytes";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
 import { readProject, subscribeProject, useProject } from "../state/entities";
@@ -102,6 +103,8 @@ export function AddProjectToMachineDialogHost() {
 
 function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   const id = useId();
   const project = useProject(request.projectRef);
   const handleNewThread = useNewThreadHandler();
@@ -404,7 +407,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                           selected: selectedFiles.size,
                           total: allIgnoredFiles.data?.files.length ?? 0,
                         })}
-                        {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
+                        {selectedBytes > 0
+                          ? ` · ${formatBytes(selectedBytes, locale, messages)}`
+                          : ""}
                       </span>
                       <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
                         {allCopyableSelected
@@ -537,6 +542,8 @@ function IgnoredFileRow({
   onCheckedChange: (checked: boolean) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   const tooLarge = file.byteLength > COPYABLE_FILE_MAX_BYTES;
   return (
     <label className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm not-last:border-b has-disabled:cursor-not-allowed has-disabled:opacity-55">
@@ -547,7 +554,7 @@ function IgnoredFileRow({
       />
       <span className="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
       <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-        {tooLarge ? gt("Over 1 MB") : formatBytes(file.byteLength)}
+        {tooLarge ? gt("Over 1 MB") : formatBytes(file.byteLength, locale, messages)}
       </span>
     </label>
   );

@@ -1,5 +1,6 @@
 import type { PullRequestUpdateMethod } from "@onicode/contracts";
 import { T, useGT } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -40,6 +41,7 @@ function PullRequestBaseFreshnessWarning({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const summary =
     freshness.behindBy === null
       ? gt("This branch is out-of-date with {baseBranch}.", { baseBranch })
@@ -47,7 +49,7 @@ function PullRequestBaseFreshnessWarning({
           "{count, plural, one {This branch is out-of-date with {baseBranch} by {formatted} commit.} other {This branch is out-of-date with {baseBranch} by {formatted} commits.}}",
           {
             count: freshness.behindBy,
-            formatted: freshness.behindBy.toLocaleString(),
+            formatted: freshness.behindBy.toLocaleString(locale),
             baseBranch,
           },
         );

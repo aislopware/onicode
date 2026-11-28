@@ -1,8 +1,9 @@
 import { describeHostHardware, type HostHardwareGauge } from "@onicode/client-runtime/hostHardware";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
-import { useGT, useLocale, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
@@ -63,7 +64,7 @@ function HardwareGauge({ gauge }: { readonly gauge: HostHardwareGauge }) {
 function EnvironmentHardware({ environment }: { readonly environment: EnvironmentPresentation }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const supported = environment.serverConfig?.environment.capabilities.hostHardware === true;
   const { data, error } = useEnvironmentQuery(
     supported

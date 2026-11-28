@@ -1,6 +1,7 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { UsageProviderKind } from "@onicode/contracts";
-import { T, useGT, useLocale, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { DailyTotals, HourlyTotals } from "@onicode/shared/usageMerge";
@@ -419,7 +420,7 @@ export function UsageProviderChart({
   hour12,
 }: UsageProviderChartProps) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const m = useMessages();
   const periods = resolution === "hour" ? hours : days;
   const totals: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;

@@ -83,8 +83,8 @@ describe("formatAccessTimestamp", () => {
       },
     };
     const value = "2026-01-15T23:30:00.000Z";
-    expect(formatAccessTimestamp(value)).toBe(
-      new Intl.DateTimeFormat(undefined, {
+    expect(formatAccessTimestamp(value, "en-US")).toBe(
+      new Intl.DateTimeFormat("en-US", {
         dateStyle: "medium",
         timeStyle: "short",
         timeZone: "Asia/Tokyo",
@@ -109,6 +109,8 @@ describe("formatDesktopSshTarget", () => {
     expect(
       parseManualDesktopSshTarget({ host: formatDesktopSshTarget(target), username: "", port: "" }),
     ).toMatchObject({ username: "root", hostname: "::1", port: 2222 });
+    // ssh_config HostName [::1] reaches the target already bracketed.
+    expect(formatDesktopSshTarget({ ...target, hostname: "[::1]" })).toBe("root@[::1]:2222");
   });
 
   it("leaves IPv6 without a port and named hosts unchanged", () => {

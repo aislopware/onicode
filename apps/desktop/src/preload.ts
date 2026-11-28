@@ -487,6 +487,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     resolveTunnelAccess: (requestId, url) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_TUNNEL_ACCESS_RESOLVE_CHANNEL, { requestId, url }),
+    onAuthRequests: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, requests: unknown) => {
+        if (!Array.isArray(requests)) return;
+        listener(requests as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(IpcChannels.PREVIEW_AUTH_REQUESTS_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.PREVIEW_AUTH_REQUESTS_CHANNEL, wrappedListener);
+    },
+    listAuthRequests: () => ipcRenderer.invoke(IpcChannels.PREVIEW_AUTH_LIST_CHANNEL),
+    resolveAuthRequest: (requestId, credentials) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_AUTH_RESOLVE_CHANNEL, { requestId, credentials }),
     forwardPort: (environmentId, remotePort) =>
       ipcRenderer.invoke(IpcChannels.PORT_FORWARD_START_CHANNEL, { environmentId, remotePort }),
     stopPortForward: (environmentId, remotePort) =>

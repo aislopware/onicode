@@ -98,8 +98,8 @@ function reactedWith(
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
 export function pullRequestReactionTooltip(
   reaction: PullRequestReaction,
-  resolve: MFunctionType = mFallback,
-  locale = "en",
+  resolve: MFunctionType,
+  locale: string | undefined,
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
   const names =

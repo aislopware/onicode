@@ -1,7 +1,8 @@
 import { GTProvider } from "gt-react";
 import { useSyncExternalStore, type ReactNode } from "react";
 
-import { getFormattingLocale, getI18nSnapshot, persistGTLocale, subscribeI18n } from "./runtime";
+import { getFormattingLocale } from "./messages";
+import { getI18nSnapshot, persistGTLocale, subscribeI18n } from "./runtime";
 
 const reloadToSetting = (state: { readonly locale: string }) => persistGTLocale(state.locale);
 

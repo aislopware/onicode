@@ -6,6 +6,7 @@ import {
   limitRecoveryOwnsSnooze,
   limitRecoveryResumeTiming,
 } from "@onicode/client-runtime/state/thread-execution";
+import { isIndefiniteSnooze } from "@onicode/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@onicode/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -15,6 +16,7 @@ import {
 } from "@onicode/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
 import { T, useGT } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -36,6 +38,7 @@ export function UsageLimitRecoveryCard({
 }) {
   const gt = useGT();
   const is24Hour = useSystem24HourClock();
+  const locale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +81,7 @@ export function UsageLimitRecoveryCard({
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
+    ? new Date(shownAt).toLocaleString(locale, {
         month: "short",
         day: "numeric",
         hour: "numeric",
@@ -86,8 +89,10 @@ export function UsageLimitRecoveryCard({
         ...hourCycleOption(is24Hour),
       })
     : null;
-  const resetText =
-    resetDate === null
+  const resumesWhenWoken = resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt);
+  const resetText = resumesWhenWoken
+    ? gt("Resumes when woken.", { $context: "an indefinitely snoozed thread" })
+    : resetDate === null
       ? null
       : resumesUpcoming
         ? gt("Resumes {date}.", { date: resetDate })
@@ -194,15 +199,19 @@ export function UsageLimitRecoveryCard({
                 )
             : chatGptLimit
               ? (resetText ?? gt("Review your usage settings in ChatGPT."))
-              : resetDate !== null
-                ? resumesUpcoming
-                  ? gt("Usage limit reached. Resumes {date}.", { date: resetDate })
-                  : resetPassed
-                    ? gt("Usage limit reached. Reset {date}.", { date: resetDate })
-                    : gt("Usage limit reached. Resets {date}.", { date: resetDate })
-                : gt(
-                    "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-                  )}
+              : resumesWhenWoken
+                ? gt("Usage limit reached. Resumes when woken.", {
+                    $context: "an indefinitely snoozed thread",
+                  })
+                : resetDate !== null
+                  ? resumesUpcoming
+                    ? gt("Usage limit reached. Resumes {date}.", { date: resetDate })
+                    : resetPassed
+                      ? gt("Usage limit reached. Reset {date}.", { date: resetDate })
+                      : gt("Usage limit reached. Resets {date}.", { date: resetDate })
+                  : gt(
+                      "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+                    )}
         </Text>
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.

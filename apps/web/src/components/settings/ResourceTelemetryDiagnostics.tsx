@@ -38,6 +38,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -45,7 +46,7 @@ import {
   useResourceTelemetryHistory,
 } from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -74,8 +75,8 @@ const HISTORY_WINDOWS = [
   { label: "1h", windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
 
-function formatRate(value: number): string {
-  return `${formatBytes(value)}/s`;
+function formatRate(value: number, locale: string | undefined, messages: MessageResolver): string {
+  return `${formatBytes(value, locale, messages)}/s`;
 }
 
 function formatDurationMicros(value: number): string {
@@ -275,6 +276,8 @@ function AggregateCard({
   aggregate: ResourceTelemetryAggregate;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <div className="relative overflow-hidden border-t border-border px-4 py-4 first:border-t-0 md:border-t-0 md:border-l md:first:border-l-0 sm:px-5">
       <span className={cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)} />
@@ -290,9 +293,18 @@ function AggregateCard({
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
         <MetricPair label={gt("CPU")} value={`${aggregate.currentCpuPercent.toFixed(1)}%`} />
-        <MetricPair label={gt("Memory")} value={formatBytes(aggregate.currentRssBytes)} />
-        <MetricPair label={gt("Read")} value={formatRate(aggregate.ioReadBytesPerSecond)} />
-        <MetricPair label={gt("Write")} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
+        <MetricPair
+          label={gt("Memory")}
+          value={formatBytes(aggregate.currentRssBytes, locale, messages)}
+        />
+        <MetricPair
+          label={gt("Read")}
+          value={formatRate(aggregate.ioReadBytesPerSecond, locale, messages)}
+        />
+        <MetricPair
+          label={gt("Write")}
+          value={formatRate(aggregate.ioWriteBytesPerSecond, locale, messages)}
+        />
       </div>
     </div>
   );
@@ -402,6 +414,8 @@ function ResourceHistoryChart({
   buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   const maxCpu = resourceHistoryCpuScaleMax(buckets);
   const maxIo = Math.max(1, ...buckets.map((bucket) => bucket.ioReadBytes + bucket.ioWriteBytes));
 
@@ -426,8 +440,8 @@ function ResourceHistoryChart({
           const readings = [
             gt("CPU avg {percent}%", { percent: bucket.avgCpuPercent.toFixed(1) }),
             gt("CPU peak {percent}%", { percent: bucket.maxCpuPercent.toFixed(1) }),
-            gt("Read {bytes}", { bytes: formatBytes(bucket.ioReadBytes) }),
-            gt("Write {bytes}", { bytes: formatBytes(bucket.ioWriteBytes) }),
+            gt("Read {bytes}", { bytes: formatBytes(bucket.ioReadBytes, locale, messages) }),
+            gt("Write {bytes}", { bytes: formatBytes(bucket.ioWriteBytes, locale, messages) }),
           ];
           const cpuHeight = resourceHistoryBarHeight({
             value: bucket.avgCpuPercent,
@@ -570,6 +584,7 @@ function ProcessTable({
   onSignal: (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => void;
 }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const visible = visibleResourceTelemetryProcesses(processes, collapsed);
   const toggle = (process: ResourceTelemetryProcess) => {
@@ -671,20 +686,20 @@ function ProcessTable({
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {formatBytes(process.residentBytes)}
+                  {formatBytes(process.residentBytes, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                  {formatRate(process.ioReadBytesPerSecond)}
+                  {formatRate(process.ioReadBytesPerSecond, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                  {formatRate(process.ioWriteBytesPerSecond)}
+                  {formatRate(process.ioWriteBytesPerSecond, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
-                  {formatBytes(process.ioReadBytes)}
+                  {formatBytes(process.ioReadBytes, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
                   <SharedTooltipTrigger
-                    render={<span>{formatBytes(process.ioWriteBytes)}</span>}
+                    render={<span>{formatBytes(process.ioWriteBytes, locale, messages)}</span>}
                     label={ioSemanticsLabel(process.ioSemantics, messages)}
                   />
                 </td>
@@ -714,6 +729,7 @@ function HistoryProcessTable({
   processes: ReadonlyArray<ResourceTelemetryProcessSummary>;
 }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <div className="border-t border-border">
       <ScrollArea
@@ -796,13 +812,13 @@ function HistoryProcessTable({
                   {process.maxCpuPercent.toFixed(1)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {formatBytes(process.peakRssBytes)}
+                  {formatBytes(process.peakRssBytes, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                  {formatBytes(process.ioReadBytes)}
+                  {formatBytes(process.ioReadBytes, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                  {formatBytes(process.ioWriteBytes)}
+                  {formatBytes(process.ioWriteBytes, locale, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
                   {process.sampleCount}
@@ -820,6 +836,8 @@ function HistoryProcessTable({
 }
 
 function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttributionEntry> }) {
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <div className="overflow-x-auto border-t border-border">
       <table className="w-full min-w-[720px] table-fixed text-left text-xs">
@@ -868,10 +886,10 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
               </td>
               <td className="truncate px-3 py-2 text-muted-foreground">{entry.operation}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
-                {formatBytes(entry.logicalReadBytes)}
+                {formatBytes(entry.logicalReadBytes, locale, messages)}
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
-                {formatBytes(entry.logicalWriteBytes)}
+                {formatBytes(entry.logicalWriteBytes, locale, messages)}
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
@@ -903,6 +921,7 @@ function ResourceTelemetryDiagnosticsBody({
 }) {
   const messages = useMessages();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const registry = useContext(RegistryContext);
   const [windowMs, setWindowMs] = useState(15 * 60_000);
   const selectedWindow =
@@ -1118,7 +1137,7 @@ function ResourceTelemetryDiagnosticsBody({
                 )}
               />
               {snapshot
-                ? formatSamplingStatus(snapshot.sampleIntervalMs, messages)
+                ? formatSamplingStatus(snapshot.sampleIntervalMs, locale, messages)
                 : gt("Sampling every …")}
             </div>
           </div>
@@ -1138,11 +1157,11 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<MemoryStickIcon className="size-3.5" />}
               label={gt("Resident memory")}
-              value={allOni ? formatBytes(allOni.currentRssBytes) : "..."}
+              value={allOni ? formatBytes(allOni.currentRssBytes, locale, messages) : "..."}
               detail={
                 allOni
                   ? gt("{bytes} combined process peaks", {
-                      bytes: formatBytes(allOni.peakRssBytes),
+                      bytes: formatBytes(allOni.peakRssBytes, locale, messages),
                     })
                   : undefined
               }
@@ -1166,20 +1185,24 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt("Read throughput")}
-              value={allOni ? formatRate(allOni.ioReadBytesPerSecond) : "..."}
+              value={allOni ? formatRate(allOni.ioReadBytesPerSecond, locale, messages) : "..."}
               detail={
                 allOni
-                  ? gt("{bytes} observed", { bytes: formatBytes(allOni.ioReadBytes) })
+                  ? gt("{bytes} observed", {
+                      bytes: formatBytes(allOni.ioReadBytes, locale, messages),
+                    })
                   : undefined
               }
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}
               label={gt("Write throughput")}
-              value={allOni ? formatRate(allOni.ioWriteBytesPerSecond) : "..."}
+              value={allOni ? formatRate(allOni.ioWriteBytesPerSecond, locale, messages) : "..."}
               detail={
                 allOni
-                  ? gt("{bytes} observed", { bytes: formatBytes(allOni.ioWriteBytes) })
+                  ? gt("{bytes} observed", {
+                      bytes: formatBytes(allOni.ioWriteBytes, locale, messages),
+                    })
                   : undefined
               }
               tone={

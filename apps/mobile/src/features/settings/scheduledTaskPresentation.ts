@@ -46,17 +46,26 @@ function clockOptions(is24Hour: boolean | undefined): Intl.DateTimeFormatOptions
 }
 
 /** A schedule's `H:MM` wall time, which names no date or zone. */
-export function formatScheduledTimeOfDay(timeOfDay: string, is24Hour?: boolean): string {
+export function formatScheduledTimeOfDay(
+  timeOfDay: string,
+  is24Hour: boolean | undefined,
+  locale: string | undefined,
+): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);
   if (!match) return timeOfDay;
   // In UTC, so neither the device zone nor a DST gap can shift the wall time.
-  return new Intl.DateTimeFormat(undefined, { ...clockOptions(is24Hour), timeZone: "UTC" }).format(
-    Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])),
-  );
+  return new Intl.DateTimeFormat(locale, {
+    ...clockOptions(is24Hour),
+    timeZone: "UTC",
+  }).format(Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])));
 }
 
-export function formatScheduledRunTime(date: Date, is24Hour?: boolean): string {
-  return date.toLocaleTimeString([], clockOptions(is24Hour));
+export function formatScheduledRunTime(
+  date: Date,
+  is24Hour: boolean | undefined,
+  locale: string | undefined,
+): string {
+  return date.toLocaleTimeString(locale, clockOptions(is24Hour));
 }
 
 function localCalendarDay(date: Date): number {
@@ -79,6 +88,7 @@ export function formatNextScheduledTaskRun(
   now: number,
   resolve: MessageResolver = m,
   is24Hour?: boolean,
+  locale?: string,
 ): string {
   const next = new Date(nextRunAt);
   const current = new Date(now);
@@ -105,7 +115,7 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = formatScheduledRunTime(next, is24Hour);
+  const time = formatScheduledRunTime(next, is24Hour, locale);
   if (days === 1) return resolve(msg("Next run tomorrow at {time}", { time }));
   if (days <= 7) {
     return resolve(
@@ -115,7 +125,7 @@ export function formatNextScheduledTaskRun(
       ),
     );
   }
-  const date = next.toLocaleDateString([], {
+  const date = next.toLocaleDateString(locale, {
     month: "short",
     day: "numeric",
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),

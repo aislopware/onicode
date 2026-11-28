@@ -135,28 +135,34 @@ export function environmentMcpUrl(input: {
   readonly entry: ConnectionCatalogEntry;
   readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
+  return routeMcpUrls(input)[0] ?? null;
+}
+
+/**
+ * The MCP address for an environment an agent can sign in at, in the same route order. Agents
+ * only sign in over https or loopback, so a plain-http LAN address is not offered.
+ */
+export function signInMcpUrl(input: {
+  readonly entry: ConnectionCatalogEntry;
+  readonly connectedTarget?: ConnectionTarget | null | undefined;
+}): string | null {
+  return routeMcpUrls(input).find(isAgentSignInMcpUrl) ?? null;
+}
+
+function routeMcpUrls(input: {
+  readonly entry: ConnectionCatalogEntry;
+  readonly connectedTarget?: ConnectionTarget | null | undefined;
+}): ReadonlyArray<string> {
   const connectedRouteId = input.connectedTarget ? connectionRouteId(input.connectedTarget) : null;
   const routes = connectionRoutes(input.entry);
   const connectedRoute = routes.find(
     (route) => connectionRouteId(route.target) === connectedRouteId,
   );
-  for (const route of connectedRoute ? [connectedRoute, ...routes] : routes) {
+  return (connectedRoute ? [connectedRoute, ...routes] : routes).flatMap((route) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     const mcpUrl = httpBaseUrl === null ? null : mcpUrlFromBase(httpBaseUrl);
-    if (mcpUrl !== null) return mcpUrl;
-  }
-  return null;
-}
-
-/**
- * The MCP address for the environment this app runs. Agents only sign in over https or
- * loopback, so a plain-http LAN address is not offered.
- */
-export function localEnvironmentMcpUrl(input: {
-  readonly entry: ConnectionCatalogEntry;
-}): string | null {
-  const mcpUrl = environmentMcpUrl({ entry: input.entry });
-  return mcpUrl !== null && isAgentSignInMcpUrl(mcpUrl) ? mcpUrl : null;
+    return mcpUrl === null ? [] : [mcpUrl];
+  });
 }
 
 function isAgentSignInMcpUrl(mcpUrl: string): boolean {

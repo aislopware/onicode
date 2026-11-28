@@ -9,6 +9,7 @@ import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { peerLinkEnvironment } from "~/state/peerLinks";
@@ -270,6 +271,7 @@ function LinkButton({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const attention = linkNeedsAttention(edge.health);
   return (
     <li>
@@ -296,7 +298,7 @@ function LinkButton({
           {attention
             ? healthLabel(edge.health, gt)
             : gt("Expires {date}", {
-                date: formatAccessTimestamp(DateTime.formatIso(edge.link.expiresAt)),
+                date: formatAccessTimestamp(DateTime.formatIso(edge.link.expiresAt), locale),
                 $context: "the date a link between two machines stops working",
               })}
         </span>
@@ -747,13 +749,14 @@ function LinkDetails({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { link, health } = edge;
   const canUnlink = useAtomValue(
     peerLinkEnvironment.unlink.permissionAtom(edge.sourceEnvironmentId),
   );
   const { busy, forget } = useForgetPeerLink(edge.sourceEnvironmentId, link);
   const access = accessConfig[link.access];
-  const when = (value: DateTime.Utc) => formatAccessTimestamp(DateTime.formatIso(value));
+  const when = (value: DateTime.Utc) => formatAccessTimestamp(DateTime.formatIso(value), locale);
   const term = "text-muted-foreground";
   const endpoint =
     "cursor-pointer rounded-sm font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";

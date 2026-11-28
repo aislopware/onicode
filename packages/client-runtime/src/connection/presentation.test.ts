@@ -14,11 +14,7 @@ import {
   SshConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
-import {
-  environmentMcpUrl,
-  localEnvironmentMcpUrl,
-  presentConnectionState,
-} from "./presentation.ts";
+import { environmentMcpUrl, presentConnectionState, signInMcpUrl } from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -86,6 +82,9 @@ describe("connection presentation", () => {
       "http://100.115.1.44:3773/mcp",
     );
     expect(environmentMcpUrl({ entry })).toBe("http://192.168.4.53:3773/mcp");
+    expect(signInMcpUrl({ entry, connectedTarget: tailnet.target })).toBe(
+      "https://machine.tailnet.ts.net/mcp",
+    );
   });
 
   // regression: #16909 Copy MCP URL falls back to an alternate route when the connected route has no address
@@ -120,7 +119,7 @@ describe("connection presentation", () => {
       profile: Option.none(),
     };
 
-    expect(localEnvironmentMcpUrl({ entry })).toBe("http://127.0.0.1:3773/mcp");
+    expect(signInMcpUrl({ entry })).toBe("http://127.0.0.1:3773/mcp");
 
     const lan: ConnectionCatalogEntry = {
       ...entry,
@@ -131,7 +130,7 @@ describe("connection presentation", () => {
         wsBaseUrl: "ws://192.168.4.53:3773",
       }),
     };
-    expect(localEnvironmentMcpUrl({ entry: lan })).toBeNull();
+    expect(signInMcpUrl({ entry: lan })).toBeNull();
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

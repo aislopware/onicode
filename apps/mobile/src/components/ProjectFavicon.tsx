@@ -33,9 +33,9 @@ import {
   markProjectFaviconLoaded,
 } from "../lib/projectFaviconRequests";
 
-const EMPTY_FAVICON_URL = Atom.make<string | null>(null);
+const EMPTY_FAVICON_URL = Atom.make<string | null | undefined>(null);
 
-export const ProjectFavicon = memo(function ProjectFavicon(props: {
+interface ProjectFaviconProps {
   readonly environmentId: EnvironmentId;
   readonly open?: boolean;
   readonly size?: number;
@@ -45,7 +45,9 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
   readonly projectIcon?: ProjectIconOverride | null;
   /** Projects whose icon to show, in order, when this project has none. */
   readonly fallbackProjects?: ReadonlyArray<ProjectFaviconSource>;
-}) {
+}
+
+export const ProjectFavicon = memo(function ProjectFavicon(props: ProjectFaviconProps) {
   const size = props.size ?? 42;
   const symbol = resolveProjectIconSymbol(props.projectIcon);
   const glyph = resolveProjectIconGlyph(props.projectIcon, props.projectTitle);
@@ -60,7 +62,9 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
   const faviconUrl = useAtomValue(
     faviconTarget === null ? EMPTY_FAVICON_URL : projectFaviconUrlAtom(faviconTarget),
   );
-  const renderableFaviconUrl = isProjectFaviconFallbackUrl(faviconUrl) ? null : faviconUrl;
+  // Undefined while the server has not answered yet.
+  const renderableFaviconUrl =
+    faviconUrl === undefined || isProjectFaviconFallbackUrl(faviconUrl) ? null : faviconUrl;
   // Key remote images by revision so token rotation reuses the cache while changed icons reload.
   const cacheKey =
     renderableFaviconUrl && props.workspaceRoot
@@ -84,7 +88,9 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
     return <ProjectIconGlyphView glyph={glyph} size={size} />;
   }
 
-  if (renderableFaviconUrl === null && props.fallbackProjects?.length) {
+  // Asks the next project only once this one is known to have none, so a member's icon never
+  // flashes in before this project's own.
+  if (renderableFaviconUrl === null && faviconUrl !== undefined && props.fallbackProjects?.length) {
     return (
       <FallbackProjectFavicon
         projects={props.fallbackProjects}
@@ -109,7 +115,23 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
       }
     />
   );
-});
+}, sameProjectFaviconProps);
+
+// Callers and the fallback chain build fallback lists in render; equal members keep the memo.
+function sameProjectFaviconProps(previous: ProjectFaviconProps, next: ProjectFaviconProps) {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]) as Set<
+    keyof ProjectFaviconProps
+  >;
+  for (const key of keys) {
+    if (key === "fallbackProjects") continue;
+    if (!Object.is(previous[key], next[key])) return false;
+  }
+  const before = previous.fallbackProjects ?? [];
+  const after = next.fallbackProjects ?? [];
+  return (
+    before.length === after.length && before.every((project, index) => project === after[index])
+  );
+}
 
 type ProjectFaviconSource = Pick<
   EnvironmentProject,

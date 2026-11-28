@@ -378,14 +378,17 @@ export function createProjectFaviconUrlAtomFamily(input: {
           ),
         )
       : query;
-    const resolvedUrl = Atom.make((get): string | null => {
+    // Undefined until the server first answers, so a missing icon is told apart from a pending one.
+    const resolvedUrl = Atom.make((get): string | null | undefined => {
       const result = get(request);
       const connection = get(input.preparedConnection(environmentId));
       const state = assetUrlStateFromResult(
         result,
         Option.isSome(connection) ? connection.value.httpBaseUrl : null,
       );
-      return state._tag === "Success" ? state.url : Option.getOrNull(get.self<string | null>());
+      if (state._tag === "Success") return state.url;
+      const previous = Option.getOrUndefined(get.self<string | null | undefined>());
+      return state._tag === "Failure" ? (previous ?? null) : previous;
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
     const cache = input.imageCache;
     if (!cache) return resolvedUrl;
@@ -394,13 +397,17 @@ export function createProjectFaviconUrlAtomFamily(input: {
     const image = Atom.make((get) => {
       get(request);
       const url = get(resolvedUrl);
-      return Effect.promise((signal) => cache.resolve(target, url, signal));
+      return Effect.promise((signal) => cache.resolve(target, url ?? null, signal));
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
 
-    return Atom.make((get): string | null => {
+    return Atom.make((get): string | null | undefined => {
       const result = get(image);
-      if (isProjectFaviconFallbackUrl(get(resolvedUrl))) return null;
-      return AsyncResult.getOrElse(result, () => cache.peek(target));
+      const url = get(resolvedUrl);
+      if (isProjectFaviconFallbackUrl(url)) return null;
+      const cached = AsyncResult.getOrElse(result, () => null) ?? cache.peek(target);
+      if (cached !== null) return cached;
+      // An answered URL always resolves to an image, so a null one is still loading.
+      return url === null ? null : undefined;
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));
   });
   return (target: ProjectFaviconTarget) =>
