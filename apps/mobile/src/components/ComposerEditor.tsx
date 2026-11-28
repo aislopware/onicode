@@ -355,6 +355,7 @@ export function ComposerEditor({
           projectId={draft.project?.projectId}
           records={draft.context?.records}
           attachments={draft.attachments}
+          editableDraftKey={removeSelected ? draftKey : null}
           onClose={() => setSelected(null)}
           onRemove={removeSelected}
         />

@@ -4,7 +4,7 @@ import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-reac
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@onicode/contracts";
 import { msg } from "gt-react-native";
-import { use, useState } from "react";
+import { use, useCallback, useMemo, useState } from "react";
 import {
   composerPullRequests,
   filesViewedReadsFamily,
@@ -16,6 +16,8 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { pullRequestReviewKey } from "./pullRequestReviewDrafts";
 import { viewedOverlay, type ViewedState } from "./pullRequestFilesViewed";
 import { m } from "../../i18n/messages";
+
+const NO_PRESSES: ViewedState["presses"] = {};
 
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {
   const registry = use(RegistryContext);
@@ -36,16 +38,26 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   // Kept apart from `presses`, which a failed write clears, so a file marked here stays listed.
   const [marked, setMarked] = useState({ key: scopeKey, paths: new Set<string>() });
   const markedPaths = marked.key === scopeKey ? marked.paths : null;
-  const presses = state.key === scopeKey ? state.presses : {};
+  const presses = state.key === scopeKey ? state.presses : NO_PRESSES;
   const error = state.key === scopeKey ? state.error : null;
-  const overlay = viewedOverlay(presses, reads);
+  const overlay = useMemo(() => viewedOverlay(presses, reads), [presses, reads]);
   const update = (change: (current: ViewedState) => ViewedState) =>
     setState((current) =>
       change(current.key === scopeKey ? current : { key: scopeKey, presses: {}, error: null }),
     );
-  const serverViewed = (path: string) =>
-    query.data?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
-  const isViewed = (path: string) => overlay[path] ?? serverViewed(path);
+  // Stable and set-backed: the file filter memoizes on it and asks it for every file in the diff.
+  const serverViewed = useMemo(
+    () =>
+      new Set(
+        query.data?.files.filter((file) => file.state === "viewed").map((file) => file.path) ?? [],
+      ),
+    [query.data],
+  );
+  const isViewed = useCallback(
+    (path: string) => overlay[path] ?? serverViewed.has(path),
+    [overlay, serverViewed],
+  );
+  const toggledHere = useCallback((path: string) => markedPaths?.has(path) === true, [markedPaths]);
   const toggle = async (path: string) => {
     if (!supported || !allowed || !query.data) return;
     const viewed = !isViewed(path);
@@ -93,7 +105,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     supported,
     canToggle: supported && allowed && Boolean(query.data),
     isViewed,
-    toggledHere: (path: string) => markedPaths?.has(path) === true,
+    toggledHere,
     toggle,
     error: error ?? query.error,
     truncated: query.data?.truncated,

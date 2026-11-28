@@ -2963,6 +2963,8 @@
   "7948f8bd21d282f2": "파일 댓글",
   "a3bd0ffad2733714": "검토 가이드",
   "1690e9abc9f567b8": "PR #{number} 검토",
+  "025cea2c16d472ff": "줄",
+  "c8cbf29e3869921b": "{count, plural, other {{count}줄}}",
   "15e5597f8f93ce12": "{start}~{end}",
   "54fb6c9624f1d699": "{count, plural, other {선택한 요소 {count}개}}",
   "aa94ac510767ca42": "{count, plural, other {표시된 영역 {count}개}}",

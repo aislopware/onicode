@@ -10,7 +10,10 @@ public final class OniPreviewTunnelModule: Module {
     }
 
     View(OniTunnelWebView.self) {
-      Events("onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll")
+      Events(
+        "onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll", "onAuthRequest",
+        "onAuthCancel"
+      )
 
       Prop("environmentId") { (view: OniTunnelWebView, environmentId: String) in
         view.setEnvironment(environmentId)
@@ -26,6 +29,11 @@ public final class OniPreviewTunnelModule: Module {
 
       AsyncFunction("loadUrl") { (view: OniTunnelWebView, url: String) in
         view.navigate(url)
+      }.runOnQueue(.main)
+
+      AsyncFunction("resolveAuth") {
+        (view: OniTunnelWebView, requestId: String, username: String?, password: String?) in
+        view.resolveAuth(requestId, username: username, password: password)
       }.runOnQueue(.main)
 
       AsyncFunction("goBack") { (view: OniTunnelWebView) in

@@ -5,13 +5,19 @@ import { ComposerContextId, EnvironmentId, type ComposerContextRecord } from "@o
 
 import type { FilePreviewModalProps, FilePreviewViewerProps } from "./ui/FilePreviewModal.types";
 
-const harness = vi.hoisted(() => ({ presentations: 0, finished: false }));
+const harness = vi.hoisted(() => ({
+  presentations: 0,
+  finished: false,
+  viewer: null as FilePreviewViewerProps | null,
+  drawing: null as unknown,
+}));
 
 vi.mock("./ui/FilePreviewModal", async () => {
   const { FilePreviewSession } = await import("./ui/FilePreviewSession");
   // Stands in for the native viewer: each mount is one presentation.
   function Viewer(props: FilePreviewViewerProps) {
     useState(() => harness.presentations++);
+    harness.viewer = props;
     const { onPresent } = props;
     useEffect(() => onPresent?.(() => harness.finished), [onPresent]);
     return null;
@@ -26,7 +32,9 @@ vi.mock("../state/assets", () => ({
   refreshAssetUrl: async () => "https://signed.test/image.png",
   useRefreshAssetUrl: () => async () => "https://signed.test/image.png",
 }));
-vi.mock("../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
+vi.mock("../lib/localAttachmentPreview", () => ({
+  loadLocalAttachmentPreview: async () => ({ uri: "file:///documents/preview.png" }),
+}));
 vi.mock("../lib/attachmentDownload", () => ({
   downloadAndShareAttachment: vi.fn(),
   nativeViewerErrorMessage: () => "",
@@ -45,7 +53,16 @@ vi.mock("../features/review/ReviewCommentCard", () => ({
   ReviewCommentCard: () => null,
   useReviewCommentColors: () => ({}),
 }));
-vi.mock("../features/review/reviewCommentSelection", () => ({ reviewCommentRangeText: vi.fn() }));
+vi.mock("../features/review/reviewCommentSelection", () => ({
+  reviewCommentChipLabel: vi.fn(),
+  reviewCommentRangeText: vi.fn(),
+}));
+vi.mock("../features/threads/ImageAnnotationEditor", () => ({
+  DraftImageAnnotationEditor: (props: unknown) => {
+    harness.drawing = props;
+    return null;
+  },
+}));
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeId: "default", themeAppearance: "dark" }),
 }));
@@ -108,4 +125,42 @@ it("presents a chip's image once across re-renders and a newly selected chip's i
   // Tapping another chip before that close lands replaces the selection without unmounting.
   await render(second);
   expect(harness.presentations).toBe(2);
+});
+
+it("offers Draw on a draft image opened from its chip, and draws in place of closing", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const record = imageRecord("photo");
+  const attachment = {
+    type: "image" as const,
+    id: "photo",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    fileUri: "file:///documents/oni-composer-attachments/photo.png",
+    previewUri: "file:///documents/oni-composer-attachments/photo.png",
+  };
+  const onClose = vi.fn();
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <ComposerContextSheet
+        label={record.label}
+        record={record}
+        records={[record]}
+        attachments={[attachment]}
+        editableDraftKey="draft"
+        onClose={onClose}
+      />,
+    ),
+  );
+  expect(harness.viewer?.source).toMatchObject({
+    kind: "image",
+    images: [expect.objectContaining({ drawable: true })],
+  });
+
+  await act(async () => harness.viewer?.onDraw?.(0));
+
+  expect(harness.drawing).toMatchObject({ draftKey: "draft", attachment: { id: "photo" } });
+  expect(onClose).not.toHaveBeenCalled();
 });

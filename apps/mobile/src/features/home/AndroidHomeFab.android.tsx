@@ -60,9 +60,11 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections &&
     layoutWidth !== null;
-  const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
-  // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabPosition = floatingTabsEnabled
+    ? { right: FLOATING_TABS.edge, bottom: insets.bottom + FLOATING_TABS.bottom }
+    : androidHomeFabPosition(insets.bottom, props.sidebar);
+  // Reported with floating navigation too: the keyboard hides the bar, but this FAB stays.
+  const fabTop = showFab ? fabPosition.bottom + size : undefined;
 
   // Remount only the FAB when its font or pane changes to clear the cached expanded width.
   // Floating navigation shares this row; Material split views put New thread in the rail.
@@ -80,14 +82,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
           className="absolute"
-          style={
-            floatingTabsEnabled
-              ? {
-                  right: FLOATING_TABS.edge,
-                  bottom: insets.bottom + FLOATING_TABS.bottom,
-                }
-              : fabPosition
-          }
+          style={fabPosition}
         />
       ) : null}
     </View>

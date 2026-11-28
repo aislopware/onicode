@@ -498,7 +498,8 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string> | nu
       }
     }
     if (ch === "<" && !commentUnclosed && text.startsWith("<!--", i)) {
-      const close = text.indexOf("-->", i + 4);
+      // From the opener's dashes, so `<!-->` and `<!--->` close themselves.
+      const close = text.indexOf("-->", i + 2);
       if (close !== -1) {
         i = close + 2;
         continue;

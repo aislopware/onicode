@@ -1369,6 +1369,11 @@ Review triggered.
       "Why Guard this , then retry.",
     ],
     [
+      "abrupt and unclosed comments",
+      "Keep <!-->this<!--->.\n\n<!-- left open\nhidden",
+      "Keep this .",
+    ],
+    [
       "type arguments",
       "Return Promise<void>, not Promise<A> or Vec<code>.",
       "Return Promise<void>, not Promise<A> or Vec<code>.",

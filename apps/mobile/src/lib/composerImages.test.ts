@@ -125,7 +125,11 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
-import { convertPastedImagesToAttachments, persistComposerAttachmentFile } from "./composerImages";
+import {
+  convertPastedImagesToAttachments,
+  createComposerImageAttachment,
+  persistComposerAttachmentFile,
+} from "./composerImages";
 
 const STORED = "file:///documents/oni-composer-attachments/attachment-id";
 
@@ -298,6 +302,33 @@ describe("native pasted image cleanup", () => {
       error: "A pasted image exceeds the 10 MB attachment limit.",
     });
     expect(files.get(uri)?.deleted).toBe(true);
+  });
+});
+
+describe("createComposerImageAttachment", () => {
+  beforeEach(() => {
+    files.clear();
+    manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
+  });
+
+  it("stores an over-limit drawing as a JPEG that fits, as a paste does", async () => {
+    const drawn = "file:///cache/oni-annotations/drawn.png";
+    files.set(drawn, { base64: oversizedPng(), deleted: false });
+    manipulator.state.sourceSize = { width: 2000, height: 2000 };
+
+    const attachment = await createComposerImageAttachment({
+      uri: drawn,
+      name: "photo.png",
+      mimeType: "image/png",
+    });
+
+    expect(attachment).toMatchObject({
+      name: "photo.jpg",
+      mimeType: "image/jpeg",
+      fileUri: `${STORED}-photo.jpg`,
+    });
+    expect(files.get(`${STORED}-photo.jpg`)?.base64).toBe("cmVuZGVyZWQ=");
+    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
   });
 });
 

@@ -27,6 +27,7 @@ const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 const generatedRemoteDesktopRoot = path.join(__dirname, ".generated", "remote-desktop-stream");
+const generatedEpubPreviewRoot = path.join(__dirname, ".generated", "epub-preview-stream");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
 config.resolver = {
@@ -45,6 +46,7 @@ config.resolver = {
     "@onicode/mobile-device-stream": generatedDeviceStreamRoot,
     "@onicode/mobile-preview-stream": generatedPreviewStreamRoot,
     "@onicode/mobile-remote-desktop": generatedRemoteDesktopRoot,
+    "@onicode/mobile-epub-preview": generatedEpubPreviewRoot,
   },
 };
 
@@ -81,15 +83,21 @@ async function generateMobileThirdPartyLicenses() {
 }
 
 async function prepareStreamScripts() {
-  const { generateDeviceStreamScript, generatePreviewStreamScript, generateRemoteDesktopScript } =
-    await import(pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href);
+  const {
+    generateDeviceStreamScript,
+    generatePreviewStreamScript,
+    generateRemoteDesktopScript,
+    generateEpubPreviewScript,
+  } = await import(
+    pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
+  );
   const generateAll = () =>
     Promise.all([
       generateDeviceStreamScript(),
       generatePreviewStreamScript(),
       generateRemoteDesktopScript(),
     ]);
-  await generateAll();
+  await Promise.all([generateAll(), generateEpubPreviewScript()]);
   if (process.env.NODE_ENV !== "production") {
     let rebuild = Promise.resolve();
     for (const [directory, files, generate] of [
@@ -118,6 +126,12 @@ async function prepareStreamScripts() {
         "packages/client-runtime/src/remoteDesktop",
         ["viewer.ts", "protocol.ts"],
         generateRemoteDesktopScript,
+      ],
+      ["apps/web/src", ["epubWebView.ts"], generateEpubPreviewScript],
+      [
+        "apps/web/src/components/files",
+        ["epubPreview.ts", "epubSource.ts", "epubMedia.ts", "documentPreviewXml.ts"],
+        generateEpubPreviewScript,
       ],
     ]) {
       fs.watch(path.join(workspaceRoot, directory), { persistent: false }, (_event, filename) => {

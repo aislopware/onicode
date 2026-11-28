@@ -71,8 +71,14 @@ describe("needsWorkspaceFileContents", () => {
     expect(needsWorkspaceFileContents({ ...input, metadataKind: "directory" })).toBe(false);
   });
 
-  it("leaves media and ZIPs to their viewers, which download their bytes", () => {
-    for (const relativePath of ["dist/build.zip", "dist/BUILD.ZIP", "voice.m4a", "clip.mp4"]) {
+  it("leaves media, ZIPs and EPUBs to their viewers, which download their bytes", () => {
+    for (const relativePath of [
+      "dist/build.zip",
+      "dist/BUILD.ZIP",
+      "voice.m4a",
+      "clip.mp4",
+      "books/guide.epub",
+    ]) {
       expect(
         needsWorkspaceFileContents({ relativePath, activeMode: "source", metadataKind: "file" }),
       ).toBe(false);

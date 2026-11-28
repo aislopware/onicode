@@ -160,5 +160,30 @@ expect(standIn("http://notlocalhost:5173/"), "http://notlocalhost:5173/", "stand
 expect(shown("http://a.b.onil.test:1/p"), "http://a.b.localhost:1/p", "shown subdomain")
 expect(shown("http://xonil.test:1/p"), "http://xonil.test:1/p", "shown other host")
 
+// One ask per origin and realm, answered once; every challenge left is cancelled, never dropped.
+var answers: [String] = []
+func answer(_ label: String) -> (URLCredential?) -> Void {
+  { answers.append("\(label) \($0?.user ?? "cancelled")") }
+}
+// The store belongs to its view, on the main thread, like WebKit's handlers.
+MainActor.assumeIsolated {
+  let challenges = OniAuthChallenges()
+  let staging = challenges.add(origin: "http://localhost:5173", realm: "Staging", answer: answer("page"))!
+  let joined = challenges.add(origin: "http://localhost:5173", realm: "Staging", answer: answer("icon"))
+  expect("\(joined == nil)", "true", "same realm joins the ask")
+  let admin = challenges.add(origin: "http://localhost:5173", realm: "Admin", answer: answer("admin"))!
+  challenges.resolve(staging, credential: URLCredential(user: "ada", password: "pw", persistence: .forSession))
+  challenges.resolve(staging, credential: nil)
+  expect(answers.joined(separator: ", "), "page ada, icon ada", "a credential answers its realm once")
+  expect(challenges.cancelAll().joined(separator: ", "), admin, "navigation names the asks it cancels")
+  expect(challenges.cancelAll().joined(separator: ", "), "", "nothing is left to cancel")
+  challenges.resolve(admin, credential: URLCredential(user: "late", password: "", persistence: .forSession))
+  expect(answers.joined(separator: ", "), "page ada, icon ada, admin cancelled", "navigation cancels the rest")
+  var closing: OniAuthChallenges? = OniAuthChallenges()
+  _ = closing?.add(origin: "https://staging.example.com", realm: "", answer: answer("closed"))
+  closing = nil
+  expect(answers.last ?? "", "closed cancelled", "a closed view cancels its asks")
+}
+
 if failures > 0 { exit(1) }
 print("tunnel tests passed")

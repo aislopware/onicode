@@ -233,6 +233,14 @@ export function AssistantCitationChip({
       });
     return !finishing && settleDraft(reason);
   };
+  // Unmounting the focused popup drops focus to body until Base UI's deferred return; keys typed then are lost.
+  const returnFocusBeforeClose = () => {
+    draftCommentRef.current = null;
+    const activeElement = document.activeElement;
+    if (activeElement !== null && commentPopupRef.current?.contains(activeElement)) {
+      commentEditor?.onRestoreFocus?.();
+    }
+  };
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
     if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
@@ -294,6 +302,7 @@ export function AssistantCitationChip({
               eventDetails.cancel();
               return;
             }
+            if (!open && eventDetails.reason === "escape-key") returnFocusBeforeClose();
             commentEditor.onOpenChange(open);
           }}
         >
@@ -356,6 +365,7 @@ export function AssistantCitationChip({
                 }}
                 onSubmit={(comment) => {
                   if (!commentEditor.onSave(comment)) return false;
+                  returnFocusBeforeClose();
                   commentEditor.onOpenChange(false);
                   return true;
                 }}
@@ -363,6 +373,7 @@ export function AssistantCitationChip({
                   ? {
                       onSubmitAndSend: (comment: string) => {
                         if (!commentEditor.onSaveAndSend?.(comment)) return false;
+                        returnFocusBeforeClose();
                         commentEditor.onOpenChange(false);
                         return true;
                       },

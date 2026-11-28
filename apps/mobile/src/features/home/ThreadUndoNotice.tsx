@@ -74,9 +74,11 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
               columnMetrics?.safeArea.bottom ?? 0,
               (workspace?.bottomClearance ?? 0) - workspacePadding,
             ) + 8
-      : floatingTabsEnabled && keyboardHeight === 0
-        ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
-        : Math.max(insets.bottom, fabTop ?? 0) + 12;
+      : Math.max(
+          Math.max(insets.bottom, fabTop ?? 0) + 12,
+          // The floating bar hides while the keyboard is up; the FAB it holds reports fabTop.
+          floatingTabsEnabled && keyboardHeight === 0 ? (workspace?.bottomClearance ?? 0) : 0,
+        );
   return (
     <View
       key={instance.key}

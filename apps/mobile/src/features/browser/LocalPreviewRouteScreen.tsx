@@ -2,19 +2,25 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { EnvironmentId } from "@onicode/contracts";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import { msg, useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useRef, useState, type ComponentProps, type RefObject } from "react";
 import { View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { SignInDialog } from "../../components/ui/SignInDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { m } from "../../i18n/messages";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { localPreviewUrlForDevice } from "./browserTabs";
-import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
+import {
+  TunnelWebView,
+  type TunnelAuthRequest,
+  type TunnelNavigation,
+  type TunnelWebViewRef,
+} from "./TunnelWebView";
 import { useLocalPreviewBlocker } from "./useOpenLocalPreview";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
@@ -138,7 +144,7 @@ export function LocalPreviewScreen(props: {
             </View>
           ) : (
             <>
-              <TunnelWebView
+              <TunnelPage
                 key={environmentId}
                 ref={webView}
                 className="flex-1"
@@ -250,6 +256,46 @@ export function LocalPreviewScreen(props: {
         }
       </BrowserChrome>
     </SafeAreaView>
+  );
+}
+
+/**
+ * The webview and its sites' sign-in prompts, one at a time. A prompt closes once its challenge
+ * ends, answered here or given up natively when the page moves on, and goes with the page.
+ */
+function TunnelPage({
+  ref,
+  ...props
+}: Omit<ComponentProps<typeof TunnelWebView>, "ref" | "onAuthRequest" | "onAuthCancel"> & {
+  readonly ref: RefObject<TunnelWebViewRef | null>;
+}) {
+  const gt = useGT();
+  const [asks, setAsks] = useState<readonly TunnelAuthRequest[]>([]);
+  const ask = asks[0];
+  const end = (requestIds: readonly string[]) =>
+    setAsks((current) => current.filter((pending) => !requestIds.includes(pending.requestId)));
+  const answer = (requestId: string, username: string | null, password: string | null) => {
+    end([requestId]);
+    void ref.current?.resolveAuth(requestId, username, password);
+  };
+  return (
+    <>
+      <TunnelWebView
+        {...props}
+        ref={ref}
+        onAuthRequest={(request) => setAsks((current) => [...current, request])}
+        onAuthCancel={end}
+      />
+      {ask ? (
+        <SignInDialog
+          key={ask.requestId}
+          title={gt("Sign in to {server}", { server: ask.origin })}
+          message={ask.realm || undefined}
+          onSignIn={(username, password) => answer(ask.requestId, username, password)}
+          onCancel={() => answer(ask.requestId, null, null)}
+        />
+      ) : null}
+    </>
   );
 }
 

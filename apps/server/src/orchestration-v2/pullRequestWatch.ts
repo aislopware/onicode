@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@onicode/contracts";
+import { HTML_COMMENT } from "@onicode/shared/htmlSyntax";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -438,10 +439,10 @@ function withoutMarkup(body: string): string {
   return parts.join("\n");
 }
 
+const HTML_COMMENT_RE = new RegExp(HTML_COMMENT, "g");
+
 function snippet(body: string): string {
-  const text = withoutMarkup(body.replaceAll(/<!--[\s\S]*?-->/g, " "))
-    .replaceAll(/\s+/g, " ")
-    .trim();
+  const text = withoutMarkup(body.replaceAll(HTML_COMMENT_RE, " ")).replaceAll(/\s+/g, " ").trim();
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(SNIPPET_LENGTH - 4);

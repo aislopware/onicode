@@ -73,6 +73,18 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
         "It’s [Ada\u00a0Lovelace](https://example.com/ada) — write [ada@example.com](mailto:ada@example.com)",
     },
     {
+      case: "comments that close abruptly",
+      plain: "Read Guide now",
+      html: 'Read <!--><a href="https://example.com/a">Guide</a> <!--->now',
+      expected: "Read [Guide](https://example.com/a) now",
+    },
+    {
+      case: "a quote inside an unquoted attribute value",
+      plain: "Ada said 'hi'",
+      html: "<a href=https://example.com/ada title=it's>Ada</a> said 'hi'",
+      expected: "[Ada](https://example.com/ada) said 'hi'",
+    },
+    {
       case: "an anchor the next one implicitly closes",
       plain: "One Two",
       html: '<a href="https://example.com/1">One <a href="https://example.com/2">Two</a>',

@@ -1298,6 +1298,80 @@ export function replaceComposerDraftAttachments(
   );
 }
 
+/**
+ * Swaps an attachment for an edited copy in its place. Its chip in the text stays where it was and
+ * takes the copy's name. False, with the copy released, when the draft no longer holds the original.
+ */
+export function replaceComposerDraftAttachment(
+  draftKey: string,
+  previousId: string,
+  next: DraftComposerAttachment,
+): boolean {
+  let previous: DraftComposerAttachment | undefined;
+  updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[draftKey]);
+    previous = existing.attachments.find((attachment) => attachment.id === previousId);
+    if (!previous) return current;
+    const records = new Map(
+      existing.context?.records.flatMap((record) =>
+        "attachmentId" in record && record.attachmentId === previousId
+          ? [[record.contextId, attachmentContextRecord(next, record.contextId)] as const]
+          : [],
+      ),
+    );
+    const text = replaceComposerContextReferences(existing.text, (ref) => {
+      const record = records.get(ref.contextId);
+      return record ? formatComposerContextReference(record) : ref.source;
+    });
+    const draft = {
+      ...existing,
+      text,
+      ...(existing.context
+        ? {
+            context: {
+              ...existing.context,
+              records: existing.context.records.map(
+                (record) => records.get(record.contextId) ?? record,
+              ),
+            },
+          }
+        : {}),
+      attachments: existing.attachments.map((attachment) =>
+        attachment.id === previousId ? next : attachment,
+      ),
+    };
+    return withComposerDraft(current, draftKey, draft);
+  });
+  scheduleUnusedComposerAttachmentCleanup([previous ?? next]);
+  return previous !== undefined;
+}
+
+/**
+ * Stores a drawn-on copy of a draft image in the original's place and deletes the rendered file.
+ * A drawing abandoned meanwhile, by aborting `signal`, leaves the draft as it was.
+ */
+export async function storeDrawnComposerDraftImage(
+  draftKey: string,
+  originalId: string,
+  image: { readonly uri: string; readonly name: string; readonly mimeType: string },
+  signal: AbortSignal,
+): Promise<void> {
+  const { createComposerImageAttachment, removePersistedComposerAttachmentFile } =
+    await import("../lib/composerImages");
+  const { discardRenderedImage } = await import("../lib/composerImageFit");
+  try {
+    const edited = await createComposerImageAttachment(image);
+    if (signal.aborted) {
+      if (edited.fileUri) await removePersistedComposerAttachmentFile(edited.fileUri);
+      return;
+    }
+    // False when the image left the draft meanwhile; the copy is released and there is nothing to keep.
+    replaceComposerDraftAttachment(draftKey, originalId, edited);
+  } finally {
+    await discardRenderedImage(image.uri);
+  }
+}
+
 export function removeComposerDraftAttachment(draftKey: string, imageId: string): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {

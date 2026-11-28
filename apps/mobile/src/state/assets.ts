@@ -3,6 +3,7 @@ import { MarkedText, messageFromError, translatableMessage } from "@onicode/clie
 import type { ProjectFaviconTarget } from "@onicode/client-runtime/project-favicon-cache";
 import { resolveFilesystemReadAccess } from "@onicode/client-runtime/state/filesystem";
 import {
+  assetFileRevisionKey,
   assetUrlStateFromResult,
   blockedAssetUrlState,
   createAssetEnvironmentAtoms,
@@ -51,6 +52,18 @@ export function refreshProjectFaviconUrl(target: ProjectFaviconTarget) {
 }
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+
+/** `assetFileRevisionKey` of the host file behind `resource`, read again for each `revision`. */
+export function assetFileRevision(
+  get: Atom.AtomContext,
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  revision: string | null,
+): string | null {
+  return assetFileRevisionKey(
+    get(revisionedAssetUrl({ environmentId, input: { resource }, revision })),
+  );
+}
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new

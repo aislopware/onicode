@@ -1,13 +1,10 @@
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { createAssistantTextSelector } from "@onicode/shared/assistantCitations";
-import {
-  splitCodexArtifactTemplateMarkdown,
-  renderCodexInlineDirectivesAsMarkdown,
-} from "@onicode/shared/codexMarkdownDirectives";
-import { splitMarkdownDetails } from "./markdownDetails";
+import { renderCodexInlineDirectivesAsMarkdown } from "@onicode/shared/codexMarkdownDirectives";
+import { m } from "../i18n/messages";
+import { assistantMarkdownBlocks } from "./assistantMarkdownBlocks";
 import {
   markdownForNativeParsing,
-  markdownReferenceDefinitions,
   parseMarkdownDocument,
   withReferenceDefinitions,
   type MarkdownNode,
@@ -305,9 +302,11 @@ function citationSegments(
   mathRenderingEnabled: boolean,
   platform: NativePlatform,
   path = "",
-  definitions = markdownReferenceDefinitions(markdown),
+  replyDefinitions?: ReadonlyArray<string>,
 ): Array<{ path: string; text: string; expansions: string[]; uncertainAttachments: boolean }> {
-  return splitMarkdownDetails(markdown).flatMap((block, index) => {
+  // The pieces the reply renders as, so a quote's text and path match what is on screen.
+  const { blocks, definitions } = assistantMarkdownBlocks(markdown, m, replyDefinitions);
+  return blocks.flatMap((block, index) => {
     if (block.kind === "details")
       return citationSegments(
         block.body,
@@ -316,7 +315,7 @@ function citationSegments(
         `${path}${index}/`,
         definitions,
       );
-    return splitCodexArtifactTemplateMarkdown(block.markdown).flatMap((segment, segmentIndex) =>
+    return block.segments.flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
         ? [
             {

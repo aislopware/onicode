@@ -2964,6 +2964,8 @@
   "7948f8bd21d282f2": "File comment",
   "a3bd0ffad2733714": "Review guide",
   "1690e9abc9f567b8": "PR #{number} review",
+  "025cea2c16d472ff": "line",
+  "c8cbf29e3869921b": "{count, plural, one {{count} line} other {{count} lines}}",
   "15e5597f8f93ce12": "{start} to {end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} selected element} other {{count} selected elements}}",
   "aa94ac510767ca42": "{count, plural, one {{count} marked region} other {{count} marked regions}}",

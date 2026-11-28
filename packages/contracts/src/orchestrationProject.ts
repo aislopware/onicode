@@ -13,6 +13,9 @@ export const OrchestrationProjectShell = Schema.Struct({
   hasCustomTitle: Schema.optional(Schema.Boolean),
   workspaceRoot: TrimmedNonEmptyString,
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
+  // True while the server's first lookup of this root runs, so a null identity is not "no
+  // repository" yet. The server always sends that lookup's end. Absent from older servers.
+  repositoryIdentityPending: Schema.optional(Schema.Boolean),
   defaultModelSelection: Schema.NullOr(ModelSelection),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   // Opt-in because background sync performs network I/O and may move the checkout.

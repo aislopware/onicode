@@ -2964,6 +2964,8 @@
   "7948f8bd21d282f2": "Komentarz do pliku",
   "a3bd0ffad2733714": "Przewodnik przeglądu",
   "1690e9abc9f567b8": "Przegląd PR #{number}",
+  "025cea2c16d472ff": "wiersz",
+  "c8cbf29e3869921b": "{count, plural, one {{count} wiersz} few {{count} wiersze} many {{count} wierszy} other {{count} wiersza}}",
   "15e5597f8f93ce12": "{start} do {end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} wybrany element} few {{count} wybrane elementy} many {{count} wybranych elementów} other {{count} wybranych elementów}}",
   "aa94ac510767ca42": "{count, plural, one {{count} oznaczony obszar} few {{count} oznaczone obszary} many {{count} oznaczonych obszarów} other {{count} oznaczonych obszarów}}",

@@ -224,6 +224,7 @@ import {
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
+  replaceComposerDraftAttachment,
   replaceComposerDraftAttachments,
   resetComposerDraftsLoadState,
   restoreComposerDraftSnapshotState,
@@ -237,6 +238,7 @@ import {
   waitForComposerDraftsLoaded,
   setStickyComposerModelSelection,
   stickyComposerModelSelectionAtom,
+  storeDrawnComposerDraftImage,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
   watchComposerDraftEdits,
@@ -717,6 +719,81 @@ describe("mobile composer drafts", () => {
     expect(after.context?.records.map((record) => record.contextId)).toEqual([
       before.context?.records[0]?.contextId,
     ]);
+  });
+
+  it("puts an edited attachment in the original's place, chip included", () => {
+    const key = "new-task:draft-1";
+    const file = {
+      type: "file" as const,
+      id: "notes-file",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      fileUri: "file:///notes.txt",
+    };
+    const image = {
+      type: "image" as const,
+      id: "loop-image",
+      name: "loop.gif",
+      mimeType: "image/gif",
+      sizeBytes: 1,
+      fileUri: "file:///loop.gif",
+      previewUri: "file:///loop.gif",
+    };
+    const edited = {
+      ...image,
+      id: "loop-image-drawn",
+      name: "loop.png",
+      mimeType: "image/png",
+      fileUri: "file:///loop.png",
+      previewUri: "file:///loop.png",
+    };
+    appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+    const before = getComposerDraftSnapshot(key);
+
+    expect(replaceComposerDraftAttachment(key, image.id, edited)).toBe(true);
+
+    const after = getComposerDraftSnapshot(key);
+    expect(after.attachments.map((attachment) => attachment.id)).toEqual([file.id, edited.id]);
+    expect(after.text).toContain("loop.png");
+    expect(after.text).not.toContain("loop.gif");
+    expect(after.context?.records[1]).toMatchObject({
+      contextId: before.context?.records[1]?.contextId,
+      attachmentId: edited.id,
+      name: "loop.png",
+      mimeType: "image/png",
+    });
+    expect(replaceComposerDraftAttachment(key, image.id, edited)).toBe(false);
+  });
+
+  it("leaves the draft as it was when the drawing is abandoned while its copy is stored", async () => {
+    const key = "new-task:draft-drawing";
+    const image = {
+      type: "image" as const,
+      id: "photo-image",
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      fileUri: "file:///photo.png",
+      previewUri: "file:///photo.png",
+    };
+    appendComposerDraftAttachments(key, [image], { appendReference: true });
+    const before = getComposerDraftSnapshot(key);
+    const drawing = new AbortController();
+
+    const storing = storeDrawnComposerDraftImage(
+      key,
+      image.id,
+      { uri: "file:///cache/oni-annotations/drawn.png", name: "photo.png", mimeType: "image/png" },
+      drawing.signal,
+    );
+    drawing.abort();
+    await storing;
+
+    expect(getComposerDraftSnapshot(key)).toEqual(before);
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(
+      "file:///documents/attachment.png",
+    );
   });
 
   it("keeps over-limit recovery context reloadable without losing other drafts", () => {

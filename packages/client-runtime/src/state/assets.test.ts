@@ -30,6 +30,7 @@ import { createProjectFaviconCache } from "../projectFaviconCache.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
+  assetFileRevisionKey,
   assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
@@ -251,6 +252,36 @@ describe("asset URL requests", () => {
       expect(assetUrlStateFromResult(AsyncResult.failure(cause), "http://127.0.0.1")).toEqual({
         _tag: "Failure",
       });
+    }
+  });
+
+  it("keys a file's revision only on answers that say what the file is", () => {
+    const resource: AssetResource = {
+      _tag: "media-file",
+      threadId: ThreadId.make("thread"),
+      path: "/repo/a.png",
+    };
+    type Minted = AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>;
+    const missing: Minted = AsyncResult.failure(
+      Cause.fail(new AssetWorkspaceAssetNotFoundError({ resource })),
+    );
+    const minted = (fileRevision?: string) =>
+      AsyncResult.success({
+        expiresAt: 0,
+        relativeUrl: "/a.png",
+        ...(fileRevision === undefined ? {} : { fileRevision }),
+      });
+    expect(assetFileRevisionKey(minted("7"))).toBe("revision:7");
+    expect(assetFileRevisionKey(minted())).toBe("readable");
+    expect(assetFileRevisionKey(missing)).toBe("missing");
+    // A dropped connection or a retry says nothing about the file, so what is shown stays.
+    const unknowns: ReadonlyArray<Minted> = [
+      AsyncResult.initial(true),
+      AsyncResult.failure(Cause.die("offline")),
+      AsyncResult.waiting(missing),
+    ];
+    for (const unknown of unknowns) {
+      expect(assetFileRevisionKey(unknown)).toBeNull();
     }
   });
 

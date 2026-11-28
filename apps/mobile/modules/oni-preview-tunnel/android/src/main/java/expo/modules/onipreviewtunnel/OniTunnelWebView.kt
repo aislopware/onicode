@@ -5,9 +5,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.webkit.HttpAuthHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
@@ -18,6 +20,7 @@ import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
@@ -37,6 +40,12 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
   private val onNavigationChange by EventDispatcher()
   private val onLoadError by EventDispatcher()
   private val onPageScroll by EventDispatcher()
+  private val onAuthRequest by EventDispatcher()
+  private val onAuthCancel by EventDispatcher()
+  private val authChallenges = AuthChallenges()
+
+  /** Main-frame requests so far, counted on WebView's thread before each one goes out. */
+  private val pages = AtomicInteger()
   private val main = Handler(Looper.getMainLooper())
   private var webView: WebView? = null
   private var proxied = false
@@ -68,7 +77,25 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
     webView.settings.javaScriptEnabled = true
     webView.settings.domStorageEnabled = true
     webView.webViewClient = object : WebViewClient() {
-      override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = report(true)
+      override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+        // A challenge still asked belongs to a page that's gone.
+        cancelled(authChallenges.cancelAll())
+        report(true)
+      }
+
+      // A page starts only once its own challenge is answered, so a new page begins at its
+      // main-frame request instead: links, forms, redirects, loads, back, forward and reload.
+      override fun shouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest
+      ): WebResourceResponse? {
+        if (request.isForMainFrame) {
+          val page = pages.incrementAndGet()
+          main.post { cancelled(authChallenges.cancelBefore(page)) }
+        }
+        return null
+      }
+
       override fun onPageFinished(view: WebView, url: String?) = report(false)
       override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) =
         report(null)
@@ -80,6 +107,14 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
       ) {
         if (request.isForMainFrame) fail(error.description.toString(), request.url.toString())
       }
+
+      // Only a site asks here: the override's one proxy is SOCKS, which never sends a 407.
+      override fun onReceivedHttpAuthRequest(
+        view: WebView,
+        handler: HttpAuthHandler,
+        host: String?,
+        realm: String?
+      ) = askAuth(handler, host ?: "", realm ?: "")
     }
     webView.webChromeClient = object : WebChromeClient() {
       override fun onReceivedTitle(view: WebView, title: String?) = report(null)
@@ -89,6 +124,32 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
     this.webView = webView
     TunnelProxy.add(this)
     if (isAttachedToWindow) TunnelProxy.show(this)
+  }
+
+  /**
+   * WebView names only the challenging host, not its scheme or port (Chromium passes
+   * `challenger.host()`), so one page's servers on two ports with one realm share a prompt.
+   */
+  private fun askAuth(handler: HttpAuthHandler, host: String, realm: String) {
+    val requestId = authChallenges.add(pages.get(), host, realm) { credentials ->
+      // Cancelled, the page shows the site's own 401 response.
+      if (credentials == null) {
+        handler.cancel()
+      } else {
+        handler.proceed(credentials.username, credentials.password)
+      }
+    } ?: return
+    onAuthRequest(mapOf("requestId" to requestId, "origin" to host, "realm" to realm))
+  }
+
+  /** Tells JavaScript to close the prompts of asks cancelled here. */
+  private fun cancelled(requestIds: List<String>) {
+    if (requestIds.isNotEmpty()) onAuthCancel(mapOf("requestIds" to requestIds))
+  }
+
+  /** A null username cancels. */
+  fun resolveAuth(requestId: String, username: String?, password: String?) {
+    authChallenges.resolve(requestId, username?.let { AuthCredentials(it, password ?: "") })
   }
 
   private fun fail(description: String, url: String) {
@@ -171,6 +232,7 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
 
   /** Called when React removes the view; a detach alone keeps the page for a reattach. */
   fun destroyWebView() {
+    cancelled(authChallenges.cancelAll())
     webView?.let {
       removeView(it)
       it.destroy()

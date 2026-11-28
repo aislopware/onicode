@@ -2964,6 +2964,8 @@
   "7948f8bd21d282f2": "Filkommentar",
   "a3bd0ffad2733714": "Granskningsguide",
   "1690e9abc9f567b8": "Granskning av PR #{number}",
+  "025cea2c16d472ff": "rad",
+  "c8cbf29e3869921b": "{count, plural, one {{count} rad} other {{count} rader}}",
   "15e5597f8f93ce12": "{start} till {end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} markerat element} other {{count} markerade element}}",
   "aa94ac510767ca42": "{count, plural, one {{count} markerat område} other {{count} markerade områden}}",

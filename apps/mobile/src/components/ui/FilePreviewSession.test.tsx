@@ -47,19 +47,29 @@ vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("./AppText", () => ({ AppText: () => null }));
 vi.mock("../PdfPreview", () => ({ PdfPreview: () => null }));
 vi.mock("../MediaPreviewHeader", () => ({
-  MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
-    media.actions
-      .filter(({ id }) => id === "save" || id === "save-image")
-      .map(({ id, disabled, run, title }) => (
-        <button
-          key={id}
-          data-action={id === "save" ? "share" : id}
-          disabled={disabled}
-          onClick={run}
-        >
-          {title}
-        </button>
-      )),
+  MediaPreviewHeader: ({
+    media,
+    draw,
+  }: {
+    media: ReturnType<typeof useMediaActions>;
+    draw?: { onPress: () => void };
+  }) => (
+    <>
+      {draw ? <button data-action="draw" onClick={draw.onPress} /> : null}
+      {media.actions
+        .filter(({ id }) => id === "save" || id === "save-image")
+        .map(({ id, disabled, run, title }) => (
+          <button
+            key={id}
+            data-action={id === "save" ? "share" : id}
+            disabled={disabled}
+            onClick={run}
+          >
+            {title}
+          </button>
+        ))}
+    </>
+  ),
 }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 vi.mock("../../state/session", () => ({
@@ -131,6 +141,7 @@ async function openGallery(
   selected: FilePreviewItem,
   gallery: readonly FilePreviewItem[],
   progressiveGallery: boolean,
+  onDraw?: (item: FilePreviewItem) => void,
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.previews.length = 0;
@@ -148,9 +159,14 @@ async function openGallery(
           onRequestClose={onRequestClose}
           progressiveGallery
           Viewer={Viewer}
+          {...(onDraw ? { onDraw } : {})}
         />
       ) : (
-        <AndroidFilePreviewModal source={source} onRequestClose={onRequestClose} />
+        <AndroidFilePreviewModal
+          source={source}
+          onRequestClose={onRequestClose}
+          {...(onDraw ? { onDraw } : {})}
+        />
       ),
     ),
   );
@@ -329,6 +345,31 @@ it.each([
     });
   },
 );
+
+it("draws on the image Android shows after a sibling that could not be resolved", async () => {
+  harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
+    if (resource.url.endsWith("missing.png")) throw new Error("not found");
+    return `https://signed.test/${resource.url.split("/").pop()}`;
+  });
+  const onDraw = vi.fn<(item: FilePreviewItem) => void>();
+  const selected = { ...image("https://github.com/c.png"), drawable: true };
+  await using preview = await openGallery(
+    selected,
+    [{ ...image("https://github.com/missing.png"), drawable: true }, selected],
+    false,
+    onDraw,
+  );
+
+  await act(async () =>
+    preview.container.querySelector<HTMLButtonElement>("[data-action=draw]")!.click(),
+  );
+
+  expect(onDraw).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url: "https://github.com/c.png" },
+    }),
+  );
+});
 
 it("closes the preview when the selected image cannot be resolved", async () => {
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {

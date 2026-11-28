@@ -38,6 +38,12 @@ it("offers distinct source choices within a block and maps recursive folds witho
     "ios",
   );
   expect(reference?.selector.text).toBe("before label after");
+  // Footnotes number across the reply and list after its last fold, as they render.
+  const footnoted =
+    "Intro[^a] text\n\n<details><summary>More</summary>\n\nInside\n\n</details>\n\n[^a]: Ay note.";
+  const [marker] = collectMobileAssistantTextSelectors(footnoted, "0:0", "Intro¹", false, "ios");
+  const [note] = collectMobileAssistantTextSelectors(footnoted, "2:0", "Ay note", false, "ios");
+  expect([marker?.selector.text, note?.selector.text]).toEqual(["Intro¹", "Ay note"]);
   const sameBlock = collectMobileAssistantTextSelectors(
     "first **quote** then **quote** last",
     "0:0",

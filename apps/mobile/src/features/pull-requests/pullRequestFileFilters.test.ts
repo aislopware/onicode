@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "../review/reviewModel";
 import {
+  fileJumpHoldsThroughFilters,
+  fileKeptThroughFilter,
   filterPullRequestTestFiles,
   filterPullRequestViewedFiles,
   shownPatchIndices,
@@ -55,10 +57,13 @@ describe("mobile PR test file filter", () => {
     const paths = viewedFilePaths(
       parsed,
       (path) => path !== "src/unread.ts",
-      (path) => path === "src/opened.ts" || path === "src/drafted.ts",
+      (path) => path === "src/drafted.ts",
+      "src/opened.ts",
     );
+    // The file held on screen stays, but turning the filter on hides it like any other.
     expect(paths).toEqual({
       viewed: ["src/read.ts", "src/opened.ts", "src/drafted.ts"],
+      hidable: ["src/read.ts", "src/opened.ts"],
       hidden: ["src/read.ts"],
     });
     const visible = filterPullRequestViewedFiles(parsed, new Set(paths.hidden));
@@ -70,6 +75,46 @@ describe("mobile PR test file filter", () => {
     ]);
     expect(visible.fileCount).toBe(3);
     expect(filterPullRequestViewedFiles(parsed, new Set())).toBe(parsed);
+  });
+
+  it("holds the view on the nearest file a filter keeps, never on one it hides", () => {
+    const paths = ["a.ts", "b.ts", "c.ts", "d.ts"];
+    const viewed = new Set(["b.ts", "c.ts"]);
+    const hidesViewed = (path: string) => viewed.has(path);
+    expect(fileKeptThroughFilter(paths, "a.ts", hidesViewed)).toBe("a.ts");
+    expect(fileKeptThroughFilter(paths, "b.ts", hidesViewed)).toBe("d.ts");
+    expect(fileKeptThroughFilter(["a.ts", "b.ts", "c.ts"], "c.ts", hidesViewed)).toBe("a.ts");
+    // A pull request whose only file is viewed: hiding viewed files keeps nothing on screen.
+    expect(fileKeptThroughFilter(["b.ts"], "b.ts", hidesViewed)).toBeNull();
+    expect(fileKeptThroughFilter(paths, "b.ts", () => false)).toBe("b.ts");
+  });
+
+  it("re-runs a file jump only when a switched filter changes the files shown", () => {
+    const off = { hideTestFiles: false, hideViewedFiles: false };
+    const files = {
+      loaded: [{ path: "src/app.ts" }, { path: "src/app.test.ts" }],
+      includePath: undefined,
+      hiddenViewedPaths: [],
+    };
+    expect(fileJumpHoldsThroughFilters(off, off, files)).toBe(true);
+    // Every viewed file stays on screen (marked here, drafted on, or the link's target).
+    expect(fileJumpHoldsThroughFilters(off, { ...off, hideViewedFiles: true }, files)).toBe(true);
+    expect(
+      fileJumpHoldsThroughFilters(
+        off,
+        { ...off, hideViewedFiles: true },
+        { ...files, hiddenViewedPaths: ["src/app.ts"] },
+      ),
+    ).toBe(false);
+    expect(fileJumpHoldsThroughFilters(off, { ...off, hideTestFiles: true }, files)).toBe(false);
+    // The only test file is the guide's target, which the test filter keeps.
+    expect(
+      fileJumpHoldsThroughFilters(
+        off,
+        { ...off, hideTestFiles: true },
+        { ...files, includePath: "src/app.test.ts" },
+      ),
+    ).toBe(true);
   });
 
   it("uses the current path when a file is renamed out of a test directory", () => {

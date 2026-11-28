@@ -19,6 +19,7 @@ struct OniImageViewerLabels {
   /// Nil keeps the system item's own label.
   var close: String? { values["close"] }
   var share: String? { values["share"] }
+  var draw: String { values["draw"] ?? "Draw on image" }
 
   func position(_ position: Int, of total: Int) -> String {
     (values["position"] ?? "{position} of {total}")
@@ -31,11 +32,14 @@ struct OniImageViewerLabels {
 /// own pixels and sharpens when the original arrives, so a slow or failed load never holds it back.
 final class OniNativeImageViewer: NSObject {
   let identifier: String
-  private let completion: (Error?) -> Void
+  /// Receives the page the user chose to draw on, if they closed the viewer with Draw.
+  private let completion: (Error?, Int?) -> Void
   private let onFinish: () -> Void
   private weak var sources: OniPresentationSources?
   private let sourceIdentifiers: [String]
   private let labels: OniImageViewerLabels
+  private let drawableIndexes: Set<Int>
+  private var drawIndex: Int?
   private var titles: [String] = []
   private var urls: [URL?] = []
   /// The original bytes on disk, kept for sharing.
@@ -52,11 +56,13 @@ final class OniNativeImageViewer: NSObject {
   private var finished = false
 
   init(identifier: String, sources: OniPresentationSources, sourceIdentifiers: [String],
-       labels: OniImageViewerLabels, onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
+       labels: OniImageViewerLabels, drawableIndexes: Set<Int>, onFinish: @escaping () -> Void,
+       completion: @escaping (Error?, Int?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifiers = sourceIdentifiers
     self.labels = labels
+    self.drawableIndexes = drawableIndexes
     self.onFinish = onFinish
     self.completion = completion
     super.init()
@@ -67,12 +73,17 @@ final class OniNativeImageViewer: NSObject {
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
     currentIndex = selectedIndex
-    let viewer = OniImageViewerController(titles: titles, selectedIndex: selectedIndex, labels: labels)
+    let viewer = OniImageViewerController(
+      titles: titles, selectedIndex: selectedIndex, labels: labels, drawableIndexes: drawableIndexes)
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index) }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
     viewer.onDismissed = { [weak self] in self?.finish() }
     viewer.onPageChange = { [weak self] index in self?.show(page: index) }
+    viewer.onDraw = { [weak self] index in
+      self?.drawIndex = index
+      self?.dismiss()
+    }
     controller = viewer
     viewer.loadViewIfNeeded()
     placeholders = urls.indices.map { sourceView($0).flatMap(Self.thumbnail(of:)) }
@@ -204,7 +215,7 @@ final class OniNativeImageViewer: NSObject {
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
     controller = nil
-    DispatchQueue.main.async { [completion] in completion(nil) }
+    DispatchQueue.main.async { [completion, drawIndex] in completion(nil, drawIndex) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
     onFinish()
   }
@@ -506,9 +517,11 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
   var onRetry: (Int) -> Void = { _ in }
   var onPageChange: (Int) -> Void = { _ in }
   var onDismissed: () -> Void = {}
+  var onDraw: (Int) -> Void = { _ in }
 
   private let titles: [String]
   private let labels: OniImageViewerLabels
+  private let drawableIndexes: Set<Int>
   private var currentIndex: Int
   private let backdrop = UIView()
   private let pager = UIScrollView()
@@ -535,11 +548,22 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
     item.accessibilityLabel = labels.share
     return item
   }()
+  private lazy var drawItem: UIBarButtonItem = {
+    let item = UIBarButtonItem(
+      image: UIImage(systemName: "pencil.tip.crop.circle"),
+      primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        self.onDraw(self.currentIndex)
+      })
+    item.accessibilityLabel = labels.draw
+    return item
+  }()
   private static let pageGap: CGFloat = 20
 
-  init(titles: [String], selectedIndex: Int, labels: OniImageViewerLabels) {
+  init(titles: [String], selectedIndex: Int, labels: OniImageViewerLabels, drawableIndexes: Set<Int>) {
     self.titles = titles
     self.labels = labels
+    self.drawableIndexes = drawableIndexes
     currentIndex = selectedIndex
     super.init(nibName: nil, bundle: nil)
   }
@@ -609,7 +633,9 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
       titles.alignment = .center
       navigationItem.titleView = titles
     }
-    toolbarItems = [.flexibleSpace(), saveItem, shareItem]
+    toolbarItems = drawableIndexes.isEmpty
+      ? [.flexibleSpace(), saveItem, shareItem]
+      : [drawItem, .flexibleSpace(), saveItem, shareItem]
     setContentScrollView(pager, for: .top)
     setContentScrollView(pager, for: .bottom)
   }
@@ -669,11 +695,12 @@ final class OniImageViewerController: UIViewController, UIScrollViewDelegate, UI
     updateActions()
   }
 
-  /// Save and Share act on the original, so they wait until the current page shows it.
+  /// Save, Share and Draw act on the original, so they wait until the current page shows it.
   private func updateActions() {
     let ready = pages[safe: currentIndex]?.isFull == true
     saveItem.isEnabled = ready
     shareItem.isEnabled = ready
+    if !drawableIndexes.isEmpty { drawItem.isEnabled = ready && drawableIndexes.contains(currentIndex) }
   }
 
   // MARK: Transitions

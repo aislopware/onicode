@@ -195,6 +195,10 @@
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
     },
+    "./htmlSyntax": {
+      "types": "./src/htmlSyntax.ts",
+      "import": "./src/htmlSyntax.ts"
+    },
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"
@@ -694,6 +698,10 @@
     "./sentryScrub": {
       "types": "./src/sentryScrub.ts",
       "default": "./src/sentryScrub.ts"
+    },
+    "./annotationStroke": {
+      "types": "./src/annotationStroke.ts",
+      "import": "./src/annotationStroke.ts"
     }
   },
   "scripts": {

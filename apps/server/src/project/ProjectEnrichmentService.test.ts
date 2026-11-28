@@ -161,10 +161,12 @@ it.effect(
         const cold = yield* service.peek("/never-requested");
         assert.isNull(cold.repositoryIdentity);
         assert.isFalse(cold.repositoryIdentityResolved);
+        assert.isFalse(cold.repositoryIdentityPending, "no lookup is queued to report its end");
 
         const inFlight = yield* service.getAvailable("/in-flight");
         assert.isNull(inFlight.repositoryIdentity);
         assert.isFalse(inFlight.repositoryIdentityResolved);
+        assert.isTrue(inFlight.repositoryIdentityPending);
         yield* Deferred.await(repositoryStarted);
         assert.isFalse((yield* service.peek("/in-flight")).repositoryIdentityResolved);
 
@@ -178,6 +180,7 @@ it.effect(
         const warmNull = yield* service.getAvailable("/no-remote");
         assert.isNull(warmNull.repositoryIdentity);
         assert.isTrue(warmNull.repositoryIdentityResolved);
+        assert.isFalse(warmNull.repositoryIdentityPending);
 
         yield* service.request("/fails");
         const failChange = yield* PubSub.take(changes);
@@ -186,6 +189,11 @@ it.effect(
         const failed = yield* service.peek("/fails");
         assert.isNull(failed.repositoryIdentity);
         assert.isFalse(failed.repositoryIdentityResolved);
+        assert.isFalse(failed.repositoryIdentityPending);
+
+        yield* TestClock.adjust(Duration.seconds(61));
+        assert.isFalse((yield* service.getAvailable("/no-remote")).repositoryIdentityPending);
+        assert.isFalse((yield* service.getAvailable("/fails")).repositoryIdentityPending);
       }).pipe(Effect.provide(layer(layerMetadata)));
     }),
 );
@@ -222,7 +230,8 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
       });
       yield* Deferred.await(firstStarted);
       yield* service.request("/second");
-      yield* service.request("/dropped");
+      const dropped = yield* service.getAvailable("/dropped");
+      assert.isFalse(dropped.repositoryIdentityPending, "a full lane never reports this root");
       assert.deepEqual(yield* Ref.get(repositoryCalls), ["/first"]);
 
       yield* Deferred.succeed(releaseFirst, undefined);
@@ -303,6 +312,7 @@ it.effect(
           "example.test/v1/widgets",
           "an expired repository identity should still be returned until a refresh replaces it",
         );
+        assert.isFalse(expired.repositoryIdentityPending);
 
         yield* Deferred.await(refreshStarted);
         const refreshing = yield* service.peek("/widgets");
@@ -386,5 +396,41 @@ it.effect("keeps a lookup's identity when another root is invalidated mid-flight
       const expired = yield* service.peek("/widgets");
       assert.equal(expired.repositoryIdentity?.canonicalKey, "example.test/v1/widgets");
     }).pipe(Effect.provide(layer(layerMetadata)));
+  }),
+);
+
+it.effect("publishes the end of another caller's lookup that a read reported pending", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) =>
+          workspaceRoot === "/widgets"
+            ? Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(identity(workspaceRoot)),
+              )
+            : Effect.succeed(identity(workspaceRoot)),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      const changes = yield* service.subscribeChanges;
+      const lookup = yield* Effect.forkChild(service.readRepositoryIdentity("/widgets"));
+      yield* Deferred.await(started);
+      assert.isTrue((yield* service.getAvailable("/widgets")).repositoryIdentityPending);
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(lookup);
+      // One worker: a later root's change comes first only if nothing reports this lookup's end.
+      yield* service.request("/later");
+      assert.equal((yield* PubSub.take(changes)).workspaceRoot, "/widgets");
+    }).pipe(Effect.provide(layer(layerMetadata, { concurrency: 1 })));
   }),
 );

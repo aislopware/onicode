@@ -718,6 +718,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./providerReinstall": {
+      "types": "./src/providerReinstall.ts",
+      "default": "./src/providerReinstall.ts"
     }
   },
   "scripts": {

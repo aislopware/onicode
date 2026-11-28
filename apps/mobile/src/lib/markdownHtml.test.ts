@@ -158,6 +158,17 @@ describe("HTML in native Markdown", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
   });
 
+  it.each([
+    ["an abrupt comment", '<div>\n<!-->\n<a href="https://x.test">go</a>\n-->\n</div>'],
+    ["an abrupt dash comment", '<div>\n<!--->\n<a href="https://x.test">go</a>\n-->\n</div>'],
+    [
+      "a quote inside an unquoted value",
+      "<div>\n<a href=https://x.test title=it's>go</a> 'tail'\n</div>",
+    ],
+  ])("reads tags the way the browser does after %s", (_name, markdown) => {
+    expect(markdownWithHtml(markdown)).toContain("[go](<https://x.test>)");
+  });
+
   it("keeps anchor labels and escaped bangs intact across nested formatting and table cells", () => {
     const markdown =
       '> **!<a href="https://x.test">[one]</a>** and <span>tail</span>\n\n| A |\n| - |\n| !<a href="https://x.test">x[y]</a><br><img src="x.png"> |';

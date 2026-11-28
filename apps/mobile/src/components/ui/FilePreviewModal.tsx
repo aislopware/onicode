@@ -17,6 +17,11 @@ export type {
   ResolvedFilePreviewSource,
 } from "./FilePreviewModal.types";
 
+type PresentFilesOptions = readonly [
+  labels?: Readonly<Record<string, string>>,
+  drawableIndexes?: readonly number[],
+];
+
 const NativeControls = requireNativeModule<{
   presentFile(
     uri: string,
@@ -24,16 +29,19 @@ const NativeControls = requireNativeModule<{
     sourceIdentifier: string,
     identifier: string,
   ): Promise<void>;
+  /** Resolves with the index of the image the user chose to draw on, if they did. */
   presentFiles(
     uris: readonly (string | null)[],
     names: readonly string[],
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
-    ...labels: readonly [labels?: Readonly<Record<string, string>>]
-  ): Promise<void>;
+    ...options: PresentFilesOptions
+  ): Promise<number | null | undefined>;
   /** Absent on native builds whose `presentFiles` refuses the labels. */
   readonly presentFilesTakesLabels?: boolean;
+  /** Absent on native builds whose `presentFiles` refuses drawable indexes. */
+  readonly presentFilesTakesDrawable?: boolean;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
   isFilePreviewFinished(identifier: string): boolean;
@@ -52,6 +60,7 @@ function imageViewerLabels() {
     close: m(msg("Close")),
     share: m(msg("Share", { $context: "verb, opens the system share sheet" })),
     position: m(msg("{position} of {total}", { position: "{position}", total: "{total}" })),
+    draw: m(msg("Draw on image")),
   };
 }
 
@@ -66,6 +75,8 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
+  const onDraw = useEffectEvent((index: number) => props.onDraw?.(index));
+  const [drawable] = useState(() => props.onDraw !== undefined);
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
@@ -78,14 +89,17 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
   useEffect(() => {
     let canceled = false;
-    let presentation: Promise<void>;
+    let presentation: Promise<number | null | undefined | void>;
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
       const { images, selectedIndex } = presented;
       delivered.current = images.map((image) => image.uri);
-      const labels = NativeControls.presentFilesTakesLabels
-        ? ([imageViewerLabels()] as const)
-        : ([] as const);
+      const drawableIndexes = images.flatMap((image, index) => (image.drawable ? [index] : []));
+      const labels: PresentFilesOptions = !NativeControls.presentFilesTakesLabels
+        ? []
+        : drawable && NativeControls.presentFilesTakesDrawable && drawableIndexes.length > 0
+          ? [imageViewerLabels(), drawableIndexes]
+          : [imageViewerLabels()];
       presentation = NativeControls.presentFiles(
         images.map((image) => image.uri ?? null),
         images.map(
@@ -106,18 +120,23 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       );
     }
     onPresent(() => NativeControls.isFilePreviewFinished(identifier));
-    void presentation
-      .catch((error: unknown) => {
-        if (!canceled) onOpenError(error);
-      })
-      .finally(() => {
-        if (!canceled) onRequestClose();
-      });
+    void presentation.then(
+      (drawIndex) => {
+        if (canceled) return;
+        if (typeof drawIndex === "number") onDraw(drawIndex);
+        else onRequestClose();
+      },
+      (error: unknown) => {
+        if (canceled) return;
+        onOpenError(error);
+        onRequestClose();
+      },
+    );
     return () => {
       canceled = true;
       void NativeControls.dismissFile(identifier).catch(() => undefined);
     };
-  }, [presented, identifier]);
+  }, [presented, identifier, drawable]);
 
   const images = props.source.kind === "image" ? props.source.images : undefined;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- hands image URLs that resolve after opening to the native viewer

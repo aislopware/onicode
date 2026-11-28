@@ -2965,6 +2965,8 @@
   "7948f8bd21d282f2": "Dateikommentar",
   "a3bd0ffad2733714": "Review-Leitfaden",
   "1690e9abc9f567b8": "Review von PR #{number}",
+  "025cea2c16d472ff": "Zeile",
+  "c8cbf29e3869921b": "{count, plural, one {{count} Zeile} other {{count} Zeilen}}",
   "15e5597f8f93ce12": "{start} bis {end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} ausgewähltes Element} other {{count} ausgewählte Elemente}}",
   "aa94ac510767ca42": "{count, plural, one {{count} markierter Bereich} other {{count} markierte Bereiche}}",

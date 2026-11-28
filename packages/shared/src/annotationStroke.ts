@@ -1,9 +1,10 @@
 import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@onicode/contracts";
 
 // Same geometry as apps/desktop/src/preview/AnnotationStroke.ts: the preview preload bundle
-// must stay self-contained, so the browser Draw tool keeps its own copy.
+// must stay self-contained, so the browser Draw tool keeps its own copy. Web and mobile image
+// drawing share this one.
 
-// Setting a path's `d` makes Chromium parse the whole string again, so a long
+// Setting a path's `d` parses the whole string again, so a long
 // stroke is drawn as a run of paths and only the last one is rewritten per move.
 const STROKE_SEGMENTS_PER_PATH = 100;
 
@@ -69,4 +70,18 @@ export function strokeBounds(geometry: StrokeGeometry, width: number): PreviewAn
   const right = geometry.maxX + padding;
   const bottom = geometry.maxY + padding;
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** A drawn-on image keeps JPEG or WebP; anything else re-encodes as PNG, and its name follows. */
+export function annotatedImageType(
+  name: string,
+  mimeType: string,
+): { readonly name: string; readonly mimeType: "image/jpeg" | "image/webp" | "image/png" } {
+  const normalized = mimeType.toLowerCase();
+  if (normalized === "image/jpeg" || normalized === "image/jpg") {
+    return { name, mimeType: "image/jpeg" };
+  }
+  if (normalized === "image/webp") return { name, mimeType: "image/webp" };
+  const dot = name.lastIndexOf(".");
+  return { name: `${dot > 0 ? name.slice(0, dot) : name}.png`, mimeType: "image/png" };
 }

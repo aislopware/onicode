@@ -9,6 +9,7 @@ import {
   OutlinedTextField,
   Text,
   useNativeState,
+  type TextFieldRef,
 } from "@expo/ui/jetpack-compose";
 import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 
@@ -16,13 +17,21 @@ import { useAppearancePreferences } from "../../features/settings/appearance/App
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 
 import { msg, useGT } from "gt-react-native";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { m } from "../../i18n/messages";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
 import type { Alert, AlertButton } from "react-native";
-import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+import type {
+  ConfirmDialogRequest,
+  SignInDialogProps,
+  TextInputDialogRequest,
+} from "./Dialog.types";
 
-export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+export type {
+  ConfirmDialogRequest,
+  SignInDialogProps,
+  TextInputDialogRequest,
+} from "./Dialog.types";
 
 type AlertRequest = {
   readonly title: Parameters<typeof Alert.alert>[0];
@@ -152,6 +161,20 @@ export function Host() {
   ) : null;
 }
 
+/** Shown while mounted, so it closes as soon as its owner stops asking. */
+export function SignInDialog(props: SignInDialogProps) {
+  const gt = useGT();
+  return (
+    <DialogPresentation
+      request={{ title: props.title, message: props.message, confirmText: gt("Sign in") }}
+      inputInitialValue=""
+      signIn
+      onCancel={props.onCancel}
+      onConfirm={(username, password) => props.onSignIn(username ?? "", password ?? "")}
+    />
+  );
+}
+
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
   const { themeVariables: colors } = useAppearancePreferences();
@@ -160,9 +183,18 @@ function DialogPresentation(props: DialogPresentationProps) {
   const inputTypography = useScaledTextRole("body");
   const inputState = useNativeState(props.inputInitialValue ?? "");
   const inputSelection = useNativeState({ start: 0, end: props.inputInitialValue?.length ?? 0 });
+  const passwordState = useNativeState("");
+  const passwordField = useRef<TextFieldRef>(null);
   const confirm = () => {
     const value = props.inputInitialValue === undefined ? undefined : inputState.get();
-    props.onConfirm(value);
+    props.onConfirm(value, props.signIn ? passwordState.get() : undefined);
+  };
+  const fieldColors = {
+    focusedTextColor: colors["--color-foreground"],
+    unfocusedTextColor: colors["--color-foreground"],
+    focusedIndicatorColor: colors["--color-focus"],
+    unfocusedIndicatorColor: colors["--color-border"],
+    cursorColor: colors["--color-focus"],
   };
   const actions = props.alertActions ?? [
     { text: props.request.cancelText ?? gt("Cancel"), onPress: props.onCancel },
@@ -239,20 +271,22 @@ function DialogPresentation(props: DialogPresentationProps) {
                 value={inputState}
                 selection={inputSelection}
                 textStyle={inputTypography}
-                keyboardOptions={{ imeAction: "done" }}
-                keyboardActions={{
-                  onDone: confirm,
-                }}
-                colors={{
-                  focusedTextColor: colors["--color-foreground"],
-                  unfocusedTextColor: colors["--color-foreground"],
-                  focusedIndicatorColor: colors["--color-focus"],
-                  unfocusedIndicatorColor: colors["--color-border"],
-                  cursorColor: colors["--color-focus"],
-                }}
+                keyboardOptions={
+                  props.signIn
+                    ? { imeAction: "next", autoCorrectEnabled: false }
+                    : { imeAction: "done" }
+                }
+                keyboardActions={
+                  props.signIn
+                    ? { onNext: () => void passwordField.current?.focus() }
+                    : { onDone: confirm }
+                }
+                colors={fieldColors}
               >
                 <OutlinedTextField.Label>
-                  <Text style={bodyTypography}>{props.request.title}</Text>
+                  <Text style={bodyTypography}>
+                    {props.signIn ? gt("Username") : props.request.title}
+                  </Text>
                 </OutlinedTextField.Label>
                 {props.inputPlaceholder ? (
                   <OutlinedTextField.Placeholder>
@@ -260,6 +294,26 @@ function DialogPresentation(props: DialogPresentationProps) {
                   </OutlinedTextField.Placeholder>
                 ) : null}
               </OutlinedTextField>
+              {props.signIn ? (
+                <OutlinedTextField
+                  ref={passwordField}
+                  singleLine
+                  value={passwordState}
+                  visualTransformation="password"
+                  textStyle={inputTypography}
+                  keyboardOptions={{
+                    imeAction: "done",
+                    keyboardType: "password",
+                    autoCorrectEnabled: false,
+                  }}
+                  keyboardActions={{ onDone: confirm }}
+                  colors={fieldColors}
+                >
+                  <OutlinedTextField.Label>
+                    <Text style={bodyTypography}>{gt("Password")}</Text>
+                  </OutlinedTextField.Label>
+                </OutlinedTextField>
+              ) : null}
             </Column>
           </AlertDialog.Text>
         ) : props.request.message ? (
@@ -294,6 +348,8 @@ interface DialogPresentationProps {
   >;
   readonly inputInitialValue?: string;
   readonly inputPlaceholder?: string;
+  /** Asks for a username in the input and a password below it. */
+  readonly signIn?: boolean;
   readonly onCancel: () => void;
-  readonly onConfirm: (inputValue?: string) => void;
+  readonly onConfirm: (inputValue?: string, password?: string) => void;
 }

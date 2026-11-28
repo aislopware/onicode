@@ -477,6 +477,23 @@ describe("reviewCommentContextLabel", () => {
       reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "-12 to -18" }, german),
     ).toBe("page.tsx Z. 12 bis Z. 18 (vorher)");
   });
+
+  it("shows a range without line numbers in the app language", () => {
+    const french = ((message: string) => {
+      const options = decodeOptions(message);
+      if (options?.$context !== "review comment range") return decodeMsg(message);
+      return options.$_source === "line" ? "ligne" : `${String(options.count)} lignes`;
+    }) as MessageResolver;
+    expect(
+      reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "3 lines" }, french),
+    ).toBe("page.tsx 3 lignes");
+    expect(
+      reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "line" }, french),
+    ).toBe("page.tsx ligne");
+    expect(reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "3 lines" })).toBe(
+      "page.tsx 3 lines",
+    );
+  });
 });
 
 describe("producer ids that do not fit the grammar", () => {

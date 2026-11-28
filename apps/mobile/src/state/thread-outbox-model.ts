@@ -1,6 +1,6 @@
 import { isTransportConnectionErrorMessage } from "@onicode/client-runtime/errors";
 import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { m, type MessageResolver } from "../i18n/messages";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
@@ -238,11 +238,14 @@ export type ThreadOutboxDispatchStep =
   | { readonly step: "restore"; readonly reason: string }
   | { readonly step: "send" };
 
-export function resolveThreadOutboxDispatchStep(input: {
-  readonly deliveryAction: ThreadOutboxDeliveryAction;
-  readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
-  readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
-}): ThreadOutboxDispatchStep {
+export function resolveThreadOutboxDispatchStep(
+  input: {
+    readonly deliveryAction: ThreadOutboxDeliveryAction;
+    readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
+  },
+  resolve: MessageResolver = m,
+): ThreadOutboxDispatchStep {
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
   }
@@ -254,14 +257,20 @@ export function resolveThreadOutboxDispatchStep(input: {
   }
   const maxBytes = input.serverConfig.maxFileUploadBytes;
   if (maxBytes === undefined) {
-    return { step: "restore", reason: m(msg("This server does not support file attachments.")) };
+    return {
+      step: "restore",
+      reason: resolve(msg("This server does not support file attachments.")),
+    };
   }
   const effectiveMaxBytes = clampFileAttachmentUploadBytes(maxBytes);
   const oversized = input.fileAttachments.find(
     (attachment) => attachment.sizeBytes > effectiveMaxBytes,
   );
   return oversized
-    ? { step: "restore", reason: fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes) }
+    ? {
+        step: "restore",
+        reason: fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes, resolve),
+      }
     : { step: "send" };
 }
 

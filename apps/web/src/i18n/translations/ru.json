@@ -2963,6 +2963,8 @@
   "7948f8bd21d282f2": "Комментарий к файлу",
   "a3bd0ffad2733714": "Гид по ревью",
   "1690e9abc9f567b8": "Ревью PR #{number}",
+  "025cea2c16d472ff": "строка",
+  "c8cbf29e3869921b": "{count, plural, one {{count} строка} few {{count} строки} many {{count} строк} other {{count} строки}}",
   "15e5597f8f93ce12": "{start}–{end}",
   "54fb6c9624f1d699": "{count, plural, one {{count} выбранный элемент} few {{count} выбранных элемента} many {{count} выбранных элементов} other {{count} выбранного элемента}}",
   "aa94ac510767ca42": "{count, plural, one {{count} отмеченная область} few {{count} отмеченные области} many {{count} отмеченных областей} other {{count} отмеченной области}}",
