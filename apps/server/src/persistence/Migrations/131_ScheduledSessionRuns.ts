@@ -23,9 +23,10 @@ export default Effect.gen(function* () {
       INNER JOIN orchestration_v2_projection_runs AS fresh
         ON fresh.thread_id = conversation.thread_id
         AND fresh.ordinal = conversation.first_run_ordinal
-      WHERE json_extract(fresh.payload_json, '$.freshContext') = 1
+      WHERE json_valid(fresh.payload_json) AND json_extract(fresh.payload_json, '$.freshContext') = 1
         AND (
-          SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
+          SELECT CASE WHEN json_valid(prompt.payload_json)
+            THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
           FROM orchestration_v2_projection_turn_items AS prompt
           WHERE prompt.run_id = fresh.run_id AND prompt.type = 'user_message'
           ORDER BY prompt.ordinal
@@ -39,16 +40,17 @@ export default Effect.gen(function* () {
     SET scheduled_session = 1
     WHERE run.provider_thread_id IN (
       SELECT provider_thread_id FROM orchestration_v2_projection_provider_threads
-      WHERE json_extract(payload_json, '$.scheduledSession') = 1
+      WHERE json_valid(payload_json) AND json_extract(payload_json, '$.scheduledSession') = 1
     ) OR (
-      json_extract(run.payload_json, '$.freshContext') = 1
+      json_valid(run.payload_json) AND json_extract(run.payload_json, '$.freshContext') = 1
       AND NOT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS conversation
         WHERE conversation.provider_thread_id = run.provider_thread_id
           AND conversation.first_run_ordinal IS NOT NULL
       )
       AND (
-        SELECT json_extract(prompt.payload_json, '$.scheduledTaskId')
+        SELECT CASE WHEN json_valid(prompt.payload_json)
+            THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
         FROM orchestration_v2_projection_turn_items AS prompt
         WHERE prompt.run_id = run.run_id AND prompt.type = 'user_message'
         ORDER BY prompt.ordinal
@@ -60,6 +62,7 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runs_main_session_idx
     ON orchestration_v2_projection_runs(thread_id, ordinal)
-    WHERE scheduled_session = 0 AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+    WHERE scheduled_session = 0 AND json_valid(payload_json)
+      AND json_extract(payload_json, '$.startedAt') IS NOT NULL
   `;
 });
