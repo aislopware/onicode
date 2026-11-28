@@ -5043,3 +5043,4 @@ ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (ide
 799952446f	take	taken as is
 1237bd9d9a	take	CONFLICT beside Onicode's commandItemPending, kept both (OpenCode, tier 2, follows upstream)
 9a5c9ddc7d	take	kept Onicode's stricter URL host pattern (a query or fragment never joins the host, from Onicode's credential work): the two host-only test URLs are no clone URLs here, so the test expects null for HTTPS too
+182361580f	take	CONFLICT: upstream's shell option walk on Onicode's canonicalFlag
