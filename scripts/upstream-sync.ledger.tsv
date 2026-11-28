@@ -5093,3 +5093,4 @@ b2872e3fae	take	taken as is
 f030ecd5bf	take	taken as is
 9e586ff8ed	take	taken as is; web and mobile both get the reread
 802944c967	take	taken as is
+bd31380b5a	take	CONFLICT in mobile CommandPalette: kept Onicode's project icon fallbacks, adopted upstream's sidebar order

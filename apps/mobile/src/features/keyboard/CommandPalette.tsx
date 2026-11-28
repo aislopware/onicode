@@ -83,6 +83,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -242,6 +243,7 @@ export function CommandPalette(props: {
   const projects = useProjects();
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
   const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
+  const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
@@ -422,36 +424,34 @@ export function CommandPalette(props: {
         })),
       );
     }
-    const openProjects = projects.filter((project) => project.archivedAt == null);
-    const projectItems: CommandPaletteItem[] = [
-      ...openProjects.filter((project) => project.pinnedAt != null),
-      ...openProjects.filter((project) => project.pinnedAt == null),
-    ].map((project) => ({
-      key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
-      kind: "project",
-      project,
-      projectIconFallbacks:
-        projectIconFallbacksByKey.get(scopedProjectKey(project.environmentId, project.id)) ??
-        NO_PROJECT_ICON_FALLBACKS,
-      title: project.title,
-      detail: gt("New thread · {environment}", {
-        environment:
-          savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId,
-      }),
-      searchTerms: [project.workspaceRoot, "new thread", "project"],
-      run: () =>
-        selectDetail({
-          name: "Thread",
-          params: {
-            draft: {
-              requestId: uuidv4(),
-              environmentId: project.environmentId,
-              projectId: project.id,
-              title: project.title,
-            },
-          },
+    const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
+      .filter((project) => project.archivedAt == null)
+      .map((project) => ({
+        key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
+        kind: "project",
+        project,
+        projectIconFallbacks:
+          projectIconFallbacksByKey.get(scopedProjectKey(project.environmentId, project.id)) ??
+          NO_PROJECT_ICON_FALLBACKS,
+        title: project.title,
+        detail: gt("New thread · {environment}", {
+          environment:
+            savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId,
         }),
-    }));
+        searchTerms: [project.workspaceRoot, "new thread", "project"],
+        run: () =>
+          selectDetail({
+            name: "Thread",
+            params: {
+              draft: {
+                requestId: uuidv4(),
+                environmentId: project.environmentId,
+                projectId: project.id,
+                title: project.title,
+              },
+            },
+          }),
+      }));
     const threadItems: CommandPaletteItem[] = threads
       .filter(
         (thread) =>
@@ -505,6 +505,7 @@ export function CommandPalette(props: {
     navigation,
     projects,
     projectIconFallbacksByKey,
+    sidebarOrderedProjects,
     runCommand,
     savedConnectionsById,
     selectDetail,
