@@ -1796,7 +1796,7 @@ export const layer = Layer.effect(
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         createdBy: input.createdBy ?? existingTask?.createdBy ?? "user",
-        creationSource: input.creationSource ?? "web",
+        creationSource: existingTask?.creationSource ?? input.creationSource ?? "web",
         createdAt: existingTask?.createdAt ?? iso(now),
         updatedAt: iso(now),
         nextRunAt: scheduleUnchanged
