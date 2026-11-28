@@ -422,3 +422,55 @@ export function shouldIncludeBranchPickerItem(input: {
     lowerItemValue.includes(sanitizedQuery)
   );
 }
+
+interface PickedDraftWorkspace {
+  readonly environmentId?: unknown;
+  readonly projectId?: unknown;
+  readonly envMode?: unknown;
+  readonly worktreePath?: unknown;
+  readonly promotedTo?: unknown;
+}
+
+export interface DraftBranchPick {
+  readonly isCurrent: () => boolean;
+  /** Stops watching the draft once the pick has applied or given up. */
+  readonly settle: () => void;
+}
+
+/**
+ * Watches a draft's workspace for one branch pick's lifetime, not the selector's: closing Thread
+ * Details must not drop a checkout that lands later, but a workspace change or a later pick must.
+ */
+export function beginDraftBranchPick<State>(
+  picks: Map<string, { readonly token: symbol; readonly stop: () => void }>,
+  key: string,
+  store: {
+    readonly getState: () => State;
+    readonly subscribe: (listener: (state: State) => void) => () => void;
+  },
+  readDraft: (state: State) => PickedDraftWorkspace | null,
+): DraftBranchPick {
+  const token = Symbol();
+  picks.get(key)?.stop();
+  const settle = () => {
+    if (picks.get(key)?.token !== token) return;
+    picks.delete(key);
+    unsubscribe();
+  };
+  let previous = readDraft(store.getState());
+  const unsubscribe = store.subscribe((state) => {
+    const current = readDraft(state);
+    if (
+      current?.environmentId !== previous?.environmentId ||
+      current?.projectId !== previous?.projectId ||
+      current?.envMode !== previous?.envMode ||
+      current?.worktreePath !== previous?.worktreePath ||
+      current?.promotedTo !== previous?.promotedTo
+    ) {
+      settle();
+    }
+    previous = current;
+  });
+  picks.set(key, { token, stop: unsubscribe });
+  return { isCurrent: () => picks.get(key)?.token === token, settle };
+}

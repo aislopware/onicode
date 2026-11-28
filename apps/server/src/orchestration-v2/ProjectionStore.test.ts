@@ -121,7 +121,19 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const snapshot = yield* store.getShellSnapshot();
   const shells = snapshot.threads;
-  const index = yield* store.listActiveShellIndex();
+  const indexRead = traceSqlStatements();
+  const index = yield* store.listActiveShellIndex().pipe(Effect.withTracer(indexRead.tracer));
+  // Migration 132's index answers every payload field the read selects, so no row is parsed.
+  const indexProgram = yield* (yield* SqlClient.SqlClient).unsafe<{
+    readonly opcode: string;
+    readonly p4: unknown;
+  }>(`EXPLAIN ${indexRead.statements[0]}`);
+  assert.deepEqual(
+    indexProgram
+      .filter((op) => op.opcode.startsWith("Function") && String(op.p4).startsWith("json_extract"))
+      .map((op) => op.p4),
+    [],
+  );
   const { tracer, statements, queryTransactions } = traceSqlStatements();
   const activity = yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(tracer));
   assert.equal(activity.snapshotSequence, snapshot.snapshotSequence);

@@ -179,7 +179,7 @@ index 9b90379..82b1c03 100644
          isAppInstalled: { ...action, label: (app) => appLabel(app ?? surface.pinnedApp ?? 'app') },
          openApp: { ...action, label: (app) => appLabel(app) },
 diff --git a/dist/support.js b/dist/support.js
-index e307753..9f21e66 100644
+index e307753..a2b3eaf 100644
 --- a/dist/support.js
 +++ b/dist/support.js
 @@ -1,4 +1,5 @@
@@ -188,10 +188,18 @@ index e307753..9f21e66 100644
  import { EngineError, withTimeout } from '@e2e-dev/core/engine';
  export function cancelled(text) {
      return new EngineError('CANCELLED', text, { retryable: false });
-@@ -8,6 +9,29 @@ export function cancelled(text) {
+@@ -8,6 +9,37 @@ export function cancelled(text) {
   * was left: a tap that lands is then not reported as cut off.
   */
  const MIN_ANSWER_MS = 250;
++/**
++ * A fill clears, types and checks every character on the device, so once sent
++ * it gets at least this to answer, however little of the budget the waits for
++ * its target left: a loaded host then sees it finish rather than cut off.
++ */
++export function fillAnswerMs(text) {
++    return 5_000 + 100 * [...text].length;
++}
 +/** The first and the longest wait before a command the busy iOS runner refused is sent again. */
 +const RUNNER_BUSY_FIRST_WAIT_MS = 250;
 +const RUNNER_BUSY_MAX_WAIT_MS = 2000;
@@ -218,17 +226,27 @@ index e307753..9f21e66 100644
  /**
   * One operation's budget (its `timeoutMs`), which the harness signal does not
   * enforce. Every device command the operation sends runs under it: the
-@@ -46,6 +70,9 @@ export class InputBudget {
+@@ -45,14 +77,17 @@ export class InputBudget {
+      * it is refused unsent. An input that does not answer in time may have
       * landed, so it is `ACTION_MAY_HAVE_COMMITTED` and the runner never repeats it.
       */
-     send(dispatch, holdMs = 0) {
-+        return this.untilRunnerFree(() => this.sendOnce(dispatch, holdMs), holdMs + MIN_ANSWER_MS);
+-    send(dispatch, holdMs = 0) {
++    send(dispatch, holdMs = 0, minAnswerMs = MIN_ANSWER_MS) {
++        return this.untilRunnerFree(() => this.sendOnce(dispatch, holdMs, minAnswerMs), holdMs + MIN_ANSWER_MS);
 +    }
-+    sendOnce(dispatch, holdMs) {
++    sendOnce(dispatch, holdMs, minAnswerMs) {
          const remaining = this.remainingMs();
          if (remaining <= 0)
              return Promise.reject(this.spent());
-@@ -69,6 +96,9 @@ export class InputBudget {
+         if (holdMs >= remaining) {
+             return Promise.reject(new EngineError('NOT_ACTIONABLE', `${this.label} holds for ${holdMs} ms, but only ${Math.floor(remaining)} ms of its timeout are left; raise the timeout or shorten the hold`, { retryable: false }));
+         }
+-        const answerMs = Math.max(remaining, MIN_ANSWER_MS);
++        const answerMs = Math.max(remaining, minAnswerMs);
+         const deadline = new AbortController();
+         const requestSignal = AbortSignal.any([this.signal, deadline.signal]);
+         const pending = this.track(dispatch(requestSignal));
+@@ -69,6 +104,9 @@ export class InputBudget {
       * so the runner never repeats that input.
       */
      read(dispatch) {
@@ -238,7 +256,7 @@ index e307753..9f21e66 100644
          const remaining = this.remainingMs();
          if (remaining <= 0)
              return Promise.reject(this.spent());
-@@ -76,6 +106,42 @@ export class InputBudget {
+@@ -76,6 +114,42 @@ export class InputBudget {
              ? this.maybeCommitted()
              : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before the device answered`, { retryable: false }));
      }
@@ -282,9 +300,18 @@ index e307753..9f21e66 100644
      remainingMs() {
          return this.endsAt - Date.now();
 diff --git a/dist/surface.js b/dist/surface.js
-index 449d286..bcd5622 100644
+index 449d286..a10688d 100644
 --- a/dist/surface.js
 +++ b/dist/surface.js
+@@ -28,7 +28,7 @@ import { deviceLabel, deviceSelection, pinnedApp } from './bindings.js';
+ import { assertAppId } from './links.js';
+ import { bootRequest, DevicePool } from './pool.js';
+ import { recordLease, travelledLease } from './provider.js';
+-import { installedIdentity, invalidState, notActionable, logicalScreenSize, readPngSize, sanitizeFilename, screenLocation, swipeWithin, unsupported, InputBudget, } from './support.js';
++import { installedIdentity, invalidState, notActionable, logicalScreenSize, readPngSize, sanitizeFilename, screenLocation, swipeWithin, unsupported, InputBudget, fillAnswerMs, } from './support.js';
+ /** Why nothing is pinned with `appPath` alone: the install is the suite's. */
+ const UNINSTALLED_BUILD = "the build the target's `app.appPath` names installed first with `device.installApp()`";
+ /**
 @@ -389,11 +389,13 @@ export class AgentDeviceSurface {
      /**
       * Runs one agent-device command under an operation budget and translates
@@ -475,6 +502,19 @@ index 449d286..bcd5622 100644
          return apps.some((entry) => listsApp(entry, target));
      }
      /** The app a `device` method names, else the pinned one; neither is `INVALID_STATE`. */
+@@ -1361,10 +1363,10 @@ export class AgentDeviceSurface {
+                     return input.send(() => client.interactions.hover(this.actionTarget(target)));
+                 case 'fill':
+                     // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
+-                    return input.send(() => client.interactions.fill({ ...this.actionTarget(target), text: action.value, ...settle }));
++                    return input.send(() => client.interactions.fill({ ...this.actionTarget(target), text: action.value, ...settle }), 0, fillAnswerMs(action.value));
+                 case 'clear':
+                     // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
+-                    return input.send(() => client.interactions.fill({ ...this.actionTarget(target), text: '', ...settle }));
++                    return input.send(() => client.interactions.fill({ ...this.actionTarget(target), text: '', ...settle }), 0, fillAnswerMs(''));
+                 case 'check':
+                 case 'uncheck': {
+                     const wanted = action.kind === 'check';
 @@ -1640,15 +1642,16 @@ export class AgentDeviceSurface {
          const app = this.pinnedApp;
          if (app === undefined)

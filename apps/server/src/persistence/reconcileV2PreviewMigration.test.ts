@@ -111,6 +111,7 @@ describe("V2 preview upgrade", () => {
         [129, "EscapedLinkLabelsAsText"],
         [130, "PeerLinkReachabilityErrors"],
         [131, "ScheduledSessionRuns"],
+        [132, "ActiveShellIndexDelegatedFrom"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -265,6 +266,7 @@ describe("V2 preview upgrade", () => {
         [129, "EscapedLinkLabelsAsText"],
         [130, "PeerLinkReachabilityErrors"],
         [131, "ScheduledSessionRuns"],
+        [132, "ActiveShellIndexDelegatedFrom"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

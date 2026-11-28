@@ -2295,63 +2295,49 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it("refreshes once per checkout in either event order, and on every soft reset", () => {
-    // Each event says whether HEAD's identity was already the one last seen.
-    const cases = [
-      {
-        events: [
-          ["lock", false],
-          ["head", true],
-        ],
-        refreshes: [true, false],
-      },
-      {
-        events: [
-          ["head", false],
-          ["lock", true],
-        ],
-        refreshes: [true, false],
-      },
-      {
-        events: [
-          ["lock", true],
-          ["lock", true],
-        ],
-        refreshes: [true, true],
-      },
-      {
-        events: [
-          ["head", false],
-          ["lock", true],
-          ["lock", true],
-        ],
-        refreshes: [true, false, true],
-      },
-      {
-        events: [
-          ["poll", false],
-          ["lock", true],
-        ],
-        refreshes: [true, true],
-      },
-      {
-        events: [
-          ["head", true],
-          ["lock", true],
-        ],
-        refreshes: [false, true],
-      },
-    ] as const;
-    for (const { events, refreshes } of cases) {
-      let checkoutAwaitsLock = false;
-      const seen = events.map(([kind, reported]) => {
-        const next = VcsStatusBroadcaster.nextHeadWatch(kind, reported, checkoutAwaitsLock);
-        checkoutAwaitsLock = next.checkoutAwaitsLock;
-        return next.refresh;
-      });
-      assert.deepStrictEqual(seen, [...refreshes], JSON.stringify(events));
-    }
-  });
+  it.effect(
+    "a repeated event for one ref move sees no change, and each soft reset or commit does",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const commonDir = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-checkout-state-" });
+        const gitDir = path.join(commonDir, "worktrees", "wt");
+        const headPath = path.join(gitDir, "HEAD");
+        const refPath = path.join(commonDir, "refs", "heads", "main");
+        yield* fs.makeDirectory(gitDir, { recursive: true });
+        yield* fs.makeDirectory(path.dirname(refPath), { recursive: true });
+        yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
+        yield* fs.writeFileString(refPath, "88a38bfa\n");
+        const replace = (file: string, content: string) =>
+          fs
+            .writeFileString(`${file}.lock`, content)
+            .pipe(Effect.andThen(fs.rename(`${file}.lock`, file)));
+        const state = VcsStatusBroadcaster.checkoutState("head", headPath, commonDir);
+
+        const before = yield* state;
+        assert.equal(yield* state, before);
+        // `git reset --soft`: only the branch ref in the common directory moves.
+        yield* replace(refPath, "4b825dc6\n");
+        const reset = yield* state;
+        assert.notEqual(reset, before);
+        assert.equal(yield* state, reset);
+        yield* replace(refPath, "88a38bfa\n");
+        const resetAgain = yield* state;
+        assert.notEqual(resetAgain, reset);
+        // `git commit` or `git add` rewrites the worktree's index.
+        yield* replace(path.join(gitDir, "index"), "index");
+        const committed = yield* state;
+        assert.notEqual(committed, resetAgain);
+        // A branch that lives only in packed-refs moves when packed-refs is rewritten.
+        yield* fs.remove(refPath);
+        yield* replace(path.join(commonDir, "packed-refs"), "88a38bfa refs/heads/main\n");
+        const packed = yield* state;
+        assert.notEqual(packed, committed);
+        yield* replace(path.join(commonDir, "packed-refs"), "4b825dc6 refs/heads/main\n");
+        assert.notEqual(yield* state, packed);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
     Effect.gen(function* () {
