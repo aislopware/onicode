@@ -5033,3 +5033,4 @@ b651c65ab4	take	CONFLICT in VirtualTablePreview: column labels use Calc position
 742e3534a9	take	taken as is; scenario ported (desktop target)
 55a2d00036	take	CONFLICT: adopted upstream over Onicode's isTailscaleInterface: a stopped Tailscale's link-local-only tailscale0 no longer counts, kept exported for DesktopServerExposure; VPN IPs also show in Onicode's tailnet-only mode, whose CGNAT socket check accepts them
 28d875d089	take	taken as is
+01978dce19	take	taken as is
