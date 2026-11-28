@@ -5054,3 +5054,4 @@ b08cfebf90	take	CONFLICT with Onicode's prewarm silence (081276250b): kept it (p
 fa5f73697f	take	taken; CONFLICT in agentContextBudget.json kept Onicode's numbers, MCP tool list measured 66680 (-37). The preview_status wording is upstream's; mcp-tool-use evals not run (no Anthropic key here, CPA proxy serves no GPT models today)
 f6b7c78021	take	CONFLICT in test imports; the new test loads app styles through the file's appStyles() like its other tests, not a global index.css import
 57b5c6d4db	take	CONFLICT in the test file only: kept Onicode's Viewed-test-file fold test beside upstream's new one
+c8f8f8df8f	take	taken as is
