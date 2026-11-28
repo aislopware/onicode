@@ -319,7 +319,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
         baseDir,
       ]);
       return yield* new CliError.UserError({
-        cause: `A Onicode server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To connect, run \`${pairCommand}\` and paste the pairing URL it prints into Add environment in the desktop or mobile app. To start another server, stop this one first or use a different --base-dir.`,
+        cause: `An Onicode server is already running for ${baseDir} (pid ${runtime.value.pid}, ${runtime.value.origin}). To connect, run \`${pairCommand}\` and paste the pairing URL it prints into Add environment in the desktop or mobile app. To start another server, stop this one first or use a different --base-dir.`,
       });
     }
   }

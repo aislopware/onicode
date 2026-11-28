@@ -1,15 +1,18 @@
-import type {
-  HostHardwareSnapshot,
-  HostHardwareVolumeUse,
-  HostResourcesSnapshot,
+import {
+  CALM_HOST_PRESSURE,
+  type HostHardwareSnapshot,
+  type HostHardwareVolume,
+  type HostHardwareVolumeUse,
+  type HostPressure,
+  type HostPressureLevel,
+  type HostResourcesSnapshot,
+  type ServerConfig,
 } from "@onicode/contracts";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import { formatCapacity } from "./byteSize.ts";
 import { formatConjunctionList } from "./listFormat.ts";
-
-type HostHardwareLevel = "normal" | "high" | "critical";
 
 export interface HostHardwareGauge {
   readonly kind: "cpu" | "memory" | "storage";
@@ -21,7 +24,7 @@ export interface HostHardwareGauge {
   readonly value: string | null;
   /** The share in use, 0 to 1. */
   readonly fraction: number | null;
-  readonly level: HostHardwareLevel;
+  readonly level: HostPressureLevel;
 }
 
 export interface HostHardwareView {
@@ -63,31 +66,39 @@ interface LowLimit {
   readonly capBytes: number;
 }
 
-/** A share alone would call a 1 TB disk low with 100 GB free, so each limit is capped in bytes. */
+/**
+ * The server's limits (HostResources.ts), for servers that do not report pressure. A share alone
+ * would call a 1 TB disk low with 100 GB free, so each limit is capped in bytes.
+ */
 const LOW_LIMITS = {
   memory: {
-    high: { share: 0.1, capBytes: 4 * GiB },
-    critical: { share: 0.05, capBytes: 2 * GiB },
+    elevated: { share: 0.1, capBytes: 4 * GiB },
+    severe: { share: 0.05, capBytes: 2 * GiB },
   },
   storage: {
-    high: { share: 0.1, capBytes: 25 * GiB },
-    critical: { share: 0.05, capBytes: 10 * GiB },
+    elevated: { share: 0.15, capBytes: 20 * GiB },
+    severe: { share: 0.05, capBytes: 5 * GiB },
   },
 } as const;
+
+const RANK = { none: 0, elevated: 1, severe: 2 } as const;
+
+const lower = (left: HostPressureLevel, right: HostPressureLevel) =>
+  RANK[left] <= RANK[right] ? left : right;
 
 function lowLevel(
   totalBytes: number,
   availableBytes: number,
-  limits: { readonly high: LowLimit; readonly critical: LowLimit },
-): HostHardwareLevel {
-  if (totalBytes <= 0) return "normal";
+  limits: { readonly elevated: LowLimit; readonly severe: LowLimit },
+): HostPressureLevel {
+  if (totalBytes <= 0) return "none";
   const below = (limit: LowLimit) =>
     availableBytes < Math.min(totalBytes * limit.share, limit.capBytes);
-  return below(limits.critical) ? "critical" : below(limits.high) ? "high" : "normal";
+  return below(limits.severe) ? "severe" : below(limits.elevated) ? "elevated" : "none";
 }
 
 /** Runnable tasks per logical CPU; above 1, work waits for a processor. */
-const LOAD_LIMITS = { high: 1.5, critical: 3 } as const;
+const LOAD_LIMITS = { elevated: 1.5, severe: 3 } as const;
 
 /**
  * The lower of the 1- and 5-minute averages, so a build that fills every core for a minute or
@@ -98,14 +109,58 @@ function sustainedLoad(usage: HostResourcesSnapshot): number | null {
   return load === undefined ? null : Math.min(load.oneMinute, load.fiveMinutes);
 }
 
-function loadLevel(load: number | null, cpus: number): HostHardwareLevel {
-  if (load === null || cpus <= 0) return "normal";
+function loadLevel(load: number | null, cpus: number): HostPressureLevel {
+  if (load === null || cpus <= 0) return "none";
   const perCpu = load / cpus;
-  return perCpu >= LOAD_LIMITS.critical
-    ? "critical"
-    : perCpu >= LOAD_LIMITS.high
-      ? "high"
-      : "normal";
+  return perCpu >= LOAD_LIMITS.severe
+    ? "severe"
+    : perCpu >= LOAD_LIMITS.elevated
+      ? "elevated"
+      : "none";
+}
+
+/** The volume the server grades disk pressure by: the worst level, then the least free space. */
+function fullestVolume(
+  volumes: ReadonlyArray<HostHardwareVolume>,
+): { readonly volume: HostHardwareVolume; readonly level: HostPressureLevel } | null {
+  let fullest: { volume: HostHardwareVolume; level: HostPressureLevel } | null = null;
+  for (const volume of volumes) {
+    const level = lowLevel(volume.totalBytes, volume.availableBytes, LOW_LIMITS.storage);
+    if (
+      fullest === null ||
+      RANK[level] > RANK[fullest.level] ||
+      (level === fullest.level && volume.availableBytes < fullest.volume.availableBytes)
+    ) {
+      fullest = { volume, level };
+    }
+  }
+  return fullest;
+}
+
+/** A server's pressure report, calm until it sends one; null from servers that predate it. */
+export function reportedHostPressure(
+  config: Pick<ServerConfig, "environment" | "hostPressure"> | null | undefined,
+): HostPressure | null {
+  if (config?.environment.capabilities.hostPressure !== true) return null;
+  return config.hostPressure ?? CALM_HOST_PRESSURE;
+}
+
+/**
+ * Pressure graded from a hardware reading, for servers that report none. Without PSI or the macOS
+ * memory level, it uses the server's own fallbacks: available memory and the load average.
+ */
+export function hostPressureFromHardware(hardware: HostHardwareSnapshot): HostPressure {
+  const { usage } = hardware;
+  const fullest = fullestVolume(hardware.volumes);
+  const disk = fullest?.level ?? "none";
+  return {
+    memory: lowLevel(usage.totalMemoryBytes, usage.availableMemoryBytes, LOW_LIMITS.memory),
+    cpu: loadLevel(sustainedLoad(usage), hardware.cpu.logicalCores),
+    io: "none",
+    disk,
+    diskFreeBytes: disk === "none" || fullest === null ? null : fullest.volume.availableBytes,
+    heaviestAgents: [],
+  };
 }
 
 function formatLoad(load: number): string {
@@ -211,12 +266,15 @@ function describeVolumeUses(
 
 /**
  * One layout for desktop and mobile: the machine's name, a few facts, and a gauge per resource.
- * `locale` is the app's formatting locale; undefined formats in the host's.
+ * `locale` is the app's formatting locale; undefined formats in the host's. Gauges take their
+ * level from `pressure`, the server's report, so they agree with its warning; where it is null,
+ * from the reading itself.
  */
 export function describeHostHardware(
   hardware: HostHardwareSnapshot,
   resolve: MFunctionType,
   locale: string | undefined,
+  pressure: HostPressure | null,
 ): HostHardwareView {
   const { usage } = hardware;
   const name = hardware.model ?? hardware.hostname ?? hardware.os;
@@ -236,13 +294,10 @@ export function describeHostHardware(
 
   // The load average counts the whole machine, so it is measured against all of its CPUs.
   const load = sustainedLoad(usage);
-  const loadCpus = hardware.cpu.logicalCores;
-  const cpuLevel = loadLevel(load, loadCpus);
-  const memoryLevel = lowLevel(
-    usage.totalMemoryBytes,
-    usage.availableMemoryBytes,
-    LOW_LIMITS.memory,
-  );
+  const levels = pressure ?? hostPressureFromHardware(hardware);
+  // Storage stalls slow work down like a CPU queue, so the processor carries the worse of the two.
+  const cpuLevel = RANK[levels.io] > RANK[levels.cpu] ? levels.io : levels.cpu;
+  const fullest = fullestVolume(hardware.volumes)?.volume;
   const memoryUsed = formatCapacity(memoryTotal - usage.availableMemoryBytes, locale, resolve);
 
   const gauges: Array<HostHardwareGauge> = [
@@ -294,7 +349,7 @@ export function describeHostHardware(
               }),
             ),
       fraction: memoryFraction,
-      level: memoryLevel,
+      level: levels.memory,
     },
     ...hardware.volumes.map((volume): HostHardwareGauge => {
       const fraction = usedFraction(volume.totalBytes, volume.availableBytes);
@@ -305,7 +360,14 @@ export function describeHostHardware(
       );
       const total = formatCapacity(volume.totalBytes, locale, resolve);
       const available = formatCapacity(volume.availableBytes, locale, resolve);
-      const level = lowLevel(volume.totalBytes, volume.availableBytes, LOW_LIMITS.storage);
+      // The server grades only the fullest volume; no other one is worse than it.
+      const level =
+        volume === fullest
+          ? levels.disk
+          : lower(
+              lowLevel(volume.totalBytes, volume.availableBytes, LOW_LIMITS.storage),
+              levels.disk,
+            );
       return {
         kind: "storage",
         key: `storage:${volume.mountPoint}`,

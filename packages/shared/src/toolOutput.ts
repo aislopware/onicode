@@ -294,7 +294,7 @@ export function previewRecordingIdFromToolItem(item: {
 }
 
 /**
- * Compact structured result a Onicode MCP tool carries on its turn item.
+ * Compact structured result an Onicode MCP tool carries on its turn item.
  * Preserves every metadata field clients, summaries, and attachment retention read.
  */
 export function compactOniMcpToolOutput(

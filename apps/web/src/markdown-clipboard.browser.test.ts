@@ -32,7 +32,7 @@ describe("restoring pasted Markdown links", () => {
       plain: "First line\n\nRead [the guide] & notes",
       html: '<p>First line</p><p>Read <a href="https://example.com/guide(part)?a=1&amp;b=2"><strong>[the guide]</strong></a> &amp; notes</p>',
       expected:
-        "First line\n\nRead [\\[the guide\\]](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
+        "First line\n\nRead [&#91;the guide&#93;](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
     },
     {
       case: "visible labels surrounded by hidden content",

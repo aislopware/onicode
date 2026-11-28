@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { useImperativeHandle, type RefObject } from "react";
@@ -27,6 +28,8 @@ import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
   environmentContextReference,
+  responseContextRecord,
+  responseContextReference,
   terminalContextRecord,
   threadContextReference,
 } from "../../lib/composerContextRecords";
@@ -52,7 +55,7 @@ const mocks = await vi.hoisted(async () => {
     resumeThreadQueue: vi.fn<(value: unknown) => Promise<unknown>>(),
     promoteCommand: {},
     resumeCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -380,27 +383,36 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it("ends the edit and removes the queued message once it moved to the stash", async () => {
-    const { hook } = setup();
-    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Success" });
-    const composer: ComposerRefs = {
-      promptRef: { current: "changed" },
-      composerRef: { current: null },
-      currentRouteThreadKeyRef: { current: scopedThreadKey(THREAD_A) },
-    };
-    await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
-    await beginChangedEdit(hook);
-    const editTarget = requireHook(hook).draftTarget;
+  it.each(["Success", "Failure"] as const)(
+    "ends the edit for the stash only once its queued message is cancelled: %s",
+    async (result) => {
+      const { hook } = setup();
+      mocks.cancelQueuedRun.mockResolvedValue({ _tag: result });
+      const composer: ComposerRefs = {
+        promptRef: { current: "changed" },
+        composerRef: { current: null },
+        currentRouteThreadKeyRef: { current: scopedThreadKey(THREAD_A) },
+      };
+      await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
+      await beginChangedEdit(hook);
+      const editTarget = requireHook(hook).draftTarget;
+      const clearStashedDraft = vi.fn();
 
-    await act(() => requireHook(hook).removeEditedRun());
+      const moved = await act(() => requireHook(hook).moveEditToStash(clearStashedDraft));
 
-    expect(requireHook(hook).isEditing).toBe(false);
-    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
-    expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
-      environmentId: THREAD_A.environmentId,
-      input: { threadId: THREAD_A.threadId, runId: RUN },
-    });
-  });
+      const cancelled = result === "Success";
+      expect(moved).toBe(cancelled);
+      expect(clearStashedDraft).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+      expect(requireHook(hook).isEditing).toBe(!cancelled);
+      expect(requireHook(hook).isSaving).toBe(false);
+      const editPrompt = useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt;
+      expect(editPrompt).toBe(cancelled ? undefined : "changed");
+      expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
+        environmentId: THREAD_A.environmentId,
+        input: { threadId: THREAD_A.threadId, runId: RUN },
+      });
+    },
+  );
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {
     const { hook } = setup();
@@ -416,14 +428,32 @@ describe("useQueuedRunEdit", () => {
       text: "npm test",
     };
     const terminal = terminalContextRecord(terminalDraft);
+    const reply = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: ENV,
+        threadId: THREAD_A.threadId,
+        messageId: MessageId.make("message-answer"),
+        text: "Done.",
+        start: 0,
+        end: 5,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item-answer"),
+      subagents: [],
+    });
     const threadOnly = MessageId.make("message-thread");
     const withTerminal = MessageId.make("message-terminal");
+    const withReply = MessageId.make("message-reply");
     const threadText = `see ${formatInlineContextReference(threadContextReference(thread))}`;
     // A save keeps a terminal record even after its chip left the text; the stash cannot.
     const terminalText = "see the output";
+    const replyText = `${formatInlineContextReference(responseContextReference(reply))} do that`;
     const messages = [
       { id: threadOnly, text: threadText, context: { version: 1, records: [thread] } },
       { id: withTerminal, text: terminalText, context: { version: 1, records: [terminal] } },
+      { id: withReply, text: replyText, context: { version: 1, records: [reply] } },
     ];
     await using _screen = await render(view(THREAD_A, "queued", hook, messages));
 
@@ -446,6 +476,30 @@ describe("useQueuedRunEdit", () => {
       }),
     );
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
+
+    // The reply leaves the text for the draft's reply slot, which the stash keeps.
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId: withReply,
+        text: replyText,
+        attachments: [],
+      }),
+    );
+    expect(requireHook(hook).canMoveEditToStash).toBe(true);
+
+    // A save in flight owns the edit, and Mod+S reaches the stash past the inert composer.
+    let finishSave!: (result: { readonly _tag: "Success" }) => void;
+    mocks.editQueuedRun.mockReturnValue(
+      new Promise((resolve) => {
+        finishSave = resolve;
+      }),
+    );
+    const saved = requireHook(hook).saveEdit(savedContent("changed"), () => {});
+    await vi.waitFor(() => expect(requireHook(hook).isSaving).toBe(true));
+    expect(requireHook(hook).canMoveEditToStash).toBe(false);
+    finishSave({ _tag: "Success" });
+    await act(() => saved);
   });
 
   it("saves an effort-only prompt without claiming removed attachments remain", async () => {

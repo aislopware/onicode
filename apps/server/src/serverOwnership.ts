@@ -48,7 +48,7 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A Onicode server already owns ${this.stateDir}. Stop that server, or use a separate Onicode home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
+    return `An Onicode server already owns ${this.stateDir}. Stop that server, or use a separate Onicode home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
 }
 
@@ -59,7 +59,7 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A Onicode background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`onicode update\` and let it restart (or run \`onicode service restart\` if the update is already installed). If the older launcher cannot update, run \`onicode service uninstall\`, then reinstall with \`onicode service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx onicode@latest\` if \`onicode\` is not installed or is outdated. Then retry. No server was stopped.`;
+    return `An Onicode background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`onicode update\` and let it restart (or run \`onicode service restart\` if the update is already installed). If the older launcher cannot update, run \`onicode service uninstall\`, then reinstall with \`onicode service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx onicode@latest\` if \`onicode\` is not installed or is outdated. Then retry. No server was stopped.`;
   }
 }
 

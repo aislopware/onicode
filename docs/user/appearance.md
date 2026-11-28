@@ -50,7 +50,7 @@ without replaying its transitions.
 
 ## Custom themes
 
-On desktop, choose **Create theme** to adjust a palette, or import a Onicode or VS Code
+On desktop, choose **Create theme** to adjust a palette, or import an Onicode or VS Code
 theme. The theme editor's color picker lets you select an area of the app to find the color to
 change. Export your theme as JSON to share it.
 

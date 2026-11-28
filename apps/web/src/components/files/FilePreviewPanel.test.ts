@@ -219,6 +219,8 @@ describe("document preview contents", () => {
       String.raw`{\rtf1\ansi\trowd\cellx3000\pard\intbl\itap2 Inner A\nestcell\pard\intbl\itap2 Inner B\nestcell{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1\cell\row}`,
       "Inner A\tInner B\t",
     ],
+    // Control words are case-sensitive, so this is an unknown optional destination.
+    ["an upper-case footnote destination", String.raw`{\rtf1 A{\*\FOOTNOTE hidden}B}`, "AB"],
   ])("keeps the text of %s", (_name, source, expected) => {
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
@@ -252,6 +254,34 @@ describe("document preview contents", () => {
     ).toBe(
       "<p data-rtf-whitespace>Apples<sup>1</sup>\t<br></p><hr><p data-rtf-whitespace>First<br>Second</p>",
     );
+    expect(html(String.raw`{\rtf1\ansi Body.{\footnote\chftn  Uncited note}}`)).toBe(
+      "<p data-rtf-whitespace>Body.</p><hr><p data-rtf-whitespace><sup>1</sup> Uncited note</p>",
+    );
+    // Row marks point into the text they were made in, the page's or the note's.
+    expect(
+      html(
+        String.raw`{\rtf1\ansi\trowd\cellx1000\pard\intbl Row 1\cell{\footnote\pard\intbl\itap2 N\nestcell{\*\nesttableprops\nestrow}}\row\pard\intbl Row 2\cell\row}`,
+      ),
+    ).toBe(
+      "<p data-rtf-whitespace>Row 1\t<br>Row 2\t<br></p><hr><p data-rtf-whitespace>N\t<br></p>",
+    );
+    expect(
+      html(String.raw`{\rtf1\ansi\intbl A\nestcell\nestrow{\footnote\intbl N\cell\row}\cell\row}`),
+    ).toBe("<p data-rtf-whitespace>A\t<br></p><hr><p data-rtf-whitespace>N\t<br></p>");
+    const pages = (source: string) => {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages.map((page) => page.html);
+    };
+    expect(
+      pages(String.raw`{\rtf1\ansi Body\chftn{\footnote First\page Second} after\par}`),
+    ).toEqual([
+      "<p data-rtf-whitespace>Body<sup>1</sup> after<br></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+    expect(pages(String.raw`{\rtf1\ansi Body\page{\footnote Last note}}`)).toEqual([
+      "<p data-rtf-whitespace>Body</p>",
+      "<p data-rtf-whitespace></p><hr><p data-rtf-whitespace>Last note</p>",
+    ]);
   });
 
   it.each(["?", String.raw`\'3f`, String.raw`\\`])(
@@ -613,13 +643,13 @@ Third}`;
     const archive = new Map(
       Object.entries({
         "content.xml":
-          '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><o:body><o:spreadsheet><t:table t:name="Accounts &amp; names"><t:table-row><t:table-cell><p xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Account<s/>Name<s x:c="3"/>A<tab/>B<line-break/>C &amp; <![CDATA[&amp;]]></p></t:table-cell></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>',
+          '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><o:body><o:spreadsheet><t:table t:name="Accounts &amp; names"><t:table-row><t:table-cell><p xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Account<s/>Name<s x:c="3"/>A<tab/>B<line-break/>C &amp; <![CDATA[&amp;]]><s x:c="0"/><s x:c="9007199254740993"/></p></t:table-cell></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>',
       }),
     );
     const result = await openDocument(archive, "ods");
     if (result.type !== "ods") throw new Error("Expected workbook");
     expect(result.sheets[0]!.name).toBe("Accounts & names");
-    expect(result.sheets[0]!.rows[0]).toEqual(["Account Name   A\tB\nC & &amp;"]);
+    expect(result.sheets[0]!.rows[0]).toEqual([`Account Name   A\tB\nC & &amp;${" ".repeat(100)}`]);
   });
 
   it("stops repeated slide images before encoding beyond the output budget", async () => {
@@ -890,6 +920,16 @@ Third}`;
     expect(() => openNotebook(notebook(results))).toThrow(
       expect.objectContaining({ code: "notebook-too-many-outputs" }),
     );
+    // Reading stops at the first cap reached, before the outputs after it.
+    const large = { output_type: "stream", name: "stdout", text: "x".repeat(300_000) };
+    expect(() => openNotebook(notebook([...results, large]))).toThrow(
+      expect.objectContaining({ code: "notebook-too-many-outputs" }),
+    );
+    const flush = { output_type: "stream", name: "stdout", text: "y".repeat(1000) };
+    const flushes = Array.from({ length: 300 }, () => flush);
+    expect(() => openNotebook(notebook([...flushes, ...results]))).toThrow(
+      expect.objectContaining({ code: "notebook-cell-too-large" }),
+    );
   });
 
   it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
@@ -1093,6 +1133,24 @@ Third}`;
     // Labels keep Calc's addresses: Team stays in column C, Cy in row 5.
     expect(sheet.columnIndexes?.slice(0, 2)).toEqual([0, 2]);
     expect(sheet.rowIndexes).toEqual([0, 1, 4]);
+    const wide = new Map([
+      [
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>' +
+          '<table:table table:name="Fifty"><table:table-column table:number-columns-repeated="50"/><table:table-column table:visibility="collapse"/>' +
+          '<table:table-row><table:table-cell table:number-columns-repeated="50"><text:p>x</text:p></table:table-cell><table:table-cell><text:p>Hidden</text:p></table:table-cell></table:table-row></table:table>' +
+          '<table:table table:name="Late"><table:table-column table:visibility="collapse" table:number-columns-repeated="1100"/><table:table-column/>' +
+          '<table:table-row><table:table-cell table:number-columns-repeated="1100"><text:p>Gone</text:p></table:table-cell><table:table-cell><text:p>Shown</text:p></table:table-cell></table:table-row></table:table>' +
+          "</office:spreadsheet></office:body></office:document-content>",
+      ],
+    ]);
+    const widened = await openDocument(wide, "ods");
+    if (widened.type !== "ods") throw new Error("Expected workbook");
+    const [fifty, late] = widened.sheets;
+    // A value in a hidden column is not cut off by the column limit.
+    expect(fifty).toMatchObject({ truncated: false, columns: 50 });
+    expect(late).toMatchObject({ rows: [["Shown"]], truncated: false });
+    expect(late!.columnIndexes?.[0]).toBe(1100);
   });
 
   it("hides ODS sheets whose table style sets table:display to false", async () => {
@@ -1129,6 +1187,34 @@ Third}`;
       _tag: "PreviewError",
       code: "ods-sheet-count",
     });
+    // Common styles live in styles.xml; an automatic style inherits from one, or overrides one of
+    // the same name.
+    const styled = new Map([
+      [
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles>` +
+          '<style:style style:name="ta1" style:family="table" style:parent-style-name="Archive"/>' +
+          '<style:style style:name="Shared" style:family="table"><style:table-properties table:display="true"/></style:style>' +
+          "</office:automatic-styles><office:body><office:spreadsheet>" +
+          ["Archive", "ta1", "Shared", "Plain"]
+            .map(
+              (style) =>
+                `<table:table table:name="${style}" table:style-name="${style}"><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>`,
+            )
+            .join("") +
+          "</office:spreadsheet></office:body></office:document-content>",
+      ],
+      [
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles>` +
+          '<style:style style:name="Archive" style:family="table"><style:table-properties table:display="false"/></style:style>' +
+          '<style:style style:name="Shared" style:family="table"><style:table-properties table:display="false"/></style:style>' +
+          "</office:styles></office:document-styles>",
+      ],
+    ]);
+    const styledResult = await openDocument(styled, "ods");
+    if (styledResult.type !== "ods") throw new Error("Expected workbook");
+    expect(styledResult.sheets.map((sheet) => sheet.name)).toEqual(["Shared", "Plain"]);
   });
 
   const approved = "<text:p>Approved <text:span>now</text:span></text:p>";
@@ -1191,7 +1277,9 @@ Third}`;
       '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties text:display="none"/></style:style>',
       '<style:style style:name="T2" style:family="text" style:parent-style-name="Retired"/>',
       '<style:style style:name="Base" style:family="text"><style:text-properties text:display="none"/></style:style>',
-      '<style:style style:name="Derived" style:family="text" style:parent-style-name="Base"/></office:automatic-styles>',
+      '<style:style style:name="Derived" style:family="text" style:parent-style-name="Base"/>',
+      // Only none and true decide; Writer reads another value as unset.
+      '<style:style style:name="T3" style:family="text" style:parent-style-name="Retired"><style:text-properties text:display="condition"/></style:style></office:automatic-styles>',
       "<office:body><office:text>",
       '<text:p>Use <text:span text:style-name="T1">the obsolete west or<text:line-break/></text:span> the north entrance.</text:p>',
       '<text:p>Wait near the <text:span text:style-name="T2">old blue or </text:span>red marker.</text:p>',
@@ -1199,6 +1287,7 @@ Third}`;
       '<text:p>Bring your <text:span text:style-name="Retired">draft or permit</text:span>badge.</text:p>',
       '<text:p>Take <text:span text:style-name="Retired">the old <text:span text:style-name="Shown">the new</text:span><text:span> stairs</text:span></text:span> up.</text:p>',
       '<text:p>Keep <text:span text:style-name="Derived">visible</text:span>.</text:p>',
+      '<text:p>Skip <text:span text:style-name="T3">the cellar </text:span>door.</text:p>',
       "</office:text></office:body></office:document-content>",
     ].join("");
     const styles =
@@ -1213,7 +1302,7 @@ Third}`;
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p>Use  the north entrance.</p><p>Wait near the red marker.</p><p>Shown <span>again</span>.</p><p>Bring your badge.</p><p>Take <span>the new</span> up.</p><p>Keep <span>visible</span>.</p>",
+      "<p>Use  the north entrance.</p><p>Wait near the red marker.</p><p>Shown <span>again</span>.</p><p>Bring your badge.</p><p>Take <span>the new</span> up.</p><p>Keep <span>visible</span>.</p><p>Skip door.</p>",
     );
   });
 
@@ -1385,7 +1474,30 @@ Third}`;
       continued: (list: string) =>
         inCell(list.replace('text:continue-numbering="true"', 'text:continue-list="list1"')),
     },
-  ])("continues ODT list numbering past $name", async ({ between, inside, continued }) => {
+    {
+      name: "a table cell that continues the list in its style",
+      between: "",
+      inside: "",
+      continued: inCell,
+    },
+    {
+      name: "a text box that continues the list in its style",
+      between: "",
+      inside: "",
+      continued: (list: string) =>
+        `<text:p><draw:frame><draw:text-box>${list}</draw:text-box></draw:frame></text:p>`,
+    },
+    {
+      // Writer numbers table rows this way: each cell's list continues the one in the cell before.
+      name: "a list in an earlier cell of the same table",
+      between: "",
+      inside: "",
+      continued: (list: string) =>
+        `<table:table><table:table-row><table:table-cell><text:list text:continue-numbering="true" text:style-name="Steps"><text:list-item><text:p>Count</text:p></text:list-item></text:list></table:table-cell></table:table-row><table:table-row><table:table-cell>${list}</table:table-cell></table:table-row></table:table>`,
+      start: 4,
+    },
+  ])("continues ODT list numbering past $name", async (row) => {
+    const { between, inside, continued, start = 3 } = row;
     const list = (items: string[], attrs = "") =>
       `<text:list ${attrs} text:style-name="Steps">${items.map((item, index) => `<text:list-item><text:p>${item}${index === 0 ? inside : ""}</text:p></text:list-item>`).join("")}</text:list>`;
     const content =
@@ -1394,7 +1506,9 @@ Third}`;
       `<office:body><office:text>${list(["Review", "Send"], 'xml:id="list1"')}<text:p>Wait for a reply.</text:p>${between}${continued(list(["Merge", "Deploy"], 'text:continue-numbering="true"'))}</office:text></office:body></office:document-content>`;
     const result = await openDocument(new TestArchive().file("content.xml", content), "odt");
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html.match(/<ol[^>]*>(?=<li><p>Merge)/)?.[0]).toBe('<ol start="3">');
+    expect(result.pages[0]!.html.match(/<ol[^>]*>(?=<li><p>Merge)/)?.[0]).toBe(
+      `<ol start="${start}">`,
+    );
   });
 
   // LibreOffice writes every index as the templates it was built from, then the built index.
@@ -1745,6 +1859,31 @@ Third}`;
       '<feFuncG type="discrete" tableValues="0 0.5 1">',
       '<feFuncB type="gamma" amplitude="2" exponent="3">',
     ]);
+  });
+
+  it("omits the RDF metadata of EPUB SVG artwork", async () => {
+    // Inkscape saves its RDF work record, with a Dublin Core title, inside SVG metadata.
+    const archive = new TestArchive()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="chart" href="chart.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="chart"/></spine></package>',
+      )
+      .file(
+        "chart.svg",
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" viewBox="0 0 100 100">
+          <metadata><rdf:RDF><cc:Work rdf:about=""><dc:title>Draft 3</dc:title><dc:creator>Layout team</dc:creator></cc:Work></rdf:RDF></metadata>
+          <title>Quarterly sales</title>
+          <rect width="80" height="80" fill="orange"/>
+        </svg>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.title).toBe("Quarterly sales");
+    expect(page.html.match(/<title>[^<]*<\/title>/g)).toEqual(["<title>Quarterly sales</title>"]);
+    expect(page.html).not.toContain("Layout team");
   });
 
   it("keeps the lighting and arithmetic composite of EPUB SVG bevels", async () => {

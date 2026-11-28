@@ -1899,7 +1899,7 @@ export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretReq
 
 /**
  * `file`: the value goes to an owner-only file the agent's shell commands can read. `secretRef`:
- * it stays in the secret store for a Onicode tool. Cards from before this field say neither.
+ * it stays in the secret store for an Onicode tool. Cards from before this field say neither.
  */
 export const OrchestrationV2SecretRequestDelivery = Schema.Literals(["file", "secretRef"]);
 export type OrchestrationV2SecretRequestDelivery = typeof OrchestrationV2SecretRequestDelivery.Type;
@@ -2560,6 +2560,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /**
+   * A queued run waits on the user's own message, not a scheduled task or an agent's wake, and no
+   * usage limit holds it; the server refuses to snooze such a thread. Absent from older servers.
+   */
+  queuedUserRun: Schema.optional(Schema.Boolean),
   hasActionableProposedPlan: Schema.Boolean,
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

@@ -1,16 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentQueryData } from "@onicode/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type HostPressureLevel,
   worstHostPressureLevel,
 } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
-import { useServerConfig } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentPresentations, hostPressuresAtom } from "../../state/presentation";
+import { useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
@@ -29,19 +29,17 @@ export function ThreadDetailsMachineLoad({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
-  const pressure = useServerConfig(environmentId, (config) => config?.hostPressure);
   const connected = useAtomValue(
-    environmentPresentations.presentationsAtom,
-    (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
+    environmentPresentations.connectionPhaseAtom(environmentId),
+    (phase) => phase === "connected",
   );
-  // A reconnecting query keeps its last sample, also briefly after it reconnects. Live gauges
-  // stay hidden until a sample newer than the one held when the connection dropped arrives.
-  const sample = result._tag === "Success" ? result.value : null;
-  const [staleSample, setStaleSample] = useState<typeof sample>(null);
-  if (!connected && sample !== null && sample !== staleSample) setStaleSample(sample);
-  if (!connected || sample === null || sample === staleSample) return null;
-  const snapshot = sample;
+  const pressure = useAtomValue(hostPressuresAtom, (pressures) => pressures.get(environmentId));
+  // Unread while disconnected, the query drops its last sample, so a reconnect never shows it.
+  const snapshot = useEnvironmentQuerySelector(
+    connected ? serverEnvironment.liveHostResources({ environmentId, input: {} }) : null,
+    selectEnvironmentQueryData,
+  );
+  if (!connected || snapshot === null) return null;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const diskFree = snapshot.diskFreeBytes ?? null;
   const diskTotal = snapshot.diskTotalBytes ?? null;

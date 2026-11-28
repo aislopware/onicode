@@ -4090,7 +4090,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canMoveEditingQueuedMessageToStash={
                                   queuedRunEdit.canMoveEditToStash
                                 }
-                                onMoveEditingQueuedMessageToStash={queuedRunEdit.removeEditedRun}
+                                onMoveEditingQueuedMessageToStash={queuedRunEdit.moveEditToStash}
                               />
                             )}
                           </div>

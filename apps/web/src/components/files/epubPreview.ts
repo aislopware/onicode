@@ -740,7 +740,8 @@ export async function openEpub(archive: OfficeArchive) {
     ): Promise<string> {
       if (node.name === "#text") return bounded(escape(node.text));
       const tag = tagName(node);
-      if (omitted.has(tag)) return "";
+      // SVG metadata holds RDF, whose dc:title would read as a second <title>.
+      if (omitted.has(tag) || (mode === "svg" && tag === "metadata")) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
@@ -874,7 +875,7 @@ export async function openEpub(archive: OfficeArchive) {
         }
         for (const node of find(svg, "svg:style"))
           await addStyle(text(node), path, node.attrs.media);
-        const label = find(svg, "svg:title")[0];
+        const label = find(svg, "svg:title", "svg:metadata")[0];
         const size = svgViewport(svg);
         return {
           html: await render(svg, path),

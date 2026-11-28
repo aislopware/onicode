@@ -514,6 +514,8 @@ const SETEXT_UNDERLINE_PATTERN = /^(?:=+|-+) *$/;
 // What ends a paragraph, so a line starting with one is never its lazy continuation.
 const PARAGRAPH_INTERRUPTION_PATTERN =
   /^(?:>|`{3,}(?![^`]*`)|~{3,}|(?:[-+*]|\d{1,9}[.)])(?: |$)|#{1,6}(?: |$)|([-*_]) *(?:\1 *){2,}$)/;
+// Inside a paragraph only a non-empty item, numbered 1 if ordered, starts a list.
+const LIST_INTERRUPTION_PATTERN = /^(?:[-+*]|0{0,8}1[.)]) +\S/;
 
 const FOOTNOTE_DEFINITION_PATTERN = /^\[\^(?:\\[\\[\]]|\\(?![\\[\]])|[^ \t\r\n\\[\]]){1,999}\]: */;
 const TABLE_DELIMITER_PATTERN = /^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
@@ -603,9 +605,10 @@ function recoveredListStartsWithParagraph(
     if (!content || indent < 4) break;
     if (indent >= 8) continue;
     if (SETEXT_UNDERLINE_PATTERN.test(content)) return false;
-    if (PARAGRAPH_INTERRUPTION_PATTERN.test(content) || FOOTNOTE_DEFINITION_PATTERN.test(content)) {
-      break;
-    }
+    const interruption = LIST_MARKER_PATTERN.test(content)
+      ? LIST_INTERRUPTION_PATTERN
+      : PARAGRAPH_INTERRUPTION_PATTERN;
+    if (interruption.test(content) || FOOTNOTE_DEFINITION_PATTERN.test(content)) break;
     if (next === index + 1 && isTableDelimiter(`x ${header}`, content)) return false;
   }
   return true;
@@ -633,15 +636,14 @@ export function extractInlineCodeSpans(text: string): string[] {
  */
 function visitMarkdownLines(
   text: string,
-  visit: (line: string, start: number, code: boolean) => void,
+  /** `block`: a text line that starts a block, so no code span or label reaches back past it. */
+  visit: (line: string, start: number, code: boolean, block?: boolean) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
-  // Whether the previous line left a paragraph open, and whether indented code is still open:
-  // micromark lets neither be interrupted by an empty list item or one not numbered 1.
+  // Whether the previous line left a paragraph open, which only some list items interrupt.
   let paragraph = false;
-  let indentedCode = false;
   // A table has a header candidate until its delimiter row opens the body.
   let table: { depth: number; header?: string } | undefined;
   // Depth of an item that has only its marker so far; a blank line next ends it.
@@ -703,10 +705,7 @@ function visitMarkdownLines(
       }
       containers.length = matched;
       paragraph = false;
-      indentedCode = false;
     }
-    // micromark decides this once per line, and not at all on a line that closed a container.
-    const interrupts = paragraph || indentedCode;
     const closedContainer = matched < containerCount;
 
     for (;;) {
@@ -716,7 +715,6 @@ function visitMarkdownLines(
       }
       const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
       if (indent >= 4) {
-        if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph an indented line is text, where only a backtick run opens code (a span).
         if (opener && (!paragraph || opener[0] === "`")) {
           fence = { marker: opener, indented: true };
@@ -726,7 +724,6 @@ function visitMarkdownLines(
         }
         break;
       }
-      indentedCode = false;
       if (opener) {
         fence = { marker: opener, indented: false };
         visit(line, start, true);
@@ -754,10 +751,7 @@ function visitMarkdownLines(
       const item = LIST_MARKER_PATTERN.exec(content);
       const emptyItem = item?.[0].length === content.length;
       // Only a non-empty item, numbered 1 if ordered, starts a list in the middle of a block.
-      if (
-        item &&
-        !(interrupts && (emptyItem || (item[1] !== undefined && Number(item[1]) !== 1)))
-      ) {
+      if (item && !(paragraph && (emptyItem || (item[1] !== undefined && Number(item[1]) !== 1)))) {
         const padding = item[2]!.length;
         const width = item[0].length - padding + (emptyItem || padding > 4 ? 1 : padding);
         containers.push(indent + width);
@@ -772,17 +766,15 @@ function visitMarkdownLines(
           recoveredListStartsWithParagraph(lines, index, content, containers)
         ) {
           containers.push(RECOVERED_LIST_CODE);
-          visit(line, start, false);
+          visit(line, start, false, true);
           paragraph = true;
           break;
         }
         continue;
       }
-      visit(line, start, false);
-      if (
-        ATX_HEADING_PATTERN.test(content) ||
-        (paragraph && SETEXT_UNDERLINE_PATTERN.test(content))
-      ) {
+      const heading = ATX_HEADING_PATTERN.test(content);
+      visit(line, start, false, !paragraph || heading);
+      if (heading || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content))) {
         paragraph = false;
       } else if (
         previousTable?.depth === containers.length &&
@@ -898,25 +890,27 @@ export function markdownLinkDestinationScanner(markdown: string) {
   };
 }
 
-// Code block lines become spaces, keeping every offset.
-function blankCodeBlocks(text: string): string {
-  if (!/ {4}|\t|```|~~~/.test(text)) return text;
+// Code block lines become spaces, keeping every offset; `blocks` holds where text blocks start.
+function blankCodeBlocks(text: string): { markdown: string; blocks: number[] } {
+  const blocks: number[] = [];
+  if (!/ {4}|\t|```|~~~/.test(text)) return { markdown: text, blocks };
   let blanked = "";
   let copied = 0;
-  visitMarkdownLines(text, (line, start, code) => {
+  visitMarkdownLines(text, (line, start, code, block) => {
+    if (block) blocks.push(start);
     if (!code) return;
     blanked += text.slice(copied, start) + line.replace(/[^\r]/g, " ");
     copied = start + line.length;
   });
-  return blanked + text.slice(copied);
+  return { markdown: blanked + text.slice(copied), blocks };
 }
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
-// (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph end closes its labels.
+// (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block end closes its labels.
 export function extractMarkdownLinkHrefs(text: string): string[] {
   // Runs on every streamed chunk; without a label there is nothing to scan.
   if (!text.includes("[")) return [];
-  const markdown = blankCodeBlocks(normalizeLoneCarriageReturns(text));
+  const { markdown, blocks } = blankCodeBlocks(normalizeLoneCarriageReturns(text));
   const hrefs: string[] = [];
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, new RegExp(PARAGRAPH_END, "g"));
@@ -929,14 +923,23 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   }
   const bracket = new RegExp(String.raw`${ESCAPE}|!\[|[[\]]|\`+|${PARAGRAPH_END}`, "g");
   const openers: boolean[] = [];
+  let block = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
+    while ((blocks[block] ?? Infinity) <= match.index) {
+      openers.length = 0;
+      block += 1;
+    }
     if (match[0].startsWith("\\")) continue;
     if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
       while ((closers.ends[closers.next] ?? Infinity) - length < bracket.lastIndex) closers.next++;
       const end = closers.ends[closers.next];
-      if (end !== undefined && end - length <= paragraphEnd(bracket.lastIndex)) {
+      if (
+        end !== undefined &&
+        end - length <= paragraphEnd(bracket.lastIndex) &&
+        end - length < (blocks[block] ?? Infinity)
+      ) {
         bracket.lastIndex = end;
       }
     } else if (match[0].startsWith("\n")) {

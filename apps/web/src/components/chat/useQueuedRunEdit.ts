@@ -90,6 +90,7 @@ interface EditingQueuedRun {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
+  readonly replyContextId: ResponseContextRecord["contextId"] | null;
   readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;
   readonly originalAttachments: ReadonlyArray<ChatAttachment>;
@@ -292,8 +293,9 @@ export function useQueuedRunEdit(input: {
       (record) =>
         isDraftOwnedRecord(record) ||
         "attachmentId" in record ||
-        (record.kind === "response" && originalReferencedContextIds!.has(record.contextId)),
-    );
+        (record.kind === "response" && record.contextId === editing.replyContextId),
+    ) &&
+    !isSaving;
   const editingAttachments =
     editing === null
       ? null
@@ -371,6 +373,7 @@ export function useQueuedRunEdit(input: {
         runId: request.runId,
         messageId: request.messageId,
         originalText: text,
+        replyContextId: reply?.contextId ?? null,
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
         originalAttachments: request.attachments,
@@ -437,11 +440,23 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
-    if (editing === null) return;
+  // The stash holds the edit before this runs, so a failed cancel only has to roll the stash back.
+  const moveEditToStash = useStableCallback(async (clearStashedDraft: () => void) => {
+    if (editing === null) return false;
+    const finishMove = queuedRunEdits.startSave(editKey);
+    if (finishMove === null) return false;
     const { threadId, runId } = editing;
-    cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    if (result._tag === "Failure") {
+      finishMove(false);
+      return false;
+    }
+    if (finishMove(true)) {
+      clearStashedDraft();
+      discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
+      focusComposerSoon();
+    }
+    return true;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(
@@ -645,7 +660,7 @@ export function useQueuedRunEdit(input: {
     beginEdit,
     cancelEdit,
     canMoveEditToStash,
-    removeEditedRun,
+    moveEditToStash,
     removeEditingAttachment,
     restoreEditingAttachment,
     saveEdit,

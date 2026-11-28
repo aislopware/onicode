@@ -291,6 +291,18 @@ describe("canSnooze", () => {
       ),
     ).toBe(true);
   });
+
+  it("follows the server's report, so a queued scheduled task does not block it", () => {
+    const queued = {
+      ...makeShell({}),
+      latestUserMessageAt: "2026-04-10T11:59:30.000Z",
+      runtime: { status: "queued", updatedAt: NOW },
+    };
+    expect(canSnooze({ ...queued, queuedUserRun: false }, { now: NOW })).toBe(true);
+    expect(
+      canSnooze({ ...makeShell({}), latestUserMessageAt: null, queuedUserRun: true }, { now: NOW }),
+    ).toBe(false);
+  });
 });
 
 describe("hasQueuedTurnStart", () => {

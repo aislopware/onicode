@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type ServerConfig } from "@onicode/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  EnvironmentId,
+  type HostHardwareSnapshot,
+  type ServerConfig,
+} from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -8,6 +13,7 @@ import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connecti
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
+  createHostPressuresAtom,
 } from "./presentation.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 
@@ -171,6 +177,79 @@ describe("connection presentation", () => {
       h.registry.set(h.catalog, { isReady: true, entries: new Map([[FIRST, entry(FIRST)]]) });
       h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
       expect(phase()).toBe("available");
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
+});
+
+describe("host pressures", () => {
+  const GiB = 1024 ** 3;
+  // Memory nearly full: 1.5 GB available of 48 GB.
+  const strainedHardware = {
+    cpu: { model: null, logicalCores: 8, physicalCores: 8, coreGroups: [] },
+    volumes: [],
+    usage: { availableMemoryBytes: 1.5 * GiB, totalMemoryBytes: 48 * GiB },
+  } as unknown as HostHardwareSnapshot;
+  const withCapabilities = (
+    capabilities: Partial<ServerConfig["environment"]["capabilities"]>,
+  ): ServerConfig => ({
+    ...config(),
+    environment: {
+      ...config().environment,
+      capabilities: { repositoryIdentity: false, ...capabilities },
+    },
+  });
+
+  it("reads a server's report, and grades a hardware reading from servers without one", () => {
+    const h = harness();
+    const polled: Array<EnvironmentId> = [];
+    const hardware = Atom.family((_id: EnvironmentId) =>
+      Atom.make(AsyncResult.success(strainedHardware)),
+    );
+    const atom = createHostPressuresAtom({
+      serverConfigsAtom: h.full.serverConfigsAtom,
+      presentationAtom: h.full.presentationAtom,
+      hostHardwareAtom: ({ environmentId }) => {
+        polled.push(environmentId);
+        return hardware(environmentId);
+      },
+    });
+    const stop = h.registry.subscribe(atom, () => {});
+    try {
+      h.registry.set(
+        h.state,
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+      );
+      h.registry.set(
+        h.configs(FIRST),
+        withCapabilities({ hostPressure: true, hostHardware: true }),
+      );
+      h.registry.set(h.configs(SECOND), withCapabilities({ hostHardware: true }));
+      expect(h.registry.get(atom)).toEqual(
+        new Map([
+          [FIRST, CALM_HOST_PRESSURE],
+          [SECOND, { ...CALM_HOST_PRESSURE, memory: "severe" }],
+        ]),
+      );
+      // Only the older server is polled.
+      expect(new Set(polled)).toEqual(new Set([SECOND]));
+
+      const reported = { ...CALM_HOST_PRESSURE, disk: "severe" as const, diskFreeBytes: GiB };
+      h.registry.set(h.configs(FIRST), {
+        ...withCapabilities({ hostPressure: true }),
+        hostPressure: reported,
+      });
+      h.registry.set(h.configs(SECOND), withCapabilities({}));
+      expect(h.registry.get(atom)).toEqual(new Map([[FIRST, reported]]));
+
+      // A disconnected machine's last reading is stale, not a current warning.
+      h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
+      polled.length = 0;
+      h.registry.set(h.configs(SECOND), withCapabilities({ hostHardware: true }));
+      expect(h.registry.get(atom).size).toBe(0);
+      expect(polled).toEqual([]);
     } finally {
       stop();
       h.registry.dispose();

@@ -21,6 +21,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@onicode/client-runtime/contract-labels";
+import { reportedHostPressure } from "@onicode/client-runtime/hostHardware";
 import { sessionPermissionsUnavailableMessage } from "@onicode/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -398,6 +399,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   <EnvironmentHardwareSection
                     environmentId={environmentId}
                     machine={resolveEnvironmentMachineKind(config)}
+                    pressure={reportedHostPressure(config)}
                   />
                 ) : null}
                 {capabilities?.tailnetDevices === true ? (

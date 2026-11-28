@@ -129,7 +129,7 @@ const make = Effect.gen(function* () {
     if (threadId === undefined) {
       return yield* failure(
         "target_required",
-        "Pass threadId: this MCP client is not running inside a Onicode thread.",
+        "Pass threadId: this MCP client is not running inside an Onicode thread.",
       );
     }
     const shell = yield* threadManagement

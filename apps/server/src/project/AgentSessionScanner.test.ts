@@ -2378,7 +2378,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             {
               id: "019a5f00-0000-7000-8000-00000000010b",
               cwd: sandboxCwd,
-              message: "Started in a Onicode worktree",
+              message: "Started in an Onicode worktree",
             },
           ];
           const rolloutPaths: Array<string> = [];

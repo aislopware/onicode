@@ -10,42 +10,68 @@ export interface PastedTextRun {
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
 // backticks, brackets, and emphasis or strikethrough runs (user remark-gfm sets singleTilde: false).
-// Outside a link label a closing bracket stays bare: `\[…\]` would read as display math.
+// `\[…\]` reads as display math, so a closing bracket stays bare and a label's brackets go out as
+// character references.
 const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|\*+|_+|~{2,}/g;
 
-function escapedByBackslash(text: string, index: number): boolean {
-  let backslashes = 0;
-  while (text[index - backslashes - 1] === "\\") backslashes += 1;
-  return backslashes % 2 === 1;
+// A drive path shows backslash escapes as written, and `\[` there still reads as math.
+const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;
+
+const CHARACTER_REFERENCE: Record<string, string> = {
+  "\\": "&#92;",
+  "[": "&#91;",
+  "]": "&#93;",
+  "`": "&#96;",
+};
+
+const characterReferences = (text: string) =>
+  text.replace(/[\\[\]`]/g, (character) => CHARACTER_REFERENCE[character]!);
+
+/**
+ * Keeps a drive path as written while no backslash in it pairs with a bracket as math. In a link
+ * label, `label` also keeps what would end or nest the label, or open code, from doing so.
+ */
+function escapeDrivePath(path: string, label: boolean, last: boolean): string {
+  return path.replace(DRIVE_PATH_MARKUP, (run) => {
+    const mark = run.at(-1);
+    if (mark === "[" || mark === "]") {
+      return label ? characterReferences(run) : characterReferences(run.slice(0, -1)) + mark;
+    }
+    if (mark === "`") return label && run.length % 2 === 1 ? characterReferences(run) : run;
+    // A label's closing bracket would be escaped by a backslash that ends it.
+    return label && last ? characterReferences(run) : run;
+  });
 }
 
 /**
  * Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close.
- * In a link label, `label` also escapes what would end or nest the label inside a drive path.
+ * In a link label, `label` also escapes what would end or nest the label.
  */
 export function escapeMarkdownProse(text: string, { label = false } = {}): string {
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     // Check each word once; testing every escape's growing prefix would be quadratic.
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
-    const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : Infinity;
-    return word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
-      if (match === "]" && !label) return match;
-      const before = text[wordOffset + offset - 1];
-      const after = text[wordOffset + offset + match.length];
-      if (offset >= driveStart) {
-        // The renderer shows escapes in a drive path as written, so they stay as they are.
-        if (!label || escapedByBackslash(text, wordOffset + offset)) return match;
-        if (match === "\\") return after === undefined ? "\\\\" : match;
-        return match === "[" || match === "]" || match === "`" ? `\\${match}` : match;
-      }
-      if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
-      // A text node's edge may touch another node's markers, so it counts as neither.
-      const between = (pattern: RegExp) =>
-        before !== undefined && after !== undefined && pattern.test(before) && pattern.test(after);
-      if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
-      if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
-      return match.replace(/[\s\S]/g, "\\$&");
-    });
+    const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : word.length;
+    const prose = word
+      .slice(0, driveStart)
+      .replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+        if (match === "]" && !label) return match;
+        if (label && (match === "[" || match === "]")) return characterReferences(match);
+        const before = text[wordOffset + offset - 1];
+        const after = text[wordOffset + offset + match.length];
+        if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
+        // A text node's edge may touch another node's markers, so it counts as neither.
+        const between = (pattern: RegExp) =>
+          before !== undefined &&
+          after !== undefined &&
+          pattern.test(before) &&
+          pattern.test(after);
+        if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
+        if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
+        return match.replace(/[\s\S]/g, "\\$&");
+      });
+    const last = wordOffset + word.length === text.length;
+    return prose + escapeDrivePath(word.slice(driveStart), label, last);
   });
 }
 

@@ -228,11 +228,11 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "Onicode threads"], "thread-create"),
-  oni_thread_start: tool(["Start", "Starting", "Started", "a Onicode thread"], "thread-create"),
+  oni_thread_start: tool(["Start", "Starting", "Started", "an Onicode thread"], "thread-create"),
   oni_thread_list: tool(["List", "Listing", "Listed", "Onicode threads"], "thread-list"),
-  oni_thread_read: tool(["Read", "Reading", "Read", "a Onicode thread"], "thread-read"),
-  oni_thread_send: tool(["Send", "Sending", "Sent", "to a Onicode thread"], "thread-send"),
-  oni_thread_wait: tool(["Wait", "Waiting", "Waited", "for a Onicode thread"], "thread-wait"),
+  oni_thread_read: tool(["Read", "Reading", "Read", "an Onicode thread"], "thread-read"),
+  oni_thread_send: tool(["Send", "Sending", "Sent", "to an Onicode thread"], "thread-send"),
+  oni_thread_wait: tool(["Wait", "Waiting", "Waited", "for an Onicode thread"], "thread-wait"),
   oni_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
@@ -242,7 +242,7 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     "background-wait",
   ),
   oni_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Onicode thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "an Onicode thread"],
     "thread-interrupt",
   ),
   oni_worktree_handoff: tool(

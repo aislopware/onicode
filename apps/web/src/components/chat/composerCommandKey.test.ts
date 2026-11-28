@@ -51,6 +51,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
           contextIds: [],
         }),
         isCaretOnVisualEdge: () => false,
+        isInert: () => false,
       },
     },
     composerMenuItemsRef: { current: [] },

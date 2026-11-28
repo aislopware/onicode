@@ -1,4 +1,8 @@
-import { describeHostHardware, type HostHardwareGauge } from "@onicode/client-runtime/hostHardware";
+import {
+  describeHostHardware,
+  reportedHostPressure,
+  type HostHardwareGauge,
+} from "@onicode/client-runtime/hostHardware";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
 import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
@@ -29,8 +33,8 @@ function HardwareGauge({ gauge }: { readonly gauge: HostHardwareGauge }) {
         <p
           className={cn(
             "truncate text-right text-xs tabular-nums text-muted-foreground",
-            gauge.level === "critical" && "text-destructive",
-            gauge.level === "high" && "text-warning-foreground",
+            gauge.level === "severe" && "text-destructive",
+            gauge.level === "elevated" && "text-warning-foreground",
           )}
         >
           {gauge.value ?? gt("Usage unavailable")}
@@ -47,9 +51,9 @@ function HardwareGauge({ gauge }: { readonly gauge: HostHardwareGauge }) {
           <div
             className={cn(
               "h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none",
-              gauge.level === "critical"
+              gauge.level === "severe"
                 ? "bg-destructive"
-                : gauge.level === "high"
+                : gauge.level === "elevated"
                   ? "bg-warning"
                   : "bg-foreground/55",
             )}
@@ -72,7 +76,15 @@ function EnvironmentHardware({ environment }: { readonly environment: Environmen
       : null,
     messages,
   );
-  const view = data === null ? null : describeHostHardware(data, messages, locale);
+  const view =
+    data === null
+      ? null
+      : describeHostHardware(
+          data,
+          messages,
+          locale,
+          reportedHostPressure(environment.serverConfig),
+        );
   return (
     <EnvironmentRow
       kind={resolveEnvironmentMachineKind(environment.serverConfig)}

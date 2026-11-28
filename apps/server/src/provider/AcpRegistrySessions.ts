@@ -56,7 +56,7 @@ export class AcpRegistrySessions extends Context.Service<
       readonly sessionIds: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyMap<string, ThreadId>, AcpRegistryOperationError>;
     /**
-     * Binds a native ACP session to a Onicode thread and copies its history in. Importing a
+     * Binds a native ACP session to an Onicode thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
      */
     readonly importSession: (

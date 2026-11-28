@@ -339,6 +339,10 @@ describe("extractMarkdownLinkHrefs", () => {
       "[^a\u00a0b]: Intro\n\n    [index.ts](src/a/index.ts)\n\nSee [^a\u00a0b] and [index.ts](src/b/index.ts)",
       ["src/a/index.ts", "src/b/index.ts"],
     ],
+    ["    code\n\n2.  item\n\n    [a](src/a.ts)", ["src/a.ts"]],
+    ["para\n> 2.     [a](src/a.ts)", []],
+    ["-      [a](src/a.ts)\n      2. x\n      ===", []],
+    ["-      ```\n[b](src/b.ts)\n-      ```", ["src/b.ts"]],
   ])("excludes indented code destinations in %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });

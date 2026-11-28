@@ -725,11 +725,11 @@ function styleAt(text: string, index: number): { readonly start: number; readonl
     if (found === -1 || found >= index) break;
     const end = text.indexOf("m", found);
     if (end === -1) break;
-    if (end >= index) return { start: end + 1, prefix: text.slice(found, end + 1) };
     prefix = text.slice(found, end + 1);
     cursor = end + 1;
+    if (end >= index) break;
   }
-  return { start: index, prefix: prefix === sgr("") ? "" : prefix };
+  return { start: Math.max(cursor, index), prefix: prefix === sgr("") ? "" : prefix };
 }
 
 /** Keeps the last `maxChars`, preferring to start on a fresh line. */
@@ -758,6 +758,11 @@ export function terminalOutputTail(
       prefix = seq === sgr("") ? "" : seq;
       start = end + 1;
       continue;
+    }
+    if (text[start] === "\n") {
+      prefix = "";
+      start += 1;
+      break;
     }
     const character = String.fromCodePoint(text.codePointAt(start)!);
     if (!isDetachedTailStart(character, () => previousCharacters(text, start))) break;

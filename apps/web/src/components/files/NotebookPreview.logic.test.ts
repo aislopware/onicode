@@ -1,6 +1,11 @@
+import { getFiletypeFromFileName } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
-import { NOTEBOOK_OUTPUT_PRELOAD_CAP, selectMountedNotebookOutputs } from "./NotebookPreview.logic";
+import {
+  NOTEBOOK_OUTPUT_PRELOAD_CAP,
+  notebookCellFileName,
+  selectMountedNotebookOutputs,
+} from "./NotebookPreview.logic";
 
 const range = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, index) => from + index);
@@ -21,5 +26,25 @@ describe("selectMountedNotebookOutputs", () => {
     expect(selectMountedNotebookOutputs(new Set(visible), new Set(visible), next).has(0)).toBe(
       false,
     );
+  });
+});
+
+describe("notebookCellFileName", () => {
+  it.each([
+    ["python3", "python"],
+    ["ipython3", "python"],
+    ["shell", "zsh"],
+    ["Bash", "zsh"],
+    ["golang", "go"],
+    ["pwsh", "powershell"],
+    ["Fortran", "fortran-free-form"],
+    ["LaTeX", "tex"],
+    ["Octave", "matlab"],
+    ["Objective-C", "objective-cpp"],
+    ["C++2a", "cpp"],
+    ["C#", "csharp"],
+    ["Rust", "rust"],
+  ])("highlights a %s kernel's cells as %s", (language, format) => {
+    expect(getFiletypeFromFileName(notebookCellFileName("code", language))).toBe(format);
   });
 });

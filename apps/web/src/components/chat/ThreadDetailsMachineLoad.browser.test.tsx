@@ -8,7 +8,9 @@ const environmentId = EnvironmentId.make("studio");
 const state = vi.hoisted(() => ({
   phase: "connected",
   sample: null as unknown,
-  presentationsAtom: Symbol("presentationsAtom"),
+  /** Whether the live query has a reader, which is what makes it poll. */
+  queryRead: false,
+  phaseAtom: Symbol("phaseAtom"),
   resourcesAtom: Symbol("resourcesAtom"),
 }));
 vi.mock("../../state/presentation", async (importOriginal) => {
@@ -17,7 +19,7 @@ vi.mock("../../state/presentation", async (importOriginal) => {
     ...actual,
     environmentPresentations: {
       ...actual.environmentPresentations,
-      presentationsAtom: state.presentationsAtom,
+      connectionPhaseAtom: () => state.phaseAtom,
     },
   };
 });
@@ -33,19 +35,29 @@ vi.mock("../../state/server", async (importOriginal) => {
 });
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
+  const { Atom } = await import("effect/reactivity");
+  const realUseAtomValue = actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown;
+  const placeholder = Atom.make(null);
+  const ignore = () => null;
   return {
     ...actual,
     useAtomValue: (atom: unknown, select?: (value: unknown) => unknown) => {
+      const selected = (value: unknown) => (select ? select(value) : value);
+      const mocked = atom === state.resourcesAtom || atom === state.phaseAtom;
+      // Mocked atoms still run the real hook, so the hook count matches across renders.
+      const real = mocked
+        ? realUseAtomValue(placeholder, select ? ignore : undefined)
+        : realUseAtomValue(atom, select);
+      if (!mocked) return real;
       if (atom === state.resourcesAtom) {
-        return state.sample === null
-          ? { _tag: "Initial", waiting: true }
-          : { _tag: "Success", value: state.sample, waiting: false };
+        state.queryRead = true;
+        return selected(
+          state.sample === null
+            ? { _tag: "Initial", waiting: true }
+            : { _tag: "Success", value: state.sample, waiting: false },
+        );
       }
-      if (atom === state.presentationsAtom) {
-        const presentations = new Map([[environmentId, { connection: { phase: state.phase } }]]);
-        return select ? select(presentations) : presentations;
-      }
-      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, select);
+      return selected(state.phase);
     },
   };
 });
@@ -63,24 +75,21 @@ const sample = (cpuUtilization: number) =>
 function setup(options: { readonly phase: string; readonly sample: HostResourcesSnapshot | null }) {
   state.phase = options.phase;
   state.sample = options.sample;
+  state.queryRead = false;
 }
 
 describe("ThreadDetailsMachineLoad", () => {
-  it("hides the sample held across a reconnect until a fresh one arrives", async () => {
+  it("stops reading the live query while disconnected", async () => {
     setup({ phase: "connected", sample: sample(0.42) });
     await using screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
     expect(screen.container.textContent).toContain("42%");
 
-    state.phase = "backoff";
+    setup({ phase: "backoff", sample: sample(0.42) });
     await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
     expect(screen.container.textContent).toBe("");
+    expect(state.queryRead).toBe(false);
 
-    // Reconnected, but the refresh has not answered yet: the query still holds the old sample.
-    state.phase = "connected";
-    await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
-    expect(screen.container.textContent).toBe("");
-
-    state.sample = sample(0.17);
+    setup({ phase: "connected", sample: sample(0.17) });
     await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
     expect(screen.container.textContent).toContain("17%");
   });

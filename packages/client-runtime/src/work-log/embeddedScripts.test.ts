@@ -214,6 +214,7 @@ describe("embeddedScripts", () => {
       `bash -euxs -- prod <<'EOF'\necho "$1"\nEOF`,
       "shellscript",
     ],
+    ["a shell given a -o name with a c", `ksh -ocorrect <<'EOF'\necho hi\nEOF`, "shellscript"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
@@ -255,6 +256,7 @@ describe("embeddedScripts", () => {
     ["a psql -d database named c", `psql -dc 'select 1'`],
     ["a bundled psql -f script file", `psql -Atf query.sql <<'EOF'\nselect 1;\nEOF`],
     ["a fish -C init command named c", `fish -Cc 'echo hi'`],
+    ["a zsh -o name with a c, before a script file", `zsh -onoclobber script.zsh`],
     ["a shell whose -c has no script, before a heredoc", `sh -c -- <<'EOF'\necho hi\nEOF`],
     [
       "a shell whose -c has only trailing options before a heredoc",

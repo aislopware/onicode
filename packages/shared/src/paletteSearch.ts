@@ -82,36 +82,31 @@ function hasCjkWord(token: string): boolean {
   });
 }
 
-// "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
-function continuesWord(previous: string, character: string): boolean {
-  return (
-    ALPHANUMERIC.test(previous) ||
-    (LETTER_MARK.test(previous) && ALPHANUMERIC.test(character) && !SPACELESS.test(character))
-  );
-}
-
 /**
  * Whether `character` starts a word after `previous` and `beforePrevious`
  * ("" at the start): after a non-letter, at a camelCase or digit boundary, or
  * at any Chinese or Japanese character. The one rule for titles and messages.
+ * `base` is the character before the vowel signs and accents ending at `previous`.
  */
 function isWordStart(
   beforePrevious: string,
   previous: string,
   character: string,
   next: string,
+  base: string,
 ): boolean {
   // "Julius’s": a possessive or contraction does not start a word.
   const afterApostrophe = APOSTROPHE.test(previous) && ALPHANUMERIC.test(beforePrevious);
   return (
     (ALPHANUMERIC.test(character) || SYMBOL.test(character)) &&
     !afterApostrophe &&
-    (previous === "" ||
-      !continuesWord(previous, character) ||
-      (LOWERCASE.test(previous) && UPPERCASE.test(character)) ||
+    (!ALPHANUMERIC.test(base) ||
+      // "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
+      (base !== previous && (!ALPHANUMERIC.test(character) || SPACELESS.test(character))) ||
+      (LOWERCASE.test(base) && UPPERCASE.test(character)) ||
       // The last capital of an acronym starts the next word: "JSONSchema".
-      (UPPERCASE.test(previous) && UPPERCASE.test(character) && LOWERCASE.test(next)) ||
-      DIGIT.test(previous) !== DIGIT.test(character) ||
+      (UPPERCASE.test(base) && UPPERCASE.test(character) && LOWERCASE.test(next)) ||
+      DIGIT.test(base) !== DIGIT.test(character) ||
       isCjk(character))
   );
 }
@@ -120,12 +115,14 @@ function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
   const characters = Array.from(source);
   let index = 0;
+  let base = "";
   for (const [position, character] of characters.entries()) {
     const previous = characters[position - 1] ?? "";
     const next = characters[position + 1] ?? "";
-    if (isWordStart(characters[position - 2] ?? "", previous, character, next)) {
+    if (isWordStart(characters[position - 2] ?? "", previous, character, next, base)) {
       wordStarts[index] = 1;
     }
+    if (!LETTER_MARK.test(character)) base = character;
     index += character.length;
   }
   return { text: foldInPlace(source), wordStarts };
@@ -639,11 +636,14 @@ function startsWordAt(text: string, index: number): boolean {
   const character = text[index]!;
   // A token that opens with punctuation (such as ".ts") brings its own boundary.
   if (!ALPHANUMERIC.test(character) && !SYMBOL.test(character)) return true;
+  let base = index - 1;
+  while (base >= 0 && LETTER_MARK.test(text[base]!)) base--;
   return isWordStart(
     text[index - 2] ?? "",
     text[index - 1] ?? "",
     character,
     text[index + 1] ?? "",
+    text[base] ?? "",
   );
 }
 
@@ -738,8 +738,8 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   const { long, short, words, exact } = messageSearchTokens(query);
   const tokens = [...long, ...short].map((token) => ({
     token,
-    // Marks go from the folded token: lowercasing "İ" adds one.
-    folded: foldInPlace(token).replace(COMBINING_MARKS, ""),
+    // Folded as the text is, so Thai and Indic vowel signs stay; lowercasing "İ" adds a dot.
+    folded: foldInPlace(token).replace(DOT_FROM_LOWERCASED_I, ""),
     nonAscii: NON_ASCII.test(token),
     mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
     // Too short to search, so it only narrows: grading by it would reorder
@@ -750,7 +750,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   // Accents typed or left out still read as written together: "cafe open"
   // in "Café open".
   const foldedPhrase = wordsTogether(
-    words.map((word) => foldInPlace(word).replace(COMBINING_MARKS, "")),
+    words.map((word) => foldInPlace(word).replace(DOT_FROM_LOWERCASED_I, "")),
     exact,
   );
   const queryNonAscii = NON_ASCII.test(query);
@@ -765,14 +765,13 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       let found = findMessageToken(text, plain, token, tokens.length === 1);
       // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
       if (found?.quality !== 1 && foldedToken.length > 0 && (nonAscii || NON_ASCII.test(text))) {
-        // Folding keeps Thai and Indic vowel signs in the text, so the bare token can miss there.
-        found =
-          findMessageToken(
-            text,
-            (folded ??= foldInPlace(text)),
-            foldedToken,
-            tokens.length === 1,
-          ) ?? found;
+        const refound = findMessageToken(
+          text,
+          (folded ??= foldInPlace(text)),
+          foldedToken,
+          tokens.length === 1,
+        );
+        if (refound !== null && refound.quality > (found?.quality ?? 0)) found = refound;
       }
       if (found === null) return null;
       if (found.quality === MID_WORD && mustStartWord) return null;

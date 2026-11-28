@@ -494,6 +494,7 @@ describe("terminalOutputTail", () => {
     ["✌\u001b[0;31m️\u001b[0m🏽X", 3, 8, "X"],
     ["xx\u001b[0;31m🇺\u001b[0m🇸🇫🇷", 6, 6, "🇫🇷"],
     ["xx🇺🇸🇫🇷", 4, 4, "🇫🇷"],
+    ["xxxxxxxxe\u0301\u0301\nnext", 7, 7, "next"],
   ] as const)("keeps complete glyphs in %j", (text, live, saved, expected) => {
     expect(terminalOutputPlainText(normalizeTerminalOutput(text, live).text)).toBe(expected);
     expect(terminalOutputPlainText(terminalOutputTail(text, saved).text)).toBe(expected);
@@ -516,6 +517,9 @@ describe("terminalOutputTail", () => {
     expect(terminalOutputSpans(crossStyle.text, TERMINAL_PALETTES.dark)).toEqual([
       { text: "A", style: red },
     ]);
+
+    expect(terminalOutputTail("xxxxxxxx\u001b[31me\u0301\u0301\nnext", 7).text).toBe("next");
+    expect(terminalOutputTail("\u001b[31mab\u001b[0mxxxxxxxxxxxx", 14).text).toBe("x".repeat(12));
   });
 
   it("keeps the first complete line when the cut falls immediately after a newline", () => {

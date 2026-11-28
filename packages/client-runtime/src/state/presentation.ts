@@ -3,6 +3,8 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentMachineKind,
   type EnvironmentId,
+  type HostHardwareSnapshot,
+  type HostPressure,
   type ServerConfig,
   type ServerProvider,
 } from "@onicode/contracts";
@@ -18,6 +20,7 @@ import {
   type EnvironmentPresentation,
   type EnvironmentServerConfig,
 } from "../connection/presentation.ts";
+import { hostPressureFromHardware, reportedHostPressure } from "../hostHardware.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 
 function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
@@ -351,4 +354,53 @@ export function createEnvironmentSummaryAtoms(input: {
     pullRequestsSupportedAtom,
     issuesSupportedAtom,
   };
+}
+
+const sameHostPressure = (left: HostPressure, right: HostPressure) =>
+  left === right ||
+  (left.memory === right.memory &&
+    left.cpu === right.cpu &&
+    left.io === right.io &&
+    left.disk === right.disk &&
+    left.diskFreeBytes === right.diskFreeBytes &&
+    left.heaviestAgents.length === 0 &&
+    right.heaviestAgents.length === 0);
+
+/**
+ * Each connected machine's pressure: its server's report, or, from a server that predates the
+ * report, pressure graded from its hardware. Reading it polls only those older servers.
+ */
+export function createHostPressuresAtom(input: {
+  readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>;
+  readonly presentationAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentPresentation | null>;
+  readonly hostHardwareAtom: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {};
+  }) => Atom.Atom<AsyncResult.AsyncResult<HostHardwareSnapshot, unknown>>;
+}) {
+  return Atom.make((get) => {
+    const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
+    const next = new Map<EnvironmentId, HostPressure>();
+    for (const [environmentId, config] of get(input.serverConfigsAtom)) {
+      // A disconnected machine's last sample is stale, not a current warning.
+      if (get(input.presentationAtom(environmentId))?.connection.phase !== "connected") continue;
+      let pressure = reportedHostPressure(config);
+      if (pressure === null && config.environment.capabilities.hostHardware === true) {
+        const hardware = AsyncResult.getOrElse(
+          get(input.hostHardwareAtom({ environmentId, input: {} })),
+          () => null,
+        );
+        pressure = hardware === null ? null : hostPressureFromHardware(hardware);
+      }
+      if (pressure === null) continue;
+      const prior = previous?.get(environmentId);
+      next.set(
+        environmentId,
+        prior !== undefined && sameHostPressure(prior, pressure) ? prior : pressure,
+      );
+    }
+    return previous !== null && mapsEqual(previous, next) ? previous : next;
+  }).pipe(Atom.withLabel("host-pressures"));
 }

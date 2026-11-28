@@ -376,6 +376,16 @@ describe("KeybindingsSettings.logic", () => {
     }
   });
 
+  it("records the physical letter for a non-Latin Option shortcut on macOS", () => {
+    expect(
+      keybindingFromKeyboardEvent(
+        { key: "ќ", code: "KeyK", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false },
+        "MacIntel",
+        { layoutCharacter: true },
+      ),
+    ).toBe("mod+alt+k");
+  });
+
   it("keeps a literal plus key as its own part", () => {
     expect(shortcutToKeybindingParts(parseKeybindingShortcut("mod++")!)).toEqual(["mod", "+"]);
     expect(shortcutToKeybindingParts(parseKeybindingShortcut("mod+shift++")!)).toEqual([

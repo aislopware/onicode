@@ -1634,6 +1634,87 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells report a queued user message, not a queued scheduled task or wake", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("queued-user-run");
+    const initial = yield* store.getThreadProjection(threadId);
+    const at = initial.updatedAt;
+    let ordinal = 1;
+    for (const [id, origin, expected] of [
+      [
+        "scheduled",
+        {
+          createdBy: "user",
+          creationSource: "web",
+          scheduledTaskId: ScheduledTaskId.make("task:queued-user-run"),
+        },
+        false,
+      ],
+      [
+        "wake",
+        {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+        },
+        false,
+      ],
+      ["user", { createdBy: "user", creationSource: "web" }, true],
+    ] as const) {
+      const messageId = MessageId.make(`message:queued-user-run:${id}`);
+      yield* store.apply({
+        id: EventId.make(`event:queued-user-run:${id}:message`),
+        type: "message.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id: messageId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: id,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+          ...origin,
+        },
+      });
+      ordinal += 1;
+      yield* store.apply({
+        id: EventId.make(`event:queued-user-run:${id}:run`),
+        type: "run.created",
+        threadId,
+        occurredAt: at,
+        payload: {
+          ...initial.runs[0]!,
+          id: RunId.make(`run:queued-user-run:${id}`),
+          ordinal,
+          userMessageId: messageId,
+          status: "queued",
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      const shells = [
+        yield* store.getThreadShell(threadId),
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+      ];
+      assert.deepEqual(
+        shells.map((shell) => shell?.queuedUserRun),
+        [expected, expected],
+        id,
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("shells flag a latest run triggered by a provider background wake", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

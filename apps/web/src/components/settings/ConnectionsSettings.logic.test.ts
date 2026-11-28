@@ -223,19 +223,22 @@ describe("selectQrEndpointOption", () => {
 });
 
 describe("endpointDefaultPreferenceKey", () => {
-  it("keeps two VPN addresses apart so setting one default does not mark the other", () => {
-    const vpnEndpoint = (address: string) =>
+  it("keys a VPN address by itself, so its default survives a new backend port", () => {
+    const vpnEndpoint = (address: string, port = 3773) =>
       createAdvertisedEndpoint({
-        id: `vpn-ip:http://${address}:3773`,
+        id: `vpn-ip:http://${address}:${port}`,
         label: "VPN IP",
         provider: { id: "vpn", label: "VPN", kind: "private-network", isAddon: true },
-        httpBaseUrl: `http://${address}:3773`,
+        httpBaseUrl: `http://${address}:${port}`,
         reachability: "private-network",
         source: "desktop-addon",
       });
 
     expect(endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33"))).not.toBe(
       endpointDefaultPreferenceKey(vpnEndpoint("100.82.22.33")),
+    );
+    expect(endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33", 3774))).toBe(
+      endpointDefaultPreferenceKey(vpnEndpoint("100.81.22.33")),
     );
   });
 });
