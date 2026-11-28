@@ -548,7 +548,8 @@ export function groupPullRequestTimelineConversations(
 
 /** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return rendersEmptyMarkdown(body) ? null : body.trim();
+  // The first line's indentation can make it code, so only blank lines go from the start.
+  return rendersEmptyMarkdown(body) ? null : body.replace(/^\s*\n/, "").trimEnd();
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {

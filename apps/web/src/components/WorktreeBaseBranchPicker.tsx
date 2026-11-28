@@ -43,7 +43,7 @@ export function WorktreeBaseBranchPicker({
     {
       environmentId,
       cwd,
-      query: sanitizeNewRefName(query.trim()),
+      query: sanitizeNewRefName(query),
     },
     messages,
   );

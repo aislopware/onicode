@@ -245,7 +245,7 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
-    "Create\nCreating\nCreated\nOni threads",
+    "Create\nCreating\nCreated\nOnicode threads",
     {
       detail: msg(
         "{status, select, inProgress {Creating Onicode threads} completed {Created Onicode threads} failed {Failed to create Onicode threads} declined {Declined to create Onicode threads} stopped {Stopped creating Onicode threads} other {Creating Onicode threads}}",
@@ -253,15 +253,15 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
-    "Start\nStarting\nStarted\na Onicode thread",
+    "Start\nStarting\nStarted\nan Onicode thread",
     {
       detail: msg(
-        "{status, select, inProgress {Starting a Onicode thread} completed {Started a Onicode thread} failed {Failed to start a Onicode thread} declined {Declined to start a Onicode thread} stopped {Stopped starting a Onicode thread} other {Starting a Onicode thread}}",
+        "{status, select, inProgress {Starting an Onicode thread} completed {Started an Onicode thread} failed {Failed to start an Onicode thread} declined {Declined to start an Onicode thread} stopped {Stopped starting an Onicode thread} other {Starting an Onicode thread}}",
       ),
     },
   ],
   [
-    "List\nListing\nListed\nOni threads",
+    "List\nListing\nListed\nOnicode threads",
     {
       detail: msg(
         "{status, select, inProgress {Listing Onicode threads} completed {Listed Onicode threads} failed {Failed to list Onicode threads} declined {Declined to list Onicode threads} stopped {Stopped listing Onicode threads} other {Listing Onicode threads}}",
@@ -269,26 +269,26 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
-    "Read\nReading\nRead\na Onicode thread",
+    "Read\nReading\nRead\nan Onicode thread",
     {
       detail: msg(
-        "{status, select, inProgress {Reading a Onicode thread} completed {Read a Onicode thread} failed {Failed to read a Onicode thread} declined {Declined to read a Onicode thread} stopped {Stopped reading a Onicode thread} other {Reading a Onicode thread}}",
+        "{status, select, inProgress {Reading an Onicode thread} completed {Read an Onicode thread} failed {Failed to read an Onicode thread} declined {Declined to read an Onicode thread} stopped {Stopped reading an Onicode thread} other {Reading an Onicode thread}}",
       ),
     },
   ],
   [
-    "Send\nSending\nSent\nto a Onicode thread",
+    "Send\nSending\nSent\nto an Onicode thread",
     {
       detail: msg(
-        "{status, select, inProgress {Sending to a Onicode thread} completed {Sent to a Onicode thread} failed {Failed to send to a Onicode thread} declined {Declined to send to a Onicode thread} stopped {Stopped sending to a Onicode thread} other {Sending to a Onicode thread}}",
+        "{status, select, inProgress {Sending to an Onicode thread} completed {Sent to an Onicode thread} failed {Failed to send to an Onicode thread} declined {Declined to send to an Onicode thread} stopped {Stopped sending to an Onicode thread} other {Sending to an Onicode thread}}",
       ),
     },
   ],
   [
-    "Wait\nWaiting\nWaited\nfor a Onicode thread",
+    "Wait\nWaiting\nWaited\nfor an Onicode thread",
     {
       detail: msg(
-        "{status, select, inProgress {Waiting for a Onicode thread} completed {Waited for a Onicode thread} failed {Failed to wait for a Onicode thread} declined {Declined to wait for a Onicode thread} stopped {Stopped waiting for a Onicode thread} other {Waiting for a Onicode thread}}",
+        "{status, select, inProgress {Waiting for an Onicode thread} completed {Waited for an Onicode thread} failed {Failed to wait for an Onicode thread} declined {Declined to wait for an Onicode thread} stopped {Stopped waiting for an Onicode thread} other {Waiting for an Onicode thread}}",
       ),
     },
   ],
@@ -309,10 +309,10 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
-    "Interrupt\nInterrupting\nRequested an interrupt of\na Onicode thread",
+    "Interrupt\nInterrupting\nRequested an interrupt of\nan Onicode thread",
     {
       detail: msg(
-        "{status, select, inProgress {Interrupting a Onicode thread} completed {Requested an interrupt of a Onicode thread} failed {Failed to interrupt a Onicode thread} declined {Declined to interrupt a Onicode thread} stopped {Stopped interrupting a Onicode thread} other {Interrupting a Onicode thread}}",
+        "{status, select, inProgress {Interrupting an Onicode thread} completed {Requested an interrupt of an Onicode thread} failed {Failed to interrupt an Onicode thread} declined {Declined to interrupt an Onicode thread} stopped {Stopped interrupting an Onicode thread} other {Interrupting an Onicode thread}}",
       ),
     },
   ],
@@ -685,7 +685,7 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
-    "Update\nUpdating\nUpdated\nOni thread metadata",
+    "Update\nUpdating\nUpdated\nOnicode thread metadata",
     {
       detail: msg(
         "{status, select, inProgress {Updating Onicode thread metadata} completed {Updated Onicode thread metadata} failed {Failed to update Onicode thread metadata} declined {Declined to update Onicode thread metadata} stopped {Stopped updating Onicode thread metadata} other {Updating Onicode thread metadata}}",

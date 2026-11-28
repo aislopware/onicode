@@ -185,7 +185,7 @@ export const buildTriageAppPrompt = (promptFilePath: string) =>
 export const buildTriageSeedPrompt = (input: {
   readonly contextFilePath: string;
   readonly entry: TriageEntry;
-}) => `A Onicode user is having a problem with their install and started this \
+}) => `An Onicode user is having a problem with their install and started this \
 session ${input.entry.kind === "cli" ? "with `onicode triage`" : "from the Onicode app"}.
 
 Machine facts (versions, OS, paths, server liveness) are in the triage context file:

@@ -2388,7 +2388,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     const previewError = previewFailure(mock);
     if (previewError !== undefined) return failed(previewError.message);
   }
-  // Onicode answers device calls from the world. A mock that is a Onicode device error fails inside Onicode.
+  // Onicode answers device calls from the world. A mock that is an Onicode device error fails inside Onicode.
   const failure = deviceFailure(mock);
   const fromWorld = mock === undefined || mock === "default" || failure !== undefined;
   if (sample.devices && isOniName(call.name) && isDeviceTool(name) && fromWorld) {

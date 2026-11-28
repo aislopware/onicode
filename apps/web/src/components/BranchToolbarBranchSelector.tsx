@@ -287,7 +287,7 @@ export function BranchToolbarBranchSelector({
       cwd: branchCwd,
       // Substring search needs sanitized names to detect new-branch collisions; refs cannot contain ASCII
       // spaces.
-      query: sanitizeNewRefName(trimmedBranchQuery),
+      query: sanitizeNewRefName(branchQuery),
     },
     messages,
   );
@@ -315,13 +315,12 @@ export function BranchToolbarBranchSelector({
     canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
       ? `__checkout_pull_request__:${prReference}`
       : null;
+  // A nonbreaking space at either end is part of the name, so only Git's whitespace is trimmed.
+  const newRefName = sanitizeNewRefName(branchQuery);
   const canCreateBranch =
-    canChangeThreadBranch && !isSelectingWorktreeBase && trimmedBranchQuery.length > 0;
-  const newRefName = sanitizeNewRefName(trimmedBranchQuery);
+    canChangeThreadBranch && !isSelectingWorktreeBase && newRefName.length > 0;
   const hasExactBranchMatch = branchByName.has(newRefName);
-  const createBranchItemValue = canCreateBranch
-    ? `__create_new_branch__:${trimmedBranchQuery}`
-    : null;
+  const createBranchItemValue = canCreateBranch ? `__create_new_branch__:${newRefName}` : null;
   const pickerCreateBranchItemValue = hasExactBranchMatch ? null : createBranchItemValue;
   const branchPickerItems = [
     ...(checkoutPullRequestItemValue ? [checkoutPullRequestItemValue] : []),
@@ -788,7 +787,7 @@ export function BranchToolbarBranchSelector({
       onComposerFocusRequest?.();
       onCheckoutPullRequestRequest(prReference);
     } else if (itemValue === createBranchItemValue) {
-      createRef(trimmedBranchQuery);
+      createRef(newRefName);
     } else {
       const refName = branchByName.get(itemValue);
       if (refName) void selectBranch(refName);

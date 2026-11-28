@@ -297,7 +297,7 @@ The policy controls what Onicode does. Agents run through each provider's own CL
 own configuration, such as `~/.claude`, and which a user can also run outside Onicode. To restrict
 those CLIs, use their own managed configuration, such as Claude Code's managed settings.
 
-A Onicode server a user starts inside WSL reads `/etc/onicode/policy.json` in that distro, not
+An Onicode server a user starts inside WSL reads `/etc/onicode/policy.json` in that distro, not
 the Windows policy. Deploy the policy file there too if your users run Onicode in WSL.
 
 Without `remote`, Onicode does not expose the server, but a user can still forward its local port

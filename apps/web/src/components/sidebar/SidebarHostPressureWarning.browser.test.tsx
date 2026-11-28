@@ -5,34 +5,23 @@ import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
-type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
+type Machine = { readonly environment: { readonly label: string } };
 const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
-  disconnected: new Set<string>(),
-  presentationsAtom: Symbol("presentationsAtom"),
+  pressures: new Map<string, HostPressure>(),
+  hostPressuresAtom: Symbol("hostPressuresAtom"),
 }));
-vi.mock(import("../../state/presentation"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    environmentPresentations: {
-      ...actual.environmentPresentations,
-      presentationsAtom: state.presentationsAtom as never,
-    },
-  };
-});
+vi.mock(import("../../state/presentation"), async (original) => ({
+  ...(await original()),
+  hostPressuresAtom: state.hostPressuresAtom as never,
+}));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
     useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) =>
-      atom === state.presentationsAtom
-        ? new Map(
-            [...state.configs.keys()].map((id) => [
-              id,
-              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-            ]),
-          )
+      atom === state.hostPressuresAtom
+        ? state.pressures
         : (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest),
   };
 });
@@ -48,25 +37,24 @@ vi.mock("../chat/useForceStopThread", () => ({
   }),
 }));
 
-function setup(machines: Record<string, Partial<HostPressure>>, disconnected: string[] = []) {
-  state.disconnected = new Set(disconnected);
+function setup(machines: Record<string, Partial<HostPressure>>) {
   state.configs = new Map(
+    Object.keys(machines).map((label) => [EnvironmentId.make(label), { environment: { label } }]),
+  );
+  state.pressures = new Map(
     Object.entries(machines).map(([label, pressure]) => [
       EnvironmentId.make(label),
       {
-        environment: { label },
-        hostPressure: {
-          ...CALM_HOST_PRESSURE,
-          heaviestAgents: [
-            {
-              threadId: ThreadId.make(`${label}-thread`),
-              agent: "codex",
-              memoryBytes: 6_000_000_000,
-              cpuCores: 2,
-            },
-          ],
-          ...pressure,
-        },
+        ...CALM_HOST_PRESSURE,
+        heaviestAgents: [
+          {
+            threadId: ThreadId.make(`${label}-thread`),
+            agent: "codex",
+            memoryBytes: 6_000_000_000,
+            cpuCores: 2,
+          },
+        ],
+        ...pressure,
       },
     ]),
   );
@@ -113,9 +101,22 @@ describe("SidebarHostPressureWarning", () => {
     expect(warningTitles(screen.container)).toEqual(["2 machines need attention"]);
   });
 
-  it("leaves out a disconnected machine's last reading", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
+  it("closes once a culprit's thread opens", async () => {
+    setup({ cups: { memory: "severe" } });
     await using screen = await renderWarning();
-    expect(warningTitles(screen.container)).toEqual(["Memory is slowing agents on cups"]);
+    const pill = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!;
+    await act(() => pill.click());
+    const culprit = await vi.waitFor(() => {
+      const button = [
+        ...document.querySelectorAll<HTMLButtonElement>('[data-slot="popover-popup"] button'),
+      ].find((candidate) => candidate.textContent === "codex");
+      expect(button).toBeDefined();
+      return button!;
+    });
+
+    await act(() => culprit.click());
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="popover-popup"]')).toBeNull(),
+    );
   });
 });

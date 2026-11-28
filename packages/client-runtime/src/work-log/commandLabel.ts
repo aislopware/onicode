@@ -1199,6 +1199,29 @@ function literalCommandAliasProgramName(command: string): string | null {
   return null;
 }
 
+/**
+ * The program that runs once a guard that always succeeds (`true ||`) or fails (`false &&`) has
+ * skipped `command`: everything up to a separator other than a pipe or the guard's own operator.
+ */
+function programAfterSkippedCommand(
+  command: string | null,
+  guard: "||" | "&&",
+  depth: number,
+  segmentsRemaining: number,
+): string | null {
+  let rest = command;
+  for (let segments = segmentsRemaining - 1; rest && segments > 0; segments -= 1) {
+    const { firstCommand, remainingCommand, separator } = splitFirstShellCommand(rest);
+    // A compound command's own separators do not end it, so what follows it is unknown.
+    if (/^(?:\{|(?:if|while|until|for|case|select)(?:\s|$))/u.test(firstCommand)) return null;
+    if (separator !== guard && separator !== "|" && separator !== "|&" && remainingCommand) {
+      return commandProgramNameInternal(remainingCommand, depth, "shell", segments - 1);
+    }
+    rest = remainingCommand;
+  }
+  return null;
+}
+
 function wrappedShellCommandProgramName(
   wrapper: string,
   tokens: ReadonlyArray<string>,
@@ -1270,10 +1293,11 @@ function wrappedShellCommandProgramName(
     target === target.toLowerCase() &&
     NON_DESCRIPTIVE_SHELL_PROGRAMS.has(target) &&
     !TERMINAL_SHELL_PROGRAMS.has(target) &&
-    !((target === "true" || target === ":") && separator === "||") &&
     remainingCommand
   ) {
-    return commandProgramNameInternal(remainingCommand, depth, "shell", segmentsRemaining - 1);
+    return (target === "true" || target === ":") && separator === "||"
+      ? programAfterSkippedCommand(remainingCommand, "||", depth, segmentsRemaining)
+      : commandProgramNameInternal(remainingCommand, depth, "shell", segmentsRemaining - 1);
   }
   return null;
 }
@@ -1373,7 +1397,15 @@ function parseCommandProgramName(
       continue;
     }
     if (executionContext === "shell" && token === ":") {
-      return commandSplit.remainingCommand && commandSplit.separator !== "||"
+      if (commandSplit.separator === "||") {
+        return programAfterSkippedCommand(
+          commandSplit.remainingCommand,
+          "||",
+          depth,
+          segmentsRemaining,
+        );
+      }
+      return commandSplit.remainingCommand
         ? commandProgramNameInternal(
             commandSplit.remainingCommand,
             depth,
@@ -1541,21 +1573,23 @@ function parseCommandProgramName(
       isUnqualifiedToken &&
       tokenProgram &&
       NON_DESCRIPTIVE_SHELL_PROGRAMS.has(tokenProgram) &&
-      (!TERMINAL_SHELL_PROGRAMS.has(tokenProgram) ||
-        (tokenProgram === "false" && commandSplit.separator !== "&&")) &&
-      !(
-        executionContext === "shell" &&
-        tokenProgram === "true" &&
-        commandSplit.separator === "||"
-      ) &&
+      (!TERMINAL_SHELL_PROGRAMS.has(tokenProgram) || tokenProgram === "false") &&
       commandSplit.remainingCommand
     ) {
-      return commandProgramNameInternal(
-        commandSplit.remainingCommand,
-        depth,
-        "shell",
-        segmentsRemaining - 1,
-      );
+      const guard =
+        executionContext === "shell" && tokenProgram === "true"
+          ? "||"
+          : tokenProgram === "false"
+            ? "&&"
+            : null;
+      return guard !== null && guard === commandSplit.separator
+        ? programAfterSkippedCommand(commandSplit.remainingCommand, guard, depth, segmentsRemaining)
+        : commandProgramNameInternal(
+            commandSplit.remainingCommand,
+            depth,
+            "shell",
+            segmentsRemaining - 1,
+          );
     }
     if (
       executionContext === "shell" &&

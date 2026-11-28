@@ -26,7 +26,7 @@ export const OniProjectFileScript = Schema.Struct({
     description: "Display name for the script, shown in the Onicode scripts menu.",
   }),
   command: trimmedNonEmpty({
-    description: "Shell command executed in a Onicode terminal at the project root.",
+    description: "Shell command executed in an Onicode terminal at the project root.",
   }),
   icon: Schema.optionalKey(
     ProjectScriptIcon.annotate({

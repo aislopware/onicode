@@ -196,6 +196,7 @@ export function resolveThreadListV2SnoozeGateExpiryMs(
     | "hasPendingApprovals"
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
+    | "queuedUserRun"
     | "latestRun"
     | "latestUserMessageAt"
     | "runtime"

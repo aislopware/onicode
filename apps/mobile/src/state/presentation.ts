@@ -3,6 +3,7 @@ import type { EnvironmentPresentation } from "@onicode/client-runtime/connection
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
+  createHostPressuresAtom,
 } from "@onicode/client-runtime/state/presentation";
 import { type EnvironmentId, type HostPressure, severeHostPressureKinds } from "@onicode/contracts";
 import * as Option from "effect/Option";
@@ -21,6 +22,12 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
 export const { connectedEnvironmentIdsAtom } = createEnvironmentSummaryAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   presentationAtom: environmentPresentations.presentationAtom,
+});
+
+export const hostPressuresAtom = createHostPressuresAtom({
+  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  presentationAtom: environmentPresentations.presentationAtom,
+  hostHardwareAtom: serverEnvironment.hostHardwareWatch,
 });
 
 export interface StrainedHost {
@@ -45,12 +52,10 @@ const sameStrainedHost = (left: StrainedHost, right: StrainedHost) =>
 /** Connected machines under severe pressure; a machine that is merely busy is fine. */
 export const hostPressureAlertAtom = Atom.make((get): HostPressureAlert | null => {
   const configs = get(environmentPresentations.serverConfigsAtom);
-  const presentations = get(environmentPresentations.presentationsAtom);
+  const pressures = get(hostPressuresAtom);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<StrainedHost> => {
-    const pressure = config.hostPressure;
-    // A disconnected machine's last sample is stale, not a current warning.
-    const connected = presentations.get(environmentId)?.connection.phase === "connected";
-    return connected && pressure !== undefined && severeHostPressureKinds(pressure).length > 0
+    const pressure = pressures.get(environmentId);
+    return pressure !== undefined && severeHostPressureKinds(pressure).length > 0
       ? [
           {
             environmentId,

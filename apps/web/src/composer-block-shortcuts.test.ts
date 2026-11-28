@@ -88,6 +88,7 @@ function press(value: string, spec: string, caret?: number) {
     handled,
     changed: !editor.state.doc.eq(before),
     value: serializeEditorDoc(editor.state.doc).value,
+    selection: editor.state.selection.toJSON(),
   };
 }
 
@@ -138,18 +139,22 @@ describe("modified Backspace in a list", () => {
 });
 
 describe("modified Delete in a list", () => {
-  // Position 4 is the end of the first item's text.
+  // The caret is at the end of the first line's text.
   it.each([
-    ["1. a\n2. b", "1. ab"],
-    ["- a\n- b", "- ab"],
-    ["- [ ] a\n- [ ] b", "- [ ] ab"],
-  ])("Mod-Delete joins the next item of %j like Delete does", (value, joined) => {
-    expect(press(value, "Delete", 4).value).toBe(joined);
-    expect(press(value, "Mod-Delete", 4).value).toBe(joined);
+    ["1. a\n2. b", 4, "1. ab"],
+    ["- a\n- b", 4, "- ab"],
+    ["- [ ] a\n- [ ] b", 4, "- [ ] ab"],
+    ["a\n- b", 2, "ab"],
+  ])("Mod-Delete joins the next item of %j like Delete does", (value, caret, joined) => {
+    expect(press(value, "Delete", caret).value).toBe(joined);
+    expect(press(value, "Mod-Delete", caret).value).toBe(joined);
   });
 
-  it("leaves Mod-Delete outside lists to the default, which removes a following rule", () => {
-    expect(press("a\n---\n```\nb\n```", "Mod-Delete", 2).value).toBe("a\n```\nb\n```");
+  it("leaves Delete and Mod-Delete before a rule to the default, which removes or selects it", () => {
+    for (const key of ["Delete", "Mod-Delete"]) {
+      expect(press("a\n---\n```\nb\n```", key, 2).value).toBe("a\n```\nb\n```");
+      expect(press("- a\n---\n```\nb\n```", key, 4).selection).toMatchObject({ type: "node" });
+    }
   });
 });
 

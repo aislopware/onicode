@@ -588,9 +588,11 @@ function recordedLayoutShortcutKey(
 ): string {
   const physicalKey = shortcutKeyFromEvent(event, platform);
   const layoutKey = event.key.toLowerCase();
-  if (layoutKey.length !== 1 || (event.altKey && isMacPlatform(platform))) return physicalKey;
-  // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
+  if (layoutKey.length !== 1) return physicalKey;
+  // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin
+  // layout, also as macOS Option types it; a Latin letter read from the layout map stays.
   if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {
+    if (/^[a-z]$/.test(physicalKey)) return physicalKey;
     return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : physicalKey;
   }
   if (event.altKey) return physicalKey;

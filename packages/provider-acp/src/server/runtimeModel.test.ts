@@ -1996,7 +1996,7 @@ describe("extractMcpToolCallIdentity", () => {
       input: { threadId: "thread-1" },
     });
 
-    // A bare non-Onicode `tool_call` title must not be misclassified as a Onicode proxy call.
+    // A bare non-Onicode `tool_call` title must not be misclassified as an Onicode proxy call.
     expect(
       extractMcpToolCallIdentity(
         toolCallFromUpdate({
@@ -2110,7 +2110,7 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(docRead), "doc read").toBeUndefined();
   });
 
-  it("does not claim an agent's own tool that shares a Onicode tool name", () => {
+  it("does not claim an agent's own tool that shares an Onicode tool name", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "own-delegate-1",

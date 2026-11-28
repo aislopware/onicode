@@ -124,7 +124,7 @@ describe("tailscale", () => {
             ),
           ),
         );
-        assert.isFalse(reachable, `HTTP ${status} without a Onicode descriptor`);
+        assert.isFalse(reachable, `HTTP ${status} without an Onicode descriptor`);
       }
     }),
   );

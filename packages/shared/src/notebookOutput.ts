@@ -15,21 +15,34 @@ function notebookStream(output: unknown) {
   return { name: output.name, text: output.text };
 }
 
+// A stream run longer than maxStreamLength ends the groups: it is yielded as read so far, longer
+// than the limit, for the caller to reject.
 export function* notebookOutputGroups(
   outputs: readonly unknown[],
   readText: (value: unknown) => string,
+  maxStreamLength = Infinity,
 ) {
   let streamName: string | undefined;
   let chunks: string[] = [];
+  let length = 0;
   for (const output of outputs) {
     const stream = notebookStream(output);
     if (streamName !== undefined && streamName !== stream?.name) {
       yield { kind: "stream" as const, text: chunks.join("") };
       chunks = [];
+      length = 0;
     }
     streamName = stream?.name;
-    if (stream) chunks.push(readText(stream.text));
-    else yield { kind: "output" as const, output };
+    if (!stream) yield { kind: "output" as const, output };
+    else {
+      const text = readText(stream.text);
+      chunks.push(text);
+      length += text.length;
+      if (length > maxStreamLength) {
+        yield { kind: "stream" as const, text: chunks.join("") };
+        return;
+      }
+    }
   }
   if (streamName !== undefined) yield { kind: "stream" as const, text: chunks.join("") };
 }

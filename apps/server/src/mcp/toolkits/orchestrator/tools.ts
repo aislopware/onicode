@@ -258,7 +258,7 @@ const ThreadReadTool = Tool.make("oni_thread_read", {
   failureMode: "return",
   dependencies,
 })
-  .annotate(Tool.Title, "Read a Onicode thread")
+  .annotate(Tool.Title, "Read an Onicode thread")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
@@ -290,7 +290,7 @@ const ThreadSendTool = Tool.make("oni_thread_send", {
   failureMode: "return",
   dependencies: forwardedDependencies,
 })
-  .annotate(Tool.Title, "Send to a Onicode thread")
+  .annotate(Tool.Title, "Send to an Onicode thread")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
@@ -303,7 +303,7 @@ const ThreadWaitTool = Tool.make("oni_thread_wait", {
   failureMode: "return",
   dependencies: forwardedDependencies,
 })
-  .annotate(Tool.Title, "Wait for a Onicode thread")
+  .annotate(Tool.Title, "Wait for an Onicode thread")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
@@ -317,7 +317,7 @@ const ThreadInterruptTool = Tool.make("oni_thread_interrupt", {
   failureMode: "return",
   dependencies,
 })
-  .annotate(Tool.Title, "Interrupt a Onicode thread")
+  .annotate(Tool.Title, "Interrupt an Onicode thread")
   .annotate(Tool.Destructive, true);
 
 const EnvironmentLinksTool = Tool.make("oni_environment_links", {

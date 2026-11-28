@@ -419,7 +419,12 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
     return "tailscale:ip:http";
   }
   if (endpoint.id.startsWith("vpn-ip:")) {
-    return endpoint.id;
+    // By address alone: the desktop backend's port can change between launches.
+    try {
+      return `vpn-ip:${new URL(endpoint.httpBaseUrl).hostname}`;
+    } catch {
+      return endpoint.id;
+    }
   }
   if (isTailscaleHttpsEndpoint(endpoint)) {
     return "tailscale:magicdns:https";

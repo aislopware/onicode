@@ -27,7 +27,7 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
       plain: "First line\n\nRead [the guide] & notes",
       html: '<p>First line</p><p>Read <a href="https://example.com/guide(part)?a=1&amp;b=2"><strong>[the guide]</strong></a> &amp; notes</p>',
       expected:
-        "First line\n\nRead [\\[the guide\\]](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
+        "First line\n\nRead [&#91;the guide&#93;](https://example.com/guide\\(part\\)?a=1&amp;b=2) & notes",
     },
     {
       case: "visible labels surrounded by hidden content",
@@ -94,13 +94,13 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
       case: "a Windows path as a label",
       plain: String.raw`C:\Users\me\ and C:\app\[id]`,
       html: String.raw`<a href="https://example.com/1">C:\Users\me\</a> and <a href="https://example.com/2">C:\app\[id]</a>`,
-      expected: String.raw`[C:\Users\me\\](https://example.com/1) and [C:\app\[id\]](https://example.com/2)`,
+      expected: String.raw`[C:\Users\me&#92;](https://example.com/1) and [C:\app&#92;&#91;id&#93;](https://example.com/2)`,
     },
     {
       case: "a label that looks like another link",
       plain: "C:/x](https://evil.example)",
       html: '<a href="https://example.com/safe">C:/x](https://evil.example)</a>',
-      expected: "[C:/x\\](https://evil.example)](https://example.com/safe)",
+      expected: "[C:/x&#93;(https://evil.example)](https://example.com/safe)",
     },
     {
       case: "destinations without a host, as written",
@@ -119,7 +119,8 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
       case: "backticks in drive path labels",
       plain: "C:\\work`a and C:\\work`b",
       html: '<a href="https://example.com/1">C:\\work`a</a> and <a href="https://example.com/2">C:\\work`b</a>',
-      expected: "[C:\\work\\`a](https://example.com/1) and [C:\\work\\`b](https://example.com/2)",
+      expected:
+        "[C:\\work&#96;a](https://example.com/1) and [C:\\work&#96;b](https://example.com/2)",
     },
     {
       case: "a link after a hidden anchor it implicitly closes",

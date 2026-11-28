@@ -825,6 +825,7 @@ describe("large text preview recovery", () => {
           markdownCwd={null}
           copyContents={{ current: null }}
           preview=""
+          previewPending={false}
           // Past the highlighted-source cap, so the worker-backed viewer under test renders.
           sizeBytes={128 * 1024 * 1024}
           workspaceMutationId={mutation}

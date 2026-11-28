@@ -266,13 +266,30 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
 
-  it("copies bracketed prose that does not read back as display math", () => {
-    const value = "Tags [WIP] and [done]";
-    const container = new FakeElement("DIV").append(new FakeText(value));
+  it.each([
+    ["prose", [new FakeText("Tags [WIP] and [done]")], [["text", "Tags [WIP] and [done]"]]],
+    [
+      "a drive path",
+      [new FakeText("See [WIP] in C:\\a\\]b")],
+      [["text", "See [WIP] in C:\\a\\]b"]],
+    ],
+    [
+      "a link label",
+      [
+        new FakeText("See [WIP] in "),
+        new FakeElement("A", [], { href: "https://example.com" }).append(new FakeText("foo]")),
+      ],
+      [
+        ["text", "See [WIP] in "],
+        ["a", "foo]"],
+      ],
+    ],
+  ])("copies bracketed prose that does not read back as display math: %s", (_, nodes, expected) => {
+    const container = new FakeElement("DIV").append(...nodes);
     const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)), {
       math: true,
     });
-    expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+    expect(paragraph.children.map(inline)).toEqual(expected);
   });
 
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
@@ -402,6 +419,13 @@ describe("serializeRenderedMarkdownFragment", () => {
   it.each([
     ["array[index]", "https://example.com"] as const,
     ...[
+      "C:\\Users\\me\\",
+      "C:\\app\\[id]\\page.tsx",
+      "C:\\repo\\file[1].ts",
+      "C:\\a\\]b",
+      "C:\\work`a",
+    ].map((label) => [label, "https://example.com"] as const),
+    ...[
       "support@example.com?subject=Help",
       "foo",
       "support@example.internal1",
@@ -412,35 +436,44 @@ describe("serializeRenderedMarkdownFragment", () => {
   ])("keeps the link label and destination: %s", (label, href) => {
     const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
     const container = new FakeElement("DIV").append(anchor);
-    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
-    expect(
-      paragraph.children.map((child) =>
-        child.type === "element"
-          ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
-          : [child.type, textOf(child)],
-      ),
-    ).toEqual([["a", href, label]]);
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+    for (const options of [{ singleTilde: false }, { math: true }]) {
+      expect(
+        readBack(copied, options).children.map((child) =>
+          child.type === "element"
+            ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
+            : [child.type, textOf(child)],
+        ),
+      ).toEqual([["a", href, label]]);
+    }
   });
 
-  // The renderer shows escapes in a drive path as written, so only the link's shape round trips.
-  it.each([
-    ["C:\\Users\\me\\", "[C:\\Users\\me\\\\](https://example.com)"],
-    ["C:\\app\\[id]\\page.tsx", "[C:\\app\\[id\\]\\page.tsx](https://example.com)"],
-    ["C:\\repo\\file[1].ts", "[C:\\repo\\file\\[1\\].ts](https://example.com)"],
-    ["C:\\Users\\me\\ ", "[C:\\Users\\me\\\\](https://example.com)"],
-    ["C:\\work`a", "[C:\\work\\`a](https://example.com)"],
-  ])("keeps a drive path label inside its link: %s", (label, expected) => {
-    const anchor = new FakeElement("A", [], { href: "https://example.com" }).append(
-      new FakeText(label),
+  it("keeps a linked image inside its link", () => {
+    const image = new FakeElement("IMG", [], { alt: "alt", src: "https://example.com/a.png" });
+    const anchor = new FakeElement("A", [], { href: "https://example.com" }).append(image);
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(anchor)))).toBe(
+      "[![alt](https://example.com/a.png)](https://example.com)",
     );
-    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(anchor)));
-    expect(copied).toBe(expected);
-    expect(
-      readUserBack(copied).children.map((child) =>
-        child.type === "element" ? [child.tagName, child.properties.href] : [child.type],
-      ),
-    ).toEqual([["a", "https://example.com"]]);
   });
+
+  // The label loses its trailing space, so only the link's shape round trips.
+  it.each([["C:\\Users\\me\\ ", "[C:\\Users\\me&#92;](https://example.com)"]])(
+    "keeps a drive path label inside its link: %s",
+    (label, expected) => {
+      const anchor = new FakeElement("A", [], { href: "https://example.com" }).append(
+        new FakeText(label),
+      );
+      const copied = serializeRenderedMarkdownFragment(
+        asNode(new FakeElement("DIV").append(anchor)),
+      );
+      expect(copied).toBe(expected);
+      expect(
+        readUserBack(copied).children.map((child) =>
+          child.type === "element" ? [child.tagName, child.properties.href] : [child.type],
+        ),
+      ).toEqual([["a", "https://example.com"]]);
+    },
+  );
 
   it("copies alert and insight callouts as their Markdown instead of the rendered label", () => {
     // The shape ChatMarkdown renders for `> [!WARNING]\n> Back up first.`.

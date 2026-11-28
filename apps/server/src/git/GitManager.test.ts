@@ -1252,7 +1252,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("a git read in flight during a Onicode git action does not outlive it", () =>
+  it.effect("a git read in flight during an Onicode git action does not outlive it", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("onicode-git-manager-");
       yield* initRepo(repoDir);

@@ -219,7 +219,7 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerOniHome = ServerConfig.layerTest(process.cwd(), { prefix: "oni-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect("does not migrate a Onicode home a running server owns", () =>
+  it.effect("does not migrate an Onicode home a running server owns", () =>
     Effect.gen(function* () {
       const recorded = Math.max(...migrationManifest.map(([id]) => id)) - 1;
       yield* migrateTo(recorded);

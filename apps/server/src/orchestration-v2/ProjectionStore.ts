@@ -1336,6 +1336,7 @@ type ShellThreadRow = {
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
+  readonly queued_user_run: number;
   readonly has_actionable_proposed_plan: number;
 };
 
@@ -1941,12 +1942,12 @@ export function threadShellFromProjection(
   // Onicode's own idle compactions stay out of the shell unless they fail, so thread lists,
   // notifications and the relay keep presenting the user's last turn.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
-  const latestRun =
-    usageLimitRunPresentedAsLatest(
-      runs,
-      projection.turnItems,
-      providerSession?.lastError ?? null,
-    ) ?? latestUnheldRun(runs);
+  const usageLimitedRun = usageLimitRunPresentedAsLatest(
+    runs,
+    projection.turnItems,
+    providerSession?.lastError ?? null,
+  );
+  const latestRun = usageLimitedRun ?? latestUnheldRun(runs);
   const activeRun =
     runs
       .filter(isInterruptibleRunForShell)
@@ -2078,6 +2079,15 @@ export function threadShellFromProjection(
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt,
+    queuedUserRun:
+      usageLimitedRun === null &&
+      projection.runs.some(
+        (run) =>
+          run.status === "queued" &&
+          projection.messages.some(
+            (message) => message.id === run.userMessageId && isUserQueuedMessage(message),
+          ),
+      ),
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
@@ -2140,6 +2150,15 @@ function activeProviderGoalForShell(
   activeProviderThreadId: OrchestrationV2ThreadProjection["thread"]["activeProviderThreadId"],
 ): OrchestrationV2ThreadShell["goal"] {
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
+}
+
+/** Mirrors the snooze guard in Orchestrator.ts: scheduled tasks and agents' wakes never block. */
+function isUserQueuedMessage(message: OrchestrationV2ThreadProjection["messages"][number]) {
+  return (
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.scheduledTaskId === undefined
+  );
 }
 
 function isSilentRunForShell(
@@ -2210,6 +2229,7 @@ type ShellThreadState = {
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
+  readonly queuedUserRun: boolean;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
@@ -2390,6 +2410,7 @@ function shellFromState(input: {
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
+    queuedUserRun: input.state.queuedUserRun,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     providerInstanceHistory: input.state.providerInstanceHistory,
@@ -9016,6 +9037,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,
+              -- Mirrors isUserQueuedMessage.
+              EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_runs queued
+                JOIN orchestration_v2_projection_messages queued_message
+                  ON queued_message.message_id =
+                    json_extract(queued.payload_json, '$.userMessageId')
+                WHERE queued.thread_id = t.thread_id
+                  AND queued.status = 'queued'
+                  AND json_extract(queued_message.payload_json, '$.notification') IS NULL
+                  AND json_extract(queued_message.payload_json, '$.delegatedCompletion') IS NULL
+                  AND json_extract(queued_message.payload_json, '$.scheduledTaskId') IS NULL
+              ) AS queued_user_run,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -9720,6 +9754,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : DateTime.makeUnsafe(row.latest_run_completed_at);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
+        let heldByUsageLimit = false;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
             row.blocking_failure_payload_json,
@@ -9730,6 +9765,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               row.last_error,
             ).lastErrorClass === "usage_limit";
           if (blocksQueue && blockingFailure !== null) {
+            heldByUsageLimit = true;
             terminalFailureItem = blockingFailure;
             latestRunId = RunId.make(row.blocking_run_id);
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
@@ -9804,6 +9840,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? null
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
+          queuedUserRun: row.queued_user_run === 1 && !heldByUsageLimit,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({

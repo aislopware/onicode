@@ -92,7 +92,7 @@ export function secretRequestInputs(
 // Backticks, <angle brackets> and markdown link targets (balanced parentheses allowed) keep their
 // exact text; a bare link drops trailing sentence punctuation.
 const REASON_LINK =
-  /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>"'`[\]]|\[[^\s<>"'`[\]]*\])+)/giu;
+  /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>"'`[\]]|\[(?:[^\s<>"'`[\]]|\[[^\s<>"'`[\]]*\])*\])+)/giu;
 /** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
 function trimPunctuation(link: string): string {
   let end = link.length;
@@ -102,6 +102,16 @@ function trimPunctuation(link: string): string {
     end -= 1;
   }
   return link.slice(0, end);
+}
+
+/** Drops a citation (`https://a.dev/login[1]`): a bracket group ends a link only in its host. */
+function trimCitation(link: string): string {
+  const citation = /\[[^[\]]+\]$/u.exec(link);
+  if (citation === null) return link;
+  const authority = link.indexOf("//") + 2;
+  const path = link.slice(authority).search(/[/?#]/u);
+  if (path === -1 || citation.index < authority + path) return link;
+  return trimPunctuation(link.slice(0, citation.index));
 }
 
 /** Drops a closing `*` or `_` run only when the same run opened emphasis before the link and is still open. */
@@ -125,9 +135,8 @@ function reasonLink(reason: string): string | undefined {
     if (bare === undefined) return ticked ?? angled ?? target ?? "";
     const before = reason.slice(0, match.index);
     let link = trimPunctuation(bare);
-    for (let next = trimEmphasis(link, before); next !== link; next = trimEmphasis(link, before)) {
-      link = next;
-    }
+    const trim = (current: string) => trimCitation(trimEmphasis(current, before));
+    for (let next = trim(link); next !== link; next = trim(link)) link = next;
     return link;
   });
   // Two spellings of one page (`https://a.dev` and `https://a.dev/`) count once.

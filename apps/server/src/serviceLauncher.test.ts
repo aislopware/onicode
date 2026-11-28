@@ -739,7 +739,7 @@ process.exit(0);
     }),
   );
 
-  it.effect("starts the runtime in a Onicode home whose name ends in a space", () =>
+  it.effect("starts the runtime in an Onicode home whose name ends in a space", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

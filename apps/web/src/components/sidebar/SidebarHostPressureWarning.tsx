@@ -11,19 +11,19 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { hostPressuresAtom } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -35,16 +35,21 @@ type Strained = {
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const gt = useGT();
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const [open, setOpen] = useState(false);
   const configs = useServerConfigs();
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const pressures = useAtomValue(hostPressuresAtom);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
-    const pressure = config.hostPressure;
-    // A disconnected machine's last sample is stale, not a current warning.
-    const connected = presentations.get(environmentId)?.connection.phase === "connected";
-    return connected && pressure !== undefined && severeHostPressureKinds(pressure).length > 0
+    const pressure = pressures.get(environmentId);
+    return pressure !== undefined && severeHostPressureKinds(pressure).length > 0
       ? [{ environmentId, label: config.environment.label, pressure }]
       : [];
   });
+  const close = () => {
+    setOpen(false);
+    if (isMobile) setOpenMobile(false);
+  };
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
@@ -60,7 +65,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   // Onicode keeps status warnings to an icon in the sidebar's icon row, not a full-width pill.
   return (
     <SidebarMenuItem className="shrink-0">
-      <Popover>
+      <Popover open={open} onOpenChange={setOpen}>
         <SharedTooltipTrigger
           render={
             <PopoverTrigger
@@ -82,7 +87,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         </SharedTooltipTrigger>
         <PopoverPopup side="top" align="start" padding="compact">
           {only === null ? (
-            <MachinesDetails strained={strained} />
+            <MachinesDetails strained={strained} onNavigate={close} />
           ) : (
             <>
               <KindExplanations
@@ -90,9 +95,24 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
                 pressure={only.pressure}
                 machineName={configs.size > 1 ? only.label : null}
               />
-              <AgentList environmentId={only.environmentId} pressure={only.pressure} />
+              <AgentList
+                environmentId={only.environmentId}
+                pressure={only.pressure}
+                onNavigate={close}
+              />
             </>
           )}
+          <div className="mt-3">
+            <InlineButton
+              tone="muted"
+              onClick={() => {
+                close();
+                void navigate({ to: "/settings/connections", hash: "environment-hardware" });
+              }}
+            >
+              <T>Hardware settings</T>
+            </InlineButton>
+          </div>
         </PopoverPopup>
       </Popover>
     </SidebarMenuItem>
@@ -182,7 +202,10 @@ function KindExplanations(props: {
 }
 
 /** Each problem is explained once; each machine then lists its own problems and agents. */
-function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
+function MachinesDetails(props: {
+  readonly strained: ReadonlyArray<Strained>;
+  readonly onNavigate: () => void;
+}) {
   const gt = useGT();
   const kinds = (["memory", "disk", "cpu", "io"] as const).filter((kind) =>
     props.strained.some((entry) => entry.pressure[kind] === "severe"),
@@ -200,7 +223,11 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
                 .join(" · ")}
             </p>
           ) : null}
-          <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
+          <AgentList
+            environmentId={entry.environmentId}
+            pressure={entry.pressure}
+            onNavigate={props.onNavigate}
+          />
         </section>
       ))}
     </>
@@ -210,6 +237,7 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
 function AgentList(props: {
   readonly environmentId: EnvironmentId;
   readonly pressure: HostPressure;
+  readonly onNavigate: () => void;
 }) {
   const rankedBy = hostPressureRanking(props.pressure);
   if (props.pressure.heaviestAgents.length === 0) return null;
@@ -221,6 +249,7 @@ function AgentList(props: {
           environmentId={props.environmentId}
           agent={agent}
           rankedBy={rankedBy}
+          onNavigate={props.onNavigate}
         />
       ))}
     </ul>
@@ -244,6 +273,7 @@ function HostPressureAgentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
+  readonly onNavigate: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -255,7 +285,11 @@ function HostPressureAgentRow(props: {
   const forceStop = useForceStopThread(props.environmentId);
   const name =
     thread?.title ??
-    (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
+    (threadId !== null
+      ? props.agent.agent
+      : props.agent.agent === "terminal"
+        ? gt("Terminal")
+        : gt("{agent} (shared)", { agent: props.agent.agent }));
   return (
     <li className="flex min-w-0 items-center gap-2 text-xs">
       {threadRef === null ? (
@@ -263,12 +297,13 @@ function HostPressureAgentRow(props: {
       ) : (
         <span className="min-w-0 flex-1 truncate">
           <InlineButton
-            onClick={() =>
+            onClick={() => {
+              props.onNavigate();
               void navigate({
                 to: "/$environmentId/$threadId",
                 params: buildThreadRouteParams(threadRef),
-              })
-            }
+              });
+            }}
           >
             {name}
           </InlineButton>

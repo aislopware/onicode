@@ -1655,6 +1655,14 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshIntervalMs: 5_000,
       idleTtlMs: 0,
     }),
+    // Grades pressure for servers that do not report it; always mounted, so it polls slowly.
+    hostHardwareWatch: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:host-hardware-watch",
+      tag: WS_METHODS.serverGetHostHardware,
+      staleTimeMs: 60_000,
+      refreshIntervalMs: 60_000,
+      idleTtlMs: 0,
+    }),
     /** The same snapshot, refreshed while a thread's details card shows machine load. */
     liveHostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:live-host-resources",

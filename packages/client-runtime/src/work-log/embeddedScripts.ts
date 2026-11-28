@@ -427,8 +427,11 @@ function interpreterArgs(
         if ((shellInline || useStdin) && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
           return { scripts, scriptFromFile: true };
         }
-        // `-c` makes the first operand the script, so more options may follow it.
-        if (interpreter.inline(name)) shellInline = true;
+        // `-c` makes the first operand the script, so more options may follow it. zsh and ksh
+        // read the rest of a bundle after `o` as an option name: `-onoclobber` holds no `-c`.
+        const letters =
+          program === "zsh" || program === "ksh" ? name.replace(/[oO].*/su, "") : name;
+        if (interpreter.inline(letters)) shellInline = true;
         // `-s` reads the script from stdin even with operands; zsh and ksh attach `-o` names (`-oshwordsplit`).
         const opts = program === "zsh" || program === "ksh" ? flag.split(/[oO]/u, 1)[0]! : flag;
         if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";

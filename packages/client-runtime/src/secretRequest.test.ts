@@ -80,6 +80,10 @@ describe("secretRequestLink", () => {
       "Visit https://example.org/setup?scope[]=repo to continue.",
       "https://example.org/setup?scope[]=repo",
     ],
+    ["Sign in at https://a.dev/login[1].", "https://a.dev/login"],
+    ["Sign in at **https://a.dev/login**[1][2]", "https://a.dev/login"],
+    ["Open https://[2001:db8::1] to continue.", "https://[2001:db8::1]/"],
+    ["Open https://a.dev/x?filter[a[b]]=1 to continue.", "https://a.dev/x?filter[a[b]]=1"],
     [
       "Open [https://a.dev/x?scope[]=repo](https://a.dev/x?scope[]=repo) and sign in.",
       "https://a.dev/x?scope[]=repo",

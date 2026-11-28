@@ -4,6 +4,7 @@ import type {
   EnvironmentId,
   EnvironmentMachineKind,
   HostHardwareSnapshot,
+  HostPressure,
 } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -30,8 +31,8 @@ function HardwareGaugeRow({ gauge }: { readonly gauge: HostHardwareGauge }) {
       numberOfLines={1}
       className={cn(
         "tabular-nums text-foreground-muted",
-        gauge.level === "high" && "text-warning-foreground",
-        gauge.level === "critical" && "text-danger-foreground",
+        gauge.level === "elevated" && "text-warning-foreground",
+        gauge.level === "severe" && "text-danger-foreground",
       )}
     >
       {gauge.value ?? gt("Usage unavailable")}
@@ -68,9 +69,9 @@ function HardwareGaugeRow({ gauge }: { readonly gauge: HostHardwareGauge }) {
           <View
             className={cn(
               "h-1 rounded-full",
-              gauge.level === "critical"
+              gauge.level === "severe"
                 ? "bg-danger-foreground"
-                : gauge.level === "high"
+                : gauge.level === "elevated"
                   ? "bg-warning-foreground"
                   : "bg-foreground-muted",
             )}
@@ -85,6 +86,8 @@ function HardwareGaugeRow({ gauge }: { readonly gauge: HostHardwareGauge }) {
 export function EnvironmentHardwareSection(props: {
   readonly environmentId: EnvironmentId;
   readonly machine: EnvironmentMachineKind;
+  /** The server's pressure report, which colors the gauges; null where it sends none. */
+  readonly pressure: HostPressure | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -100,7 +103,8 @@ export function EnvironmentHardwareSection(props: {
   const [lastReading, setLastReading] = useState<HostHardwareSnapshot | null>(null);
   if (data !== null && data !== lastReading) setLastReading(data);
   const hardware = data ?? lastReading;
-  const view = hardware === null ? null : describeHostHardware(hardware, messages, locale);
+  const view =
+    hardware === null ? null : describeHostHardware(hardware, messages, locale, props.pressure);
 
   return (
     <SettingsSection title={gt("Hardware")}>

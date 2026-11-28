@@ -533,7 +533,7 @@ export const agentDeviceSessionError = (
 };
 
 const decodeDeviceError = Schema.decodeUnknownOption(DeviceError);
-/** A device tool mock that is a Onicode device error, such as `{"_tag": "DeviceOperationError", ...}`. */
+/** A device tool mock that is an Onicode device error, such as `{"_tag": "DeviceOperationError", ...}`. */
 export const deviceFailure = (mock: unknown) => Option.getOrUndefined(decodeDeviceError(mock));
 
 const Injected = Context.Reference<DeviceError | undefined>(

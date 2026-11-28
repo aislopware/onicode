@@ -1787,7 +1787,7 @@ function FilePreviewPanelContent({
               draftCwd={draft ? cwd : null}
               name={relativePath}
               copyContents={copyLargeText}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               saving={saving}
               onSave={saveFile}
             />
@@ -1919,6 +1919,7 @@ function FilePreviewPanelContent({
               markdownCwd={renderMarkdown ? cwd : null}
               copyContents={copyLargeText}
               preview={file.data?.contents ?? ""}
+              previewPending={file.isPending}
               sizeBytes={file.data?.byteLength ?? 0}
               onPostRender={fileLineReveal("codeView")}
               workspaceMutationId={workspaceMutationId}
@@ -2143,7 +2144,7 @@ function LargeFileActions(props: {
   const assetUrl = useAssetUrlState(
     props.environmentId,
     props.draftCwd === null ? null : resource,
-    props.workspaceMutationId ?? undefined,
+    props.workspaceMutationId,
   );
   const showError = (cause: unknown) => {
     toastManager.add({
@@ -2193,6 +2194,8 @@ export function WorkspaceLargeTextPreview(props: {
   copyContents: RefObject<(() => Promise<string>) | null>;
   /** The first megabyte already read, shown until the whole file arrives. */
   preview: string;
+  /** The first megabyte is being read again; a new URL waits for it, so both show one version. */
+  previewPending: boolean;
   sizeBytes: number;
   onPostRender?: ComponentProps<typeof LargeFilePreview>["onPostRender"];
   workspaceMutationId: string | null;
@@ -2223,7 +2226,12 @@ export function WorkspaceLargeTextPreview(props: {
     revision,
   ]);
   const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
-  if (assetUrl._tag === "Success" && !assetUrl.waiting && loaded?.revision !== contentRevision) {
+  if (
+    assetUrl._tag === "Success" &&
+    !assetUrl.waiting &&
+    !props.previewPending &&
+    loaded?.revision !== contentRevision
+  ) {
     setLoaded({ revision: contentRevision, url: assetUrl.url });
   }
   if (previewOnlyLargeFile(props.draftCwd, assetUrl))

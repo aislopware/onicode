@@ -184,6 +184,8 @@ export interface ComposerPromptEditorHandle {
     contextIds: string[];
   };
   isCaretOnVisualEdge: (edge: "start" | "end") => boolean;
+  /** Window-level shortcuts must skip an editor a maximized panel or a saving edit made inert. */
+  isInert: () => boolean;
 }
 
 export interface ComposerPromptEditorProps {
@@ -2149,6 +2151,7 @@ function ComposerPromptEditorTiptapInner(
         }
       },
       readSnapshot,
+      isInert: () => editor?.view.dom.closest("[inert]") != null,
       isCaretOnVisualEdge: (edge) => {
         const snapshot = readSnapshot();
         if (snapshot.value.length === 0) return true;

@@ -21,6 +21,7 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { useComposerStash } from "./useComposerStash";
+import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 
 vi.mock("../../lib/attachmentUploadQueue", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/attachmentUploadQueue")>()),
@@ -98,6 +99,35 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(promptRef.current).toBe("Describe this screenshot");
   expect(countPreparingComposerImages(target)).toBe(1);
+});
+
+it("leaves the prompt of a composer a maximized panel made inert", async () => {
+  const target = DraftId.make("stash-inert-composer");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Hidden behind the panel" };
+  const input = {
+    ...stashInput(target, promptRef),
+    composerEditorRef: { current: { isInert: () => true } as ComposerPromptEditorHandle },
+  } satisfies StashInput;
+  await using _screen = await render(<Harness input={input} />);
+
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
+  await act(() => {
+    window.dispatchEvent(event);
+  });
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(promptRef.current).toBe("Hidden behind the panel");
 });
 
 it("restores only into slots no pending attachment has reserved", async () => {
@@ -368,35 +398,50 @@ function pressStashShortcut() {
   );
 }
 
-it("moves an edited queued message to the stash and ends the edit", async () => {
-  const target = DraftId.make("stash-queued-edit");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn();
-  await using _screen = await render(
-    <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
-    />,
-  );
+it.each([
+  { cancelled: true, entries: ["Queued follow-up, edited"], prompt: "" },
+  { cancelled: false, entries: [], prompt: "Queued follow-up, edited" },
+])(
+  "moves an edited queued message to the stash only once it is cancelled: $cancelled",
+  async ({ cancelled, entries, prompt }) => {
+    const target = DraftId.make("stash-queued-edit");
+    using _draft = {
+      [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+    };
+    using _stash = {
+      [Symbol.dispose]: () => {
+        writePromptStashStorageForTest("");
+        removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+      },
+    };
+    const promptRef = { current: "Queued follow-up, edited" };
+    let atCancel: unknown;
+    const moveToStash = vi.fn(async (clearStashedDraft: () => void) => {
+      atCancel = {
+        entries: usePromptStashStore.getState().entries.map((entry) => entry.prompt),
+        prompt: promptRef.current,
+      };
+      if (cancelled) clearStashedDraft();
+      return cancelled;
+    });
+    await using _screen = await render(
+      <Harness input={queuedEditInput(target, promptRef, { canMoveToStash: true, moveToStash })} />,
+    );
 
-  await act(pressStashShortcut);
+    await act(pressStashShortcut);
 
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Queued follow-up, edited",
-    ]);
-  });
-  expect(onMovedToStash).toHaveBeenCalledTimes(1);
-  expect(promptRef.current).toBe("");
-});
+    await vi.waitFor(() => expect(moveToStash).toHaveBeenCalledOnce());
+    // The stash holds the text before the cancel, and the composer keeps it until the cancel lands.
+    expect(atCancel).toEqual({
+      entries: ["Queued follow-up, edited"],
+      prompt: "Queued follow-up, edited",
+    });
+    await vi.waitFor(() => {
+      expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual(entries);
+    });
+    expect(promptRef.current).toBe(prompt);
+  },
+);
 
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
   const target = DraftId.make("stash-queued-edit-attachments");
@@ -410,16 +455,14 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
     },
   };
   const promptRef = { current: "Queued follow-up with a screenshot" };
-  const onMovedToStash = vi.fn();
+  const moveToStash = vi.fn(async () => true);
   await using _screen = await render(
-    <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: false, onMovedToStash })}
-    />,
+    <Harness input={queuedEditInput(target, promptRef, { canMoveToStash: false, moveToStash })} />,
   );
 
   await act(pressStashShortcut);
 
   expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(onMovedToStash).not.toHaveBeenCalled();
+  expect(moveToStash).not.toHaveBeenCalled();
   expect(promptRef.current).toBe("Queued follow-up with a screenshot");
 });

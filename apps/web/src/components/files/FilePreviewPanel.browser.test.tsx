@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
   fileError: null as string | null,
   fileRefresh: vi.fn(),
+  filePending: false,
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
@@ -189,7 +190,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   useProjectFileQuery: () => ({
     data: state.file,
     error: state.fileError,
-    isPending: false,
+    isPending: state.filePending,
     readError: null,
     isNotFile: false,
     isFile: state.fileError === null,
@@ -229,6 +230,7 @@ function setup() {
   state.file = null;
   state.fileError = null;
   state.fileRefresh.mockReset();
+  state.filePending = false;
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
@@ -1401,6 +1403,56 @@ describe("workspace large file preview refresh", () => {
     await expect.element(screen.getByText("Updated large body.")).toBeVisible();
   });
 
+  it("shows the refreshed first megabyte with the refreshed download, not the old one", async () => {
+    await using _settings = setup();
+    localStorage.setItem("onicode.fileExplorerOpen", "true");
+    state.file = {
+      relativePath: "large.md",
+      contents: "Initial preview.\n",
+      byteLength: 1_200_000,
+      truncated: true,
+    };
+    const assetPath = "/assets/large-refresh-preview.md";
+    state.assetUrlForRevision = (revision) => ({
+      _tag: "Success",
+      url: `${assetPath}?v=${(revision ?? null) === null ? 1 : 2}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    });
+    const updatedDownload = Promise.withResolvers<Response>();
+    const realFetch = globalThis.fetch;
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname !== assetPath) return realFetch(input, init);
+      return url.searchParams.get("v") === "1"
+        ? Promise.resolve(new Response("Initial large body.\n"))
+        : updatedDownload.promise;
+    });
+
+    await using screen = await render(filePreview("large.md", null));
+    await expect.element(screen.getByText("Initial large body.")).toBeVisible();
+
+    // The new URL is minted at once while the first megabyte is still being read again.
+    state.filePending = true;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await expect
+      .element(screen.getByRole("status", { name: "Loading file", exact: true }))
+      .toBeVisible();
+    expect(screen.container.textContent).not.toContain("Initial preview.");
+
+    state.file = {
+      relativePath: "large.md",
+      contents: "Updated preview.\n",
+      byteLength: 1_200_000,
+      truncated: true,
+    };
+    state.filePending = false;
+    await screen.rerender(filePreview("large.md", null));
+    await expect.element(screen.getByText("Updated preview.")).toBeVisible();
+
+    updatedDownload.resolve(new Response("Updated large body.\n"));
+    await expect.element(screen.getByText("Updated large body.")).toBeVisible();
+  });
+
   it("keeps an unchanged large file loaded on refresh", async () => {
     await using _settings = setup();
     localStorage.setItem("onicode.fileExplorerOpen", "true");
@@ -1656,6 +1708,16 @@ describe("table preview select all", () => {
     expect(selection).toContain("city");
     expect(selection).toContain("London");
     expect(selection).not.toContain("Transcript text from the chat thread.");
+
+    // The column headers sit outside the scrolling rows.
+    window.getSelection()?.removeAllRanges();
+    await userEvent.click(screen.getByRole("columnheader", { name: "city" }));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const fromHeader = window.getSelection()?.toString() ?? "";
+    expect(fromHeader).toContain("London");
+    expect(fromHeader).not.toContain("Transcript text from the chat thread.");
   });
 
   it("selects only the table, headers included, in archive and SQLite previews", async () => {
@@ -1861,29 +1923,47 @@ describe("rendered Markdown relative images", () => {
 });
 
 describe("rendered Markdown image refresh", () => {
-  it("re-mints embedded workspace images when workspace files refresh", async () => {
-    await using _settings = setup();
-    localStorage.setItem("onicode.fileExplorerOpen", "true");
-    const seenRevisions: Array<string | null | undefined> = [];
-    state.assetUrlForRevision = (revision) => {
-      seenRevisions.push(revision);
-      return {
-        _tag: "Success",
-        url: `data:image/png;base64,${typeof revision === "string" ? "djI=" : "djE="}`,
-        expiresAt: Number.MAX_SAFE_INTEGER,
+  it.each([
+    { label: "a file", truncated: false },
+    { label: "a file past the 1 MB read", truncated: true },
+  ])(
+    "re-mints embedded workspace images in $label when workspace files refresh",
+    async ({ truncated }) => {
+      await using _settings = setup();
+      localStorage.setItem("onicode.fileExplorerOpen", "true");
+      const largeFilePath = "/assets/large-image-refresh.md";
+      const realFetch = globalThis.fetch;
+      using _fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((input, init) =>
+          new URL(String(input), location.href).pathname === largeFilePath
+            ? Promise.resolve(new Response("![diagram](diagram.png)\n"))
+            : realFetch(input, init),
+        );
+      const seenRevisions: Array<string | null | undefined> = [];
+      state.assetUrlForRevision = (revision, resource) => {
+        if (resource?._tag === "media-file" && resource.disposition === "attachment") {
+          return { _tag: "Success", url: largeFilePath, expiresAt: Number.MAX_SAFE_INTEGER };
+        }
+        seenRevisions.push(revision);
+        return {
+          _tag: "Success",
+          url: `data:image/png;base64,${typeof revision === "string" ? "djI=" : "djE="}`,
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        };
       };
-    };
-    await using screen = await render(markdownPreview(false, "![diagram](diagram.png)\n"));
-    await vi.waitFor(() => expect(seenRevisions).not.toHaveLength(0));
-    const loaded = seenRevisions.at(-1);
+      await using screen = await render(markdownPreview(truncated, "![diagram](diagram.png)\n"));
+      await vi.waitFor(() => expect(seenRevisions).not.toHaveLength(0));
+      const loaded = seenRevisions.at(-1);
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
 
-    await vi.waitFor(() => {
-      expect(seenRevisions.at(-1)).toEqual(expect.any(String));
-      expect(seenRevisions.at(-1)).not.toBe(loaded);
-    });
-  });
+      await vi.waitFor(() => {
+        expect(seenRevisions.at(-1)).toEqual(expect.any(String));
+        expect(seenRevisions.at(-1)).not.toBe(loaded);
+      });
+    },
+  );
 });
 
 describe("large rendered Markdown image refresh", () => {

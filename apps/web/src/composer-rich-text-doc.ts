@@ -496,12 +496,11 @@ const ComposerListItemExtension = ListItem.extend({
             startsBelowList(state.selection.$from)) &&
             joinTextblockBackward(state, dispatch)) ||
           joinBackward(state, dispatch),
-      // Cmd/Option+Delete join forward, which would nest the next item under this one.
+      // Cmd/Option+Delete join forward, which would nest the next item under this one or strip it.
       joinForward:
         () =>
         ({ state, dispatch }) =>
-          (listItemTypeAt(state.selection.$from) !== null && deleteAcrossList(state, dispatch)) ||
-          joinForward(state, dispatch),
+          deleteAcrossList(state, dispatch) || joinForward(state, dispatch),
     };
   },
   addKeyboardShortcuts() {
@@ -1635,7 +1634,8 @@ function deleteAcrossList(state: EditorState, dispatch?: (tr: Transaction) => vo
   const { $from, empty } = state.selection;
   if (!empty || !$from.parent.isTextblock || $from.depth === 0) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const next = Selection.findFrom(state.doc.resolve($from.after()), 1, true);
+  // A rule in between is the next block, which the default deletes or selects.
+  const next = Selection.findFrom(state.doc.resolve($from.after()), 1);
   if (!next) return false;
   if (next.$from.parent.type.name === "codeBlock") return $from.parent.type.name !== "codeBlock";
   if (!listItemTypeAt($from) && !listItemTypeAt(next.$from)) return false;

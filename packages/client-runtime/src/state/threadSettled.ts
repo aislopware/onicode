@@ -27,6 +27,7 @@ interface SettlementRuntimeLike {
 }
 
 interface QueuedThreadShell {
+  readonly queuedUserRun?: boolean;
   readonly latestUserMessageAt?: string | null;
   readonly latestTurn?: SettlementRunLike | null;
   readonly latestRun?: SettlementRunLike | null;
@@ -44,6 +45,8 @@ export function hasQueuedTurnStart(
   shell: QueuedThreadShell,
   options: { readonly now: string },
 ): boolean {
+  // The server's own snooze rule: only the user's queued message holds it, not a scheduled task's.
+  if (shell.queuedUserRun !== undefined) return shell.queuedUserRun;
   if (
     shell.runtime?.status === "preparing" ||
     shell.runtime?.status === "queued" ||
@@ -133,6 +136,7 @@ export function canSnooze(
     | "hasPendingApprovals"
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
+    | "queuedUserRun"
     | "latestUserMessageAt"
     | "latestTurn"
     | "latestRun"

@@ -105,6 +105,9 @@ describe("commandProgramName", () => {
     ["sudo -n [ -d /opt ] && pytest", "pytest"],
     ["sudo [[ -f /etc/hosts ]] && git status", "git"],
     ["true && git --version", "git"],
+    ["true || git --version; npm test", "npm"],
+    [": || git --version && npm test", "npm"],
+    ["false && git --version || npm test", "npm"],
     ["sudo -- [ -f /etc/hosts ] && git status", "git"],
     ["sudo -- test -f /etc/hosts && git status", "git"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {

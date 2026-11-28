@@ -148,7 +148,9 @@ export default function VirtualTablePreview(props: {
           aria-label={props.name}
           aria-rowcount={props.count}
           aria-colcount={props.source ? undefined : props.columns}
-          className="flex h-full min-h-0 flex-col text-xs"
+          // Clicking a column header focuses the table, so Select All stays inside it.
+          tabIndex={-1}
+          className="flex h-full min-h-0 flex-col text-xs outline-none"
           style={{ width: tableWidth }}
           onKeyDown={selectRenderedContentOnSelectAll}
         >

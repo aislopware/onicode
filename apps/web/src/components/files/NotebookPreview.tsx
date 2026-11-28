@@ -1,5 +1,4 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
-import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -12,7 +11,7 @@ import DocumentPages from "./DocumentPages";
 import { FileSurfaceNotice } from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
 import { LineCappedText, lineCappedText, useMoreCharactersLabel } from "./shownText";
-import { selectMountedNotebookOutputs } from "./NotebookPreview.logic";
+import { notebookCellFileName, selectMountedNotebookOutputs } from "./NotebookPreview.logic";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedPositions = createPositionMemory<{
@@ -24,20 +23,6 @@ const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > sec
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
-
-const FORMAT_TO_EXTENSION = new Map<string, string>();
-for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
-  if (format && !FORMAT_TO_EXTENSION.has(format)) FORMAT_TO_EXTENSION.set(format, extension);
-}
-
-function notebookCellFileName(kind: "code" | "raw", language: string) {
-  if (kind !== "code") return "cell.txt";
-  const normalized = language.toLowerCase();
-  if (/^c\+\+\d*$/.test(normalized)) return "cell.cpp";
-  if (normalized === "c#") return "cell.cs";
-  if (normalized === "f#") return "cell.fs";
-  return `cell.${FORMAT_TO_EXTENSION.get(normalized) ?? normalized}`;
-}
 
 function NotebookSource(props: { readonly name: string; readonly text: string }) {
   const [height, setHeight] = useState(Math.min(360, props.text.split("\n").length * 20 + 16));

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
+import { resolveOniMcpToolDefinition } from "@onicode/shared/oniMcpToolPresentation";
 import { compactOniMcpToolOutput } from "@onicode/shared/toolOutput";
 
 import {
@@ -18,6 +19,7 @@ import {
   workEntriesViewedImages,
   workEntryViewedImagePath,
 } from "./presentation.js";
+import { oniToolSentence } from "./oniToolSentences.ts";
 
 function commandItem(
   fields: Partial<Extract<OrchestrationV2TurnItem, { type: "command_execution" }>> = {},
@@ -233,6 +235,15 @@ describe("resolveWorkEntryToolPresentation", () => {
       }),
     ).toBeNull();
   });
+});
+
+describe("oniToolSentence", () => {
+  it.each(["create_threads", "oni_thread_list", "oni_thread_read", "oni_thread_update"])(
+    "words %s as a whole sentence",
+    (toolName) => {
+      expect(oniToolSentence(resolveOniMcpToolDefinition(toolName)!.labels)).toBeDefined();
+    },
+  );
 });
 
 describe("resolveViewedImageAsset", () => {
