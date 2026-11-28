@@ -26,6 +26,8 @@ export default function VirtualTablePreview(props: {
   readonly loadPage?: (page: number) => void;
   readonly indexing?: boolean;
   readonly header?: readonly string[] | undefined;
+  readonly rowIndexes?: readonly number[] | undefined;
+  readonly columnIndexes?: readonly number[] | undefined;
   readonly source?: boolean;
   readonly wrap?: boolean;
   readonly revealLine?: number | null;
@@ -166,7 +168,10 @@ export default function VirtualTablePreview(props: {
                       style={{ width: sizes[column] }}
                     >
                       <CellText
-                        text={props.header?.[column] ?? columnLabel(column)}
+                        text={
+                          props.header?.[column] ??
+                          columnLabel(props.columnIndexes?.[column] ?? column)
+                        }
                         limit={MAX_SHOWN_CELL_CHARS}
                         more={more}
                       />
@@ -174,7 +179,10 @@ export default function VirtualTablePreview(props: {
                   }
                   label={
                     <CellText
-                      text={props.header?.[column] ?? columnLabel(column)}
+                      text={
+                        props.header?.[column] ??
+                        columnLabel(props.columnIndexes?.[column] ?? column)
+                      }
                       limit={MAX_SHOWN_CELL_CHARS}
                       more={more}
                     />
@@ -259,7 +267,9 @@ function RowPage(
                 transform: props.source ? undefined : "translateX(var(--preview-scroll-left, 0px))",
               }}
             >
-              <span className="sticky top-0 block">{index + (props.header ? 0 : 1)}</span>
+              <span className="sticky top-0 block">
+                {(props.rowIndexes?.[index] ?? index - (props.header ? 1 : 0)) + 1}
+              </span>
             </div>
             {!props.source ? (
               <div
