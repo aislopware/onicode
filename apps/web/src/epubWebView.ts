@@ -1,13 +1,15 @@
 // The mobile app's EPUB reader: apps/mobile/scripts/generate-device-stream.mts bundles this into a
 // WebView script, so the phone parses and renders books with the desktop's code. The page posts
-// JSON to the app and the app calls `show` to turn chapters, `theme` to restyle, and `receive` to
-// hand over a local book's bytes.
+// JSON to the app and the app calls `show` to turn chapters, `theme` to restyle, `receive` to
+// hand over a local book's bytes, `unlock` with a password, `zoom` and `narrate`.
+import { epubNarrationPlayer } from "./components/files/epubNarrationPlayer";
 import { openEpub } from "./components/files/epubPreview";
 import { epubSource, prepareEpubDocument } from "./components/files/epubSource";
 import { externalUrl } from "./components/files/office/links";
 import { boundedArchive } from "./components/files/officeArchive";
 import { OFFICE_PREVIEW_MAX_BYTES } from "./components/files/officePreviewProtocol";
 import { PreviewError, previewFailure } from "./components/files/previewFailure";
+import { previewUnlock, type PreviewUnlock } from "./components/files/previewUnlock";
 
 type Book = Awaited<ReturnType<typeof openEpub>>;
 
@@ -26,8 +28,17 @@ type EpubWebViewMessage =
       readonly anchor: string | null;
     }
   | { readonly type: "bytes" }
+  | { readonly type: "password"; readonly incorrect: boolean }
+  | {
+      readonly type: "narration";
+      readonly available: boolean;
+      readonly playing: boolean;
+      readonly failed: boolean;
+    }
   | { readonly type: "link"; readonly url: string }
   | { readonly type: "error"; readonly code: string | null; readonly message: string };
+
+type OpenRequest = { readonly type: "open"; readonly bytes: ArrayBuffer };
 
 declare global {
   interface Window {
@@ -45,9 +56,13 @@ let shownTitle: string | null = null;
 let target: { readonly index: number; readonly anchor: string | null } | undefined;
 let requested = 0;
 let dark = false;
+let readingZoom = 1;
 let frame: HTMLIFrameElement | undefined;
 let container: HTMLDivElement | undefined;
-let stopResize: (() => void) | undefined;
+let fitFixed: (() => void) | undefined;
+let audio: HTMLAudioElement | undefined;
+let narration: ReturnType<typeof epubNarrationPlayer> | undefined;
+let opening: ((request: OpenRequest | PreviewUnlock) => Promise<void>) | undefined;
 let received:
   | { readonly chunks: Uint8Array[]; readonly done: (bytes: ArrayBuffer) => void }
   | undefined;
@@ -99,24 +114,70 @@ export function receive(base64: string | null) {
   done(bytes.buffer);
 }
 
+async function open(request: OpenRequest, password?: string) {
+  const { archive } = await boundedArchive(
+    { type: "open", kind: "epub", bytes: request.bytes },
+    password,
+  );
+  const opened = await openEpub(archive);
+  book = opened;
+  post({
+    type: "book",
+    first: opened.first,
+    rtl: opened.rtl,
+    chapters: opened.chapters,
+    contents: opened.contents,
+  });
+  await show(opened.first);
+}
+
 /** `src` is the book's URL, or null for a book the app sends through `receive`. */
 export async function start(config: { readonly src: string | null; readonly dark: boolean }) {
   dark = config.dark;
+  // A password-protected book stays here while the app asks; `unlock` sends only the password.
+  const receiveOpen = previewUnlock<OpenRequest>(
+    open,
+    (result) =>
+      post(
+        result.type === "password"
+          ? result
+          : { type: "error", code: result.code ?? null, message: result.message },
+      ),
+    "parse-failed",
+  );
+  opening = receiveOpen;
   try {
     const bytes = config.src === null ? await requestBytes() : await download(config.src);
-    const { archive } = await boundedArchive({ type: "open", kind: "epub", bytes });
-    book = await openEpub(archive);
-    post({
-      type: "book",
-      first: book.first,
-      rtl: book.rtl,
-      chapters: book.chapters,
-      contents: book.contents,
-    });
-    await show(book.first);
+    if (opening === receiveOpen) await receiveOpen({ type: "open", bytes });
   } catch (cause) {
     fail(cause);
   }
+}
+
+export function unlock(password: string) {
+  void opening?.({ type: "unlock", password });
+}
+
+/** The reading size, as desktop's: reflowable text zooms, a fixed-layout page scales. */
+export function zoom(value: number) {
+  readingZoom = value;
+  if (fitFixed) fitFixed();
+  else
+    frame?.contentDocument?.documentElement?.style.setProperty("zoom", String(value), "important");
+}
+
+/** Starts the chapter's read-along narration, or pauses it. */
+export function narrate() {
+  narration?.toggle();
+}
+
+function narrationAudio() {
+  if (!audio) {
+    audio = document.createElement("audio");
+    audio.preload = "none";
+    document.body.append(audio);
+  }
+  return audio;
 }
 
 /** Opens a chapter, at `anchor` when given. A later call wins over one still rendering. */
@@ -141,6 +202,8 @@ export async function show(index: number, anchor?: string | null) {
     for (const url of page.assets) URL.revokeObjectURL(url);
     return;
   }
+  narration?.dispose();
+  narration = undefined;
   for (const url of assets) URL.revokeObjectURL(url);
   assets = page.assets;
   shown = index;
@@ -148,7 +211,8 @@ export async function show(index: number, anchor?: string | null) {
   post({ type: "page", index, title: shownTitle, anchor: anchor ?? null });
   const fixed = page.fixed;
   const darkPage = dark && !page.styles?.length && !fixed;
-  stopResize?.();
+  if (fitFixed) removeEventListener("resize", fitFixed);
+  fitFixed = undefined;
   container?.remove();
   container = document.createElement("div");
   container.style.cssText = "position:fixed;inset:0;overflow:auto;-webkit-overflow-scrolling:touch";
@@ -165,22 +229,30 @@ export async function show(index: number, anchor?: string | null) {
       : "width:100%;height:100%"
   }`;
   if (fixed) {
-    const fit = () => {
-      const scale = Math.min(innerWidth / fixed.width, innerHeight / fixed.height);
+    fitFixed = () => {
+      const scale = Math.min(innerWidth / fixed.width, innerHeight / fixed.height) * readingZoom;
       box.style.width = `${fixed.width * scale}px`;
       box.style.height = `${fixed.height * scale}px`;
       next.style.transform = `scale(${scale})`;
     };
-    fit();
-    addEventListener("resize", fit);
-    stopResize = () => removeEventListener("resize", fit);
-  } else {
-    stopResize = undefined;
+    fitFixed();
+    addEventListener("resize", fitFixed);
   }
+  const cues = page.narration ?? [];
+  if (cues.length) {
+    narration = epubNarrationPlayer({
+      audio: narrationAudio(),
+      cues,
+      document: () => next.contentDocument,
+      onChange: (state) => post({ type: "narration", available: true, ...state }),
+    });
+  }
+  post({ type: "narration", available: cues.length > 0, playing: false, failed: false });
   next.addEventListener("load", () => {
     const doc = next.contentDocument;
     if (!doc?.body) return;
     prepareEpubDocument(doc);
+    if (!fixed) doc.documentElement.style.setProperty("zoom", String(readingZoom), "important");
     goToAnchor(doc, anchor ?? undefined);
     doc.addEventListener("click", (click) => {
       const target = click.target;
@@ -220,7 +292,18 @@ export function theme(next: { readonly dark: boolean; readonly background: strin
 export function stop() {
   requested += 1;
   received = undefined;
-  stopResize?.();
+  opening = undefined;
+  narration?.dispose();
+  narration = undefined;
+  audio?.remove();
+  audio = undefined;
+  if (fitFixed) removeEventListener("resize", fitFixed);
+  fitFixed = undefined;
+  container?.remove();
+  container = undefined;
+  frame = undefined;
+  shown = undefined;
+  target = undefined;
   for (const url of assets) URL.revokeObjectURL(url);
   assets = [];
   book = undefined;

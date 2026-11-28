@@ -47,3 +47,33 @@ internal class AuthChallenges {
 
   fun cancelAll(): List<String> = cancelBefore(Int.MAX_VALUE)
 }
+
+/**
+ * The http(s) origins the newest page requested, at most [MAX_ORIGINS], so a challenge that names
+ * only its host can be matched to a scheme and port. WebView's threads add; the main thread reads.
+ */
+internal class RequestedOrigins {
+  private var page = 0
+  private val origins = LinkedHashSet<String>()
+
+  @Synchronized
+  fun add(page: Int, scheme: String?, authority: String?) {
+    if (page < this.page) return
+    if (page > this.page) {
+      this.page = page
+      origins.clear()
+    }
+    val normalized = scheme?.lowercase()
+    val webOrigin = normalized == "http" || normalized == "https"
+    if (webOrigin && !authority.isNullOrEmpty() && origins.size < MAX_ORIGINS) {
+      origins.add("$normalized://${authority.substringAfterLast('@')}")
+    }
+  }
+
+  @Synchronized
+  fun of(page: Int): List<String> = if (page == this.page) origins.toList() else emptyList()
+
+  private companion object {
+    const val MAX_ORIGINS = 32
+  }
+}

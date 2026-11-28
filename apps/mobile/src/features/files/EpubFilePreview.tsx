@@ -1,9 +1,12 @@
+import { ZIP_ERROR_CODES } from "@onicode/client-runtime/zip/error";
+import { zipErrorText } from "@onicode/client-runtime/zip/error-messages";
 import { File } from "expo-file-system";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 
+import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
@@ -11,13 +14,15 @@ import { useContentBottomInset, useContentTopInset } from "../../components/ui/u
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import {
-  EPUB_PREVIEW_GLOBAL,
   EPUB_PREVIEW_MAX_BYTES,
+  EPUB_ZOOM,
   epubChapterOptions,
   epubPreviewBaseUrl,
   epubPreviewBytes,
+  epubPreviewCall,
   epubPreviewDocument,
   epubPreviewMessage,
   epubPreviewTheme,
@@ -52,6 +57,7 @@ export function EpubFilePreview(props: {
   readonly onRetry: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const header = useContentTopInset();
   const bottom = useContentBottomInset();
   const background = String(useUniwindTheme()["--color-sheet"]);
@@ -64,6 +70,9 @@ export function EpubFilePreview(props: {
     anchor?: string | null;
   } | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry: boolean } | null>(null);
+  const [locked, setLocked] = useState<{ incorrect: boolean } | null>(null);
+  const [narration, setNarration] = useState({ available: false, playing: false, failed: false });
+  const [zoom, setZoom] = useState(1);
   const uri = props.uri;
   const baseUrl = uri ? epubPreviewBaseUrl(uri) : null;
   const local = uri !== null && isLocalEpubUri(uri);
@@ -91,6 +100,18 @@ export function EpubFilePreview(props: {
   }, [dark, background]);
   const tooLarge = () => ({ message: gt("Preview limited to files under 50 MB."), retry: false });
   const unrendered = () => ({ message: gt("The file could not be rendered."), retry: true });
+  const failureFor = (code: string | null) => {
+    if (code === "epub-drm")
+      return { message: gt("This ebook requires a reader that supports its DRM."), retry: false };
+    const zipCode = ZIP_ERROR_CODES.find((known) => known === code);
+    return zipCode ? { message: zipErrorText(zipCode, messages), retry: false } : unrendered();
+  };
+  const call = (...args: Parameters<typeof epubPreviewCall>) =>
+    webView.current?.injectJavaScript(epubPreviewCall(...args));
+  const changeZoom = (next: number) => {
+    setZoom(next);
+    call("zoom", next);
+  };
   const sendBytes = () => {
     const view = webView.current;
     if (!view || !uri) return;
@@ -132,10 +153,7 @@ export function EpubFilePreview(props: {
   const selected = epubSelectedOption(options, { index, anchor: page?.anchor ?? null });
   const previous = book?.chapters.findLastIndex((chapter, i) => i < index && chapter.linear) ?? -1;
   const next = book?.chapters.findIndex((chapter, i) => i > index && chapter.linear) ?? -1;
-  const go = (location: EpubLocation) =>
-    webView.current?.injectJavaScript(
-      `window.${EPUB_PREVIEW_GLOBAL}?.show(${location.index},${JSON.stringify(location.anchor ?? null)});true;`,
-    );
+  const go = (location: EpubLocation) => call("show", location.index, location.anchor ?? null);
   // A right-to-left book puts Previous on the right, pointing right, as desktop does.
   const previousIcon = book?.rtl ? "chevron.right" : "chevron.left";
   const nextIcon = book?.rtl ? "chevron.left" : "chevron.right";
@@ -177,6 +195,49 @@ export function EpubFilePreview(props: {
           />
         </View>
       ) : null}
+      {page !== null ? (
+        <View className="flex-row items-center justify-end gap-2 border-b border-border px-3 py-2">
+          <ControlPill
+            icon="minus"
+            accessibilityLabel={gt("Decrease reading size")}
+            disabled={zoom <= EPUB_ZOOM.min}
+            onPress={() => changeZoom(zoom - EPUB_ZOOM.step)}
+          />
+          <Text className="min-w-10 text-center text-xs text-foreground-muted tabular-nums">
+            {`${Math.round(zoom * 100)}%`}
+          </Text>
+          <ControlPill
+            icon="plus"
+            accessibilityLabel={gt("Increase reading size")}
+            disabled={zoom >= EPUB_ZOOM.max}
+            onPress={() => changeZoom(zoom + EPUB_ZOOM.step)}
+          />
+          <ControlPill
+            icon="arrow.counterclockwise"
+            accessibilityLabel={gt("Reset reading size")}
+            disabled={zoom === 1}
+            onPress={() => changeZoom(1)}
+          />
+        </View>
+      ) : null}
+      {page !== null && narration.available ? (
+        <View className="flex-row items-center gap-2 border-b border-border px-3 py-2">
+          <ControlPill
+            variant="pill"
+            icon={narration.playing ? "pause" : "headphones"}
+            label={narration.playing ? gt("Pause narration") : gt("Read aloud")}
+            onPress={() => call("narrate")}
+          />
+          {narration.failed ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              className="min-w-0 flex-1 text-xs text-foreground-muted"
+            >
+              {gt("Could not play narration.")}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <View className="flex-1">
         <WebView
           ref={webView}
@@ -184,7 +245,8 @@ export function EpubFilePreview(props: {
           originWhitelist={["*"]}
           accessibilityLabel={props.name}
           allowsInlineMediaPlayback
-          mediaPlaybackRequiresUserAction
+          // Narration starts from a native button; a book's own media gets no autoplay or script.
+          mediaPlaybackRequiresUserAction={false}
           allowFileAccess={false}
           setSupportMultipleWindows={false}
           textZoom={100}
@@ -193,11 +255,19 @@ export function EpubFilePreview(props: {
             if (message?.type === "book") {
               setBook(message);
               applyTheme();
+              call("zoom", zoom);
             } else if (message?.type === "page") setPage(message);
+            else if (message?.type === "password") setLocked({ incorrect: message.incorrect });
+            else if (message?.type === "narration")
+              setNarration({
+                available: message.available,
+                playing: message.playing,
+                failed: message.failed,
+              });
             else if (message?.type === "bytes") void sendBytes();
             else if (message?.type === "link") void tryOpenWebLink(message.url, "file-preview");
             else if (message?.type === "error") {
-              setFailure(message.code === "file-too-large" ? tooLarge() : unrendered());
+              setFailure(message.code === "file-too-large" ? tooLarge() : failureFor(message.code));
             }
           }}
           // Chapters load in a srcdoc frame; a link the book holds goes through `link` instead.
@@ -209,7 +279,17 @@ export function EpubFilePreview(props: {
           onError={() => setFailure(unrendered())}
           style={{ flex: 1, backgroundColor: "transparent" }}
         />
-        {page === null ? (
+        {locked !== null ? (
+          <View className="absolute inset-0 bg-sheet">
+            <FilePasswordPrompt
+              incorrect={locked.incorrect}
+              onSubmit={(password) => {
+                setLocked(null);
+                call("unlock", password);
+              }}
+            />
+          </View>
+        ) : page === null ? (
           <View className="absolute inset-0">
             <FilePreviewLoading message={gt("Loading file…")} />
           </View>

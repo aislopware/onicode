@@ -1,4 +1,4 @@
-import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { act, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
@@ -25,7 +25,7 @@ const harness = vi.hoisted(() => ({
   download: vi.fn<typeof downloadAttachmentForPreview>(),
   previews: [] as unknown[],
   mounts: 0,
-  presentationFinished: false,
+  viewers: [] as FilePreviewViewerProps[],
 }));
 
 vi.mock("../../state/assets", () => ({
@@ -124,9 +124,7 @@ import { FilePreviewSession } from "./FilePreviewSession";
 function Viewer(props: FilePreviewViewerProps) {
   useState(() => harness.mounts++);
   harness.previews.push(props.source);
-  const { onPresent } = props;
-  // Stands in for the native presentation starting.
-  useEffect(() => onPresent?.(() => harness.presentationFinished), [onPresent]);
+  harness.viewers.push(props);
   return null;
 }
 
@@ -409,21 +407,18 @@ it("names the checked path when the server cannot find the file", async () => {
 });
 
 it.each([
-  // Handed to native but not yet started there, or still on screen.
-  ["image", false, 1],
-  ["image", true, 2],
-  // A PDF is still resolving here, so its viewer never presented and a re-render must not restart it.
-  ["pdf", true, 1],
-] as const)(
-  "a re-tap of the open %s restarts the preview only once its native viewer closed (closed: %s)",
-  async (kind, finished, starts) => {
+  // A re-render, such as a streamed message, before the viewer's close reached the caller.
+  [false, 1],
+  // The close went through but the caller still holds the item, as when a re-tap lands with it.
+  [true, 2],
+])(
+  "a rebuilt source for the open image restarts the preview only after its close (closed: %s)",
+  async (closed, starts) => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    harness.presentationFinished = finished;
-    harness.mounts = 0;
+    harness.viewers.length = 0;
     harness.refreshAssetUrl.mockReset();
-    if (kind === "image") harness.refreshAssetUrl.mockResolvedValue("https://signed.test/a.png");
-    else harness.refreshAssetUrl.mockReturnValue(new Promise(() => {}));
-    const selected: FilePreviewItem = { ...image("https://github.com/a.png"), kind };
+    harness.refreshAssetUrl.mockResolvedValue("https://signed.test/a.png");
+    const selected = image("https://github.com/a.png");
     const root = createRoot(document.createElement("div"));
     await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
     const render = () =>
@@ -438,14 +433,14 @@ it.each([
         ),
       );
     await render();
+    if (closed) await act(async () => harness.viewers.at(-1)!.onRequestClose());
     await render();
     expect(harness.refreshAssetUrl).toHaveBeenCalledTimes(starts);
   },
 );
 
-it("does not carry a presented viewer over to a different item that is still resolving", async () => {
+it("does not carry a closed viewer over to a different item that is still resolving", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.presentationFinished = true;
   harness.refreshAssetUrl.mockReset();
   harness.refreshAssetUrl.mockImplementation((_environmentId, resource) =>
     resource.url.endsWith("a.png")
@@ -468,6 +463,7 @@ it("does not carry a presented viewer over to a different item that is still res
       ),
     );
   await render(shown);
+  await act(async () => harness.viewers.at(-1)!.onRequestClose());
   await render(resolving);
   await render(resolving);
   expect(

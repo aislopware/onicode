@@ -34,7 +34,6 @@ final class OniNativeImageViewer: NSObject {
   let identifier: String
   /// Receives the page the user chose to draw on, if they closed the viewer with Draw.
   private let completion: (Error?, Int?) -> Void
-  private let onFinish: () -> Void
   private weak var sources: OniPresentationSources?
   private let sourceIdentifiers: [String]
   private let labels: OniImageViewerLabels
@@ -56,14 +55,13 @@ final class OniNativeImageViewer: NSObject {
   private var finished = false
 
   init(identifier: String, sources: OniPresentationSources, sourceIdentifiers: [String],
-       labels: OniImageViewerLabels, drawableIndexes: Set<Int>, onFinish: @escaping () -> Void,
+       labels: OniImageViewerLabels, drawableIndexes: Set<Int>,
        completion: @escaping (Error?, Int?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifiers = sourceIdentifiers
     self.labels = labels
     self.drawableIndexes = drawableIndexes
-    self.onFinish = onFinish
     self.completion = completion
     super.init()
   }
@@ -216,8 +214,6 @@ final class OniNativeImageViewer: NSObject {
     files.removeAll()
     controller = nil
     DispatchQueue.main.async { [completion, drawIndex] in completion(nil, drawIndex) }
-    // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
-    onFinish()
   }
 
   private static func remove(_ file: URL) {

@@ -788,7 +788,9 @@ export function splitMarkdownFootnotes(split: SplitMarkdown): string | null {
 }
 
 export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(markdownWithFootnotes(normalizedMarkdown(markdown)));
+  // Before raw HTML flattens to Markdown, so a call inside it stays literal as on desktop and
+  // GitHub, and as in the pieces of a split reply or file, which number before rendering.
+  return markdownWithImageParagraphs(normalizedMarkdown(markdownWithFootnotes(markdown)));
 }
 
 export function parseMarkdownDocument(markdown: string): Root {

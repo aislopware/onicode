@@ -11,9 +11,6 @@ public final class OniNativeControlsModule: Module {
   private var videoPresentation: OniNativeVideoPresentation?
   private var filePresentation: OniNativeFilePresentation?
   private var imageViewer: OniNativeImageViewer?
-  /// The last file preview that closed. Written on main, read synchronously from JS.
-  private let filePreviewActivity = NSLock()
-  private var finishedFilePreview: String?
 
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
@@ -95,7 +92,6 @@ public final class OniNativeControlsModule: Module {
         identifier: identifier, sources: self.presentationSources, sourceIdentifiers: sourceIdentifiers,
         labels: OniImageViewerLabels(labels ?? [:]),
         drawableIndexes: Set(drawableIndexes ?? []),
-        onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
         completion: { [weak self] error, drawIndex in
           if self?.imageViewer?.identifier == identifier { self?.imageViewer = nil }
           if let error { promise.reject(error) } else { promise.resolve(drawIndex) }
@@ -111,12 +107,6 @@ public final class OniNativeControlsModule: Module {
     Function("is24HourFormat") { () -> Bool in
       let cycle = Locale.autoupdatingCurrent.hourCycle
       return cycle == .zeroToTwentyThree || cycle == .oneToTwentyFour
-    }
-
-    // A tap can reach JS before the old viewer's close does; this tells it whether that viewer is gone.
-    // A presentation main has not started yet reads as still open.
-    Function("isFilePreviewFinished") { (identifier: String) -> Bool in
-      self.filePreviewActivity.withLock { self.finishedFilePreview == identifier }
     }
 
     // A nil URL marks the item as one that could not be resolved.
@@ -332,7 +322,6 @@ public final class OniNativeControlsModule: Module {
     else { throw URLError(.cannotLoadFromNetwork) }
     let file = OniNativeFilePresentation(
       identifier: identifier, sources: presentationSources, sourceIdentifier: sourceIdentifier,
-      onFinish: { [weak self] in self?.setFinishedFilePreview(identifier) },
       completion: { [weak self] error in
         self?.filePresentation = nil
         if let error { promise.reject(error) } else { promise.resolve(nil) }
@@ -340,10 +329,6 @@ public final class OniNativeControlsModule: Module {
     )
     filePresentation = file
     return file
-  }
-
-  private func setFinishedFilePreview(_ identifier: String) {
-    filePreviewActivity.withLock { finishedFilePreview = identifier }
   }
 
   private func presentFile(url: URL, title: String, sourceIdentifier: String,

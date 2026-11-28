@@ -6,6 +6,9 @@ export const EPUB_PREVIEW_GLOBAL = "OniEpubPreview";
 /** The desktop's preview limit, OFFICE_PREVIEW_MAX_BYTES. */
 export const EPUB_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
 
+/** Desktop's reading sizes. */
+export const EPUB_ZOOM = { min: 0.5, max: 2, step: 0.25 } as const;
+
 // Each chunk decodes on its own, so its length stays a multiple of 4.
 const EPUB_PREVIEW_CHUNK_CHARS = 1024 * 1024;
 
@@ -30,6 +33,13 @@ export type EpubPreviewMessage =
       readonly anchor?: string | null;
     }
   | { readonly type: "bytes" }
+  | { readonly type: "password"; readonly incorrect: boolean }
+  | {
+      readonly type: "narration";
+      readonly available: boolean;
+      readonly playing: boolean;
+      readonly failed: boolean;
+    }
   | { readonly type: "link"; readonly url: string }
   | { readonly type: "error"; readonly code: string | null };
 
@@ -62,8 +72,16 @@ export function epubPreviewDocument(
 }
 
 export function epubPreviewTheme(theme: { readonly dark: boolean; readonly background: string }) {
-  const safeTheme = JSON.stringify({ ...theme, background: safeBackground(theme.background) });
-  return `window.${EPUB_PREVIEW_GLOBAL}?.theme(${safeTheme});true;`;
+  return epubPreviewCall("theme", { ...theme, background: safeBackground(theme.background) });
+}
+
+/** A script that calls the page's reader with JSON arguments. */
+export function epubPreviewCall(
+  method: "show" | "theme" | "unlock" | "zoom" | "narrate",
+  ...args: ReadonlyArray<unknown>
+) {
+  const json = args.map((arg) => JSON.stringify(arg ?? null)).join(",");
+  return `window.${EPUB_PREVIEW_GLOBAL}?.${method}(${json});true;`;
 }
 
 /** Scripts that hand a local book's base64 bytes to the page, ending with the call that opens it. */
@@ -85,6 +103,8 @@ export function epubPreviewMessage(data: string): EpubPreviewMessage | null {
       case "book":
       case "page":
       case "bytes":
+      case "password":
+      case "narration":
       case "link":
       case "error":
         return message as EpubPreviewMessage;
