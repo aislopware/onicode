@@ -5039,3 +5039,4 @@ b8aa769d1a	take	taken as is
 ddeb226831	take	CONFLICT: reftable watches merged into Onicode's head watch (identity dedup, poll, nextHeadWatch kept); tables.list changes are a 'reftable' kind that always refreshes, like index, and the watch counts as started once every directory is watched; the Onicode-only missed-checkout test's fake stat now answers HEAD only
 153f9cf707	take	taken; scenario ported to the desktop target (fflate in place of JSZip, ControlOrMeta+p)
 5b2b76650a	take	taken as is
+8844a69bc8	take	adopted upstream over Onicode's prose guard (lastIndexOf '[' before the close, from the 413f05f81f port): the balanced-bracket scan already rejects '[ see [recording](…)' and the guard rejected nested labels
