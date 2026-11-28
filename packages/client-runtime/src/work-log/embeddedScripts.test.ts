@@ -148,6 +148,22 @@ describe("embeddedScripts", () => {
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
     [`powershell -NoP -Comm "Get-ChildItem"`, "powershell", "Get-ChildItem"],
     [`pwsh -cwa 'Get-ChildItem $args' -Recurse`, "powershell", "Get-ChildItem $args"],
+    [
+      `osascript -e 'tell application "Finder" to activate'`,
+      "applescript",
+      'tell application "Finder" to activate',
+    ],
+    [
+      `osascript -l JavaScript -e 'Application("Finder").activate()'`,
+      "javascript",
+      'Application("Finder").activate()',
+    ],
+    [
+      `osascript -lJavaScript <<'EOF'\nApplication("Finder").activate()\nEOF`,
+      "javascript",
+      'Application("Finder").activate()\n',
+    ],
+    [`osascript -l JavaScript -l AppleScript -e 'beep'`, "applescript", "beep"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
