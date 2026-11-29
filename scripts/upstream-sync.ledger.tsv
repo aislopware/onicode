@@ -5222,3 +5222,4 @@ b629e2eabd	take	taken as is (provider-neutral attachment text extraction)
 5a6be7105c	take	taken as is
 610aacf91c	take	adopted upstream's updateProjectMcpServer beside Onicode's updateProjectSettingsOverride (both vetted by the managed policy; added a lock test); budget conflict kept Onicode's numbers, MCP tool list measured 68358 (+206, upstream's delta); eval row kept beside Onicode's; mcp-tool-use evals not run
 0fbd32628b	take	taken as is
+d7a8b574be	take	conflicts resolved: upstream's LineageSubagentTooltip inside Onicode's ThreadHoverCardPopup structure; Onicode's peer-stop test kept
