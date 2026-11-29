@@ -134,7 +134,12 @@ export function useDictationShortcut(input: ShortcutInput) {
       if (!ownsShortcut(id.current)) return;
       if (isImeKeyDown(event)) return;
       const { speech } = current.current;
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (
+        event.defaultPrevented ||
+        isCommandPaletteOpen() ||
+        (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
+      )
+        return;
       if (
         event.key === "Escape" &&
         (pressed.current !== null ||
