@@ -5146,3 +5146,4 @@ dc0a9bd313	take	taken; pnpm-lock.yaml regenerated with vp i (Onicode's patch mer
 f61b975feb	take	taken as is
 46c0db9b27	take	taken; test awaits Onicode's async setup()
 5383784859	take	taken as is
+57d911a350	skip	kept Onicode's bindLoopback: every forward also binds ::1 on its port, so a port an IPv6 server already serves fails the bind and is retried, and no later IPv6 server can take it; upstream's ::1 probe with held rejects only covers the first case
