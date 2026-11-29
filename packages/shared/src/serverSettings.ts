@@ -297,7 +297,9 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
   );
 }
 
-// Older clients omit providerInstances during whole-entry replacement; preserve it to avoid wiping overrides.
+// Older clients replace the whole entry without these keys; keep them so the write doesn't wipe them.
+const KEPT_WHEN_OMITTED = ["providerInstances", "mcpServers", "disabledSkills"] as const;
+
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
   patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
@@ -308,14 +310,16 @@ function mergeProjectSettingsOverridesPatch(
       next.delete(projectId);
       continue;
     }
-    const storedProviderInstances = current[projectId]?.providerInstances;
+    const stored = current[projectId];
     next.set(projectId, {
       // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
-      ...pickOverrideKeys(current[projectId], false),
+      ...pickOverrideKeys(stored, false),
       ...pickOverrideKeys(entry, true),
-      ...(Object.hasOwn(entry, "providerInstances") || storedProviderInstances === undefined
-        ? {}
-        : { providerInstances: storedProviderInstances }),
+      ...Object.fromEntries(
+        KEPT_WHEN_OMITTED.flatMap((key) =>
+          Object.hasOwn(entry, key) || stored?.[key] === undefined ? [] : [[key, stored[key]]],
+        ),
+      ),
     });
   }
   return Object.fromEntries(next);

@@ -589,16 +589,19 @@ describe("serverSettings helpers", () => {
     });
   });
 
-  it("keeps a project's providerInstances override when a patch entry omits the key", () => {
+  it("keeps a project's providerInstances and tool overrides when a patch entry omits them", () => {
     const instanceId = ProviderInstanceId.make("codex_work");
     const projectId = ProjectId.make("project-a");
+    // Older mobile builds replace the whole entry and know none of these keys.
+    const kept = {
+      providerInstances: { [instanceId]: { enabled: false } },
+      mcpServers: { linear: { enabled: false } },
+      disabledSkills: { "grill-me": true },
+    };
     const current = {
       ...DEFAULT_SERVER_SETTINGS,
       projectSettingsOverrides: {
-        [projectId]: {
-          newWorktreesStartFromOrigin: true,
-          providerInstances: { [instanceId]: { enabled: false } },
-        },
+        [projectId]: { newWorktreesStartFromOrigin: true, ...kept },
       },
     };
 
@@ -610,7 +613,7 @@ describe("serverSettings helpers", () => {
 
     expect(patched.projectSettingsOverrides[projectId]).toEqual({
       newWorktreesStartFromOrigin: false,
-      providerInstances: { [instanceId]: { enabled: false } },
+      ...kept,
     });
   });
 

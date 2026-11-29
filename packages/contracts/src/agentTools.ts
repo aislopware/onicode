@@ -26,15 +26,10 @@ const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
 /** Onicode's own server, which every session already gets. */
 const ONICODE_MCP_SERVER_NAME = "onicode";
-/**
- * Reserved for Onicode's own servers: Codex also gets a direct-only `onicode-direct`, and
- * computer and browser use add `computer` and `browser` (provider-core's mcpSession names).
- */
+/** Reserved for Onicode's own servers: Codex also gets a direct-only `onicode-direct`. */
 const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([
   ONICODE_MCP_SERVER_NAME,
   "onicode-direct",
-  "computer",
-  "browser",
 ]);
 
 export const McpServerName = TrimmedNonEmptyString.check(

@@ -1344,7 +1344,13 @@ function acpMcpContext(
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   // Both lists carry them: an agent that takes Onicode's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
+  // Onicode's own computer and browser servers replace a user server of the same name.
+  const userServers = acpUserMcpServers(
+    (session.tools?.servers ?? []).filter(
+      (server) => !stdioServers.some((own) => own.name === server.name),
+    ),
+    resolveCommand,
+  );
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
