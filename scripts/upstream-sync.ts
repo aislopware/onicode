@@ -148,8 +148,11 @@ const readLedger = () =>
         .map((line) => line.split("\t"))
     : [];
 
+// T3 Connect files are listed by name: a bare "connect" also hits Onicode's connection screens.
 const REMOVED_AREAS =
-  /^(infra|apps\/marketing)\/|(^|\/)(cloud|relay|clerk|telemetry|analytics)(\/|[A-Z.]|$)|[Cc]onnect|vercel|nightly|\.github\/workflows\/(release|desktop-macos-preview|mobile-android-apk|web-preview)/;
+  /^(infra|apps\/marketing)\/|(^|\/)(cloud|relay|clerk|telemetry|analytics)(\/|[A-Z.]|$)|(^|[/._])connect(-agent|-setup)?\.|[Tt]3-?[Cc]onnect|AuthConnect|[Cc]onnect(Onboarding|Reachability|Device|CliAuth|Auth\.|McpApproval|AgentSurface)|vercel|nightly|\.github\/workflows\/(release|desktop-macos-preview|mobile-android-apk|web-preview)/;
+
+export const isRemovedArea = (path: string) => REMOVED_AREAS.test(path);
 
 // Where Onicode diverges from upstream or ships to clients it cannot update in place.
 // A port touching these gets its checks per commit (docs/operations/upstream-sync.md).
@@ -191,7 +194,7 @@ const pending = () => {
       (total, [added, removed]) => total + (Number(added) || 0) + (Number(removed) || 0),
       0,
     );
-    const removed = paths.filter((path) => REMOVED_AREAS.test(path));
+    const removed = paths.filter(isRemovedArea);
     const hint =
       removed.length === 0
         ? ""

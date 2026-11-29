@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   portCommitCommand,
+  isRemovedArea,
   riskAreas,
   translatePath,
   translateText,
@@ -347,5 +348,25 @@ describe("upstream-sync risk areas", () => {
     [["apps/web/src/composer.ts"], 401, ["401 lines"]],
   ])("%j with %i changed lines", (paths, changedLines, expected) => {
     expect(riskAreas(paths, changedLines)).toEqual(expected);
+  });
+});
+
+describe("upstream-sync removed areas", () => {
+  it.each([
+    ["apps/web/src/components/clerk/T3ConnectSidebarSignIn.tsx", true],
+    ["apps/server/src/cli/connect.ts", true],
+    ["apps/server/src/cli/up.connect.test.ts", true],
+    ["apps/server/src/persistence/Migrations/091_AuthConnectDeniedRequests.ts", true],
+    ["apps/web/src/components/settings/ConnectDeviceApprovalSettings.tsx", true],
+    ["apps/web/src/routes/connect-agent.tsx", true],
+    ["packages/shared/src/connectAuth.test.ts", true],
+    ["docs/user/t3-connect-troubleshooting.md", true],
+    ["docs/operations/02_connect-setup.md", true],
+    ["apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx", false],
+    ["apps/mobile/src/features/connection/devAutoConnect.ts", false],
+    ["apps/web/src/hooks/useEnvironmentDisconnectDelay.ts", false],
+    ["docs/user/secrets-1password-connect.md", false],
+  ])("%s", (path, expected) => {
+    expect(isRemovedArea(path)).toBe(expected);
   });
 });
