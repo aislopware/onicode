@@ -906,7 +906,7 @@ function HeightSketch(props: { same: boolean }) {
       {SKETCH_ROWS.map(({ key, lines }) => (
         <span
           key={key}
-          className="flex flex-col gap-1 rounded-sm bg-background px-2 py-1.5 ring-1 ring-border/70"
+          className="flex flex-col gap-1 rounded-sm bg-background px-2 py-1.5 ring-1 ring-border"
         >
           {SKETCH_LINES.map((name, line) =>
             lines[line] || props.same ? (

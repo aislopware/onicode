@@ -68,7 +68,7 @@ function useSampleContent() {
     titleClassName: "text-base font-oni-medium text-foreground",
     project: {
       title: "onicode",
-      projectIcon: { kind: "monogram", text: "Onicode", color: "blue" },
+      projectIcon: { kind: "monogram", text: "ON", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },
