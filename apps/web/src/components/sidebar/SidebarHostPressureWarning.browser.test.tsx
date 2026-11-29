@@ -119,4 +119,31 @@ describe("SidebarHostPressureWarning", () => {
       expect(document.querySelector('[data-slot="popover-popup"]')).toBeNull(),
     );
   });
+
+  it("stays hidden until the problem clears, then shows its return", async () => {
+    using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
+    setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
+    await using screen = await renderWarning();
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    const untilClear = await vi.waitFor(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === "Until it clears",
+      );
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(() => untilClear.click());
+    expect(warningTitles(screen.container)).toEqual([]);
+
+    setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
+    // The mocked pressures are not reactive, so remount to read the new episode.
+    await screen.rerender(
+      <SidebarProvider key="returned">
+        <SidebarHostPressureWarning />
+      </SidebarProvider>,
+    );
+    expect(warningTitles(screen.container)).toEqual(["Machine overloaded"]);
+  });
 });
