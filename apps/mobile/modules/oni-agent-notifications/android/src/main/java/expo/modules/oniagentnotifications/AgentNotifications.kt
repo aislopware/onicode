@@ -262,18 +262,21 @@ object AgentNotifications {
    * its newer alert was dismissed. The newest time per thread is kept for the last 64 threads.
    */
   private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
-    val path = data["alert_path"]?.takeIf { it.startsWith("/threads/") } ?: return true
-    val at = data["updated_at"]?.toLongOrNull() ?: return true
+    val path = data["alert_path"]?.takeIf { it.startsWith("/threads/") }
+    val at = data["updated_at"]?.toLongOrNull()
+    if (path == null || at == null) return true
     val times = prefs.getString(THREAD_ALERT_TIMES, null)?.lines().orEmpty()
       .mapNotNull { line ->
         val parts = line.split('\t', limit = 2)
         parts.getOrNull(1)?.let { key -> parts[0].toLongOrNull()?.let { key to it } }
       }
       .toMap()
-    if (at < (times[path] ?: Long.MIN_VALUE)) return false
-    val kept = (times - path).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
-    prefs.edit().putString(THREAD_ALERT_TIMES, (kept + "$at\t$path").joinToString("\n")).apply()
-    return true
+    val current = at >= (times[path] ?: Long.MIN_VALUE)
+    if (current) {
+      val kept = (times - path).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
+      prefs.edit().putString(THREAD_ALERT_TIMES, (kept + "$at\t$path").joinToString("\n")).apply()
+    }
+    return current
   }
 
   private fun updateActivity(
