@@ -5217,3 +5217,4 @@ b1960d24f6	take	CONFLICT in test imports only: kept Onicode's defaultThemeSelect
 641125496a	take	taken as is
 82dc9edcf9	take	CONFLICT: kept Onicode's LINK_LABEL label part (escapes, unclosed brackets, from 5fff81d1bc) and its single capture group; adopted upstream's address part with balanced parentheses, so the index regex now equals ThreadSearch's MARKDOWN_LINK
 c438e2110a	take	taken as is (shared core: provider hand-off keeps a busy previous session up, as the queued hand-off already did)
+b629e2eabd	take	taken as is (provider-neutral attachment text extraction)
