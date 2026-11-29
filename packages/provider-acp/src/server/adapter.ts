@@ -2073,6 +2073,7 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  interrupted?: boolean;
 }
 
 interface ActiveTextStream {
@@ -4462,8 +4463,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (closed) => closed.nativeItemId === segment.nativeItemId,
             );
             if (reopened !== -1) closing.splice(reopened, 1);
-            // A reply a steer cut off stays interrupted, not an answer.
-            if (closedStatus === "completed") closing.push(segment);
+            segment.interrupted = closedStatus === "interrupted";
+            closing.push(segment);
           }
           stream.current = null;
         });
@@ -4472,7 +4473,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // still an answer; only the run's last reply would survive the fold otherwise.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
+            // A reply a steer cut off stays interrupted, not an answer.
+            if (segment.finalAnswer === true || segment.interrupted === true) continue;
             segment.finalAnswer = true;
             yield* textEmissionPermit.withPermit(
               writeTextSegment(context, "assistant", segment, true),
