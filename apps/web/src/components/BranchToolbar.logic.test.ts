@@ -13,6 +13,7 @@ import {
   resolveLocalCheckoutBranchMismatch,
   resolveLockedWorkspaceLabel,
   resolveNewBranchName,
+  hasBranchNamed,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
@@ -428,6 +429,22 @@ describe("sanitizeNewRefName", () => {
   it("does not collapse dashes the user typed", () => {
     expect(sanitizeNewRefName("new - branch")).toBe("new---branch");
     expect(sanitizeNewRefName("foo--bar")).toBe("foo--bar");
+  });
+});
+
+describe("hasBranchNamed", () => {
+  const ref = (name: string): VcsRef => ({
+    name,
+    current: false,
+    isDefault: false,
+    worktreePath: null,
+  });
+  it.each([
+    ["fix", ["fix-a", "fix"], true],
+    ["Fix", ["fix"], true],
+    ["fix", ["fix-a", "prefix"], false],
+  ] as const)("%j against %j is %j", (name, names, expected) => {
+    expect(hasBranchNamed(names.map(ref), name)).toBe(expected);
   });
 });
 

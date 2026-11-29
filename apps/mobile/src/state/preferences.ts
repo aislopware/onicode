@@ -125,3 +125,10 @@ const mobilePreferencesState = createMobilePreferencesState(mobilePreferencesRun
 
 export const mobilePreferencesAtom = mobilePreferencesState.preferencesAtom;
 export const saveMobilePreferences = mobilePreferencesState.savePreferences;
+
+// Preferences not loaded yet still ask: a delete cannot be undone.
+export const asksBeforeThreadDeleteAtom = Atom.map(
+  mobilePreferencesAtom,
+  (preferences) =>
+    !AsyncResult.isSuccess(preferences) || preferences.value.confirmThreadDelete !== false,
+);

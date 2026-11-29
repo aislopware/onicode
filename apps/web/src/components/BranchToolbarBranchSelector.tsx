@@ -64,6 +64,7 @@ import {
   resolveDefaultWorktreeBaseBranch,
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
+  hasBranchNamed,
   resolveNewBranchName,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
@@ -319,7 +320,7 @@ export function BranchToolbarBranchSelector({
   const newRefName = resolveNewBranchName(branchQuery);
   const canCreateBranch =
     canChangeThreadBranch && !isSelectingWorktreeBase && newRefName.length > 0;
-  const hasExactBranchMatch = branchByName.has(newRefName);
+  const hasExactBranchMatch = hasBranchNamed(refs, newRefName);
   const createBranchItemValue = canCreateBranch ? `__create_new_branch__:${newRefName}` : null;
   const pickerCreateBranchItemValue = hasExactBranchMatch ? null : createBranchItemValue;
   const branchPickerItems = [

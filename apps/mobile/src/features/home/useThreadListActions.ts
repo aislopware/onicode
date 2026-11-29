@@ -17,6 +17,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@onicode/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { asksBeforeThreadDeleteAtom } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -159,6 +160,10 @@ export function useConfirmDeleteSideChat(onDeleted: (sideChat: EnvironmentThread
   };
   return (sideChat: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(sideChat, failureTitle())) return;
+    if (!appAtomRegistry.get(asksBeforeThreadDeleteAtom)) {
+      void deleteSideChat(sideChat);
+      return;
+    }
     Dialog.confirm({
       title: m(msg('Delete side chat "{title}"?', { title: sideChat.title })),
       message: m(msg("This permanently clears its conversation history.")),
@@ -277,6 +282,10 @@ function confirmThreadDeletion(
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
+  if (!appAtomRegistry.get(asksBeforeThreadDeleteAtom)) {
+    void executeAction("delete", thread);
+    return;
+  }
   const title = m(msg("Delete thread?"));
   const message = m(
     msg("“{title}” will be permanently deleted, including its terminal history.", {
