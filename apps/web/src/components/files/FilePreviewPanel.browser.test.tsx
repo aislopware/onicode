@@ -540,12 +540,12 @@ describe("source file focus", () => {
   });
 
   it("does not trap panel focus on the hidden proxy for a read-only workspace file", async () => {
-    using _settings = setup();
+    await using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await using _highlighter = await loadSharedHighlighter(["typescript"]);
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
