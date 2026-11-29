@@ -280,6 +280,8 @@ describe("extractMarkdownLinkHrefs", () => {
     ["> [the [docs]\n>\n> guide](old/readme.md) [readme](readme.md)", ["readme.md"]],
     // A backslash escapes only punctuation; before a line break it is a hard break.
     ["[the [docs]\\\n\n guide](old/readme.md) [readme](readme.md)", ["readme.md"]],
+    ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
+    ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
