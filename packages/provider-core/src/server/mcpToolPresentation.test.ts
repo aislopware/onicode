@@ -14,6 +14,7 @@ describe("mcpToolPresentation", () => {
         toolName: "get_weather",
         iconUrl,
         title: "x".repeat(161),
+        ownServers: [],
       }),
     ).toEqual({
       title: "get weather",
@@ -31,7 +32,16 @@ describe("mcpToolPresentation", () => {
   ])(
     "shows a driver's tool %s under the driver, not as an integration",
     (toolName, title, toolSource) => {
-      expect(mcpToolPresentation({ toolName })).toEqual({ title, toolSource });
+      expect(mcpToolPresentation({ toolName, ownServers: ["computer", "browser"] })).toEqual({
+        title,
+        toolSource,
+      });
+      // A server of the user's under that name, while Onicode's own is off.
+      const name = toolName.split("__")[1]!;
+      expect(mcpToolPresentation({ toolName, ownServers: [] })).toEqual({
+        title,
+        toolSource: { key: `mcp:${name}`, name, kind: "integration" },
+      });
     },
   );
 });

@@ -1838,6 +1838,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    /** The first prompt waits here after its initial updates, before its last reply. */
+    readonly afterInitialToolCalls?: Effect.Effect<void>;
     readonly isRuntimeOutdated?: AntigravityAdapterV2Options["isRuntimeOutdated"];
     readonly promptCapabilities?: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
     /** The host offers no continuation runs, so post-settle wakes are off. */
@@ -1960,6 +1962,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                 if (options?.initialToolCalls !== undefined) {
                   for (const toolUpdate of options.initialToolCalls) {
                     yield* send(toolUpdate);
+                  }
+                  if (options.afterInitialToolCalls !== undefined) {
+                    yield* options.afterInitialToolCalls;
                   }
                 } else {
                   yield* send(
@@ -4288,30 +4293,50 @@ describe("AntigravityAdapterV2 Stop-hook continuations", () => {
   it.effect("keeps the reply written before a Stop-hook continuation as a final answer", () =>
     Effect.gen(function* () {
       const answer = "Here is the rewritten prompt: build a CLI that backs up photos nightly.";
-      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
-        {},
-        undefined,
-        undefined,
-        {
-          initialToolCalls: [
-            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
-            {
-              sessionUpdate: "agent_thought_chunk",
-              content: { type: "text", text: "The Stop hook asks me to check X first." },
-            },
-          ],
-        },
-      );
+      const continued = yield* Deferred.make<void>();
+      const { startTurn, until } = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        initialToolCalls: [
+          { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
+          {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "The Stop hook asks me to check X first." },
+          },
+        ],
+        afterInitialToolCalls: Deferred.await(continued),
+      });
       yield* startTurn(1, false);
-      const run = yield* throughTerminal;
-      const replies = new Map<string, { readonly text: string; readonly phase: unknown }>();
+      const beforeHook = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed",
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.succeed(continued, undefined);
+      const run = [...beforeHook, ...(yield* until((event) => event.type === "turn.terminal"))];
+      const replies = new Map<
+        string,
+        {
+          readonly text: string;
+          readonly phase: unknown;
+          readonly completedAt: Array<number | undefined>;
+          readonly updatedAt: Array<number>;
+        }
+      >();
       for (const event of run) {
         if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
           continue;
         }
+        const { completedAt, updatedAt } = event.turnItem;
+        const seen = replies.get(event.turnItem.id);
         replies.set(event.turnItem.id, {
           text: event.turnItem.text,
           phase: event.turnItem.phase,
+          completedAt: [
+            ...(seen?.completedAt ?? []),
+            completedAt === null ? undefined : DateTime.toEpochMillis(completedAt),
+          ],
+          updatedAt: [...(seen?.updatedAt ?? []), DateTime.toEpochMillis(updatedAt)],
         });
       }
       const [preHook, postHook] = [...replies.values()];
@@ -4319,6 +4344,14 @@ describe("AntigravityAdapterV2 Stop-hook continuations", () => {
       assert.equal(preHook?.text, answer);
       assert.equal(postHook?.text, "I'll render once the fetch finishes.");
       assert.equal(preHook?.phase, "final_answer");
+      // Marking it the answer at turn end keeps the time it was written.
+      const [closedAt, ...remarkedAt] = preHook!.completedAt.filter((at) => at !== undefined);
+      assert.isAbove(remarkedAt.length, 0);
+      assert.deepEqual(
+        remarkedAt,
+        remarkedAt.map(() => closedAt),
+      );
+      assert.equal(preHook!.updatedAt.at(-1), closedAt);
     }).pipe(Effect.provide(layerSession)),
   );
 });

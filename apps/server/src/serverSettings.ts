@@ -1,8 +1,9 @@
 import * as NodeUtil from "node:util";
 import {
   DEFAULT_SERVER_SETTINGS,
-  type McpServerName,
-  type McpServerProjectOverride,
+  McpServerConfig,
+  McpServerName,
+  McpServerProjectOverride,
   ModelSelection,
   ProjectId,
   ProjectScript,
@@ -557,6 +558,83 @@ function readMcpServerSnippets(file: unknown): unknown {
   });
 }
 
+const readsAsMcpServer = Schema.decodeUnknownOption(Schema.Record(McpServerName, McpServerConfig));
+const readsAsMcpServerOverride = Schema.decodeUnknownOption(
+  Schema.Record(McpServerName, McpServerProjectOverride),
+);
+
+interface UnreadableMcpServers {
+  readonly servers: Readonly<Record<string, unknown>>;
+  readonly projects: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+}
+
+/** Entries in the file that settings leave out because they don't decode, as written. */
+function unreadableMcpServers(file: unknown): UnreadableMcpServers {
+  const unreadable = (
+    raw: unknown,
+    reads: (record: unknown) => Option.Option<unknown>,
+  ): Record<string, unknown> =>
+    Predicate.isObject(raw)
+      ? Object.fromEntries(
+          Object.entries(raw).filter(([name, entry]) =>
+            Option.isNone(reads({ [name]: readMcpServerSnippet(entry) })),
+          ),
+        )
+      : {};
+  if (!Predicate.isObject(file)) return { servers: {}, projects: {} };
+  const projects = file.projectSettingsOverrides;
+  return {
+    servers: unreadable(file.mcpServers, readsAsMcpServer),
+    projects: Predicate.isObject(projects)
+      ? Object.fromEntries(
+          Object.entries(projects).flatMap(([projectId, overrides]) => {
+            const entries = Predicate.isObject(overrides)
+              ? unreadable(overrides.mcpServers, readsAsMcpServerOverride)
+              : {};
+            return Object.keys(entries).length > 0 ? [[projectId, entries] as const] : [];
+          }),
+        )
+      : {},
+  };
+}
+
+const unreadableMcpServerNames = (unreadable: UnreadableMcpServers) => [
+  ...Object.keys(unreadable.servers),
+  ...Object.entries(unreadable.projects).flatMap(([projectId, entries]) =>
+    Object.keys(entries).map((name) => `${projectId}/${name}`),
+  ),
+];
+
+// A save writes what settings read, so entries they left out would otherwise vanish from the file.
+function keepUnreadableMcpServers(
+  json: string,
+  unreadable: UnreadableMcpServers,
+  settings: ServerSettings,
+): string {
+  if (unreadableMcpServerNames(unreadable).length === 0) return json;
+  const file = JSON.parse(json) as Record<string, unknown>;
+  const merged = (kept: Readonly<Record<string, unknown>>, written: unknown) => ({
+    ...kept,
+    ...(Predicate.isObject(written) ? written : {}),
+  });
+  if (Object.keys(unreadable.servers).length > 0) {
+    file.mcpServers = merged(unreadable.servers, file.mcpServers);
+  }
+  if (Object.keys(unreadable.projects).length > 0) {
+    const projects: Record<string, unknown> = Predicate.isObject(file.projectSettingsOverrides)
+      ? { ...file.projectSettingsOverrides }
+      : {};
+    for (const [projectId, entries] of Object.entries(unreadable.projects)) {
+      // A project whose overrides were removed takes its unreadable servers with it.
+      if (settings.projectSettingsOverrides[ProjectId.make(projectId)] === undefined) continue;
+      const overrides = Predicate.isObject(projects[projectId]) ? projects[projectId] : {};
+      projects[projectId] = { ...overrides, mcpServers: merged(entries, overrides.mcpServers) };
+    }
+    file.projectSettingsOverrides = projects;
+  }
+  return JSON.stringify(file, null, 2);
+}
+
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
   accessToken: "bitbucket-access-token",
   apiToken: "bitbucket-api-token",
@@ -875,7 +953,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The file before this write, parsed; only read when policy defaults need it.
+  // The file before this write, parsed.
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
     const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
@@ -885,12 +963,17 @@ const make = Effect.gen(function* () {
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
-        managed.keepStored === undefined
-          ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
-              ATOMIC_SETTINGS_KEYS.has(key),
-            ),
+      const stored = yield* readStoredSettings;
+      const sparseSettingsJson = keepUnreadableMcpServers(
+        yield* encodeServerSettingsJson(
+          managed.keepStored === undefined
+            ? stripped
+            : managed.keepStored(stripped, settings, stored, (key) =>
+                ATOMIC_SETTINGS_KEYS.has(key),
+              ),
+        ),
+        unreadableMcpServers(stored),
+        settings,
       );
 
       return yield* writeFileStringAtomically({
@@ -1004,6 +1087,15 @@ const make = Effect.gen(function* () {
         }
       } else {
         settings = decoded.value;
+        const unreadable = Exit.isSuccess(parsed)
+          ? unreadableMcpServerNames(unreadableMcpServers(parsed.value))
+          : [];
+        if (unreadable.length > 0) {
+          yield* Effect.logWarning("Left out MCP servers in settings.json that couldn't be read.", {
+            path: settingsPath,
+            servers: unreadable,
+          });
+        }
       }
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move

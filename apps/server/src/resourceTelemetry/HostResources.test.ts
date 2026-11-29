@@ -24,7 +24,7 @@ type Disk = { bavail: number; blocks: number; bsize: number };
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
 const host = vi.hoisted(() => ({
   busy: 0,
-  reads: 0,
+  cpuTime: { user: 0, idle: 0 },
   load: 0,
   parallelism: 8,
   freeMemory: 2 * 1024 ** 3,
@@ -62,21 +62,16 @@ vi.mock("node:os", async (importOriginal) => {
     // A container's CPU quota; the load average still counts the whole host.
     availableParallelism: () => host.parallelism,
     cpus: () => {
-      const elapsed = 100 * host.reads++;
-      const times = {
-        user: elapsed * host.busy,
-        nice: 0,
-        sys: 0,
-        idle: elapsed * (1 - host.busy),
-        irq: 0,
-      };
+      host.cpuTime.user += 100 * host.busy;
+      host.cpuTime.idle += 100 * (1 - host.busy);
+      const times = { ...host.cpuTime, nice: 0, sys: 0, irq: 0 };
       return Array.from({ length: 8 }, () => ({ model: "test", speed: 1, times }));
     },
   };
 });
 const setup = (busy = 0) => {
   host.busy = busy;
-  host.reads = 0;
+  host.cpuTime = { user: 0, idle: 0 };
   host.load = 0;
   host.parallelism = 8;
   host.freeMemory = 2 * 1024 ** 3;
@@ -181,6 +176,14 @@ const linuxHost = (
 const read = Effect.gen(function* () {
   const host = yield* HostResources.HostResources;
   const fiber = yield* Effect.forkChild(host.read);
+  yield* TestClock.adjust("200 millis");
+  return yield* Fiber.join(fiber);
+});
+
+// Without a recent CPU reading, a load-graded sample pairs one over 200 ms.
+const readPressure = Effect.gen(function* () {
+  const host = yield* HostResources.HostResources;
+  const fiber = yield* Effect.forkChild(host.readPressure);
   yield* TestClock.adjust("200 millis");
   return yield* Fiber.join(fiber);
 });
@@ -617,16 +620,33 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
-  it.effect("starts a new episode after a gap nobody sampled", () =>
+  it.effect("starts a new episode after a gap nobody sampled, without the last watch's level", () =>
     Effect.gen(function* () {
       setup();
       const hostResources = yield* HostResources.HostResources;
-      yield* TestClock.adjust("5 seconds");
-      const first = (yield* hostResources.readPressure).severeSince?.cpu;
-      yield* TestClock.adjust("1 minute");
-      const afterGap = (yield* hostResources.readPressure).severeSince?.cpu;
-      expect([first, afterGap]).toEqual([5_000, 65_000]);
-    }).pipe(Effect.provide(pressured({}))),
+      const episodes: Array<readonly [string, number | undefined]> = [];
+      for (let sample = 0; sample < 3; sample++) {
+        yield* TestClock.adjust(sample === 0 ? "5 seconds" : "1 minute");
+        const pressure = yield* hostResources.readPressure;
+        episodes.push([pressure.cpu, pressure.severeSince?.cpu]);
+      }
+      // 30% of the last minute waiting is elevated afresh, though it would hold a watched severe.
+      expect(episodes).toEqual([
+        ["severe", 5_000],
+        ["severe", 65_000],
+        ["elevated", undefined],
+      ]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": [
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=30.00 avg60=30.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+        }),
+      ),
+    ),
   );
 
   it.effect("reports a nearly full disk with its free space", () =>
@@ -727,23 +747,19 @@ describe("HostResources pressure on Linux", () => {
   it.effect("judges load without PSI by its lower average over every host CPU", () =>
     Effect.gen(function* () {
       setup(0.98);
-      const hostResources = yield* HostResources.HostResources;
-      // Idle share is a difference of two CPU readings, so the first sample only primes it.
-      yield* hostResources.readPressure;
       // 12 runnable is severe for a 1-CPU container quota; the 8-CPU host averaged 9 over 5 min.
       host.parallelism = 1;
       host.load = 12;
-      expect((yield* hostResources.readPressure).cpu).toBe("none");
+      expect((yield* readPressure).cpu).toBe("none");
       host.load = 40;
-      expect((yield* hostResources.readPressure).cpu).toBe("severe");
+      expect((yield* readPressure).cpu).toBe("severe");
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
   );
 
   it.effect("warns on little available memory in the server's cgroup where PSI is missing", () =>
     Effect.gen(function* () {
       setup();
-      const pressure = yield* (yield* HostResources.HostResources).readPressure;
-      expect(pressure.memory).toBe("severe");
+      expect((yield* readPressure).memory).toBe("severe");
     }).pipe(
       Effect.provide(
         linuxHost({
@@ -832,8 +848,7 @@ describe("HostResources pressure on macOS", () => {
     Effect.gen(function* () {
       setup();
       const hostResources = yield* HostResources.HostResources;
-      const [first] = yield* Stream.take(hostResources.pressure, 1).pipe(Stream.runCollect);
-      expect(first?.memory).toBe("severe");
+      expect((yield* readPressure).memory).toBe("severe");
       const later = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
         Effect.forkScoped,
@@ -849,14 +864,53 @@ describe("HostResources pressure on macOS", () => {
 
   it.effect("reads a high load average as overload only while the CPUs are busy", () =>
     Effect.gen(function* () {
-      setup(0.15);
+      setup();
+      host.load = 32;
+      const cpu: Array<string> = [];
+      // Reads a minute apart, as an agent's with no client listening.
+      for (const busy of [0.98, 0.15, 0.98]) {
+        host.busy = busy;
+        cpu.push((yield* readPressure).cpu);
+        yield* TestClock.adjust("1 minute");
+      }
+      expect(cpu).toEqual(["severe", "none", "severe"]);
+    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
+  );
+
+  it.effect("does not show again an overload that ended while nobody watched", () =>
+    Effect.gen(function* () {
+      setup(0.98);
       host.load = 32;
       const hostResources = yield* HostResources.HostResources;
-      yield* hostResources.readPressure;
-      expect((yield* hostResources.readPressure).cpu).toBe("none");
-      host.busy = 0.98;
-      yield* hostResources.readPressure;
+      const watch = yield* Effect.forkChild(Stream.runDrain(hostResources.pressure));
+      yield* TestClock.adjust("10 seconds");
       expect((yield* hostResources.readPressure).cpu).toBe("severe");
+      yield* Fiber.interrupt(watch);
+      host.busy = 0.15;
+      yield* TestClock.adjust("1 minute");
+      const reconnect = yield* Effect.forkChild(
+        Stream.runCollect(Stream.take(hostResources.pressure, 1)),
+      );
+      yield* TestClock.adjust("200 millis");
+      const [first] = yield* Fiber.join(reconnect);
+      expect([first?.cpu, first?.severeSince]).toEqual(["none", {}]);
+    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
+  );
+
+  it.effect("holds an overload through one idler window of a bursty build", () =>
+    Effect.gen(function* () {
+      setup();
+      host.load = 32;
+      const episodes: Array<readonly [string, number | undefined]> = [];
+      for (const busy of [0.98, 0.98, 0.98, 0.98, 0.98, 0.98, 0.7, 0.98, 0.98, 0.15, 0.15, 0.15]) {
+        host.busy = busy;
+        const pressure = yield* readPressure;
+        episodes.push([pressure.cpu, pressure.severeSince?.cpu]);
+        yield* TestClock.adjust("5 seconds");
+      }
+      expect(episodes.slice(0, 9)).toEqual(Array.from({ length: 9 }, () => ["severe", 0]));
+      // Idle CPUs still end it within a few samples.
+      expect(episodes.at(-1)).toEqual(["none", undefined]);
     }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
   );
 });

@@ -681,6 +681,7 @@ export function codexDynamicToolOutput(
 
 const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicToolItem")(function* (
   item: CodexDynamicToolItem,
+  ownServers: ReadonlyArray<string>,
 ): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
   const output =
     item.type === "mcpToolCall" ? codexMcpToolOutput(item) : codexDynamicToolOutput(item);
@@ -689,7 +690,7 @@ const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicTool
       ? `${item.server}.${item.tool}`
       : [trimText(item.namespace), item.tool].filter(Boolean).join(".");
   const presentation: McpToolPresentation =
-    item.type === "mcpToolCall" ? yield* mcpToolPresentation(item) : {};
+    item.type === "mcpToolCall" ? yield* mcpToolPresentation(item, ownServers) : {};
   const title =
     dynamicToolTitle(toolName, item.arguments, presentation.title) ?? presentation.title;
   const toolSurface = presentation.toolSurface ?? dynamicToolSurface(toolName, item.arguments);
@@ -5062,7 +5063,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: item.id,
             });
             const { ordinal, startedAt } = yield* resolveItemPosition(context, item.id);
-            const projection = yield* projectCodexDynamicToolItem(item).pipe(
+            const ownServers =
+              item.type === "mcpToolCall"
+                ? McpProviderSession.ownMcpServerNames(
+                    yield* mcpSessions.read(context.input.threadId),
+                  )
+                : [];
+            const projection = yield* projectCodexDynamicToolItem(item, ownServers).pipe(
               Effect.provideService(Digest.Digest, digest),
             );
             const node: OrchestrationV2ExecutionNode = {

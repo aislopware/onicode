@@ -7,7 +7,7 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
+import { listAgentTools, resolveAgentTools, withThreadToolSwitches } from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -89,6 +89,80 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+
+  it("says which servers sessions leave out and which Onicode's own servers replace", () => {
+    const stdio = (command: string) => ({
+      enabled: true,
+      transport: { type: "stdio" as const, command, args: [], env: [] },
+    });
+    const listed = listAgentTools({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        enableAgentBrowserAccess: true,
+        enableAgentBrowserUse: true,
+        enableAgentComputerAccess: false,
+        mcpServers: {
+          browser: stdio("my-browser-mcp"),
+          computer: stdio("my-computer-mcp"),
+          tracker: stdio("tracker-mcp"),
+        },
+      },
+      projectId: null,
+      overrides: undefined,
+      providers: [],
+      leftOut: [{ name: "tracker", missingVariables: ["TRACKER_TOKEN"] }],
+    });
+    expect(
+      listed.mcpServers.map(({ name, missingVariables, replacedByOnicode }) => ({
+        name,
+        missingVariables,
+        replacedByOnicode,
+      })),
+    ).toEqual([
+      { name: "browser", missingVariables: undefined, replacedByOnicode: true },
+      // Computer use is off, so the user's own `computer` server runs.
+      { name: "computer", missingVariables: undefined, replacedByOnicode: undefined },
+      { name: "tracker", missingVariables: ["TRACKER_TOKEN"], replacedByOnicode: undefined },
+    ]);
+    const computerFor = (providerInstanceId: typeof claude | undefined) =>
+      listAgentTools({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          enableAgentComputerAccess: true,
+          agentComputerAccessProviders: { [codex]: false },
+          mcpServers: { computer: stdio("my-computer-mcp") },
+        },
+        projectId: null,
+        overrides: undefined,
+        providers: [],
+        providerInstanceId,
+      }).mcpServers[0]?.replacedByOnicode;
+    expect(computerFor(claude)).toBe(true);
+    // Computer use is off for Codex, so its sessions keep the user's server.
+    expect(computerFor(codex)).toBeUndefined();
+  });
+
+  it("sets an agent's switches by name over the thread's own", () => {
+    const listed = listAgentTools({
+      settings,
+      projectId,
+      overrides: undefined,
+      providers: [provider(claude, [skill("grill-me"), skill("Review")])],
+    });
+    const current = { mcpServers: { docs: false } };
+    // A switch that matches settings is dropped; skills match ignoring case.
+    expect(
+      withThreadToolSwitches(listed, current, {
+        mcpServers: { github: true, tracker: true },
+        skills: { review: false, "grill-me": false },
+      }),
+    ).toEqual({
+      overrides: { mcpServers: { docs: false, github: true }, skills: { Review: false } },
+    });
+    expect(withThreadToolSwitches(listed, current, { mcpServers: { unknown: true } })).toEqual({
+      unknown: "unknown",
+    });
   });
 
   it("lists a provider's skills for the thread's folder when it scanned one, as the composer does", () => {

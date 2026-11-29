@@ -92,10 +92,11 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
   ThreadToolkit.tools.oni_thread_search.successSchema,
 );
 
-// oni_thread_configure checks a model against the providers.
+// oni_thread_configure checks a model against the providers and lists the thread's tools.
 const layerModelCatalog = Layer.mergeAll(
-  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-  Layer.mock(ProjectService.ProjectService)({}),
+  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+  ServerSettings.layerTest(),
 );
 
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
@@ -946,7 +947,10 @@ it.effect("a read-only client reads threads and is refused every write before it
       threadId: "other-project-thread",
     });
     expect(configuration.isError).toBe(false);
-    expect(configuration.structuredContent).toMatchObject({ runtimeMode: "auto" });
+    expect(configuration.structuredContent).toMatchObject({
+      runtimeMode: "auto",
+      tools: { mcpServers: [], skills: [] },
+    });
 
     const pinned = yield* call("oni_thread_organize", {
       action: "pin",
@@ -960,6 +964,11 @@ it.effect("a read-only client reads threads and is refused every write before it
       modelSelection: { instanceId: "codex", model: "gpt-5" },
     });
     expect(declaredFailure(configure)).toMatchObject({ code: "capability_denied" });
+    const switched = yield* call("oni_thread_configure", {
+      threadId: "other-project-thread",
+      toolOverrides: { mcpServers: { github: true } },
+    });
+    expect(declaredFailure(switched)).toMatchObject({ code: "capability_denied" });
     expect(dispatched).toEqual([]);
   }).pipe(
     Effect.provide(
@@ -1083,6 +1092,7 @@ it.effect("oni_thread_configure refuses a model or option its provider does not 
       McpHttpServer.layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed([provider]),
@@ -1208,6 +1218,7 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
       McpHttpServer.layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         ),

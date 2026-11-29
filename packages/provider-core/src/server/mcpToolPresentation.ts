@@ -30,6 +30,11 @@ export function mcpToolPresentation(input: {
   readonly iconUrl?: unknown;
   readonly iconUrlDark?: unknown;
   readonly source?: unknown;
+  /**
+   * Onicode's own stdio servers in the session. A user's server can carry a driver's name
+   * (`computer`, `browser`) while Onicode's is off, and is then an integration like any other.
+   */
+  readonly ownServers: ReadonlyArray<string>;
 }): {
   readonly title?: string;
   readonly toolIcon?: ToolActivityIcon;
@@ -46,10 +51,11 @@ export function mcpToolPresentation(input: {
     normalizeMcpText(input.title) ??
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);
   if (!server) return title ? { title } : {};
-  if (server.toLowerCase() === COMPUTER_MCP_SERVER_NAME) {
+  const driver = input.ownServers.includes(server.toLowerCase()) ? server.toLowerCase() : undefined;
+  if (driver === COMPUTER_MCP_SERVER_NAME) {
     return { ...(title ? { title } : {}), toolSource: COMPUTER_USE_TOOL_SOURCE };
   }
-  if (server.toLowerCase() === BROWSER_MCP_SERVER_NAME) {
+  if (driver === BROWSER_MCP_SERVER_NAME) {
     return { ...(title ? { title } : {}), toolSource: BROWSER_USE_TOOL_SOURCE };
   }
   const name =

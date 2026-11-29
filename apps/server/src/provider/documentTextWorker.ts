@@ -602,9 +602,9 @@ function xml(
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
-      // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
+      // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
       (odf &&
-        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+        /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u.test(
           odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
         )) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
@@ -894,6 +894,27 @@ function normalizeNumberFormatId(value: string | undefined): string | undefined 
   if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return value;
   const id = Number(value);
   return id >= 0 && id <= 0xffff_ffff ? String(id) : value;
+}
+
+// Colours and a bare locale ([$-409], no currency symbol) do not change the digits shown.
+const NUMBER_FORMAT_STYLE =
+  /^(?:\[(?:black|blue|cyan|green|magenta|red|white|yellow|color\d{1,2}|\$-[\da-f]+)\])*/iu;
+
+// LibreOffice saves General as a custom format. Unless a section drops the minus, it shows the
+// value as stored.
+function isGeneralNumberFormat(format: string | undefined): boolean {
+  if (format === undefined) return false;
+  const sections = format
+    .split(";")
+    .map((section) => section.trim().replace(NUMBER_FORMAT_STYLE, "").trim().toLowerCase());
+  const [positive, negative = "-general", zero = "general", text = "@"] = sections;
+  return (
+    sections.length <= 4 &&
+    positive === "general" &&
+    negative === "-general" &&
+    zero === "general" &&
+    (text === "@" || text === "general")
+  );
 }
 
 function* xstringText(node: XmlNode): Generator<string, void> {
@@ -2147,13 +2168,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
               else for (const formula of all(cell, "f")) yield* inCell(text(formula));
               const formatId = formats[Number(cell.attrs.s ?? 0)];
               const format = formatId ? customFormats.get(formatId) : undefined;
-              // LibreOffice saves General as a custom format; it shows the value as stored.
               if (
                 (cell.attrs.t === undefined || cell.attrs.t === "n") &&
                 raw.trim() &&
                 formatId &&
                 formatId !== "0" &&
-                format?.toLowerCase() !== "general"
+                !isGeneralNumberFormat(format)
               )
                 yield ` [Excel numFmtId=${formatId}${format ? `; format=${format}` : ""}; date system ${dateSystem}]`;
             }

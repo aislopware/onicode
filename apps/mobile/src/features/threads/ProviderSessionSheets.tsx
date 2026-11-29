@@ -15,6 +15,7 @@ import type {
 } from "@onicode/contracts";
 import { formatTokens } from "@onicode/shared/usageFormat";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,6 +26,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { contextChipAccent, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -72,6 +74,7 @@ export function Muted(props: {
 export function ThreadContextUsageSheet({ route }: StaticScreenProps<SessionTarget>) {
   const target = route.params;
   const navigation = useNavigation();
+  const gt = useGT();
   const query = useEnvironmentQuery(
     providerSessionEnvironment.contextUsage({
       environmentId: target.environmentId,
@@ -81,19 +84,26 @@ export function ThreadContextUsageSheet({ route }: StaticScreenProps<SessionTarg
   const usage = query.data;
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title="Context window" onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt("Context window")} onClose={() => navigation.goBack()} />
       <SheetBody>
         {query.error !== null ? (
           <Text className="text-danger-foreground">{query.error}</Text>
         ) : usage === null ? (
-          <Muted>Loading…</Muted>
+          <Muted>
+            <T>Loading…</T>
+          </Muted>
         ) : (
           <ContextBreakdown
             usage={usage}
             onManageMcp={() => navigation.dispatch(StackActions.push("ThreadMcpServers", target))}
           />
         )}
-        <Button label="Refresh" size="compact" disabled={query.isPending} onPress={query.refresh} />
+        <Button
+          label={gt("Refresh")}
+          size="compact"
+          disabled={query.isPending}
+          onPress={query.refresh}
+        />
       </SheetBody>
     </View>
   );
@@ -104,6 +114,7 @@ function ContextBreakdown(props: {
   readonly onManageMcp: () => void;
 }) {
   const { usage } = props;
+  const gt = useGT();
   const [expanded, setExpanded] = useState<string | null>(null);
   const theme = useUniwindTheme();
   // Parts wear the context chip colors, solved for this theme like the chips; the rest stay grey.
@@ -128,7 +139,12 @@ function ContextBreakdown(props: {
   return (
     <View className="gap-3">
       <Muted>
-        {`${usage.model} · ${formatTokens(usage.totalTokens)} of ${formatTokens(usage.maxTokens)} tokens (${Math.round(usage.percentage)}%)`}
+        {gt("{model} · {used} of {max} tokens ({percent}%)", {
+          model: usage.model,
+          used: formatTokens(usage.totalTokens),
+          max: formatTokens(usage.maxTokens),
+          percent: Math.round(usage.percentage),
+        })}
       </Muted>
       <View className="h-2 flex-row overflow-hidden rounded-full bg-subtle">
         {/* Deferred tools load on demand, so they take no room until used. */}
@@ -154,7 +170,7 @@ function ContextBreakdown(props: {
               </Text>
               <Text className="tabular-nums text-foreground-muted">
                 {category.kind === "deferred"
-                  ? `${formatTokens(category.tokens)} on use`
+                  ? gt("{tokens} on use", { tokens: formatTokens(category.tokens) })
                   : formatTokens(category.tokens)}
               </Text>
             </View>
@@ -185,9 +201,11 @@ function ContextBreakdown(props: {
       <Muted>
         {usage.isAutoCompactEnabled
           ? usage.autoCompactThreshold !== undefined
-            ? `Auto-compacts at ${formatTokens(usage.autoCompactThreshold)} tokens.`
-            : "Auto-compact is on."
-          : "Auto-compact is off."}
+            ? gt("Auto-compacts at {tokens} tokens.", {
+                tokens: formatTokens(usage.autoCompactThreshold),
+              })
+            : gt("Auto-compact is on.")
+          : gt("Auto-compact is off.")}
       </Muted>
     </View>
   );
@@ -215,7 +233,12 @@ function CategoryDetail(props: {
   readonly onManageMcp: () => void;
 }) {
   const { usage } = props;
-  const empty = <Muted>Nothing listed.</Muted>;
+  const gt = useGT();
+  const empty = (
+    <Muted>
+      <T>Nothing listed.</T>
+    </Muted>
+  );
   switch (props.detail) {
     case "mcp": {
       const servers = contextUsageMcpTokensByServer(usage);
@@ -227,11 +250,13 @@ function CategoryDetail(props: {
                 <DetailRow
                   key={server.server}
                   label={server.server}
-                  hint={`${server.tools} ${server.tools === 1 ? "tool" : "tools"}`}
+                  hint={gt("{count, plural, one {{count} tool} other {{count} tools}}", {
+                    count: server.tools,
+                  })}
                   tokens={server.tokens}
                 />
               ))}
-          <Button label="Manage MCP servers" size="compact" onPress={props.onManageMcp} />
+          <Button label={gt("Manage MCP servers")} size="compact" onPress={props.onManageMcp} />
         </>
       );
     }
@@ -267,11 +292,11 @@ function CategoryDetail(props: {
 }
 
 const STATUS_LABEL: Record<ProviderMcpServer["status"], string> = {
-  connected: "Connected",
-  pending: "Connecting",
-  "needs-auth": "Needs sign-in",
-  failed: "Failed",
-  disabled: "Disabled",
+  connected: msg("Connected", { $context: "MCP server status" }),
+  pending: msg("Connecting", { $context: "MCP server status" }),
+  "needs-auth": msg("Needs sign-in", { $context: "MCP server status" }),
+  failed: msg("Failed", { $context: "MCP server status" }),
+  disabled: msg("Disabled", { $context: "MCP server status" }),
 };
 
 // Servers settle within seconds; back off so a stuck one does not keep the provider busy.
@@ -281,6 +306,7 @@ const PENDING_REFRESH_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 export function ThreadMcpServersSheet({ route }: StaticScreenProps<SessionTarget>) {
   const target = route.params;
   const navigation = useNavigation();
+  const gt = useGT();
   const query = useEnvironmentQuery(
     providerSessionEnvironment.mcpServers({
       environmentId: target.environmentId,
@@ -308,14 +334,18 @@ export function ThreadMcpServersSheet({ route }: StaticScreenProps<SessionTarget
   };
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title="MCP servers" onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt("MCP servers")} onClose={() => navigation.goBack()} />
       <SheetBody>
         {query.error !== null ? (
           <Text className="text-danger-foreground">{query.error}</Text>
         ) : servers === undefined ? (
-          <Muted>Loading…</Muted>
+          <Muted>
+            <T>Loading…</T>
+          </Muted>
         ) : servers.length === 0 ? (
-          <Muted>No MCP servers are configured.</Muted>
+          <Muted>
+            <T>No MCP servers are configured.</T>
+          </Muted>
         ) : (
           servers.map((server) => (
             <McpServerRow
@@ -326,7 +356,12 @@ export function ThreadMcpServersSheet({ route }: StaticScreenProps<SessionTarget
             />
           ))
         )}
-        <Button label="Refresh" size="compact" disabled={query.isPending} onPress={refreshNow} />
+        <Button
+          label={gt("Refresh")}
+          size="compact"
+          disabled={query.isPending}
+          onPress={refreshNow}
+        />
       </SheetBody>
     </View>
   );
@@ -336,7 +371,7 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]):
   const error = squashAtomCommandFailure(result);
   return error instanceof Error && error.message.length > 0
     ? error.message
-    : "The provider request failed.";
+    : m(msg("The provider request failed."));
 }
 
 function McpServerRow(props: {
@@ -345,6 +380,8 @@ function McpServerRow(props: {
   readonly onChanged: () => void;
 }) {
   const { server, target } = props;
+  const gt = useGT();
+  const messages = useMessages();
   const act = useAtomCommand(providerSessionEnvironment.mcpServerAction, { reportFailure: false });
   const submitCallback = useAtomCommand(providerSessionEnvironment.mcpOAuthCallback, {
     reportFailure: false,
@@ -358,6 +395,8 @@ function McpServerRow(props: {
   const [awaitingCallback, setAwaitingCallback] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const disabled = server.status === "disabled";
+  // Onicode left it out of the session, so the provider can't act on it.
+  const leftOut = server.missingVariables !== undefined;
 
   const run = async (action: ProviderMcpServerAction) => {
     setBusy(true);
@@ -367,7 +406,10 @@ function McpServerRow(props: {
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      Dialog.alert(`Could not update ${server.name}`, failureMessage(result));
+      Dialog.alert(
+        gt("Could not update {server}", { server: server.name }),
+        failureMessage(result),
+      );
       return;
     }
     if (action === "authenticate" && result.value.authUrl) {
@@ -379,12 +421,13 @@ function McpServerRow(props: {
 
   const pasteCallback = () =>
     Dialog.prompt({
-      title: `Finish signing in to ${server.name}`,
-      message:
+      title: gt("Finish signing in to {server}", { server: server.name }),
+      message: gt(
         "After you approve access, the browser opens a page that fails to load. Copy that page's address and paste it here.",
+      ),
       placeholder: "http://localhost:…/callback?code=…",
       initialValue: "",
-      confirmText: "Submit",
+      confirmText: gt("Submit"),
       onConfirm: (value) => {
         const callbackUrl = value.trim();
         if (callbackUrl.length === 0) return;
@@ -395,7 +438,10 @@ function McpServerRow(props: {
         }).then((result) => {
           setBusy(false);
           if (result._tag === "Failure") {
-            Dialog.alert(`Could not finish signing in to ${server.name}`, failureMessage(result));
+            Dialog.alert(
+              gt("Could not finish signing in to {server}", { server: server.name }),
+              failureMessage(result),
+            );
             return;
           }
           setAwaitingCallback(false);
@@ -412,32 +458,46 @@ function McpServerRow(props: {
             {server.name}
           </Text>
           <Muted>
-            {[STATUS_LABEL[server.status], server.scope, server.transport]
+            {[messages(STATUS_LABEL[server.status]), server.scope, server.transport]
               .filter(Boolean)
               .join(" · ")}
           </Muted>
         </View>
-        <ThemedSwitch
-          accessibilityLabel={disabled ? `Enable ${server.name}` : `Disable ${server.name}`}
-          value={!disabled}
-          disabled={busy}
-          onValueChange={(enabled) => void run(enabled ? "enable" : "disable")}
-        />
+        {leftOut ? null : (
+          <ThemedSwitch
+            accessibilityLabel={
+              disabled
+                ? gt("Enable {server}", { server: server.name })
+                : gt("Disable {server}", { server: server.name })
+            }
+            value={!disabled}
+            disabled={busy}
+            onValueChange={(enabled) => void run(enabled ? "enable" : "disable")}
+          />
+        )}
       </View>
-      {server.error ? <Text className="text-sm text-danger-foreground">{server.error}</Text> : null}
+      {server.missingVariables !== undefined || server.error ? (
+        <Text className="text-sm text-danger-foreground">
+          {server.missingVariables === undefined
+            ? server.error
+            : gt("Not started: set {variables} where Onicode runs.", {
+                variables: server.missingVariables.join(", "),
+              })}
+        </Text>
+      ) : null}
       <View className="flex-row flex-wrap gap-2">
-        {!disabled ? (
+        {!disabled && !leftOut ? (
           <Button
-            label="Reconnect"
+            label={gt("Reconnect")}
             size="compact"
             disabled={busy}
             onPress={() => void run("reconnect")}
           />
         ) : null}
-        {!disabled && canChangeSignIn && mcpServerCanAuthenticate(server) ? (
+        {!disabled && !leftOut && canChangeSignIn && mcpServerCanAuthenticate(server) ? (
           server.status === "connected" ? (
             <Button
-              label="Sign out"
+              label={gt("Sign out")}
               size="compact"
               tone="text"
               disabled={busy}
@@ -445,7 +505,7 @@ function McpServerRow(props: {
             />
           ) : (
             <Button
-              label="Sign in"
+              label={gt("Sign in")}
               size="compact"
               disabled={busy}
               onPress={() => void run("authenticate")}
@@ -454,7 +514,7 @@ function McpServerRow(props: {
         ) : null}
         {awaitingCallback ? (
           <Button
-            label="Paste sign-in address"
+            label={gt("Paste sign-in address")}
             size="compact"
             tone="text"
             disabled={busy}
@@ -470,7 +530,13 @@ function McpServerRow(props: {
           className="active:opacity-70"
         >
           <Muted>
-            {`${showTools ? "Hide" : "Show"} ${server.tools.length} ${server.tools.length === 1 ? "tool" : "tools"}`}
+            {showTools
+              ? gt("{count, plural, one {Hide {count} tool} other {Hide {count} tools}}", {
+                  count: server.tools.length,
+                })
+              : gt("{count, plural, one {Show {count} tool} other {Show {count} tools}}", {
+                  count: server.tools.length,
+                })}
           </Muted>
         </Pressable>
       ) : null}

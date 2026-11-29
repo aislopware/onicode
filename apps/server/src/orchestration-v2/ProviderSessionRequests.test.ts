@@ -7,6 +7,8 @@ import {
   type ProviderSessionRequestError,
 } from "@onicode/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import type * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,6 +26,7 @@ const driver = ProviderDriverKind.make("claudeAgent");
 function makeLayer(input: {
   readonly session: Partial<ProviderAdapter.ProviderAdapterV2SessionRuntime> | null;
   readonly activeProviderThreadId?: ProviderThreadId | null;
+  readonly mcpSession?: Partial<McpProviderSession.McpProviderSessionConfig>;
 }) {
   return ProviderSessionRequests.layer.pipe(
     Layer.provide(
@@ -49,6 +52,10 @@ function makeLayer(input: {
                 ? Option.none()
                 : Option.some(input.session as ProviderAdapter.ProviderAdapterV2SessionRuntime),
             ),
+        }),
+        Layer.mock(McpProviderSessions.McpProviderSessions)({
+          read: () =>
+            Effect.succeed(input.mcpSession as McpProviderSession.McpProviderSessionConfig),
         }),
       ),
     ),
@@ -135,6 +142,46 @@ describe("ProviderSessionRequests", () => {
       );
       assert.strictEqual(failure.reason, "request-failed");
       assert.strictEqual(failure.message, "Server not found: linear");
+    }),
+  );
+
+  it.effect("lists a server Onicode left out of the session, with the variables it needs", () =>
+    Effect.gen(function* () {
+      const connected = { name: "docs", status: "connected" as const, tools: [] };
+      const { servers } = yield* Effect.flatMap(
+        ProviderSessionRequests.ProviderSessionRequests,
+        (requests) => requests.mcpServers({ threadId }),
+      ).pipe(
+        Effect.provide(
+          makeLayer({
+            session: {
+              mcpServers: {
+                list: () => Effect.succeed([connected]),
+                act: () => Effect.die("unused"),
+                submitOAuthCallback: () => Effect.die("unused"),
+              },
+            },
+            mcpSession: {
+              tools: {
+                servers: [],
+                disabledSkills: [],
+                fingerprint: "",
+                leftOut: [{ name: "linear", missingVariables: ["LINEAR_TOKEN"] }],
+              },
+            },
+          }),
+        ),
+      );
+      assert.deepStrictEqual(servers, [
+        connected,
+        {
+          name: "linear",
+          status: "failed",
+          error: "Not started: set LINEAR_TOKEN where Onicode runs.",
+          tools: [],
+          missingVariables: ["LINEAR_TOKEN"],
+        },
+      ]);
     }),
   );
 

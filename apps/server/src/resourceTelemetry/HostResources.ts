@@ -82,6 +82,12 @@ function readCpu() {
   return { ...cpu, count: cpus.length };
 }
 
+interface HostCpu extends ReturnType<typeof readCpu> {
+  readonly at: number;
+  /** Idle and total CPU time, each decayed with the 1-minute load average's time constant. */
+  readonly recent: { readonly idle: number; readonly total: number } | null;
+}
+
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
@@ -118,7 +124,7 @@ export interface PressureSample {
   /** Where neither PSI nor the macOS level is readable. */
   readonly availableMemoryBytes: number | null;
   readonly totalMemoryBytes: number | null;
-  /** Share of CPU time idle since the previous sample. */
+  /** Share of CPU time idle, decayed over about a minute like the load average it qualifies. */
   readonly cpuIdle: number | null;
   readonly diskFreeBytes: number | null;
   readonly diskTotalBytes: number | null;
@@ -236,6 +242,7 @@ const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+const LOAD_AVERAGE_MS = 60_000;
 const VOLUME_REFRESH_MS = 60_000;
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
@@ -289,9 +296,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
-  const lastHostCpu = yield* Ref.make<
-    (ReturnType<typeof readCpu> & { readonly at: number }) | null
-  >(null);
+  const lastHostCpu = yield* Ref.make<HostCpu | null>(null);
   const lastAgentCpu = yield* Ref.make<{
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
@@ -447,8 +452,44 @@ const make = Effect.fn("makeHostResources")(function* () {
     return yield* withinCgroupMemory(yield* ownCgroup, NodeOS.totalmem(), available);
   });
 
+  const readHostCpu = Effect.map(Clock.currentTimeMillis, (at): HostCpu => ({
+    ...readCpu(),
+    at,
+    recent: null,
+  }));
+  // Decayed, so one idler window of a bursty build does not end an overload the load still shows.
+  const sampleHostCpu = Effect.gen(function* () {
+    const last = yield* Ref.get(lastHostCpu);
+    // Without a recent reading, as on a one-off read or a new watch, pair one as `sample` does.
+    const before = last ?? (yield* readHostCpu.pipe(Effect.tap(Effect.sleep("200 millis"))));
+    const cpu = yield* readHostCpu;
+    const idle = cpu.idle - before.idle;
+    const total = cpu.total - before.total;
+    const decay = Math.exp(-(cpu.at - before.at) / LOAD_AVERAGE_MS);
+    return {
+      ...cpu,
+      recent:
+        before.count === cpu.count && total > 0 && idle >= 0
+          ? {
+              idle: (before.recent?.idle ?? 0) * decay + idle,
+              total: (before.recent?.total ?? 0) * decay + total,
+            }
+          : null,
+    } satisfies HostCpu;
+  });
+
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
+    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
+    // After a gap nobody watched, the last watch's levels and CPU reading are stale; grade afresh.
+    if (unwatched) {
+      yield* Ref.set(levels, CALM);
+      yield* Ref.set(lastHostCpu, null);
+      yield* Ref.set(severeSince, {});
+      yield* Ref.set(unreadSamples, { memory: 0, cpu: 0, io: 0, disk: 0 });
+    }
     const linux = platform === "linux";
     const agents = linux ? yield* agentScope.controlGroups : undefined;
     const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
@@ -477,18 +518,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     const loadPerCpu = hostLoad === null ? null : hostLoad.load / hostLoad.cpuCount;
     // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
     // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
-    const hostCpu =
-      loadPerCpu === null ? null : { ...readCpu(), at: yield* Clock.currentTimeMillis };
-    const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
-    const cpuIdle =
-      hostCpu !== null &&
-      lastCpu !== null &&
-      hostCpu.at - lastCpu.at <= CPU_SAMPLE_MAX_AGE_MS &&
-      lastCpu.count === hostCpu.count &&
-      hostCpu.total > lastCpu.total &&
-      hostCpu.idle >= lastCpu.idle
-        ? (hostCpu.idle - lastCpu.idle) / (hostCpu.total - lastCpu.total)
-        : null;
+    const hostCpu = loadPerCpu === null ? null : yield* sampleHostCpu;
+    yield* Ref.set(lastHostCpu, hostCpu);
+    const cpuIdle = hostCpu?.recent ? hostCpu.recent.idle / hostCpu.recent.total : null;
     const disk = yield* diskSpace;
     const sample: PressureSample = {
       memorySome,
@@ -526,15 +558,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
     } satisfies PressureLevels;
     yield* Ref.set(levels, next);
-    const now = yield* Clock.currentTimeMillis;
-    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
-    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
     const since = yield* Ref.updateAndGet(severeSince, (previous) =>
       Object.fromEntries(
         HOST_PRESSURE_KINDS.flatMap((kind) =>
-          next[kind] === "severe"
-            ? [[kind, (unwatched ? undefined : previous[kind]) ?? now] as const]
-            : [],
+          next[kind] === "severe" ? [[kind, previous[kind] ?? now] as const] : [],
         ),
       ),
     );

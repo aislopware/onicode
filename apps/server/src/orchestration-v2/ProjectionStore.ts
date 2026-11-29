@@ -1511,6 +1511,28 @@ const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
+// Every list read meets the same unreadable row, so each is reported once.
+const reportedUnreadableThreads = new Set<string>();
+// One unreadable stored thread must not fail a list of every other thread.
+const skipUnreadableThread = <A, R>(
+  threadId: string,
+  decoded: Effect.Effect<A, Schema.SchemaError, R>,
+): Effect.Effect<Option.Option<A>, never, R> =>
+  decoded.pipe(
+    Effect.asSome,
+    Effect.catchTags({
+      SchemaError: (cause) => {
+        if (reportedUnreadableThreads.has(threadId)) return Effect.succeed(Option.none<A>());
+        reportedUnreadableThreads.add(threadId);
+        return Effect.logWarning("Skipped an unreadable thread in a list", {
+          threadId,
+          cause,
+        }).pipe(Effect.as(Option.none<A>()));
+      },
+    }),
+  );
+const decodeListedThreadPayload = (threadId: string, payload: string) =>
+  skipUnreadableThread(threadId, decodeThreadPayload(payload));
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
@@ -5299,13 +5321,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
+          readonly thread_id: string;
           readonly payload_json: string;
           readonly run_id: string;
           readonly completed_at: string | null;
           readonly failure_payload_json: string;
           readonly last_error: string | null;
         }>`
-          SELECT t.payload_json, r.run_id, r.completed_at,
+          SELECT t.thread_id, t.payload_json, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
             (
               SELECT ${payloadField("session.payload_json", "$.lastError")}
@@ -5398,7 +5421,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
         for (const row of rows) {
-          const thread = yield* decodeThreadPayload(row.payload_json);
+          const decoded = yield* decodeListedThreadPayload(row.thread_id, row.payload_json);
+          if (Option.isNone(decoded)) continue;
+          const thread = decoded.value;
           const item = yield* decodeTurnItemPayload(row.failure_payload_json);
           const summary = threadErrorSummary(
             item.type === "error" ? item.failure : null,
@@ -9512,13 +9537,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
-            return yield* Effect.forEach(rows, (row) =>
+            const candidates = yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
-                const thread = yield* decodeThreadPayload(row.payload_json);
+                const decoded = yield* decodeListedThreadPayload(row.thread_id, row.payload_json);
+                if (Option.isNone(decoded)) return [];
+                const thread = decoded.value;
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
-                return {
+                const candidate = {
                   ...thread,
                   pinnedAt: thread.pinnedAt ?? null,
 
@@ -9563,8 +9590,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     pullRequests: thread.pullRequests,
                   }),
                 } satisfies ProjectionSettlementCandidate;
+                return [candidate];
               }),
             );
+            return candidates.flat();
           }),
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
@@ -9599,7 +9628,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const textEncoder = new TextEncoder();
     const decodedPullRequestThreads = new Map<
       string,
-      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
+      { readonly digest: string; readonly thread: ProjectionThreadPullRequests | null }
     >();
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
@@ -9625,15 +9654,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 cacheHits++;
                 return cached.thread;
               }
-              return yield* decodeThreadPayload(row.payload_json).pipe(
-                Effect.map((thread): ProjectionThreadPullRequests => ({
-                  id: thread.id,
-                  projectId: thread.projectId,
-                  lineage: thread.lineage,
-                  settledOverride: thread.settledOverride,
-                  settledAt: thread.settledAt,
-                  pullRequests: thread.pullRequests ?? [],
-                })),
+              return yield* decodeListedThreadPayload(row.thread_id, row.payload_json).pipe(
+                Effect.map(
+                  Option.match({
+                    onNone: () => null,
+                    onSome: (thread): ProjectionThreadPullRequests => ({
+                      id: thread.id,
+                      projectId: thread.projectId,
+                      lineage: thread.lineage,
+                      settledOverride: thread.settledOverride,
+                      settledAt: thread.settledAt,
+                      pullRequests: thread.pullRequests ?? [],
+                    }),
+                  }),
+                ),
                 Effect.tap((thread) =>
                   Effect.sync(() =>
                     decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
@@ -9653,7 +9687,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               if (!swept.has(id)) decodedPullRequestThreads.delete(id);
             }
           }
-          return threads;
+          return threads.filter((thread) => thread !== null);
         },
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
@@ -9722,7 +9756,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           providerThreadsByThreadId,
           pendingTurnItemsByThreadId,
         } = input;
-        const thread = yield* decodeThreadPayload(row.payload_json);
+        const decoded = yield* decodeListedThreadPayload(row.thread_id, row.payload_json);
+        if (Option.isNone(decoded)) return null;
+        const thread = decoded.value;
         const latestUserAuthoredMessageAt =
           row.latest_user_authored_message_at === null
             ? null
@@ -9991,7 +10027,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const shellItemCountsByThreadId = shellItemCountMap(shellItemCountRows);
       const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
         yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
-      const states = yield* Effect.forEach(threadRows, (row) =>
+      const states = (yield* Effect.forEach(threadRows, (row) =>
         shellThreadStateFromRow({
           row,
           runsByThreadId,
@@ -10000,7 +10036,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           providerThreadsByThreadId,
           pendingTurnItemsByThreadId,
         }),
-      );
+      )).filter((state) => state !== null);
       const statesByThreadId = new Map(states.map((state) => [state.thread.id, state]));
 
       const shells = states
@@ -10034,8 +10070,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(function* ({ threadId, unsettledOnly = false }) {
       const { rows, sequenceRows } = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const rows = yield* sql<PayloadRow>`
-          SELECT t.payload_json FROM orchestration_v2_projection_threads t
+          const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
+          SELECT t.thread_id, t.payload_json FROM orchestration_v2_projection_threads t
           WHERE t.deleted_at IS NULL${
             threadId === undefined
               ? sql` AND t.archived_at IS NULL`
@@ -10057,11 +10093,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
       // Decode after releasing the reader, keeping rows and sequence from the same transaction.
       const threads = yield* Effect.forEach(rows, (row) =>
-        decodePullRequestThread(row.payload_json).pipe(
-          Effect.map((thread) => ({ ...thread, pullRequests: threadPullRequestsOf(thread) })),
+        skipUnreadableThread(row.thread_id, decodePullRequestThread(row.payload_json)).pipe(
+          Effect.map(
+            Option.match({
+              onNone: () => [],
+              onSome: (thread) => [{ ...thread, pullRequests: threadPullRequestsOf(thread) }],
+            }),
+          ),
         ),
       );
-      return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
+      return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads: threads.flat() };
     }, Effect.mapError(shellSnapshotReadError));
 
     const getAgentAwarenessSnapshot = Effect.fn("ProjectionStore.getAgentAwarenessSnapshot")(
@@ -10096,7 +10137,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
         const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
           yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
-        const threads = yield* Effect.forEach(threadRows, (row) =>
+        const states = yield* Effect.forEach(threadRows, (row) =>
           shellThreadStateFromRow({
             row,
             // Awareness never consumes timeline counts or inherited fork history.
@@ -10105,36 +10146,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             shellItemCountsByThreadId: new Map(),
             providerThreadsByThreadId,
             pendingTurnItemsByThreadId,
-          }).pipe(
-            Effect.map((state): AgentAwarenessThread => ({
-              id: state.thread.id,
-              projectId: state.thread.projectId,
-              creationSource: state.thread.creationSource,
-              archivedAt: state.thread.archivedAt,
-              snoozedUntil: state.thread.snoozedUntil ?? null,
-              snoozedAt: state.thread.snoozedAt ?? null,
-              activeRunId: state.activeRunId,
-              latestRunId: state.latestRunId,
-              hasActionableProposedPlan: state.hasActionableProposedPlan,
-              title: state.thread.title,
-              lineage: state.thread.lineage,
-              ...(state.thread.delegatedFrom == null
-                ? {}
-                : { delegatedFrom: state.thread.delegatedFrom }),
-              modelSelection: state.thread.modelSelection,
-              settledOverride: state.thread.settledOverride,
-              lastVisitedAt: state.thread.lastVisitedAt,
-              updatedAt: state.updatedAt,
-              status: state.latestRunStatus,
-              activityRunStatus: state.activityRunStatus,
-              latestRunCompletedAt: state.latestRunCompletedAt,
-              latestRunStopRequested: state.latestRunStopRequested,
-              latestRunBackgroundWake: state.latestRunBackgroundWake,
-              pendingRuntimeRequest: state.pendingRuntimeRequest,
-              pendingBackgroundTasks: state.pendingBackgroundTasks,
-            })),
-          ),
+          }),
         );
+        const threads = states
+          .filter((state) => state !== null)
+          .map((state): AgentAwarenessThread => ({
+            id: state.thread.id,
+            projectId: state.thread.projectId,
+            creationSource: state.thread.creationSource,
+            archivedAt: state.thread.archivedAt,
+            snoozedUntil: state.thread.snoozedUntil ?? null,
+            snoozedAt: state.thread.snoozedAt ?? null,
+            activeRunId: state.activeRunId,
+            latestRunId: state.latestRunId,
+            hasActionableProposedPlan: state.hasActionableProposedPlan,
+            title: state.thread.title,
+            lineage: state.thread.lineage,
+            ...(state.thread.delegatedFrom == null
+              ? {}
+              : { delegatedFrom: state.thread.delegatedFrom }),
+            modelSelection: state.thread.modelSelection,
+            settledOverride: state.thread.settledOverride,
+            lastVisitedAt: state.thread.lastVisitedAt,
+            updatedAt: state.updatedAt,
+            status: state.latestRunStatus,
+            activityRunStatus: state.activityRunStatus,
+            latestRunCompletedAt: state.latestRunCompletedAt,
+            latestRunStopRequested: state.latestRunStopRequested,
+            latestRunBackgroundWake: state.latestRunBackgroundWake,
+            pendingRuntimeRequest: state.pendingRuntimeRequest,
+            pendingBackgroundTasks: state.pendingBackgroundTasks,
+          }));
         return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
       },
       Effect.mapError(shellSnapshotReadError),
@@ -10548,7 +10590,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
               yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
 
-            const states = yield* Effect.forEach([...rowsByThreadId.values()], (row) =>
+            const states = (yield* Effect.forEach([...rowsByThreadId.values()], (row) =>
               shellThreadStateFromRow({
                 row,
                 runsByThreadId,
@@ -10557,7 +10599,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadsByThreadId,
                 pendingTurnItemsByThreadId,
               }),
-            );
+            )).filter((state) => state !== null);
             const statesByThreadId = new Map(states.map((state) => [state.thread.id, state]));
             const state = statesByThreadId.get(threadId);
             if (state === undefined) {

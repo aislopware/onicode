@@ -1,4 +1,5 @@
 import {
+  AgentToolsMcpServer,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -20,6 +21,7 @@ import {
   NonNegativeInt,
   ProjectId,
   clampedPositiveInt,
+  ThreadToolOverrides,
 } from "@onicode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -29,6 +31,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as Settings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -148,26 +151,43 @@ const PendingRequestTool = Tool.make("oni_pending_request", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const toolSwitch = {
+  name: Schema.String,
+  settingsEnabled: Schema.Boolean,
+  enabled: Schema.Boolean,
+};
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  tools: Schema.Struct({
+    mcpServers: Schema.Array(
+      Schema.Struct({
+        ...toolSwitch,
+        missingVariables: AgentToolsMcpServer.fields.missingVariables,
+        replacedByOnicode: AgentToolsMcpServer.fields.replacedByOnicode,
+      }),
+    ),
+    skills: Schema.Array(Schema.Struct(toolSwitch)),
+  }),
 });
 const ThreadConfigureTool = Tool.make("oni_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, modes, and MCP server and skill switches. Set its provider, model, and options with `modelSelection`. `toolOverrides` switches servers and skills by name from its next session; not while it works. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(ModelSelection),
+    toolOverrides: Schema.optional(ThreadToolOverrides),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [
     ...commandTool.dependencies,
     ProviderRegistry.ProviderRegistry,
     ProjectService.ProjectService,
+    Settings.ServerSettingsService,
   ],
 }).annotate(Tool.Destructive, true);
 

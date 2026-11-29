@@ -170,6 +170,30 @@ it("drops a hand-edited non-string hidden tag and keeps the rest of the settings
   expect(settings.hideTaggedThreads).toBe(true);
 });
 
+it("drops an MCP server it cannot read and keeps the other servers and settings", () => {
+  const projectId = ProjectId.make("project-a");
+  const docs = { transport: { type: "stdio", command: "docs-mcp" } };
+  const settings = decodeServerSettings({
+    worktreesDirectory: "/work",
+    mcpServers: {
+      docs,
+      // Tool names `mcp__onicode__x__…` and `mcp__onicode___…` would pass as Onicode's own.
+      onicode__x: docs,
+      onicode_: docs,
+      onicode: docs,
+      broken: { transport: { type: "ws" } },
+    },
+    projectSettingsOverrides: {
+      [projectId]: { mcpServers: { docs: { enabled: false }, onicode__x: { enabled: true } } },
+    },
+  });
+  expect(settings.worktreesDirectory).toBe("/work");
+  expect(Object.keys(settings.mcpServers)).toEqual(["docs"]);
+  expect(settings.projectSettingsOverrides[projectId]?.mcpServers).toEqual({
+    docs: { enabled: false },
+  });
+});
+
 describe("ServerSettings secret providers", () => {
   const onePassword = (account: string) => ({
     kind: "one_password",

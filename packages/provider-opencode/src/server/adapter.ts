@@ -1952,6 +1952,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   serverName,
                   toolName: part.tool.slice(serverName.replace(/[^a-zA-Z0-9_-]/g, "_").length + 1),
                   title: toolTitle(part) === part.tool ? undefined : toolTitle(part),
+                  ownServers: McpProviderSession.ownMcpServerNames(
+                    yield* mcpSessions.read(turn.threadId),
+                  ),
                 });
           const files =
             part.state.status === "completed"

@@ -4,6 +4,7 @@ import {
   type ProviderMcpOAuthCallbackInput,
   type ProviderMcpServerActionInput,
   type ProviderMcpServerActionResult,
+  type ProviderMcpServer,
   type ProviderMcpServerList,
   type ProviderMemoryFile,
   type ProviderMemoryFileInput,
@@ -12,6 +13,7 @@ import {
   type ProviderSessionThreadInput,
   type ThreadId,
 } from "@onicode/contracts";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -51,6 +53,7 @@ export class ProviderSessionRequests extends Context.Service<
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
 
   const fail = (
     threadId: ThreadId,
@@ -129,7 +132,22 @@ const make = Effect.gen(function* () {
     const servers = yield* mcpServers
       .list({ providerThread })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
-    return { servers };
+    // The provider never heard of a server Onicode left out, so it is listed here.
+    const leftOut = ((yield* mcpSessions.read(input.threadId))?.tools?.leftOut ?? []).filter(
+      (left) => !servers.some((server) => server.name === left.name),
+    );
+    return {
+      servers: [
+        ...servers,
+        ...leftOut.map((left): ProviderMcpServer => ({
+          name: left.name,
+          status: "failed",
+          error: `Not started: set ${left.missingVariables.join(", ")} where Onicode runs.`,
+          tools: [],
+          missingVariables: left.missingVariables,
+        })),
+      ],
+    };
   });
 
   const mcpServerAction = Effect.fn("ProviderSessionRequests.mcpServerAction")(function* (

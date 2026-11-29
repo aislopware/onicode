@@ -349,7 +349,20 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
-function parsedLinkSource(markdown: string, onDefinition?: (link: ThreadLink) => void) {
+interface ParsedLinkSource {
+  readonly source: string;
+  readonly links: ReadonlyMap<number, { end: number; href: string | undefined; label: string }>;
+  readonly skippedRanges: ReadonlyArray<{ start: number; end: number }> | undefined;
+  readonly definitions: ReadonlyArray<ThreadLink>;
+}
+
+// Clients read a streamed message's links and relabel them on every revision; one parse serves both.
+const PARSED_SOURCES_KEPT = 8;
+const parsedSources = new Map<string, ParsedLinkSource>();
+
+function parsedLinkSource(markdown: string): ParsedLinkSource {
+  const cached = parsedSources.get(markdown);
+  if (cached) return cached;
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
@@ -359,20 +372,22 @@ function parsedLinkSource(markdown: string, onDefinition?: (link: ThreadLink) =>
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(markdown);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if (!scanCode && !scanLabels) return { source, links, skippedRanges: undefined };
+  const unparsed = { source, links, skippedRanges: undefined, definitions: [] };
+  if (!scanCode && !scanLabels) return unparsed;
 
   const root = parseMarkdown(markdown);
-  if (!root) return { source, links, skippedRanges: undefined };
+  if (!root) return unparsed;
 
+  const definitions: ThreadLink[] = [];
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (node.type === "definition" && onDefinition) {
+    if (node.type === "definition") {
       const link = parseThreadLinkHref(node.url);
-      if (link !== null) onDefinition(link);
+      if (link !== null) definitions.push(link);
     }
     if (node.type === "code" || node.type === "inlineCode" || node.type === "definition") {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
@@ -401,7 +416,12 @@ function parsedLinkSource(markdown: string, onDefinition?: (link: ThreadLink) =>
       }
     }
   }
-  return { source: scanCode ? markdown : source, links, skippedRanges };
+  const parsed = { source: scanCode ? markdown : source, links, skippedRanges, definitions };
+  if (parsedSources.size >= PARSED_SOURCES_KEPT) {
+    parsedSources.delete(parsedSources.keys().next().value!);
+  }
+  parsedSources.set(markdown, parsed);
+  return parsed;
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
@@ -441,7 +461,8 @@ export function replaceThreadLinks(
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace, onDefinition)}`;
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
-  const { source, links, skippedRanges } = parsedLinkSource(markdown, onDefinition);
+  const { source, links, skippedRanges, definitions } = parsedLinkSource(markdown);
+  if (onDefinition) for (const definition of definitions) onDefinition(definition);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
     links.size ? String.raw`${basePattern.source}|\[` : basePattern.source,
