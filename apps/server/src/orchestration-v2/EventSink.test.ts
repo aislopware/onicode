@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -82,6 +83,7 @@ const providerThreadUpdated = (input: {
   readonly firstRunOrdinal: number | null;
   readonly lastRunOrdinal: number | null;
   readonly scheduledSession?: boolean;
+  readonly appThreadId?: ThreadId | null;
   readonly now: DateTime.Utc;
 }): OrchestrationV2DomainEvent => ({
   id: EventId.make(`provider-thread:${input.event}`),
@@ -94,7 +96,7 @@ const providerThreadUpdated = (input: {
     driver,
     providerInstanceId,
     providerSessionId: null,
-    appThreadId: input.threadId,
+    appThreadId: input.appThreadId === undefined ? input.threadId : input.appThreadId,
     ownerNodeId: null,
     nativeThreadRef: null,
     nativeConversationHeadRef: null,
@@ -342,13 +344,14 @@ it.effect("keeps a provider thread with the app thread that owns it", () =>
       SELECT thread_id FROM orchestration_v2_projection_provider_threads
       WHERE provider_thread_id = ${providerThreadId}
     `;
-    const record = (event: string, threadId: ThreadId) =>
+    const record = (event: string, threadId: ThreadId, appThreadId: ThreadId | null = threadId) =>
       providerThreadUpdated({
         event,
         threadId,
         id: providerThreadId,
         firstRunOrdinal: null,
         lastRunOrdinal: null,
+        appThreadId,
         now,
       });
 
@@ -359,6 +362,11 @@ it.effect("keeps a provider thread with the app thread that owns it", () =>
     const taken = yield* sink.write({ events: [record("other", otherId)] });
     assert.deepEqual(taken, []);
     assert.deepEqual(yield* owner(), [{ thread_id: ownerId }]);
+    // A copy without an app thread neither takes the record nor frees it for the next writer.
+    assert.deepEqual(yield* sink.write({ events: [record("other:unowned", otherId, null)] }), []);
+    yield* sink.write({ events: [record("owner:unowned", ownerId, null)] });
+    assert.deepEqual(yield* owner(), [{ thread_id: ownerId }]);
+    assert.deepEqual(yield* sink.write({ events: [record("other:after", otherId)] }), []);
 
     // An import planned before the adapter recorded the session fails instead of taking it.
     const plannedImport = {
@@ -375,5 +383,116 @@ it.effect("keeps a provider thread with the app thread that owns it", () =>
     assert.deepEqual(yield* owner(), [{ thread_id: ownerId }]);
     const missing = yield* projections.getThread(importId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a malformed stored payload does not fail its provider thread's updates", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const at = DateTime.formatIso(now);
+    const threadId = ThreadId.make("malformed-payloads");
+    const brokenRun = ProviderThreadId.make("provider-thread:broken-run");
+    const brokenPrompt = ProviderThreadId.make("provider-thread:broken-prompt");
+    const brokenRecord = ProviderThreadId.make("provider-thread:broken-record");
+    const update = (event: string, id: ProviderThreadId, firstRunOrdinal: number | null) =>
+      providerThreadUpdated({
+        event,
+        threadId,
+        id,
+        firstRunOrdinal,
+        lastRunOrdinal: firstRunOrdinal,
+        now,
+      });
+
+    yield* sink.write({ events: [threadCreated(threadId, now)] });
+    // Run 1's payload is broken; run 2 is fresh and its first prompt's payload is broken.
+    for (const [ordinal, providerThreadId, payloadJson] of [
+      [1, brokenRun, "{broken"],
+      [2, brokenPrompt, JSON.stringify({ freshContext: true })],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at,
+          payload_json
+        ) VALUES (${`run:${ordinal}`}, ${threadId}, ${ordinal}, 'codex', ${providerThreadId},
+          'completed', ${at}, ${payloadJson})
+      `;
+    }
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+      ) VALUES ('prompt:2', ${threadId}, 'run:2', 1, 'user_message', 'completed', ${at},
+        '{broken')
+    `;
+    // New first runs read the stored run and prompt.
+    yield* sink.write({
+      events: [
+        update("broken-run:1", brokenRun, 1),
+        update("broken-prompt:2", brokenPrompt, 2),
+        update("broken-record", brokenRecord, null),
+      ],
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{broken'
+      WHERE provider_thread_id = ${brokenRecord}
+    `;
+    // Dropping the first run recomputes run 1's mark from its own payload.
+    const written = yield* sink.write({
+      events: [
+        update("broken-run:reset", brokenRun, null),
+        update("broken-record:again", brokenRecord, null),
+      ],
+    });
+    assert.lengthOf(written, 2);
+    const runs = yield* sql<{ readonly ordinal: number; readonly scheduled_session: number }>`
+      SELECT ordinal, scheduled_session FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId} ORDER BY ordinal
+    `;
+    assert.deepEqual(
+      runs.map((run) => [run.ordinal, run.scheduled_session]),
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    );
+
+    // A broken run is not current, and a broken record owns no native session.
+    const attempt = { runId: RunId.make("run:1"), activeAttemptId: RunAttemptId.make("attempt") };
+    const notCurrent = { committed: false, storedEvents: [] };
+    assert.deepEqual(
+      yield* sink.writeIfRunCurrent({
+        ...attempt,
+        threadId,
+        expectedStatus: "completed",
+        events: [],
+      }),
+      notCurrent,
+    );
+    assert.deepEqual(
+      yield* sink.writeIfProviderThreadOwner({
+        ...attempt,
+        providerThreadId: brokenRun,
+        expectedLastRunOrdinal: 1,
+        events: [],
+      }),
+      notCurrent,
+    );
+    yield* sql`
+      UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{broken'
+      WHERE provider_thread_id = ${brokenRecord}
+    `;
+    const importId = ThreadId.make("malformed-payloads:import");
+    const imported = yield* sink.write({
+      unlessNativeThreadOwned: {
+        driver,
+        providerInstanceId,
+        appThreadId: importId,
+        nativeThreadRef: { driver, nativeId: "native:import", strength: "strong" },
+      },
+      events: [threadCreated(importId, now)],
+    });
+    assert.lengthOf(imported, 1);
   }).pipe(Effect.provide(layer)),
 );

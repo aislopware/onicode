@@ -43,7 +43,6 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
   private val onAuthRequest by EventDispatcher()
   private val onAuthCancel by EventDispatcher()
   private val authChallenges = AuthChallenges()
-  private val requestedOrigins = RequestedOrigins()
 
   /** Main-frame requests so far, counted on WebView's thread before each one goes out. */
   private val pages = AtomicInteger()
@@ -60,6 +59,8 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
     if (environmentId == this.environmentId) return
     // A different environment never reuses this WebView or its profile.
     destroyWebView()
+    // Per WebView, so a late callback from a destroyed one never touches its successor's.
+    val mainFrameOrigin = MainFrameOrigin()
     this.environmentId = environmentId
     val missing = when {
       !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) -> "multi-profile"
@@ -81,6 +82,7 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
       override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         // A challenge still asked belongs to a page that's gone.
         cancelled(authChallenges.cancelAll())
+        mainFrameOrigin.release()
         report(true)
       }
 
@@ -90,21 +92,20 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
         view: WebView,
         request: WebResourceRequest
       ): WebResourceResponse? {
-        val page: Int
         if (request.isForMainFrame) {
-          page = pages.incrementAndGet()
+          val page = pages.incrementAndGet()
           main.post { cancelled(authChallenges.cancelBefore(page)) }
+          mainFrameOrigin.request(page, request.url.scheme, request.url.encodedAuthority)
         } else {
-          page = pages.get()
+          mainFrameOrigin.release()
         }
-        requestedOrigins.add(page, request.url.scheme, request.url.encodedAuthority)
         return null
       }
 
       // Redirects skip shouldInterceptRequest, and a main-frame one can change the port.
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (request.isForMainFrame && request.isRedirect) {
-          requestedOrigins.add(pages.get(), request.url.scheme, request.url.encodedAuthority)
+          mainFrameOrigin.request(pages.get(), request.url.scheme, request.url.encodedAuthority)
         }
         return false
       }
@@ -127,7 +128,7 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
         handler: HttpAuthHandler,
         host: String?,
         realm: String?
-      ) = askAuth(handler, host ?: "", realm ?: "")
+      ) = askAuth(handler, host ?: "", realm ?: "", mainFrameOrigin)
     }
     webView.webChromeClient = object : WebChromeClient() {
       override fun onReceivedTitle(view: WebView, title: String?) = report(null)
@@ -142,9 +143,14 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
   /**
    * WebView names only the challenging host, not its scheme or port (Chromium passes
    * `challenger.host()`), so one page's servers on two ports with one realm share a prompt.
-   * JavaScript names the scheme and port from the page's requested origins when one matches.
+   * JavaScript names the scheme and port only when the challenge can be the main frame's own.
    */
-  private fun askAuth(handler: HttpAuthHandler, host: String, realm: String) {
+  private fun askAuth(
+    handler: HttpAuthHandler,
+    host: String,
+    realm: String,
+    mainFrameOrigin: MainFrameOrigin
+  ) {
     val page = pages.get()
     val requestId = authChallenges.add(page, host, realm) { credentials ->
       // Cancelled, the page shows the site's own 401 response.
@@ -154,14 +160,8 @@ class OniTunnelWebView(context: Context, appContext: AppContext) : ExpoView(cont
         handler.proceed(credentials.username, credentials.password)
       }
     } ?: return
-    onAuthRequest(
-      mapOf(
-        "requestId" to requestId,
-        "origin" to host,
-        "realm" to realm,
-        "origins" to requestedOrigins.of(page)
-      )
-    )
+    val ask = mapOf("requestId" to requestId, "origin" to host, "realm" to realm)
+    onAuthRequest(mainFrameOrigin.of(page)?.let { ask + ("mainFrameOrigin" to it) } ?: ask)
   }
 
   /** Tells JavaScript to close the prompts of asks cancelled here. */

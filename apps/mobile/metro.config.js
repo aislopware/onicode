@@ -82,6 +82,35 @@ async function generateMobileThirdPartyLicenses() {
   ]);
 }
 
+/**
+ * Rebuilds a WebView script when a source file it bundled changes. Directories are watched, not
+ * files, so an editor's save by rename keeps reporting; a rebuild picks up newly imported files.
+ */
+function watchSources(generate, sources) {
+  const watched = new Map();
+  let rebuild = Promise.resolve();
+  const watch = (files) => {
+    for (const file of files) {
+      const directory = path.dirname(file);
+      if (!watched.has(directory)) {
+        const names = new Set();
+        watched.set(directory, names);
+        fs.watch(directory, { persistent: false }, (_event, filename) => {
+          if (!filename || !names.has(String(filename))) return;
+          rebuild = rebuild
+            .then(generate)
+            .then(watch)
+            .catch((error) => {
+              console.error("Could not rebuild a WebView stream script:", error);
+            });
+        });
+      }
+      watched.get(directory).add(path.basename(file));
+    }
+  };
+  watch(sources);
+}
+
 async function prepareStreamScripts() {
   const {
     generateDeviceStreamScript,
@@ -91,65 +120,15 @@ async function prepareStreamScripts() {
   } = await import(
     pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
   );
-  const generateAll = () =>
-    Promise.all([
-      generateDeviceStreamScript(),
-      generatePreviewStreamScript(),
-      generateRemoteDesktopScript(),
-    ]);
-  await Promise.all([generateAll(), generateEpubPreviewScript()]);
+  const generators = [
+    generateDeviceStreamScript,
+    generatePreviewStreamScript,
+    generateRemoteDesktopScript,
+    generateEpubPreviewScript,
+  ];
+  const sources = await Promise.all(generators.map((generate) => generate()));
   if (process.env.NODE_ENV !== "production") {
-    let rebuild = Promise.resolve();
-    for (const [directory, files, generate] of [
-      [
-        "apps/mobile/src/features/devices",
-        ["device-stream.browser.ts"],
-        generateDeviceStreamScript,
-      ],
-      [
-        "apps/mobile/src/features/browser",
-        ["preview-stream.browser.ts"],
-        generatePreviewStreamScript,
-      ],
-      ["packages/client-runtime/src/device", ["stream.ts", "hubAccess.ts"], generateAll],
-      [
-        "packages/client-runtime/src/preview",
-        ["serverBrowserStream.ts"],
-        generatePreviewStreamScript,
-      ],
-      [
-        "apps/mobile/src/features/remote-desktop",
-        ["remote-desktop.browser.ts"],
-        generateRemoteDesktopScript,
-      ],
-      [
-        "packages/client-runtime/src/remoteDesktop",
-        ["viewer.ts", "protocol.ts"],
-        generateRemoteDesktopScript,
-      ],
-      ["apps/web/src", ["epubWebView.ts"], generateEpubPreviewScript],
-      [
-        "apps/web/src/components/files",
-        [
-          "epubPreview.ts",
-          "epubSource.ts",
-          "epubMedia.ts",
-          "epubNarrationPlayer.ts",
-          "documentPreviewXml.ts",
-        ],
-        generateEpubPreviewScript,
-      ],
-    ]) {
-      fs.watch(path.join(workspaceRoot, directory), { persistent: false }, (_event, filename) => {
-        if (filename && !files.includes(String(filename))) return;
-        rebuild = rebuild
-          .then(generate)
-          .then(() => undefined)
-          .catch((error) => {
-            console.error("Could not rebuild a WebView stream script:", error);
-          });
-      });
-    }
+    generators.forEach((generate, index) => watchSources(generate, sources[index]));
   }
 }
 

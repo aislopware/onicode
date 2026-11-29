@@ -270,6 +270,14 @@ describe("pull request body segmentation", () => {
         { id: "markdown:0", kind: "markdown", text: dedented, sourceOffset: 0 },
       ]);
     }
+    // `* * *` is a thematic break, not an item, so the fence under it is top-level and closes.
+    for (const rule of ["* * *", "- - -", " -  -\t-"]) {
+      const code = `${rule}\n  \`\`\`\n  x\n\`\`\``;
+      expect(split(`${code}\nhttps://example.com/actual.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+        actual,
+      ]);
+    }
     const shown = "```markdown\n- ```\nhttps://example.com/sample.mp4\n```";
     expect(split(`${shown}\n\nhttps://example.com/actual.mp4`)).toEqual([
       { id: "markdown:0", kind: "markdown", text: shown, sourceOffset: 0 },

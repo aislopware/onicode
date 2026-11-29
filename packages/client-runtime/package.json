@@ -27,6 +27,10 @@
       "types": "./src/zip/zipErrorMessages.ts",
       "default": "./src/zip/zipErrorMessages.ts"
     },
+    "./preview/epub-failure-messages": {
+      "types": "./src/preview/epubFailureMessages.ts",
+      "default": "./src/preview/epubFailureMessages.ts"
+    },
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"

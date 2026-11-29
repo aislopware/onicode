@@ -118,6 +118,7 @@ import {
   approvalRedirectNotice,
   type SendAtPress,
   composerDraftContentChanged,
+  composerDraftHoldsOnlyText,
   composerHoldsNoAttachedContext,
   composerPanelCommand,
   loadBalancingSendWarning,
@@ -214,11 +215,9 @@ function withReplyReference(prompt: string, replyTo: ResponseContextRecord | nul
 }
 
 function draftHoldsOnlyText(target: ComposerThreadTarget) {
-  const draft = useComposerDraftStore.getState().getComposerDraft(target);
-  const preparingImageCount = countPreparingComposerImages(composerTargetKey(target));
-  if (draft === null) return preparingImageCount === 0;
-  return (
-    draft.replyTo === null && composerHoldsNoAttachedContext({ ...draft, preparingImageCount })
+  return composerDraftHoldsOnlyText(
+    useComposerDraftStore.getState().getComposerDraft(target),
+    countPreparingComposerImages(composerTargetKey(target)),
   );
 }
 
@@ -933,10 +932,11 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
+      const clearCommandText = stripInlineContextReferences(promptForSend).trim();
       if (
         !directAnnotation &&
         composerClearCommand({
-          commandText: stripInlineContextReferences(promptForSend),
+          commandText: clearCommandText,
           holdsOnlyText:
             holdsNoAttachedContext &&
             replyTo === null &&
@@ -951,7 +951,7 @@ export function useComposerSend(input: ComposerSendInput) {
             title: m(msg("Queued message not updated")),
             description: m(
               msg("A queued message can't start a fresh session. Remove {command} to save it.", {
-                command: "/clear",
+                command: clearCommandText,
               }),
             ),
           }),
@@ -1063,7 +1063,7 @@ export function useComposerSend(input: ComposerSendInput) {
           title: m(msg("Message not sent")),
           description: m(
             msg("Answer the request first, then send {command} to start a fresh session.", {
-              command: "/clear",
+              command: trimmed,
             }),
           ),
         }),

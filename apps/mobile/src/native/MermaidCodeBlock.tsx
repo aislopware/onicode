@@ -7,7 +7,7 @@ import { Suspense, use, useRef, useState } from "react";
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { parse, Svg, SvgXml } from "react-native-svg";
 
-import { FilePreviewModal } from "../components/ui/FilePreviewModal";
+import { FilePreviewModal, type FilePreviewSource } from "../components/ui/FilePreviewModal";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { mermaidSvgForNative, withDiagramBackground } from "../lib/mermaidSvg";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
@@ -112,9 +112,23 @@ async function writeDiagramImage(xml: string, base64: string): Promise<string> {
   return file.uri;
 }
 
+// The open preview's source lives here: FilePreviewSession reads a new object as a re-tap.
 type Expansion =
   | { readonly status: "exporting" }
-  | { readonly status: "open"; readonly uri: string };
+  | { readonly status: "open"; readonly source: FilePreviewSource };
+
+function diagramPreviewSource(uri: string): FilePreviewSource {
+  return {
+    kind: "image",
+    uri,
+    // The viewer titles an image by a name with an extension.
+    name: "Mermaid diagram.png",
+    mimeType: "image/png",
+    // Alone, as on web, rather than paged with the thread's images.
+    gallery: [],
+    actionsSource: { uri, name: "Mermaid diagram.png", mimeType: "image/png" },
+  };
+}
 
 type MermaidCodeBlockProps = {
   readonly code: string;
@@ -193,7 +207,7 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
         }
         // iOS wraps the encoding in line feeds.
         writeDiagramImage(exportXml, base64.replace(/\s/g, "")).then(
-          (uri) => setExpansion({ status: "open", uri }),
+          (uri) => setExpansion({ status: "open", source: diagramPreviewSource(uri) }),
           () => setExpansion(null),
         );
       },
@@ -279,23 +293,7 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
         </View>
       ) : null}
       {expansion?.status === "open" ? (
-        <FilePreviewModal
-          source={{
-            kind: "image",
-            uri: expansion.uri,
-            // The viewer titles an image by a name with an extension.
-            name: "Mermaid diagram.png",
-            mimeType: "image/png",
-            // Alone, as on web, rather than paged with the thread's images.
-            gallery: [],
-            actionsSource: {
-              uri: expansion.uri,
-              name: "Mermaid diagram.png",
-              mimeType: "image/png",
-            },
-          }}
-          onRequestClose={() => setExpansion(null)}
-        />
+        <FilePreviewModal source={expansion.source} onRequestClose={() => setExpansion(null)} />
       ) : null}
     </CodeBlockFrame>
   );

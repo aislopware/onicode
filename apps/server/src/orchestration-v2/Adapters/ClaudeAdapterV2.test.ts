@@ -3028,7 +3028,7 @@ describe("ClaudeAdapterV2 attachments", () => {
         });
         yield* fileSystem.writeFile(
           path.join(attachmentsDir, attachmentRelativePath(attachment)!),
-          Uint8Array.from([1, 2, 3, 4]),
+          Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         );
         const pdfBytes = Buffer.from(
           "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF",
@@ -3112,7 +3112,13 @@ describe("ClaudeAdapterV2 attachments", () => {
           });
           const imagePath = path.join(attachmentsDir, attachmentRelativePath(attachment)!);
           // The on-disk length deliberately disagrees with sizeBytes.
-          yield* fileSystem.writeFile(imagePath, Buffer.alloc(4 * 1024 * 1024));
+          yield* fileSystem.writeFile(
+            imagePath,
+            Buffer.concat([
+              Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+              Buffer.alloc(4 * 1024 * 1024 - 8),
+            ]),
+          );
           if (["later-images", "partial-images"].includes(budget)) {
             const documentPath = path.join(attachmentsDir, attachmentRelativePath(document)!);
             yield* fileSystem.writeFile(
@@ -3251,7 +3257,7 @@ describe("ClaudeAdapterV2 attachments", () => {
           source: {
             type: "base64",
             media_type: "image/png",
-            data: "AQIDBA==",
+            data: "iVBORw0KGgo=",
           },
         } as const;
         const expectedDocumentBlock = {
@@ -5694,6 +5700,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     { mimeType: "image/jpg", bytes: pngBytes, sentAs: "image/png" },
     { mimeType: "image/heic", bytes: pngBytes, sentAs: "image/png" },
     { mimeType: "image/heic", bytes: heicBytes, sentAs: undefined },
+    { mimeType: "image/png", bytes: heicBytes, sentAs: undefined },
   ] as const)(
     "sends an image declared $mimeType by the type its bytes have, or as its path only",
     ({ mimeType, bytes, sentAs }) =>
@@ -5926,7 +5933,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         yield* fileSystem.writeFile(
           path.join(resumed.attachmentsDir, attachmentRelativePath(image)!),
-          Buffer.alloc(image.sizeBytes, 1),
+          Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            Buffer.alloc(image.sizeBytes - 8, 1),
+          ]),
         );
         yield* resumed.runtime.startTurn({
           ...makeClaudeTestTurnInput({

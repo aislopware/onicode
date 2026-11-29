@@ -44,6 +44,8 @@ const NativeControls = requireNativeModule<{
   readonly presentFilesTakesDrawable?: boolean;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
+  /** Absent on native builds older than this JS; their viewers then read as still open. */
+  isFilePreviewFinished?(identifier: string): boolean;
 }>("OniNativeControls");
 
 function imageViewerLabels() {
@@ -73,6 +75,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const [presented] = useState(props.source);
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
+  const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
   const onDraw = useEffectEvent((index: number) => props.onDraw?.(index));
   const [drawable] = useState(() => props.onDraw !== undefined);
   const onOpenError = useEffectEvent((error: unknown) => {
@@ -117,6 +120,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         identifier,
       );
     }
+    onPresent(() => NativeControls.isFilePreviewFinished?.(identifier) ?? false);
     void presentation.then(
       (drawIndex) => {
         if (canceled) return;

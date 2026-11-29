@@ -130,6 +130,21 @@ export function composerHoldsNoAttachedContext(draft: {
   );
 }
 
+/** A stored draft holds only text when neither a reply nor attached context goes out with it. */
+export function composerDraftHoldsOnlyText(
+  draft:
+    | (Omit<Parameters<typeof composerHoldsNoAttachedContext>[0], "preparingImageCount"> & {
+        readonly replyTo: unknown;
+      })
+    | null,
+  preparingImageCount: number,
+): boolean {
+  if (draft === null) return preparingImageCount === 0;
+  return (
+    draft.replyTo === null && composerHoldsNoAttachedContext({ ...draft, preparingImageCount })
+  );
+}
+
 /**
  * What a prompt that opens a panel does instead of sending, or null when it sends as a message.
  * Panels open on the thread on screen, so a command dictated elsewhere stays in its own draft.

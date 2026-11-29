@@ -79,6 +79,8 @@ function ContextField(props: {
   );
 }
 
+// FilePreviewSession reads a new source for the same file after its viewer closed as a re-tap and
+// presents it again, so a source rebuilt on each render must stay the one the preview opened with.
 function OpenedFilePreview(props: {
   readonly source: FilePreviewSource;
   readonly onRequestClose: () => void;
@@ -86,9 +88,9 @@ function OpenedFilePreview(props: {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
 }) {
   const { editableDraftKey, attachments, onRequestClose } = props;
-  const source = editableDraftKey
-    ? withDrawableDraftImages(props.source, attachments)
-    : props.source;
+  const [source] = useState(() =>
+    editableDraftKey ? withDrawableDraftImages(props.source, attachments) : props.source,
+  );
   const [drawing, setDrawing] = useState<{
     readonly draftKey: string;
     readonly attachment: FileBackedComposerAttachment;

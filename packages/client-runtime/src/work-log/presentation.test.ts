@@ -2,7 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
-import { resolveOniMcpToolDefinition } from "@onicode/shared/oniMcpToolPresentation";
+import {
+  ONICODE_MCP_TOOL_NAMES,
+  resolveOniMcpToolDefinition,
+} from "@onicode/shared/oniMcpToolPresentation";
 import { compactOniMcpToolOutput } from "@onicode/shared/toolOutput";
 
 import {
@@ -238,12 +241,9 @@ describe("resolveWorkEntryToolPresentation", () => {
 });
 
 describe("oniToolSentence", () => {
-  it.each(["create_threads", "oni_thread_list", "oni_thread_read", "oni_thread_update"])(
-    "words %s as a whole sentence",
-    (toolName) => {
-      expect(oniToolSentence(resolveOniMcpToolDefinition(toolName)!.labels)).toBeDefined();
-    },
-  );
+  it.each([...ONICODE_MCP_TOOL_NAMES])("words %s as a whole sentence", (toolName) => {
+    expect(oniToolSentence(resolveOniMcpToolDefinition(toolName)!.labels)).toBeDefined();
+  });
 });
 
 describe("resolveViewedImageAsset", () => {

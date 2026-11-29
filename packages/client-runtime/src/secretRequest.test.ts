@@ -82,6 +82,13 @@ describe("secretRequestLink", () => {
     ],
     ["Sign in at https://a.dev/login[1].", "https://a.dev/login"],
     ["Sign in at **https://a.dev/login**[1][2]", "https://a.dev/login"],
+    ["Sign in at https://a.dev/x?s=1[1].", "https://a.dev/x?s=1"],
+    [
+      "Sign in at https://app.example.com/oauth?scope[read]",
+      "https://app.example.com/oauth?scope[read]",
+    ],
+    ["Open https://a.dev/x?ids[1] to continue.", "https://a.dev/x?ids[1]"],
+    ["Open https://a.dev/x?a=1&filter[status].", "https://a.dev/x?a=1&filter[status]"],
     ["Open https://[2001:db8::1] to continue.", "https://[2001:db8::1]/"],
     ["Open https://a.dev/x?filter[a[b]]=1 to continue.", "https://a.dev/x?filter[a[b]]=1"],
     [

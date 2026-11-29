@@ -363,7 +363,7 @@ pnpmfileChecksum: sha256-V4l4scZuq2tJGzv9CIPYF0cGBGNRBI8wBVBZg42BsCM=
 
 patchedDependencies:
   '@cursor/sdk@1.5.2': 38c103d5c83bd2276fa1b8788747df0b9aedb5ae0006aeb5bc351cd4cd32f95a
-  '@e2e-dev/mobile@0.12.9': 4d01eb3861b721fa35ed391bacea38de6765f9fd60951924d355100507a1ff78
+  '@e2e-dev/mobile@0.12.9': e91e370acbc850bd7811119728eb78b4fc30923f8ef87542eb1d74c6898c8d15
   '@e2e-dev/web@0.17.0': d4a718e516e19ad4db63cddd1e97439910bb260100dcde5de6213ecf75bc5b6b
   '@effect/platform-node-shared@4.1.7': c1e465e4b1faca5839831624bd0705c7dd346412f06279c656aeefb5c3b3080d
   '@effect/vitest@4.1.7': 3752ba7dcfe5449546ba77a5297613e1d0e31a87d1806a6d941a899e26770501
@@ -783,7 +783,7 @@ importers:
         version: 7.29.13(supports-color@8.1.1)
       '@e2e-dev/mobile':
         specifier: 0.12.9
-        version: 0.12.9(patch_hash=4d01eb3861b721fa35ed391bacea38de6765f9fd60951924d355100507a1ff78)(@e2e-dev/core@0.25.0)(e2e@0.25.0)
+        version: 0.12.9(patch_hash=e91e370acbc850bd7811119728eb78b4fc30923f8ef87542eb1d74c6898c8d15)(@e2e-dev/core@0.25.0)(e2e@0.25.0)
       '@effect/vitest':
         specifier: 4.1.7
         version: 4.1.7(patch_hash=3752ba7dcfe5449546ba77a5297613e1d0e31a87d1806a6d941a899e26770501)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(effect@4.1.7(patch_hash=eca58993801b2681500afba78da973110d0d6311df77564258edc4bf8a46544c))(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.1)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
@@ -2585,7 +2585,7 @@ importers:
     dependencies:
       '@e2e-dev/mobile':
         specifier: 0.12.9
-        version: 0.12.9(patch_hash=4d01eb3861b721fa35ed391bacea38de6765f9fd60951924d355100507a1ff78)(@e2e-dev/core@0.25.0)(e2e@0.25.0)
+        version: 0.12.9(patch_hash=e91e370acbc850bd7811119728eb78b4fc30923f8ef87542eb1d74c6898c8d15)(@e2e-dev/core@0.25.0)(e2e@0.25.0)
       '@e2e-dev/web':
         specifier: 0.17.0
         version: 0.17.0(patch_hash=d4a718e516e19ad4db63cddd1e97439910bb260100dcde5de6213ecf75bc5b6b)(@e2e-dev/core@0.25.0)(e2e@0.25.0)
@@ -12882,7 +12882,7 @@ snapshots:
       pixelmatch: 8.0.0
       zod: 4.6.7
 
-  '@e2e-dev/mobile@0.12.9(patch_hash=4d01eb3861b721fa35ed391bacea38de6765f9fd60951924d355100507a1ff78)(@e2e-dev/core@0.25.0)(e2e@0.25.0)':
+  '@e2e-dev/mobile@0.12.9(patch_hash=e91e370acbc850bd7811119728eb78b4fc30923f8ef87542eb1d74c6898c8d15)(@e2e-dev/core@0.25.0)(e2e@0.25.0)':
     dependencies:
       '@e2e-dev/core': 0.25.0
       '@napi-rs/image': 1.16.0

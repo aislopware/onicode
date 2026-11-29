@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 import { build } from "vite-plus";
 
 const mobileRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
+const workspaceRoot = NodePath.resolve(mobileRoot, "../..");
 
 // Each document calls its script's global; the test keeps these names matched to theirs.
 const STREAM_SCRIPTS = {
@@ -17,6 +18,7 @@ const STREAM_SCRIPTS = {
   "epub-preview": { entry: "../../../web/src/epubWebView.ts", global: "OniEpubPreview" },
 } as const;
 
+/** The script, and the workspace source files it bundles, for dev builds to rebuild on change. */
 export async function buildWebViewScript(stream: keyof typeof STREAM_SCRIPTS) {
   const { entry, global } = STREAM_SCRIPTS[stream];
   const result = await build({
@@ -38,11 +40,17 @@ export async function buildWebViewScript(stream: keyof typeof STREAM_SCRIPTS) {
     .flatMap((bundle) => ("output" in bundle ? bundle.output : []))
     .find((output) => output.type === "chunk");
   if (!chunk) throw new Error(`${global} build did not emit a script.`);
-  return chunk.code;
+  const sources = chunk.moduleIds.filter(
+    (id) =>
+      id.startsWith(workspaceRoot + NodePath.sep) &&
+      !id.includes(`${NodePath.sep}node_modules${NodePath.sep}`) &&
+      !id.includes("?"),
+  );
+  return { code: chunk.code, sources };
 }
 
 async function generateWebViewScript(stream: keyof typeof STREAM_SCRIPTS) {
-  const code = await buildWebViewScript(stream);
+  const { code, sources } = await buildWebViewScript(stream);
   const root = NodePath.join(mobileRoot, ".generated", `${stream}-stream`);
   await NodeFSP.mkdir(root, { recursive: true });
   for (const [file, contents] of [
@@ -53,6 +61,7 @@ async function generateWebViewScript(stream: keyof typeof STREAM_SCRIPTS) {
     const previous = await NodeFSP.readFile(destination, "utf8").catch(() => null);
     if (previous !== contents) await NodeFSP.writeFile(destination, contents);
   }
+  return sources;
 }
 
 export const generateDeviceStreamScript = () => generateWebViewScript("device");

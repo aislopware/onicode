@@ -2393,6 +2393,23 @@ const make = Effect.gen(function* () {
     return Promise.race([read, deadline]).finally(() => clearTimeout(timer));
   };
 
+  const runningThreadTabs = (threadId: string, agentSessionId: string | undefined) =>
+    [...tabs.values()]
+      .filter((candidate) => candidate.threadId === threadId)
+      .map((candidate) => ({
+        tabId: candidate.tabId,
+        url:
+          candidate.page.url() === "about:blank"
+            ? null
+            : (loadErrorOf(candidate)?.url ??
+              ServerBrowserPage.withoutDataPayload(candidate.page.url())),
+        ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
+        owner: tabOwner(candidate),
+        ownedByCaller: candidate.control.agentId === agentSessionId,
+        visible: isVisible(candidate),
+        ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+      }));
+
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
@@ -2442,21 +2459,7 @@ const make = Effect.gen(function* () {
         : null,
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
-      tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId)
-        .map((candidate) => ({
-          tabId: candidate.tabId,
-          url:
-            candidate.page.url() === "about:blank"
-              ? null
-              : (loadErrorOf(candidate)?.url ??
-                ServerBrowserPage.withoutDataPayload(candidate.page.url())),
-          ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
-          owner: tabOwner(candidate),
-          ownedByCaller: candidate.control.agentId === agentSessionId,
-          visible: isVisible(candidate),
-          ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
-        })),
+      tabs: runningThreadTabs(tab.threadId, agentSessionId),
       ...profileStatus(),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
@@ -2829,6 +2832,14 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
+  const requestedTabMissing = (desktop: boolean) =>
+    new ServerBrowserPage.ServerBrowserOperationError({
+      tag: desktop ? "PreviewAutomationExecutionError" : "PreviewAutomationTabNotFoundError",
+      message: desktop
+        ? "This tab belongs to the desktop runtime. This environment's server browser cannot control desktop tabs. Omit tabId to use a server tab instead."
+        : "The requested server preview tab does not exist. Omit tabId to use this thread's server tabs.",
+    });
+
   // An explicit tabId may name a tab kept only in the manager; a desktop tab gets its own error.
   const findRequestedTab = async (request: PreviewAutomationRequest, tabId: string) => {
     const found = await runPromise(
@@ -2840,15 +2851,63 @@ const make = Effect.gen(function* () {
     const { sessions } = await runPromise(
       manager.list({ threadId: ThreadId.make(request.threadId) }),
     );
-    const desktop = sessions.some(
-      (session) => session.tabId === tabId && session.runtime !== "server",
+    throw requestedTabMissing(
+      sessions.some((session) => session.tabId === tabId && session.runtime !== "server"),
     );
-    throw new ServerBrowserPage.ServerBrowserOperationError({
-      tag: desktop ? "PreviewAutomationExecutionError" : "PreviewAutomationTabNotFoundError",
-      message: desktop
-        ? "This tab belongs to the desktop runtime. This environment's server browser cannot control desktop tabs. Omit tabId to use a server tab instead."
-        : "The requested server preview tab does not exist. Omit tabId to use this thread's server tabs.",
+  };
+
+  // Restoring a tab kept only in the manager would launch its page, so status reads its snapshot.
+  const requestedTabStatus = async (
+    request: PreviewAutomationRequest,
+    tabId: string,
+  ): Promise<PreviewAutomationStatus> => {
+    const running = tabs.get(tabKey(request.threadId, tabId));
+    if (running) return statusWithTitle(running, request.agentSessionId);
+    const { sessions } = await runPromise(
+      manager.list({ threadId: ThreadId.make(request.threadId) }),
+    );
+    const snapshot = sessions.find((session) => session.tabId === tabId);
+    if (snapshot?.runtime !== "server") {
+      if (!request.tabIdExplicit) return statusWithTitle(undefined, request.agentSessionId);
+      throw requestedTabMissing(snapshot !== undefined);
+    }
+    const keptTab = (session: PreviewSessionSnapshot) => ({
+      tabId: session.tabId,
+      url:
+        session.navStatus._tag === "Idle"
+          ? null
+          : ServerBrowserPage.withoutDataPayload(session.navStatus.url),
+      owner: session.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
+      ownedByCaller:
+        session.automationOwner !== undefined && session.automationOwner === request.agentSessionId,
+      visible: false,
+      ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
     });
+    const nav = snapshot.navStatus;
+    const { url, owner, ownedByCaller } = keptTab(snapshot);
+    return {
+      available: true,
+      visible: false,
+      tabId: snapshot.tabId,
+      url,
+      title: nav._tag === "Idle" ? null : nav.title || null,
+      loading: pendingTabs.has(tabKey(request.threadId, tabId)),
+      ...(nav._tag === "LoadFailed" && url !== null
+        ? { loadError: { url, code: nav.code, description: nav.description } }
+        : {}),
+      control: { owner, ownedByCaller, generation: 0 },
+      ...(snapshot.viewport ? { viewportSetting: snapshot.viewport } : {}),
+      tabs: [
+        ...runningThreadTabs(request.threadId, request.agentSessionId),
+        ...sessions
+          .filter(
+            (session) =>
+              session.runtime === "server" && !tabs.has(tabKey(request.threadId, session.tabId)),
+          )
+          .map(keptTab),
+      ],
+      ...profileStatus(),
+    };
   };
 
   const markUsed = (request: PreviewAutomationRequest) => {
@@ -2869,12 +2928,12 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status":
-        return statusWithTitle(
-          request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
-            : await findRequestedTab(request, request.tabId),
-          request.agentSessionId,
-        );
+        return request.tabId === undefined
+          ? statusWithTitle(
+              latestThreadTab(request.threadId, request.agentSessionId),
+              request.agentSessionId,
+            )
+          : requestedTabStatus(request, request.tabId);
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({

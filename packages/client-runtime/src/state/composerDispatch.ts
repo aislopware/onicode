@@ -87,6 +87,26 @@ export function alternateComposerDispatchAction(
 }
 
 /**
+ * `/clear` arms a fresh session unless a question, approval or queued edit owns the composer, or
+ * the session may not operate the thread. Offline that grant is unknown and a send still queues,
+ * so it arms there as the send allows.
+ */
+export function composerOffersFreshSession(input: {
+  readonly freshSessionSupported: boolean;
+  readonly requestPending: boolean;
+  readonly editingQueuedMessage: boolean;
+  readonly canOperateThread: boolean;
+  readonly connected: boolean;
+}): boolean {
+  return (
+    input.freshSessionSupported &&
+    !input.requestPending &&
+    !input.editingQueuedMessage &&
+    (input.canOperateThread || !input.connected)
+  );
+}
+
+/**
  * A bare `/clear` where the server starts fresh sessions is Onicode's, never the provider's: that
  * one would clear a session Onicode still treats as live. With a question, approval or queued
  * edit owning the composer, nothing can carry the fresh session, so the send is refused.

@@ -232,7 +232,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         .readFile(attachmentPath)
         .pipe(Effect.orElseSucceed(() => null));
       if (!bytes) continue;
-      const mediaType = claudeImageMediaType(bytes, attachment.mimeType);
+      const mediaType = claudeImageMediaType(bytes);
       if (mediaType === undefined) continue;
       const blockBytes = claudeImageBlockBytes(bytes.length);
       if (blockBytes > remainingBytes) continue;

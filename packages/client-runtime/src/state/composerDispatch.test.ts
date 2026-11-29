@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 import {
   compactionBlocksSteering,
   composerClearCommand,
+  composerOffersFreshSession,
   composerRunsDraftLocally,
   resolveComposerDispatchMode,
 } from "./composerDispatch.ts";
@@ -89,12 +90,45 @@ it("never lets a bare /clear reach a provider whose session Onicode can start fr
       ...input,
     });
   expect(clear()).toBe("fresh-session");
+  // Claude Code runs its aliases as /clear.
+  expect(clear({ commandText: "/reset" })).toBe("fresh-session");
+  expect(clear({ commandText: "/new " })).toBe("fresh-session");
   // A question, approval or queued edit owns the composer.
-  expect(clear({ freshSessionOffered: false })).toBe("refuse");
+  for (const owner of [{ requestPending: true }, { editingQueuedMessage: true }]) {
+    const freshSessionOffered = composerOffersFreshSession({
+      freshSessionSupported: true,
+      requestPending: false,
+      editingQueuedMessage: false,
+      canOperateThread: true,
+      connected: true,
+      ...owner,
+    });
+    expect(clear({ freshSessionOffered })).toBe("refuse");
+  }
   expect(clear({ freshSessionOffered: false, freshSessionSupported: false })).toBeNull();
   expect(clear({ holdsOnlyText: false })).toBeNull();
   expect(clear({ commandText: "/clear the cache" })).toBeNull();
 });
+
+it.each([
+  { canOperateThread: true, connected: true, offered: true },
+  { canOperateThread: false, connected: true, offered: false },
+  // Offline the grant is unknown and the send queues until it is known.
+  { canOperateThread: false, connected: false, offered: true },
+])(
+  "offers a fresh session to a session that can operate: $canOperateThread, connected: $connected",
+  ({ canOperateThread, connected, offered }) => {
+    expect(
+      composerOffersFreshSession({
+        freshSessionSupported: true,
+        requestPending: false,
+        editingQueuedMessage: false,
+        canOperateThread,
+        connected,
+      }),
+    ).toBe(offered);
+  },
+);
 
 it.each([
   { canSteer: true, editingQueuedRun: false, alternateModifier: true, mode: "steer" },

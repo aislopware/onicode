@@ -16,6 +16,14 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { deriveCanInterruptRunningThread } from "../session-logic";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@onicode/shared/git";
 
+/**
+ * The branch a picker query creates. Edge whitespace of any script goes, since no branch list can
+ * show it (an IME's U+3000 included); Git's own whitespace inside the name becomes a dash.
+ */
+export function resolveNewBranchName(query: string): string {
+  return sanitizeNewRefName(query.trim());
+}
+
 export function toBranchActionErrorMessage(error: unknown): string {
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }

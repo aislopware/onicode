@@ -173,6 +173,94 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
+    "Read\nReading\nRead\na pull request",
+    {
+      detail: msg(
+        "{status, select, inProgress {Reading a pull request} completed {Read a pull request} failed {Failed to read a pull request} declined {Declined to read a pull request} stopped {Stopped reading a pull request} other {Reading a pull request}}",
+      ),
+    },
+  ],
+  [
+    "List\nListing\nListed\npull requests",
+    {
+      detail: msg(
+        "{status, select, inProgress {Listing pull requests} completed {Listed pull requests} failed {Failed to list pull requests} declined {Declined to list pull requests} stopped {Stopped listing pull requests} other {Listing pull requests}}",
+      ),
+    },
+  ],
+  [
+    "Open\nOpening\nOpened\na pull request",
+    {
+      detail: msg(
+        "{status, select, inProgress {Opening a pull request} completed {Opened a pull request} failed {Failed to open a pull request} declined {Declined to open a pull request} stopped {Stopped opening a pull request} other {Opening a pull request}}",
+      ),
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na pull request",
+    {
+      detail: msg(
+        "{status, select, inProgress {Updating a pull request} completed {Updated a pull request} failed {Failed to update a pull request} declined {Declined to update a pull request} stopped {Stopped updating a pull request} other {Updating a pull request}}",
+      ),
+    },
+  ],
+  [
+    "Respond\nResponding\nResponded\non a pull request",
+    {
+      detail: msg(
+        "{status, select, inProgress {Responding on a pull request} completed {Responded on a pull request} failed {Failed to respond on a pull request} declined {Declined to respond on a pull request} stopped {Stopped responding on a pull request} other {Responding on a pull request}}",
+      ),
+    },
+  ],
+  [
+    "Review\nReviewing\nReviewed\na pull request",
+    {
+      detail: msg(
+        "{status, select, inProgress {Reviewing a pull request} completed {Reviewed a pull request} failed {Failed to review a pull request} declined {Declined to review a pull request} stopped {Stopped reviewing a pull request} other {Reviewing a pull request}}",
+      ),
+    },
+  ],
+  [
+    "Read\nReading\nRead\nCI logs",
+    {
+      detail: msg(
+        "{status, select, inProgress {Reading CI logs} completed {Read CI logs} failed {Failed to read CI logs} declined {Declined to read CI logs} stopped {Stopped reading CI logs} other {Reading CI logs}}",
+      ),
+    },
+  ],
+  [
+    "Re-run\nRe-running\nRe-ran\nCI",
+    {
+      detail: msg(
+        "{status, select, inProgress {Re-running CI} completed {Re-ran CI} failed {Failed to re-run CI} declined {Declined to re-run CI} stopped {Stopped re-running CI} other {Re-running CI}}",
+      ),
+    },
+  ],
+  [
+    "Merge\nMerging\nMerged\na pull request",
+    {
+      detail: msg(
+        "{status, select, inProgress {Merging a pull request} completed {Merged a pull request} failed {Failed to merge a pull request} declined {Declined to merge a pull request} stopped {Stopped merging a pull request} other {Merging a pull request}}",
+      ),
+    },
+  ],
+  [
+    "Use\nUsing\nUsed\nworkflow runs",
+    {
+      detail: msg(
+        "{status, select, inProgress {Using workflow runs} completed {Used workflow runs} failed {Failed to use workflow runs} declined {Declined to use workflow runs} stopped {Stopped using workflow runs} other {Using workflow runs}}",
+      ),
+    },
+  ],
+  [
+    "Submit\nSubmitting\nSubmitted\nthe result",
+    {
+      detail: msg(
+        "{status, select, inProgress {Submitting the result} completed {Submitted the result} failed {Failed to submit the result} declined {Declined to submit the result} stopped {Stopped submitting the result} other {Submitting the result}}",
+      ),
+    },
+  ],
+  [
     "Get\nGetting\nGot\norchestration capabilities",
     {
       detail: msg(

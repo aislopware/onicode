@@ -12,6 +12,7 @@ import {
   resolveDefaultWorktreeBaseBranch,
   resolveLocalCheckoutBranchMismatch,
   resolveLockedWorkspaceLabel,
+  resolveNewBranchName,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
@@ -427,6 +428,19 @@ describe("sanitizeNewRefName", () => {
   it("does not collapse dashes the user typed", () => {
     expect(sanitizeNewRefName("new - branch")).toBe("new---branch");
     expect(sanitizeNewRefName("foo--bar")).toBe("foo--bar");
+  });
+});
+
+describe("resolveNewBranchName", () => {
+  it.each([
+    ["new branch", "new-branch"],
+    ["fix\u3000", "fix"],
+    ["\u00a0fix\u00a0", "fix"],
+    [" new\u3000branch\t", "new\u3000branch"],
+    ["\u3000", ""],
+    ["\u00a0 \u2009", ""],
+  ])("creates %j as %j", (query, name) => {
+    expect(resolveNewBranchName(query)).toBe(name);
   });
 });
 

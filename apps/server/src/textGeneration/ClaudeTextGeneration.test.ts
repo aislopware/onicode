@@ -362,7 +362,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
   );
 
   it.effect.each([
-    { mimeType: "image/png", bytes: Buffer.from("hello"), sentAs: "image/png" },
     {
       mimeType: "IMAGE/PNG",
       bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -417,9 +416,13 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           type: "result",
           structured_output: { branch: "fix/login-button" },
         }),
-        // base64 of each image's first three bytes: "one", "two", "six".
-        stdinMustContain: '"data":"dHdv',
-        stdinMustNotContain: ['"media_type":"image/svg+xml"', '"data":"c2l4'],
+        // base64 of each image's JPEG signature and marker: "one", "two", "six".
+        stdinMustContain: '"data":"/9j/dHdv',
+        stdinMustNotContain: [
+          '"media_type":"image/svg+xml"',
+          '"data":"/9j/c2l4',
+          '"data":"AAAAGGZ0eXBoZWlj',
+        ],
       },
       (textGeneration) =>
         Effect.gen(function* () {
@@ -428,18 +431,47 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           const { attachmentsDir } = yield* ServerConfig.ServerConfig;
           yield* fs.makeDirectory(attachmentsDir, { recursive: true });
           const imageSize = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+          const jpeg = (marker: string) =>
+            Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(marker)]);
           const images = [
-            { id: "thread-1-claude-vector", mimeType: "image/svg+xml", head: "<svg/>", size: 6 },
-            { id: "thread-1-claude-one", mimeType: "image/png", head: "one", size: imageSize },
-            { id: "thread-1-claude-two", mimeType: "image/png", head: "two", size: imageSize },
-            { id: "thread-1-claude-six", mimeType: "image/png", head: "six", size: imageSize },
+            {
+              id: "thread-1-claude-vector",
+              mimeType: "image/svg+xml",
+              head: Buffer.from("<svg/>"),
+              size: 6,
+            },
+            // HEIC bytes under a PNG type: Claude rejects the block and keeps it in the session.
+            {
+              id: "thread-1-claude-heic",
+              mimeType: "image/png",
+              head: Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic")]),
+              size: 12,
+            },
+            {
+              id: "thread-1-claude-one",
+              mimeType: "image/png",
+              head: jpeg("one"),
+              size: imageSize,
+            },
+            {
+              id: "thread-1-claude-two",
+              mimeType: "image/png",
+              head: jpeg("two"),
+              size: imageSize,
+            },
+            {
+              id: "thread-1-claude-six",
+              mimeType: "image/png",
+              head: jpeg("six"),
+              size: imageSize,
+            },
           ];
           const extension = (mimeType: string) => (mimeType === "image/png" ? "png" : "svg");
           const paths = images.map((image) =>
             path.join(attachmentsDir, `${image.id}.${extension(image.mimeType)}`),
           );
           for (const [index, image] of images.entries()) {
-            yield* fs.writeFileString(paths[index]!, image.head);
+            yield* fs.writeFile(paths[index]!, image.head);
             yield* fs.truncate(paths[index]!, image.size);
           }
 
@@ -450,7 +482,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
               attachments: images.map((image) => ({
                 type: "image" as const,
                 id: image.id,
-                name: `${image.head}.${extension(image.mimeType)}`,
+                name: `${image.id}.${extension(image.mimeType)}`,
                 mimeType: image.mimeType,
                 sizeBytes: image.size,
               })),
@@ -485,7 +517,9 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       const attachmentId = "thread-1-claude-stream-json";
       const imagePath = path.join(attachmentsDir, `${attachmentId}.png`);
       yield* fs.makeDirectory(attachmentsDir, { recursive: true }).pipe(Effect.orDie);
-      yield* fs.writeFile(imagePath, Buffer.from("hello")).pipe(Effect.orDie);
+      yield* fs
+        .writeFile(imagePath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        .pipe(Effect.orDie);
       return yield* textGeneration
         .generateBranchName({
           cwd,
@@ -496,7 +530,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
               id: attachmentId,
               name: "screen.png",
               mimeType: "image/png",
-              sizeBytes: 5,
+              sizeBytes: 8,
             },
           ],
           modelSelection: {

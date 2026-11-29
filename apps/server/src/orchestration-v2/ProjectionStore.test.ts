@@ -116,6 +116,21 @@ const traceSqlStatements = () => {
   return { statements, tracer, queryTransactions };
 };
 
+/** The JSON functions a statement's program calls, sorted; none for fields an index answers. */
+const jsonCallsOf = Effect.fnUntraced(function* (statement: string) {
+  const program = yield* (yield* SqlClient.SqlClient).unsafe<{
+    readonly opcode: string;
+    readonly p4: unknown;
+  }>(`EXPLAIN ${statement}`, []);
+  return program
+    .filter(
+      (op) =>
+        (op.opcode === "Function" || op.opcode === "PureFunc") && String(op.p4).startsWith("json_"),
+    )
+    .map((op) => String(op.p4))
+    .sort();
+});
+
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
 const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -124,16 +139,12 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const indexRead = traceSqlStatements();
   const index = yield* store.listActiveShellIndex().pipe(Effect.withTracer(indexRead.tracer));
   // Migration 132's index answers every payload field the read selects, so no row is parsed.
-  const indexProgram = yield* (yield* SqlClient.SqlClient).unsafe<{
-    readonly opcode: string;
-    readonly p4: unknown;
-  }>(`EXPLAIN ${indexRead.statements[0]}`);
-  assert.deepEqual(
-    indexProgram
-      .filter((op) => op.opcode.startsWith("Function") && String(op.p4).startsWith("json_extract"))
-      .map((op) => op.p4),
-    [],
-  );
+  // Only the pull request link and remote subagent subqueries call a JSON function.
+  assert.deepEqual(yield* jsonCallsOf(indexRead.statements[0]!), [
+    "json_type(2)",
+    "json_type(2)",
+    "json_valid(1)",
+  ]);
   const { tracer, statements, queryTransactions } = traceSqlStatements();
   const activity = yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(tracer));
   assert.equal(activity.snapshotSequence, snapshot.snapshotSequence);
@@ -1724,6 +1735,53 @@ it.effect("shells report a queued user message, not a queued scheduled task or w
         id,
       );
     }
+    // A usage limit holds the queue, so the queued message is not about to start.
+    const limited = initial.runs[0]!;
+    yield* store.apply({
+      id: EventId.make("event:queued-user-run:limit"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: at,
+      payload: {
+        id: TurnItemId.make("queued-user-run:limit"),
+        threadId,
+        runId: limited.id,
+        nodeId: limited.rootNodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "failed",
+        title: "Usage limit reached",
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "error",
+        failure: {
+          class: "usage_limit",
+          message: "Plan limit reached.",
+          resetAt: "2099-01-01T00:00:00.000Z",
+          code: "usageLimitExceeded",
+          retryable: null,
+        },
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("event:queued-user-run:limit-run"),
+      type: "run.updated",
+      threadId,
+      occurredAt: at,
+      payload: { ...limited, status: "failed" },
+    });
+    assert.deepEqual(
+      [
+        (yield* store.getThreadShell(threadId))?.queuedUserRun,
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
+          .queuedUserRun,
+      ],
+      [false, false],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3804,6 +3862,77 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+
+    // Delegated needs both ids, as the shell reads it, and a malformed payload fails no list.
+    const sql = yield* SqlClient.SqlClient;
+    for (const name of ["delegated", "half-delegated", "malformed"]) {
+      yield* createThread({ name, settledDay: 1 });
+    }
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.delegatedFrom',
+        json_object('environmentId', 'environment:remote', 'threadId', 'thread:remote'))
+      WHERE thread_id = ${id("delegated")}
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.delegatedFrom',
+        json_object('environmentId', 'environment:remote'))
+      WHERE thread_id = ${id("half-delegated")}
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = '{broken'
+      WHERE thread_id = ${id("malformed")}
+    `;
+    const reads = traceSqlStatements();
+    const day2 = { settledAt: DateTime.formatIso(at(2)) };
+    const settled = yield* list(day2, 10).pipe(Effect.withTracer(reads.tracer));
+    assert.deepEqual(settled.threadIds, [id("half-delegated")]);
+    const counted = yield* list(day2, 0).pipe(Effect.withTracer(reads.tracer));
+    assert.deepEqual(counted.counts, [{ projectId: ProjectId.make("project:a"), count: 1 }]);
+    const active = new Map(
+      (yield* store.listActiveThreads().pipe(Effect.withTracer(reads.tracer))).map((entry) => [
+        entry.id,
+        entry,
+      ]),
+    );
+    assert.deepEqual(active.get(id("delegated"))?.delegatedFrom, {
+      environmentId: EnvironmentId.make("environment:remote"),
+      threadId: ThreadId.make("thread:remote"),
+      title: "",
+    });
+    assert.notProperty(active.get(id("half-delegated")), "delegatedFrom");
+    assert.deepInclude(active.get(id("malformed")), {
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id("malformed") },
+      settledOverride: null,
+      settledAt: null,
+      snoozedUntil: null,
+    });
+    // Migration 132's index answers every payload field these reads take, so no row is parsed.
+    const threadReads = reads.statements.filter((statement) =>
+      statement.includes("FROM orchestration_v2_projection_threads t"),
+    );
+    assert.lengthOf(threadReads, 3);
+    for (const statement of threadReads) {
+      assert.deepEqual(yield* jsonCallsOf(statement), [], statement);
+    }
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+        payload_json
+      ) VALUES ('subagent:older:malformed', ${id("a")}, NULL, 'node', 'codex', 'app_owned',
+        'running', ${DateTime.formatIso(now)}, '{broken')
+    `;
+    const shellIndex = yield* store.listActiveShellIndex();
+    assert.isFalse(shellIndex.find((entry) => entry.id === id("a"))?.hasRemoteTasks);
+    assert.equal(
+      shellIndex.find((entry) => entry.id === id("malformed"))?.lineage.rootThreadId,
+      id("malformed"),
+    );
+    // Sweeps over every thread skip it too.
+    assert.isNull(yield* store.getLimitRecoveryWakeAt(now));
+    assert.deepEqual(yield* store.getPullRequestLinkKeys, []);
+    assert.deepEqual(yield* store.getThreadWorktreePaths(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4418,6 +4547,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const updated = (yield* store.getThreadProjection(threadId)).runs[0];
       assert.equal(updated?.status, "completed");
       assert.equal(updated?.explicitQueue, true);
+      // A malformed stored payload has nothing to keep; the update replaces it.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET payload_json = '{broken' WHERE run_id = ${run.id}
+      `;
+      yield* update("over-malformed", { ...run, status: "failed", completedAt: now });
+      assert.equal((yield* store.getThreadProjection(threadId)).runs[0]?.status, "failed");
     }),
   );
   it.effect("records restart-cancelled work without regressing a run that completed since", () =>

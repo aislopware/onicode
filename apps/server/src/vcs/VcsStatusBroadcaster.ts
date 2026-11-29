@@ -64,7 +64,8 @@ const fileIdentity = (info: FileSystem.File.Info) =>
 
 // What a ref move changes: HEAD for a checkout, the branch ref for a soft reset, ref and index for a
 // commit. One move raises several events (Linux reports HEAD.lock's create and unlink as two
-// Removes), so an event refreshes only when this differs from what the previous event saw.
+// Removes), so an event refreshes only when this differs from what the previous event saw. A
+// commit can still refresh twice: its index write and its ref move are seen apart.
 export const checkoutState = Effect.fnUntraced(function* (
   headIdentity: string,
   headPath: string,

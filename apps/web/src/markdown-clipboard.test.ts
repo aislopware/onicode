@@ -41,6 +41,7 @@ const ELEMENT_NODE = 1;
 class FakeText {
   readonly nodeType = TEXT_NODE;
   readonly childNodes: ReadonlyArray<never> = [];
+  parentNode: FakeElement | null = null;
 
   constructor(readonly textContent: string) {}
 }
@@ -49,6 +50,7 @@ class FakeElement {
   readonly nodeType = ELEMENT_NODE;
   checked = false;
   readonly childNodes: Array<FakeElement | FakeText> = [];
+  parentNode: FakeElement | null = null;
   readonly classList = {
     contains: (name: string) => this.classNames.includes(name),
   };
@@ -72,6 +74,7 @@ class FakeElement {
   }
 
   append(...children: Array<FakeElement | FakeText>): this {
+    for (const child of children) child.parentNode = this;
     this.childNodes.push(...children);
     return this;
   }
@@ -290,6 +293,53 @@ describe("serializeRenderedMarkdownFragment", () => {
       math: true,
     });
     expect(paragraph.children.map(inline)).toEqual(expected);
+  });
+
+  it.each([
+    [
+      "an opener",
+      [new FakeText(String.raw`See C:\app\[id]\page.tsx`)],
+      String.raw`See C:\app\[id]\page.tsx`,
+    ],
+    ["a closer", [new FakeText(String.raw`C:\a\]b`)], String.raw`C:\a\]b`],
+    [
+      "a closer before prose brackets",
+      [new FakeText(String.raw`C:\a\]b and [WIP]`)],
+      String.raw`C:\a\]b and \[WIP]`,
+    ],
+    [
+      "a pair",
+      [new FakeText(String.raw`C:\x\[a and C:\y\]b`)],
+      String.raw`C:\x&#92;[a and C:\y&#92;]b`,
+    ],
+    [
+      "prose brackets before a closer",
+      [new FakeText(String.raw`See [WIP] in C:\a\]b`)],
+      String.raw`See \[WIP] in C:\a&#92;]b`,
+    ],
+    [
+      "prose brackets in another node",
+      [
+        new FakeText("See [WIP] in "),
+        new FakeElement("STRONG").append(new FakeText(String.raw`C:\a\]b`)),
+      ],
+      String.raw`See \[WIP] in **C:\a&#92;]b**`,
+    ],
+    [
+      "prose brackets before a closer in a <sup>",
+      [
+        new FakeText("See [WIP] in "),
+        new FakeElement("SUP").append(new FakeText(String.raw`C:\a\]b`)),
+      ],
+      String.raw`See \[WIP] in C:\a&#92;]b`,
+    ],
+  ])("copies a drive path as written unless it pairs as display math: %s", (_, nodes, expected) => {
+    const paragraph = new FakeElement("P").append(...nodes);
+    const copied = serializeRenderedMarkdownFragment(
+      asNode(new FakeElement("DIV").append(paragraph)),
+    );
+    expect(copied).toBe(expected);
+    expect(textOf(readBack(copied, { math: true }))).toBe(paragraph.textContent);
   });
 
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {

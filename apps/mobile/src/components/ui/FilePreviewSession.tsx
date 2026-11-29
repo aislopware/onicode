@@ -106,6 +106,7 @@ function ResolvedFilePreview(
     readonly source: FilePreviewSource;
     readonly onRequestClose: () => void;
     readonly onOpenError?: (error: unknown) => void;
+    readonly onPresent: (isFinished: () => boolean) => void;
     readonly onDraw?: (item: FilePreviewItem) => void;
   },
 ) {
@@ -174,6 +175,7 @@ function ResolvedFilePreview(
       <Viewer
         source={{ kind: "image", images, selectedIndex }}
         onRequestClose={props.onRequestClose}
+        onPresent={props.onPresent}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
         {...(onDraw
           ? {
@@ -229,6 +231,7 @@ function ResolvedFilePreview(
       }}
       onRequestClose={props.onRequestClose}
       onOpenError={onOpenError}
+      onPresent={props.onPresent}
     />
   );
 }
@@ -244,51 +247,45 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       ? null
       : { ...props.source, gallery: filePreviewGallery(props.source, group) };
   usePreviewPresentation(source && filePreviewKey(source), props.onRequestClose);
-  // A caller may rebuild `source` on every render, so a new object for the same item reopens it
-  // only after the viewer's close went through here; until then it is the presentation still open.
+  // A tap can land after the native viewer closed but before its close reached the caller, which
+  // still holds the same item; that tap only opens a new viewer under a new key.
+  // Only a viewer that presented and has since closed reopens; one still resolving never does.
   const [opening, setOpening] = useState<{
     readonly source: FilePreviewModalProps["source"];
     readonly count: number;
-    readonly closed: boolean;
-  }>({ source: props.source, count: 0, closed: false });
+    readonly presented: { readonly isFinished: () => boolean } | null;
+  }>({ source: props.source, count: 0, presented: null });
   if (opening.source !== props.source) {
-    const reopened =
-      opening.closed &&
+    const sameItem =
       opening.source !== null &&
       props.source !== null &&
       filePreviewKey(opening.source) === filePreviewKey(props.source);
+    const reopened = sameItem && opening.presented?.isFinished() === true;
     setOpening({
       source: props.source,
       count: opening.count + (reopened ? 1 : 0),
-      closed: false,
+      presented: sameItem && !reopened ? opening.presented : null,
     });
   }
   const { count } = opening;
-  const markClosed = () =>
-    setOpening((current) => (current.count === count ? { ...current, closed: true } : current));
-  const onRequestClose = () => {
-    markClosed();
-    props.onRequestClose();
-  };
-  const { onDraw } = props;
+  const onPresent = (isFinished: () => boolean) =>
+    setOpening((current) =>
+      current.count === count && current.presented === null
+        ? { ...current, presented: { isFinished } }
+        : current,
+    );
 
   if (!source) return null;
   return (
     <ResolvedFilePreview
-      key={`${count}:${filePreviewKey(source)}`}
+      key={`${opening.count}:${filePreviewKey(source)}`}
       source={source}
-      onRequestClose={onRequestClose}
+      onRequestClose={props.onRequestClose}
       progressiveGallery={props.progressiveGallery}
       Viewer={props.Viewer}
+      onPresent={onPresent}
       {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
-      {...(onDraw
-        ? {
-            onDraw: (item: FilePreviewItem) => {
-              markClosed();
-              onDraw(item);
-            },
-          }
-        : {})}
+      {...(props.onDraw ? { onDraw: props.onDraw } : {})}
     />
   );
 }

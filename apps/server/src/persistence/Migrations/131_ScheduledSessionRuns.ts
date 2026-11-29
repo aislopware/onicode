@@ -17,13 +17,14 @@ export default Effect.gen(function* () {
   yield* sql`
     UPDATE orchestration_v2_projection_provider_threads
     SET payload_json = json_set(payload_json, '$.scheduledSession', json('true'))
-    WHERE provider_thread_id IN (
+    WHERE json_valid(payload_json) AND provider_thread_id IN (
       SELECT conversation.provider_thread_id
       FROM orchestration_v2_projection_provider_threads AS conversation
       INNER JOIN orchestration_v2_projection_runs AS fresh
         ON fresh.thread_id = conversation.thread_id
         AND fresh.ordinal = conversation.first_run_ordinal
-      WHERE json_valid(fresh.payload_json) AND json_extract(fresh.payload_json, '$.freshContext') = 1
+      WHERE CASE WHEN json_valid(fresh.payload_json)
+          THEN json_extract(fresh.payload_json, '$.freshContext') END = 1
         AND (
           SELECT CASE WHEN json_valid(prompt.payload_json)
             THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
@@ -40,9 +41,11 @@ export default Effect.gen(function* () {
     SET scheduled_session = 1
     WHERE run.provider_thread_id IN (
       SELECT provider_thread_id FROM orchestration_v2_projection_provider_threads
-      WHERE json_valid(payload_json) AND json_extract(payload_json, '$.scheduledSession') = 1
+      WHERE CASE WHEN json_valid(payload_json)
+        THEN json_extract(payload_json, '$.scheduledSession') END = 1
     ) OR (
-      json_valid(run.payload_json) AND json_extract(run.payload_json, '$.freshContext') = 1
+      CASE WHEN json_valid(run.payload_json)
+        THEN json_extract(run.payload_json, '$.freshContext') END = 1
       AND NOT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS conversation
         WHERE conversation.provider_thread_id = run.provider_thread_id

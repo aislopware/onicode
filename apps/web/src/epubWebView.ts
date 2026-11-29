@@ -53,7 +53,12 @@ let book: Book | undefined;
 let assets: string[] = [];
 let shown: number | undefined;
 let shownTitle: string | null = null;
-let target: { readonly index: number; readonly anchor: string | null } | undefined;
+let shownPage: Awaited<ReturnType<Book["page"]>> | undefined;
+/** Where the shown chapter's next load lands: a reload's scroll offset, else the anchor last shown. */
+let shownAnchor: string | undefined;
+let reloadTop: number | undefined;
+/** The shown frame has rendered its chapter; before that its scroll offset means nothing. */
+let frameLoaded = false;
 let requested = 0;
 let dark = false;
 let readingZoom = 1;
@@ -184,10 +189,11 @@ function narrationAudio() {
 export async function show(index: number, anchor?: string | null) {
   const current = book;
   if (!current) return;
-  target = { index, anchor: anchor ?? null };
   const request = ++requested;
   if (index === shown && frame?.contentDocument?.body) {
-    goToAnchor(frame.contentDocument, anchor ?? undefined);
+    shownAnchor = anchor ?? undefined;
+    reloadTop = undefined;
+    goToAnchor(frame.contentDocument, shownAnchor);
     post({ type: "page", index, title: shownTitle, anchor: anchor ?? null });
     return;
   }
@@ -208,9 +214,13 @@ export async function show(index: number, anchor?: string | null) {
   assets = page.assets;
   shown = index;
   shownTitle = page.title ?? null;
+  shownPage = page;
+  shownAnchor = anchor ?? undefined;
+  reloadTop = undefined;
+  frameLoaded = false;
   post({ type: "page", index, title: shownTitle, anchor: anchor ?? null });
   const fixed = page.fixed;
-  const darkPage = dark && !page.styles?.length && !fixed;
+  const darkPage = darkChapter(page);
   if (fitFixed) removeEventListener("resize", fitFixed);
   fitFixed = undefined;
   container?.remove();
@@ -253,7 +263,10 @@ export async function show(index: number, anchor?: string | null) {
     if (!doc?.body) return;
     prepareEpubDocument(doc);
     if (!fixed) doc.documentElement.style.setProperty("zoom", String(readingZoom), "important");
-    goToAnchor(doc, anchor ?? undefined);
+    if (reloadTop === undefined) goToAnchor(doc, shownAnchor);
+    else doc.defaultView?.scrollTo(0, reloadTop);
+    reloadTop = undefined;
+    frameLoaded = true;
     doc.addEventListener("click", (click) => {
       const target = click.target;
       if (!(target instanceof doc.defaultView!.Element)) return;
@@ -278,15 +291,28 @@ export async function show(index: number, anchor?: string | null) {
   frame = next;
 }
 
-/** Restyles the page in place; a dark switch rerenders the current chapter, as desktop does. */
+/** A chapter with no styles of its own follows the app's dark theme. */
+function darkChapter(page: Awaited<ReturnType<Book["page"]>>) {
+  return dark && !page.styles?.length && !page.fixed;
+}
+
+/**
+ * Restyles the page in place. A dark switch reloads the chapter in its frame, as desktop does,
+ * so its narration keeps playing.
+ */
 export function theme(next: { readonly dark: boolean; readonly background: string }) {
   document.documentElement.style.background = next.background;
   document.body.style.background = next.background;
   if (next.dark === dark) return;
+  const before = shownPage && darkChapter(shownPage);
   dark = next.dark;
-  if (!target) return;
-  shown = undefined;
-  void show(target.index, target.anchor);
+  if (!shownPage || !frame) return;
+  const darkPage = darkChapter(shownPage);
+  if (darkPage === before) return;
+  if (frameLoaded) reloadTop ??= frame.contentWindow?.scrollY ?? 0;
+  frameLoaded = false;
+  frame.style.background = darkPage ? "transparent" : "#fff";
+  frame.srcdoc = epubSource(shownPage, darkPage);
 }
 
 export function stop() {
@@ -303,7 +329,10 @@ export function stop() {
   container = undefined;
   frame = undefined;
   shown = undefined;
-  target = undefined;
+  shownPage = undefined;
+  shownAnchor = undefined;
+  reloadTop = undefined;
+  frameLoaded = false;
   for (const url of assets) URL.revokeObjectURL(url);
   assets = [];
   book = undefined;

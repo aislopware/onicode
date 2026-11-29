@@ -1574,6 +1574,47 @@ export function deriveComposerSendTitle(
 }
 
 /**
+ * As the server's shell has it: a queued run of the user's own message, unless a usage limit
+ * holds the queue.
+ */
+function deriveQueuedUserRun(
+  projection: Pick<
+    ThreadStructure,
+    "thread" | "runs" | "messages" | "turnItems" | "providerSessions"
+  >,
+): boolean {
+  // The server's shell reads the most recently updated session; a live upsert can leave the
+  // client's list out of that order.
+  let session: ThreadStructure["providerSessions"][number] | undefined;
+  for (const candidate of projection.providerSessions) {
+    if (candidate.providerInstanceId !== projection.thread.providerInstanceId) continue;
+    if (
+      session === undefined ||
+      DateTime.toEpochMillis(candidate.updatedAt) > DateTime.toEpochMillis(session.updatedAt)
+    ) {
+      session = candidate;
+    }
+  }
+  const sessionError = session?.lastError ?? null;
+  if (
+    usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) !== null
+  ) {
+    return false;
+  }
+  return projection.runs.some(
+    (run) =>
+      run.status === "queued" &&
+      projection.messages.some(
+        (message) =>
+          message.id === run.userMessageId &&
+          message.notification === undefined &&
+          message.delegatedCompletion === undefined &&
+          message.scheduledTaskId === undefined,
+      ),
+  );
+}
+
+/**
  * A thread shell built from its loaded detail, for direct links that hydrate the detail first.
  * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
  */
@@ -1603,6 +1644,7 @@ export function presentThreadShellFromProjection(
       latestVisibleMessage: null,
       latestUserMessageAt:
         projection.messages.findLast((message) => message.role === "user")?.updatedAt ?? null,
+      queuedUserRun: deriveQueuedUserRun(projection),
       hasActionableProposedPlan: projection.plans.some(
         (plan) => plan.kind === "proposed_plan" && plan.status === "active",
       ),
