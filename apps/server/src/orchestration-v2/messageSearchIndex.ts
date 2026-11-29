@@ -52,9 +52,11 @@ const readableText = (row: string) =>
   `COALESCE(${row}.search_text, json_extract(${row}.payload_json, '$.text'))`;
 
 // A file mention stores `__init__.py` as `[\_\_init\_\_.py](...)`; the index holds
-// such a link as its label reads, so search finds the name as typed. An unescaped `[`
-// must close, as in ThreadSearch, so an unclosed one before a link starts no label.
-const LINK_LABEL = /!?\[((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)\]\([^)\s]*\)/g;
+// such a link as its label reads, so search finds the name as typed. Links are read as
+// ThreadSearch's MARKDOWN_LINK reads them: an unescaped `[` must close, and an address
+// may hold balanced or backslash-escaped parentheses.
+const LINK_LABEL =
+  /!?\[((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\)/g;
 // Sent file mentions write a label's brackets as &#91; and &#93;; older ones escaped them.
 const MARKDOWN_ESCAPE = /\\([!-/:-@[-`{-~])|&#9(1|3);/g;
 

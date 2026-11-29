@@ -5215,3 +5215,4 @@ bf3dec9b5b	take	taken as is
 8ce22420f9	take	taken as is
 b1960d24f6	take	CONFLICT in test imports only: kept Onicode's defaultThemeSelection import; stock-theme row uses Onicode's BUILT_IN_THEME_ID ("onicode") instead of upstream's empty id, so it exercises Onicode's built-in path
 641125496a	take	taken as is
+82dc9edcf9	take	CONFLICT: kept Onicode's LINK_LABEL label part (escapes, unclosed brackets, from 5fff81d1bc) and its single capture group; adopted upstream's address part with balanced parentheses, so the index regex now equals ThreadSearch's MARKDOWN_LINK
