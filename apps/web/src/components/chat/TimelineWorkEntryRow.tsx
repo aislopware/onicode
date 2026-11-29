@@ -21,7 +21,10 @@ import {
   workEntryViewedImagePath,
 } from "@onicode/client-runtime/work-log/presentation";
 import { oniToolResultIndicatesFailure } from "@onicode/client-runtime/oniToolSummary";
-import { turnItemNeedsDetailFetch } from "@onicode/client-runtime/work-log/item-detail";
+import {
+  turnItemHasDetail,
+  turnItemNeedsDetailFetch,
+} from "@onicode/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useState, type KeyboardEvent } from "react";
@@ -79,7 +82,6 @@ import {
   sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
-import { inspectorHasDetail } from "./V2ItemInspector.logic";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const rawThreadId = threadReadTargetId(entry);
@@ -515,7 +517,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           : Boolean(
               viewedImage ||
               workEntry.questionAnswer ||
-              inspectorHasDetail(workEntry.projectedItem.item),
+              turnItemHasDetail(workEntry.projectedItem.item),
             );
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",

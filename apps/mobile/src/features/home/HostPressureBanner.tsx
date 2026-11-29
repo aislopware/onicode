@@ -1,14 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
+import {
+  canHideHostPressureUntilClear,
+  type HostPressureHide,
+  hideHostPressure,
+} from "@onicode/client-runtime/host-pressure-dismissals";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import {
   type EnvironmentId,
+  HOST_PRESSURE_KINDS,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
   type RunId,
   hostPressureRanking,
-  severeHostPressureKinds,
 } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -17,11 +22,13 @@ import { Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
+import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { saveMobilePreferences } from "../../state/preferences";
 import { hostPressureAlertAtom, type StrainedHost } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
@@ -44,6 +51,7 @@ export function HostPressureDetails(props: { readonly environmentId: Environment
       className="gap-2 rounded-2xl border border-border bg-card px-3.5 py-3"
     >
       <SingleMachineDetails entry={entry} />
+      <DismissNotice strained={[entry]} />
     </View>
   );
 }
@@ -63,6 +71,7 @@ export function HostPressureMachines(props: {
       className="mb-6 gap-2 rounded-2xl border border-border bg-card px-3.5 py-3"
     >
       <MachinesDetails strained={alert.strained} onOpenEnvironment={props.onOpenEnvironment} />
+      <DismissNotice strained={alert.strained} />
     </View>
   );
 }
@@ -116,7 +125,7 @@ function SingleMachineDetails(props: { readonly entry: StrainedHost }) {
   const { pressure } = props.entry;
   return (
     <>
-      {severeHostPressureKinds(pressure).map((kind) => (
+      {props.entry.kinds.map((kind) => (
         <View key={kind} className="gap-1">
           <WarningTitle title={kindTitle(gt, kind, null)} />
           <AppText textRole="caption" className="text-foreground-muted">
@@ -137,8 +146,8 @@ function MachinesDetails(props: {
   const gt = useGT();
   const resolve = useMessages();
   const locale = useFormattingLocale();
-  const kinds = (["memory", "disk", "cpu", "io"] as const).filter((kind) =>
-    props.strained.some((entry) => entry.pressure[kind] === "severe"),
+  const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
+    props.strained.some((entry) => entry.kinds.includes(kind)),
   );
   return (
     <>
@@ -173,9 +182,7 @@ function MachinesDetails(props: {
               </AppText>
               {kinds.length > 1 ? (
                 <AppText textRole="caption" className="text-foreground-muted">
-                  {severeHostPressureKinds(entry.pressure)
-                    .map((kind) => kindTitle(gt, kind, null))
-                    .join(" · ")}
+                  {entry.kinds.map((kind) => kindTitle(gt, kind, null)).join(" · ")}
                 </AppText>
               ) : null}
             </View>
@@ -190,6 +197,52 @@ function MachinesDetails(props: {
         </View>
       ))}
     </>
+  );
+}
+
+/** Hides the warnings this card shows, on this device only. */
+function DismissNotice(props: { readonly strained: ReadonlyArray<StrainedHost> }) {
+  const gt = useGT();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const hide = (choice: HostPressureHide) =>
+    void savePreferences({
+      // The press time, not the minute tick, so an hour is a full hour.
+      transform: (current) => ({
+        hostPressureDismissals: hideHostPressure(
+          current.hostPressureDismissals ?? [],
+          props.strained,
+          choice,
+          Date.now(),
+        ),
+      }),
+    });
+  const choices: Array<{ id: HostPressureHide; title: string }> = [
+    ...(canHideHostPressureUntilClear(props.strained)
+      ? [{ id: "untilClear" as const, title: gt("Until it clears") }]
+      : []),
+    { id: "hour", title: gt("For 1 hour") },
+    { id: "tomorrow", title: gt("Until tomorrow") },
+  ];
+  return (
+    <Menu
+      title={gt("Dismiss notice")}
+      actions={choices}
+      onPressAction={({ nativeEvent }) => {
+        const choice = choices.find((entry) => entry.id === nativeEvent.event);
+        if (choice !== undefined) hide(choice.id);
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Dismiss notice")}
+        className="flex-row items-center gap-2 border-t border-border pt-2 active:opacity-70"
+      >
+        <SymbolView name="eye.slash" size={14} tintColorClassName="accent-icon-muted" />
+        <AppText textRole="footnote" className="font-oni-medium text-foreground-muted">
+          {gt("Dismiss notice")}
+        </AppText>
+      </Pressable>
+    </Menu>
   );
 }
 

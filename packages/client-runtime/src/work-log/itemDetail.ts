@@ -295,6 +295,15 @@ export function turnItemOutputImages(
   }));
 }
 
+/** The row label already shows a search pattern unless the provider titled the search itself. */
+export function fileSearchDetailShowsPattern(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "file_search" }>,
+): boolean {
+  const pattern = item.pattern?.trim();
+  const title = item.title?.trim();
+  return Boolean(pattern && title && !title.includes(pattern));
+}
+
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
@@ -312,7 +321,7 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "handoff":
       return true;
     case "file_search":
-      return (item.results?.length ?? 0) > 0 || Boolean(item.pattern?.trim());
+      return (item.results?.length ?? 0) > 0 || fileSearchDetailShowsPattern(item);
     case "web_search":
       return (item.results?.length ?? 0) > 0 || (item.patterns?.length ?? 0) > 0;
     case "dynamic_tool":

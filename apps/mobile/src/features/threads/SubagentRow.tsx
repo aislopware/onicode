@@ -8,6 +8,7 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
 } from "@onicode/client-runtime/state/subagent-display";
+import { currentSubagentModel } from "@onicode/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@onicode/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@onicode/contracts";
 import { msg, T, useMessages, Var } from "gt-react-native";
@@ -26,6 +27,7 @@ type SubagentRowSubagent = Pick<
   OrchestrationV2Subagent,
   | "threadId"
   | "childThreadId"
+  | "origin"
   | "model"
   | "modelSelection"
   | "driver"
@@ -133,25 +135,37 @@ function SubagentMetadata(props: {
       acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
     };
   });
+  const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
+  const childRef =
+    subagent.childThreadId !== null
+      ? scopeThreadRef(environmentId, subagent.childThreadId)
+      : subagent.remoteChild
+        ? scopeThreadRef(subagent.remoteChild.environmentId, subagent.remoteChild.threadId)
+        : null;
+  const child = useThreadShell(childRef)?.source;
+  const current = currentSubagentModel(subagent, child);
   const provider = providers.find(
-    (candidate) => candidate.instanceId === subagent.providerInstanceId,
+    (candidate) => candidate.instanceId === current.providerInstanceId,
   );
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
   // A remote task's own driver is only a "remote" label.
+  // A task switched to a provider this list lacks gets no driver, not the spawn-time one.
   const driver =
-    provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined);
-  const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
-  const child = useThreadShell(
-    subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
-  )?.source;
+    provider?.driver ??
+    (subagent.remoteChild === undefined &&
+    current.providerInstanceId === subagent.providerInstanceId
+      ? subagent.driver
+      : undefined);
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
-  const childProject = useProject(child ? scopeProjectRef(environmentId, child.projectId) : null);
-  const selection = subagent.modelSelection;
+  const childProject = useProject(
+    child && childRef ? scopeProjectRef(childRef.environmentId, child.projectId) : null,
+  );
+  const selection = current.modelSelection;
   const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
     {
-      model: subagent.model,
+      model: current.model,
       modelSelection: selection,
       provider,
       parentThread: parent,

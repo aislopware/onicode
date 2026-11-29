@@ -301,6 +301,37 @@ export function workflowMemberModelSelection(
   };
 }
 
+/**
+ * The model a task runs on now. An app-owned task is its own thread, whose model and Fast mode
+ * can change after the spawn-time record; a provider-native child thread only mirrors the provider.
+ */
+export function currentSubagentModel(
+  agent: {
+    readonly origin: OrchestrationV2Subagent["origin"];
+    readonly model: string | null;
+    readonly providerInstanceId: ModelSelection["instanceId"];
+    readonly modelSelection?: ModelSelection | undefined;
+  },
+  childThread: { readonly modelSelection?: ModelSelection | undefined } | null | undefined,
+): {
+  readonly model: string | null;
+  readonly providerInstanceId: ModelSelection["instanceId"];
+  readonly modelSelection: ModelSelection | undefined;
+} {
+  const selection = agent.origin === "app_owned" ? childThread?.modelSelection : undefined;
+  return selection === undefined
+    ? {
+        model: agent.model,
+        providerInstanceId: agent.providerInstanceId,
+        modelSelection: agent.modelSelection,
+      }
+    : {
+        model: selection.model,
+        providerInstanceId: selection.instanceId,
+        modelSelection: selection,
+      };
+}
+
 export function projectedSubagentsToRuntime(
   subagents: ReadonlyArray<{
     readonly id: string;

@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import {
   countSubagentsAwaitedFromEarlierRuns,
   countSubagentsBlockingRun,
+  currentSubagentModel,
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
@@ -461,5 +462,37 @@ describe("countSubagentsBlockingRun", () => {
         true,
       ),
     ).toBe(2);
+  });
+});
+
+describe("currentSubagentModel", () => {
+  it("follows an app-owned task's own thread and keeps the record otherwise", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const spawned = {
+      origin: "app_owned" as const,
+      model: "claude-opus-5",
+      providerInstanceId: claude,
+      modelSelection: { instanceId: claude, model: "claude-opus-5", options: [] },
+    };
+    const codex = ProviderInstanceId.make("codex");
+    const switched = {
+      instanceId: codex,
+      model: "gpt-6.2",
+      options: [{ id: "fastMode", value: true }],
+    };
+    expect(currentSubagentModel(spawned, { modelSelection: switched })).toEqual({
+      model: "gpt-6.2",
+      providerInstanceId: codex,
+      modelSelection: switched,
+    });
+    const recorded = {
+      model: spawned.model,
+      providerInstanceId: claude,
+      modelSelection: spawned.modelSelection,
+    };
+    expect(currentSubagentModel(spawned, null)).toEqual(recorded);
+    expect(
+      currentSubagentModel({ ...spawned, origin: "provider_native" }, { modelSelection: switched }),
+    ).toEqual(recorded);
   });
 });

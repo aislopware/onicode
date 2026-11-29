@@ -95,4 +95,19 @@ describe("MobilePreferencesStore", () => {
       expect(unreadable.stored).toEqual(Option.some(optedIn));
     }),
   );
+
+  it.effect("keeps hidden machine load warnings and drops malformed ones", () =>
+    Effect.gen(function* () {
+      const hidden = { environmentId: "studio", kind: "cpu", since: 1_000, until: null };
+      const result = yield* loadWith({
+        stored: Option.some(
+          JSON.stringify({
+            hostPressureDismissals: [hidden, { environmentId: "studio", kind: "gpu" }, "cpu"],
+          }),
+        ),
+        save: false,
+      });
+      expect(result.loaded.hostPressureDismissals).toEqual([hidden]);
+    }),
+  );
 });

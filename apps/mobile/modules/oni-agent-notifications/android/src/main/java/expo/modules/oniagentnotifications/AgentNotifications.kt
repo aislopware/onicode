@@ -56,6 +56,7 @@ object AgentNotifications {
   private const val ACTIVITY_TAG = "oni-agent-activity"
   private const val ALERT_TAG = "oni-agent-alert"
   private const val ENVIRONMENT_PREFIX = "environment:"
+  private const val THREAD_ALERT_TIMES = "threadAlertTimes"
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
   private const val MAX_LIFETIME_MS = 24 * 60 * 60 * 1000L
@@ -189,7 +190,8 @@ object AgentNotifications {
       )
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
-      if (!onScreen) {
+      val current = advanceThreadAlert(prefs, data)
+      if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)
       }
       prefs.edit().putString(
@@ -197,7 +199,7 @@ object AgentNotifications {
         (seen.takeLast(63) + alertId).joinToString("\n")
       ).apply()
       // Android drops posts to a blocked channel, so that alert shows nothing.
-      return !onScreen && (
+      return !onScreen && current && (
         Build.VERSION.SDK_INT < 26 ||
           manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
           NotificationManager.IMPORTANCE_NONE
@@ -220,11 +222,6 @@ object AgentNotifications {
     // One machine's threads gather in one stack.
     val group = "$ALERT_TAG:${data["environment_id"].orEmpty()}"
     val updatedAt = data["updated_at"]?.toLongOrNull() ?: 0L
-    val shown = manager(context).activeNotifications.firstOrNull {
-      it.tag == ALERT_TAG && it.id == id
-    }
-    // Pushes can arrive out of order; a late one must not put older news over newer.
-    if (shown != null && shown.notification.`when` > updatedAt) return
     val notification = base(context, ALERT_CHANNEL)
       .setWhen(updatedAt)
       .setContentTitle(title).setContentText(body)
@@ -258,6 +255,25 @@ object AgentNotifications {
         .build()
       manager(context).notify("$ALERT_TAG-summary:$group", 0, summary)
     }
+  }
+
+  /**
+   * Pushes can arrive out of order; a late one must not post older news for a thread, even once
+   * its newer alert was dismissed. The newest time per thread is kept for the last 64 threads.
+   */
+  private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
+    val path = data["alert_path"]?.takeIf { it.startsWith("/threads/") } ?: return true
+    val at = data["updated_at"]?.toLongOrNull() ?: return true
+    val times = prefs.getString(THREAD_ALERT_TIMES, null)?.lines().orEmpty()
+      .mapNotNull { line ->
+        val parts = line.split('\t', limit = 2)
+        parts.getOrNull(1)?.let { key -> parts[0].toLongOrNull()?.let { key to it } }
+      }
+      .toMap()
+    if (at < (times[path] ?: Long.MIN_VALUE)) return false
+    val kept = (times - path).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
+    prefs.edit().putString(THREAD_ALERT_TIMES, (kept + "$at\t$path").joinToString("\n")).apply()
+    return true
   }
 
   private fun updateActivity(
