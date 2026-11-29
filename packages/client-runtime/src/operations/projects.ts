@@ -11,7 +11,11 @@ import type {
   SourceControlRepositoryInfo,
 } from "@onicode/contracts";
 import { SourceControlProviderKind } from "@onicode/contracts";
-import { cloneUrlRepositoryPath, isScpLikeCloneUrl } from "@onicode/shared/cloneUrl";
+import {
+  cloneUrlRepositoryPath,
+  isScpLikeCloneUrl,
+  withoutScpQuery,
+} from "@onicode/shared/cloneUrl";
 import {
   isAbsolutePath,
   isExplicitRelativePath,
@@ -244,7 +248,9 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   // paths keep a literal `#` in the repository name.
   const isRemote = trimmed.includes("://") || (!isHostPath(trimmed) && /^[^/\\]+:/.test(trimmed));
   const withoutQuery = isRemote
-    ? trimmed.split(isScpLikeCloneUrl(trimmed) ? "?" : /[?#]/, 1)[0]!
+    ? isScpLikeCloneUrl(trimmed)
+      ? withoutScpQuery(trimmed)
+      : trimmed.split(/[?#]/, 1)[0]!
     : trimmed;
   const schemeIndex = withoutQuery.indexOf("://");
   const hasHost = schemeIndex >= 0 || /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery);
