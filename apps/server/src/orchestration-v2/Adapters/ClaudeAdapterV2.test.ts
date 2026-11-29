@@ -2372,11 +2372,17 @@ describe("ClaudeAdapterV2 user tools", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer secret-claude-token",
           browserToolsAvailable: true,
+          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
           tools: {
             servers: [
               {
                 name: "docs",
                 transport: { type: "stdio", command: "npx", args: ["docs-mcp"], env: [] },
+              },
+              // Onicode's own browser server replaces a user server of that name.
+              {
+                name: "browser",
+                transport: { type: "stdio", command: "my-browser-mcp", args: [], env: [] },
               },
             ],
             disabledSkills: ["grill-me"],
@@ -2408,7 +2414,11 @@ describe("ClaudeAdapterV2 user tools", () => {
 
         assert.deepInclude(openedOptions?.mcpServers ?? {}, {
           docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
+          browser: { type: "stdio", command: "obu", args: ["mcp"], env: {} },
         });
+        // Only Onicode's own servers are pre-approved; the user's follow the permission mode.
+        assert.include(openedOptions?.allowedTools ?? [], "mcp__browser__*");
+        assert.notInclude(openedOptions?.allowedTools ?? [], "mcp__docs__*");
         const settings = openedOptions?.settings;
         assert.deepEqual(typeof settings === "object" ? settings.skillOverrides : undefined, {
           "grill-me": "off",

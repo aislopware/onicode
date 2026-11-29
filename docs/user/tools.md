@@ -32,14 +32,20 @@ environment's secret store and rewrites the entry in its own form, with the valu
 it. If the secret store can't take a value, it stays in the file, the server log says so, and the
 next load tries again. Secrets are stored under the server's name, so after renaming a server its
 secret values show as empty again; write them in once more. Set `"enabled": false` on a server to
-switch it off without removing it. The names `onicode`, `onicode-direct`, `computer` and `browser`
-are taken by Onicode's own servers.
+switch it off without removing it. The names `onicode` and `onicode-direct` are taken by Onicode's
+own servers. While computer use or browser use is on, Onicode's own `computer` or `browser` server
+replaces one of yours with that name.
 
 These servers come on top of the ones each agent loads from its own config, which Onicode never
 edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Onicode starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.
+
+Antigravity loads every server's tools at the start of a session and keeps only as many as fit its
+tool budget, so a large server can lose tools. Its Gemini models also refuse a turn when one tool
+definition is malformed. If Antigravity turns start failing after you add a server, switch that
+server off for the project with `"enabled": false`.
 
 ## Skills
 

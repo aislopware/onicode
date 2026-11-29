@@ -1503,6 +1503,20 @@ describe("AcpRegistryAdapterV2", () => {
           browserToolsAvailable: false,
           computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
           browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
+          // A user server named like Onicode's own gives way to it while browser use is on.
+          tools: {
+            servers: ["linear", "browser"].map((name) => ({
+              name,
+              transport: {
+                type: "stdio" as const,
+                command: `${name}-mcp-not-installed`,
+                args: [],
+                env: [],
+              },
+            })),
+            disabledSkills: [],
+            fingerprint: "linear,browser",
+          },
         };
         yield* mcpSessions.set({ ...mcpSession, authorizationHeader: "Bearer opened-token" });
         const adapter = yield* makeAcpRegistryAdapterV2({
@@ -1574,6 +1588,7 @@ describe("AcpRegistryAdapterV2", () => {
         env: [{ name: "CUA", value: "1" }],
       };
       const browser = { name: "browser", command: "obu", args: ["mcp"], env: [] };
+      const linear = { name: "linear", command: "linear-mcp-not-installed", args: [], env: [] };
       const plainHttp = (authorization: string) => [
         {
           type: "http",
@@ -1581,6 +1596,7 @@ describe("AcpRegistryAdapterV2", () => {
           url: endpoint,
           headers: [{ name: "Authorization", value: authorization }],
         },
+        linear,
         computer,
         browser,
       ];
@@ -1594,6 +1610,7 @@ describe("AcpRegistryAdapterV2", () => {
             { name: "oni-tool-exposure", value: "deferred" },
           ],
         },
+        linear,
         computer,
         browser,
       ];
@@ -1608,6 +1625,7 @@ describe("AcpRegistryAdapterV2", () => {
             { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: authorization },
           ],
         },
+        linear,
         computer,
         browser,
       ];
@@ -1616,7 +1634,12 @@ describe("AcpRegistryAdapterV2", () => {
         yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { ONICODE_ACP_MCP_HTTP: "1" }),
         { new: http("Bearer opened-token"), load: http("Bearer rotated-token") },
       );
-      const acp = [{ type: "acp", name: "onicode", serverId: "onicode" }, computer, browser];
+      const acp = [
+        { type: "acp", name: "onicode", serverId: "onicode" },
+        linear,
+        computer,
+        browser,
+      ];
       assert.deepEqual(
         yield* sessionMcpServers(
           { agentId: "github-copilot-cli" },
