@@ -106,6 +106,17 @@ it("reads the served Onicode home and log back out of a rendered unit, plist, or
     ),
   ).toBe("C:\\Users\\theo\\Onicode a&b\\");
   expect(BootService.bootServiceBaseDirOf("[Service]\nExecStart=/x\n")).toBeUndefined();
+  // systemd also accepts a quoted whole assignment and several assignments on one line.
+  expect(
+    BootService.bootServiceBaseDirOf(
+      '[Service]\nEnvironment="ONICODE_HOME=/home/theo/Onicode Data/100%%" PATH=/usr/bin\n',
+    ),
+  ).toBe("/home/theo/Onicode Data/100%");
+  expect(
+    BootService.bootServiceBaseDirOf(
+      "[Service]\nEnvironment=ONICODE_HOME=/srv/a\nEnvironment=PATH=/usr/bin ONICODE_HOME=/srv/b\n",
+    ),
+  ).toBe("/srv/b");
 });
 
 it("protects the server unit from agents under CPU and memory pressure", () => {

@@ -59,12 +59,46 @@ export const disabledServiceTask = (taskXml: string): string =>
     ? taskXml
     : taskXml.replace("  </Settings>", "    <Enabled>false</Enabled>\n  </Settings>");
 
+/** An `Environment=` value's assignments, split and unquoted as systemd reads them. */
+function systemdEnvironmentWords(raw: string): ReadonlyArray<string> {
+  const words: string[] = [];
+  let word: string | undefined;
+  let quote: string | undefined;
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index]!;
+    if (char === "\\" && index + 1 < raw.length) {
+      word = (word ?? "") + raw[++index];
+    } else if (quote !== undefined) {
+      if (char === quote) quote = undefined;
+      else word = (word ?? "") + char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word ??= "";
+    } else if (/\s/.test(char)) {
+      if (word !== undefined) words.push(word.replaceAll("%%", "%"));
+      word = undefined;
+    } else {
+      word = (word ?? "") + char;
+    }
+  }
+  if (word !== undefined) words.push(word.replaceAll("%%", "%"));
+  return words;
+}
+
 export function serviceUnitEnvironmentValueOf(
   contents: string,
   name: "ONICODE_HOME" | "ONICODE_INSTALL_BIN_DIR",
 ): string | undefined {
-  const systemd = new RegExp(`^Environment=${name}=(.*)$`, "m").exec(contents)?.[1];
-  if (systemd !== undefined) return unquoteSystemdValue(systemd.trim());
+  let systemd: string | undefined;
+  for (const line of contents.matchAll(/^Environment=(.*)$/gm)) {
+    const words = systemdEnvironmentWords(line[1]!);
+    // An empty assignment clears everything earlier lines set.
+    if (words.length === 0) systemd = undefined;
+    for (const word of words) {
+      if (word.startsWith(`${name}=`)) systemd = word.slice(name.length + 1);
+    }
+  }
+  if (systemd !== undefined) return systemd;
   const plist = new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(contents)?.[1];
   return plist === undefined ? undefined : unescapeXmlText(plist);
 }

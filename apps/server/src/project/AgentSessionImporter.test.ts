@@ -3,10 +3,15 @@ import { expect, it } from "@effect/vitest";
 import {
   type AgentSessionSource,
   type ServerSettingsError,
+  CheckpointId,
+  CheckpointScopeId,
   EventId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
   MessageId,
   RunId,
   ThreadId,
@@ -33,6 +38,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as CheckpointRefCleanup from "../orchestration-v2/CheckpointRefCleanup.ts";
+import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -48,6 +55,7 @@ import {
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -203,6 +211,12 @@ const makeImporter = Effect.fn(function* (
     readonly workspaceRoot: string;
     readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"];
   },
+  checkpointRefs: CheckpointRefCleanup.CheckpointRefCleanup["Service"] = {
+    removeDeletedThreadRefs: () => Effect.void,
+    restoreThread: ({ restore }) => Effect.asSome(restore),
+  },
+  forgetThread: CheckpointService.CheckpointServiceV2["Service"]["forgetThread"] = () =>
+    Effect.succeed([]),
 ) {
   const sql = yield* SqlClient.SqlClient;
   const events = yield* EventStore.EventStoreV2;
@@ -244,6 +258,8 @@ const makeImporter = Effect.fn(function* (
             ProjectionMaintenance.ProjectionMaintenanceV2,
             yield* ProjectionMaintenance.ProjectionMaintenanceV2,
           ),
+          Layer.succeed(CheckpointRefCleanup.CheckpointRefCleanup, checkpointRefs),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({ forgetThread }),
           Layer.succeed(
             ProviderSessionRuntime.ProviderSessionRuntimeRepository,
             yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
@@ -835,15 +851,239 @@ it.effect("a purge already under way leaves a re-imported deleted thread its his
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
-it.effect("re-import waits for a deleted thread's queued teardown before bringing it back", () =>
+// A session can carry the purge's placeholder title, so the title cannot mark a purged tombstone.
+it.effect.each([
+  { title: "Imported thread" },
+  { title: ProjectionMaintenance.DELETED_THREAD_TITLE },
+])(
+  "re-import waits for a deleted thread's queued teardown before bringing it back ($title)",
+  ({ title }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const session = candidate(CODEX_MODEL_SELECTION, "teardown-pending");
+      session.thread.title = title;
+      const threadId = importId(session);
+      yield* (yield* makeImporter([session])).run;
+      const { thread } = yield* projections.getThreadRecords(threadId, []);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:deleted`),
+            type: "thread.deleted",
+            threadId,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...thread, deletedAt: now, updatedAt: now },
+          },
+        ],
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          available_at, created_at, updated_at
+        ) VALUES (
+          'effect:teardown-pending', 'command:teardown-pending', ${threadId}, 'terminal.cleanup',
+          '{"type":"terminal.cleanup"}', 'pending', ${timestamp}, ${timestamp}, ${timestamp}
+        )
+      `;
+      yield* sql`
+        UPDATE provider_session_runtime
+        SET status = 'running', resume_cursor_json = '{"threadId":"deleted-run"}'
+        WHERE thread_id = ${threadId}
+      `;
+
+      expect(yield* (yield* makeImporter([session])).run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+      });
+      expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toEqual(now);
+
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'`;
+      expect(yield* (yield* makeImporter([session])).run).toEqual({
+        importedCount: 1,
+        skippedCount: 0,
+      });
+      expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toBeNull();
+      expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }))).toMatchObject({
+        status: "stopped",
+        resumeCursor: { threadId: session.source.providerSessionId },
+      });
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+const gitLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "agent-session-import-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.live("re-import of a thread whose runs left checkpoints restores it without them", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sink = yield* EventSink.EventSinkV2;
-    const session = candidate(CODEX_MODEL_SELECTION, "teardown-pending");
-    const threadId = importId(session);
-    yield* (yield* makeImporter([session])).run;
-    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    const makeRepository = Effect.fn(function* (prefix: string) {
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix }));
+      const command = (args: string[]) => git.execute({ operation: "import-test", cwd, args });
+      yield* command(["init", "-b", "main"]);
+      yield* command(["config", "user.email", "import@example.test"]);
+      yield* command(["config", "user.name", "Import test"]);
+      yield* command(["commit", "--allow-empty", "-m", "initial"]);
+      const addRef = (scopeId: string, ordinalWithinScope: number) =>
+        CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId: CheckpointScopeId.make(scopeId),
+          ordinalWithinScope,
+        }).pipe(Effect.tap((ref) => command(["update-ref", ref, "HEAD"])));
+      const listRefs = command(["for-each-ref", "--format=%(refname)", "refs/onicode/"]).pipe(
+        Effect.map(({ stdout }) => stdout.split("\n").filter(Boolean)),
+      );
+      return { cwd, addRef, listRefs };
+    });
+    const repo = yield* makeRepository("agent-session-import-repo-");
+    // Another repository the thread tracks: a folder of a multi-folder workspace or a submodule.
+    const tracked = yield* makeRepository("agent-session-import-tracked-");
+
+    const first = candidate(CODEX_MODEL_SELECTION, "ran-before-deletion");
+    const threadId = importId(first);
+    yield* (yield* makeImporter([first])).run;
+    const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
+      "providerThreads",
+    ]);
+    const scopeId = CheckpointScopeId.make(`${threadId}:scope`);
+    const runId = RunId.make(`${threadId}:run`);
+    const nodeId = NodeId.make(`${threadId}:node`);
+    yield* repo.addRef(scopeId, 0);
+    const turnRef = yield* repo.addRef(scopeId, 1);
+    // A turn that leaves a repository as it found it records no scope, but its baseline keeps
+    // the uncommitted work it started on.
+    const repositoryScopeId = CheckpointScopeId.make(`${threadId}:repository`);
+    yield* tracked.addRef(repositoryScopeId, 0);
+    yield* tracked.addRef(repositoryScopeId, 1);
+    // A live thread's checkpoints in the same repositories.
+    const siblingRefs = [yield* repo.addRef("sibling:scope", 0)];
+    const siblingSnapshots = [yield* tracked.addRef("sibling:repository", 1)];
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:scope`),
+          type: "checkpoint-scope.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: scopeId,
+            threadId,
+            runId,
+            nodeId,
+            parentScopeId: null,
+            providerThreadId: null,
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: repo.cwd,
+            createdAt: now,
+          },
+        },
+        {
+          id: EventId.make(`${threadId}:checkpoint`),
+          type: "checkpoint.captured",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: CheckpointId.make(`${threadId}:checkpoint`),
+            threadId,
+            scopeId,
+            runId,
+            nodeId,
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: turnRef,
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+        },
+        // A fresh session left a provider thread that outranks the imported one by its runs.
+        {
+          id: EventId.make(`${threadId}:stale-provider-thread`),
+          type: "provider-thread.updated",
+          threadId,
+          driver: providerThreads[0]!.driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...providerThreads[0]!,
+            id: ProviderThreadId.make(`${threadId}:stale`),
+            providerSessionId: ProviderSessionId.make("session:stale"),
+            nativeThreadRef: {
+              driver: providerThreads[0]!.driver,
+              nativeId: "deleted-conversation",
+              strength: "strong",
+            },
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+          },
+        },
+      ],
+    });
+    // Run and attempt ids derive from the thread and run ordinal, so a restored run takes them.
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_run_attempts (
+        attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json
+      ) VALUES (
+        ${`${runId}:attempt`}, ${threadId}, ${runId}, 1, ${nodeId}, 'codex',
+        'provider-thread', 'superseded', '{}'
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_turns (
+        provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal,
+        status, payload_json
+      ) VALUES (
+        ${`${threadId}:turn`}, ${threadId}, 'provider-thread', ${nodeId}, ${`${runId}:attempt`}, 1,
+        'completed', '{}'
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        ${`${threadId}:run-running`}, 'thread', ${threadId},
+        (SELECT MAX(stream_version) + 1 FROM orchestration_events WHERE stream_id = ${threadId}),
+        'run.updated', ${timestamp}, 'server', '{"status":"running"}', '{}', 2
+      )
+    `;
+    // The deleted thread's own session goes; one another thread shares stays with that thread.
+    for (const [session, owner] of [
+      ["session:stale", threadId],
+      ["session:shared", "sibling-thread"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_sessions (
+          provider_session_id, thread_id, provider, driver, provider_instance_id, status,
+          updated_at, payload_json
+        ) VALUES (
+          ${session}, ${owner}, 'codex', 'codex', 'codex', 'stopped', ${timestamp}, '{}'
+        )
+      `;
+    }
+    for (const [session, owner] of [
+      ["session:stale", threadId],
+      ["session:shared", threadId],
+      ["session:shared", "sibling-thread"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_session_bindings (
+          provider_session_id, thread_id
+        ) VALUES (${session}, ${owner})
+      `;
+    }
     yield* sink.write({
       events: [
         {
@@ -856,29 +1096,113 @@ it.effect("re-import waits for a deleted thread's queued teardown before bringin
         },
       ],
     });
-    yield* sql`
-      INSERT INTO orchestration_v2_effect_outbox (
-        effect_id, command_id, thread_id, effect_type, payload_json, status,
-        available_at, created_at, updated_at
-      ) VALUES (
-        'effect:teardown-pending', 'command:teardown-pending', ${threadId}, 'terminal.cleanup',
-        '{"type":"terminal.cleanup"}', 'pending', ${timestamp}, ${timestamp}, ${timestamp}
-      )
-    `;
+    const continued = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
+    continued.source.size = 200;
+    continued.source.mtimeMs = 3;
+    continued.thread.messages.push(
+      { role: "user", text: "Continue in the terminal", createdAt: timestamp },
+      { role: "assistant", text: "Continued in the terminal", createdAt: timestamp },
+    );
+    const leftovers = Effect.gen(function* () {
+      const [rows] = yield* sql<Record<string, number>>`
+        SELECT
+          (SELECT COUNT(*) FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL) AS deleted,
+          (SELECT COUNT(*) FROM orchestration_v2_projection_checkpoint_scopes
+            WHERE thread_id = ${threadId}) AS scopes,
+          (SELECT COUNT(*) FROM orchestration_v2_projection_checkpoints
+            WHERE thread_id = ${threadId}) AS checkpoints,
+          (SELECT COUNT(*) FROM orchestration_v2_projection_run_attempts
+            WHERE thread_id = ${threadId}) AS attempts,
+          (SELECT COUNT(*) FROM orchestration_v2_projection_provider_turns
+            WHERE thread_id = ${threadId}) AS turns,
+          (SELECT COUNT(*) FROM orchestration_events
+            WHERE stream_id = ${threadId} AND event_type = 'run.updated') AS runs,
+          (SELECT COUNT(*) FROM orchestration_v2_projection_provider_threads
+            WHERE thread_id = ${threadId}) AS providerThreads
+      `;
+      return {
+        ...rows,
+        refs: (yield* repo.listRefs).length,
+        snapshots: (yield* tracked.listRefs).length,
+      };
+    });
+    const before = {
+      deleted: 1,
+      scopes: 1,
+      checkpoints: 1,
+      attempts: 1,
+      turns: 1,
+      runs: 1,
+      providerThreads: 2,
+      refs: 3,
+      snapshots: 3,
+    };
+    const reimport = (
+      checkpointRefs: CheckpointRefCleanup.CheckpointRefCleanup["Service"],
+      repositories: ReadonlyArray<{ readonly id: CheckpointScopeId; readonly cwd: string }> | null,
+    ) =>
+      makeImporter(
+        [continued],
+        Effect.void,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        checkpointRefs,
+        () => Effect.succeed(repositories),
+      ).pipe(Effect.flatMap((importer) => importer.run));
+    const repositories = [{ id: repositoryScopeId, cwd: tracked.cwd }];
 
-    expect(yield* (yield* makeImporter([session])).run).toEqual({
+    // A ref left behind would pass for the next turn's baseline, so the restore waits for them.
+    expect(
+      yield* reimport(
+        {
+          removeDeletedThreadRefs: () => Effect.void,
+          restoreThread: () => Effect.succeedNone,
+        },
+        repositories,
+      ),
+    ).toEqual({ importedCount: 0, skippedCount: 1 });
+    expect(yield* leftovers).toEqual(before);
+    // Repositories that cannot be read may hold snapshots of their own.
+    expect(yield* reimport(yield* CheckpointRefCleanup.make, null)).toEqual({
       importedCount: 0,
       skippedCount: 1,
     });
-    expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toEqual(now);
+    expect(yield* leftovers).toEqual(before);
 
-    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'`;
-    expect(yield* (yield* makeImporter([session])).run).toEqual({
+    expect(yield* reimport(yield* CheckpointRefCleanup.make, repositories)).toEqual({
       importedCount: 1,
       skippedCount: 0,
     });
-    expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toBeNull();
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
+    expect(yield* leftovers).toEqual({
+      deleted: 0,
+      scopes: 0,
+      checkpoints: 0,
+      attempts: 0,
+      turns: 0,
+      runs: 0,
+      providerThreads: 1,
+      refs: 1,
+      snapshots: 1,
+    });
+    expect(yield* repo.listRefs).toEqual(siblingRefs);
+    expect(yield* tracked.listRefs).toEqual(siblingSnapshots);
+    const restored = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    expect(restored.providerThreads.map((providerThread) => providerThread.id)).toEqual([
+      providerThreads[0]!.id,
+    ]);
+    expect(
+      yield* sql`
+        SELECT provider_session_id AS "providerSessionId", thread_id AS "threadId"
+        FROM orchestration_v2_projection_provider_session_bindings
+      `,
+    ).toEqual([{ providerSessionId: "session:shared", threadId: "sibling-thread" }]);
+    expect(
+      yield* sql`SELECT provider_session_id AS id FROM orchestration_v2_projection_provider_sessions`,
+    ).toEqual([{ id: "session:shared" }]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, gitLayer))),
 );
 
 it.effect("re-import leaves an import thread that has runs at its stored messages", () =>

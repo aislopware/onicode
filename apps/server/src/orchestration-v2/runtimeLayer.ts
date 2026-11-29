@@ -20,6 +20,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
+import * as CheckpointRefCleanup from "./CheckpointRefCleanup.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -271,6 +272,11 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
   ),
 );
 
+// The server gives storage cleanup this same layer: memoized, a sweep and a restore share its lock.
+export const layerCheckpointRefCleanup = CheckpointRefCleanup.layer.pipe(
+  Layer.provide(GitVcsDriver.layer),
+);
+
 // One scanner serves the wizard's scan and imports, so imports can reuse its candidates.
 const layerAgentSessionScannerProvided = AgentSessionScanner.layer.pipe(
   Layer.provide(ProviderSessionRuntime.layer),
@@ -287,6 +293,8 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
       ThreadCommandExecutor.layer,
       layerProjectionMaintenanceProvided,
+      layerCheckpointRefCleanup,
+      layerCheckpointServiceProvided,
     ),
   ),
 );
