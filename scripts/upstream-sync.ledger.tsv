@@ -5133,3 +5133,4 @@ fa7f7e91f4	take	adopted Onicode's graphemeFloor over upstream's combining-mark l
 32f9669327	take	taken as is; mobile catches up with web's recoverQueuedMessageEdit chip stripping
 867da42053	take	taken; test-table conflict resolved keeping both sides
 44830100cf	take	taken as is
+5eeb993e89	take	conflicts resolved: kept Onicode's graphemeFloor import, officeArchive (no jszip) and notebookText cap on merged streams; notebookStreamText applied inside them
