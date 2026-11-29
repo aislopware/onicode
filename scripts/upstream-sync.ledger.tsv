@@ -5141,3 +5141,4 @@ fa7f7e91f4	take	adopted Onicode's graphemeFloor over upstream's combining-mark l
 f5a869789a	take	kept Onicode's graphemeFloor cell truncation over upstream's surrogate-pair check: it also keeps combining marks and ZWJ sequences whole; scenario adapted to ControlOrMeta+p for the desktop target
 e7696a31aa	take	taken as is
 7d0613fba1	take	taken as is
+7ebfa8a57b	take	taken as is
