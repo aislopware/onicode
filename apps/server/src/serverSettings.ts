@@ -226,25 +226,17 @@ export function applyProviderInstanceMutation(
   return { ...settings, providerInstances };
 }
 
-/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
-function setProjectMcpServer(
+/** A project's MCP servers with one set, or removed with `null`; `null` once none are left. */
+function projectMcpServersWith(
   settings: ServerSettings,
   projectId: ProjectId,
   name: McpServerName,
   server: McpServerProjectOverride | null,
-): ServerSettings {
-  const entry = settings.projectSettingsOverrides[projectId];
-  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
-  return {
-    ...settings,
-    projectSettingsOverrides: {
-      ...settings.projectSettingsOverrides,
-      [projectId]: {
-        ...entry,
-        mcpServers: server === null ? others : { ...others, [name]: server },
-      },
-    },
-  };
+) {
+  const { [name]: _replaced, ...others } =
+    settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
+  const next = server === null ? others : { ...others, [name]: server };
+  return Object.keys(next).length === 0 ? null : next;
 }
 
 const secretProviderConfigGuards = new Map(
@@ -451,7 +443,14 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
-        Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
+        Effect.succeed(
+          applyServerSettingsPatch(
+            currentSettings,
+            projectOverridePatches(currentSettings, projectId, {
+              mcpServers: projectMcpServersWith(currentSettings, projectId, name, server),
+            })?.apply ?? {},
+          ),
+        ),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -1716,8 +1715,12 @@ const make = Effect.gen(function* () {
         }),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
-      updateAndPersistSettings({}, (current) =>
-        Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+      updateAndPersistSettings(
+        (current) =>
+          projectOverridePatches(current, projectId, {
+            mcpServers: projectMcpServersWith(current, projectId, name, server),
+          }),
+        (current, patch) => Effect.succeed(applyServerSettingsPatch(current, patch)),
       ),
     withSettingsSnapshot,
     get streamChanges() {
