@@ -845,6 +845,22 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
+    "List\nListing\nListed\nMCP servers",
+    {
+      detail: msg(
+        "{status, select, inProgress {Listing MCP servers} completed {Listed MCP servers} failed {Failed to list MCP servers} declined {Declined to list MCP servers} stopped {Stopped listing MCP servers} other {Listing MCP servers}}",
+      ),
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\nan MCP server",
+    {
+      detail: msg(
+        "{status, select, inProgress {Updating an MCP server} completed {Updated an MCP server} failed {Failed to update an MCP server} declined {Declined to update an MCP server} stopped {Stopped updating an MCP server} other {Updating an MCP server}}",
+      ),
+    },
+  ],
+  [
     "Read\nReading\nRead\nthemes",
     {
       detail: msg(
