@@ -5201,3 +5201,4 @@ a6516fb971	take	taken as is
 fd8bb222c1	take	taken as is: upstream reverses its own move of hand-written MCP values into the secret store (from 87e1ca752b); simpler and never rewrites the user's file
 424d5d22a7	take	taken as is
 a1ab5f44ca	take	taken as is
+12f36ffc30	take	CONFLICT: kept Onicode's resolveNewBranchName import next to upstream's shouldIncludeBranchPickerItem; new test types into Onicode's 'Search refs…' placeholder (upstream uses three dots)
