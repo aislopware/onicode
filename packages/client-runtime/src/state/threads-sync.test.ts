@@ -866,6 +866,11 @@ describe("EnvironmentThreads", () => {
       yield* TestClock.adjust("1 minute");
       expect(yield* Ref.get(resumed.loaderCalls)).toBe(1);
       expect(yield* SubscriptionRef.get(resumed.subscriptionCount)).toBe(0);
+      // The server could not answer, so the next connection asks it again.
+      yield* resumed.replaceSession;
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Ref.get(resumed.loaderCalls)).toBe(2);
+      expect(yield* SubscriptionRef.get(resumed.subscriptionCount)).toBe(0);
     }),
   );
 

@@ -1205,10 +1205,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               return yield* Effect.never;
             }
             case "unavailable": {
-              if (recheckDeletion) {
-                recheckDeletion = false;
-                return yield* Effect.never;
-              }
+              // No answer is no proof either way, so the next connection asks again.
+              if (recheckDeletion) return yield* Effect.never;
               break;
             }
           }

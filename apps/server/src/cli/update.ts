@@ -390,12 +390,18 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ? serviceVersion
       : currentVersion;
 
+  const unreadableServiceHome =
+    status.installed && status.installedBaseDir === undefined
+      ? `  A background service definition was found, but its Onicode home could not be determined, so it was left unchanged. Check ${status.unitPath}.`
+      : undefined;
+
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
         ? `onicode and its background service are already on ${targetVersion}.`
         : `onicode is already on ${targetVersion}.`,
     );
+    if (unreadableServiceHome !== undefined) yield* Console.log(unreadableServiceHome);
     return;
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
@@ -572,10 +578,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     yield* Console.log(
       `  Background service still running ${running}. Run \`onicode service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
-  } else if (status.installed && status.installedBaseDir === undefined) {
-    yield* Console.log(
-      `  A background service definition was found, but its Onicode home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
-    );
+  } else if (unreadableServiceHome !== undefined) {
+    yield* Console.log(unreadableServiceHome);
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(
       `  The background service serves ${status.installedBaseDir} and was left unchanged.`,

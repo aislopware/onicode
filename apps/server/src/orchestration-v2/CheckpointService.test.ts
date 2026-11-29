@@ -429,6 +429,20 @@ it.effect(
           (yield* Ref.get(calls)).filter((call) => call.startsWith("status")),
           repositories.length,
         );
+
+        // A restored thread's runs start over at the same ordinals, so none starts from what
+        // this process knew of the deleted thread's.
+        const forgotten = yield* checkpoints.forgetThread({ threadId: scope.threadId, ...thread });
+        assert.deepEqual(
+          forgotten,
+          scopes.map((repository) => ({ id: repository.id, cwd: repository.cwd })),
+        );
+        yield* Ref.set(calls, []);
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 2, thread });
+        assert.lengthOf(
+          (yield* Ref.get(calls)).filter((call) => call.startsWith("status")),
+          repositories.length,
+        );
       }).pipe(Effect.provide(layerTest));
     }),
 );

@@ -39,11 +39,22 @@ export interface ProjectionMaintenanceV2Shape {
   >;
   /**
    * Removes a deleted thread's conversation, and that of deleted run-fork sources it alone kept.
-   * Returns the number of rows removed.
+   * `purged` is false when a live fork, a live parent, or queued teardown still keeps the thread.
    */
   readonly purgeDeletedThread: (
     threadId: ThreadId,
-  ) => Effect.Effect<number, ProjectionMaintenanceError>;
+  ) => Effect.Effect<
+    { readonly purgedRowCount: number; readonly purged: boolean },
+    ProjectionMaintenanceError
+  >;
+  /**
+   * Drops what a purged thread keeps of its runs before a restore: run, attempt and scope ids
+   * derive from the thread and run ordinal, and a stale provider thread would resume the deleted
+   * conversation. Provider rows another thread uses stay.
+   */
+  readonly clearDeletedThreadRuns: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, ProjectionMaintenanceError>;
 }
 
 export class ProjectionMaintenanceV2 extends Context.Service<
@@ -78,6 +89,13 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "mcp_app_model_context",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
+] as const;
+
+const DELETED_THREAD_RUN_TABLES = [
+  "orchestration_v2_projection_checkpoints",
+  "orchestration_v2_projection_checkpoint_scopes",
+  "orchestration_v2_projection_run_attempts",
+  "orchestration_v2_projection_provider_turns",
 ] as const;
 
 type MetadataRow = {
@@ -518,16 +536,96 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         `;
       }
-      return purged;
+      return { purgedRowCount: purged, threadIds: threads.map((thread) => thread.thread_id) };
     });
 
     const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
       purgeThreads(threadId, Effect.void).pipe(
+        Effect.map(({ purgedRowCount, threadIds }) => ({
+          purgedRowCount,
+          purged: threadIds.includes(threadId),
+        })),
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
         Effect.mapError(
           (cause) => new ProjectionMaintenanceError({ operation: "purge deleted thread", cause }),
         ),
       );
+
+    const clearDeletedThreadRuns = Effect.fn("ProjectionMaintenance.clearDeletedThreadRuns")(
+      function* (threadId: ThreadId) {
+        const stillDeleted = sql`EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
+        )`;
+        for (const table of DELETED_THREAD_RUN_TABLES) {
+          yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId} AND ${stillDeleted}`;
+        }
+        // Before the bindings, which name the sessions this thread used.
+        yield* sql`
+          DELETE FROM orchestration_v2_projection_provider_sessions
+          WHERE (
+              thread_id = ${threadId}
+              OR provider_session_id IN (
+                SELECT provider_session_id
+                FROM orchestration_v2_projection_provider_session_bindings
+                WHERE thread_id = ${threadId}
+              )
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS binding
+              WHERE binding.provider_session_id
+                  = orchestration_v2_projection_provider_sessions.provider_session_id
+                AND binding.thread_id <> ${threadId}
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
+              WHERE provider_thread.provider_session_id
+                  = orchestration_v2_projection_provider_sessions.provider_session_id
+                AND provider_thread.thread_id IS NOT ${threadId}
+            )
+            AND ${stillDeleted}
+        `;
+        yield* sql`
+          DELETE FROM orchestration_v2_projection_provider_session_bindings
+          WHERE thread_id = ${threadId} AND ${stillDeleted}
+        `;
+        // A live parent's settled task still names its child's provider thread.
+        yield* sql`
+          DELETE FROM orchestration_v2_projection_provider_threads
+          WHERE thread_id = ${threadId}
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents AS task
+              WHERE task.provider_thread_id
+                  = orchestration_v2_projection_provider_threads.provider_thread_id
+                AND task.thread_id <> ${threadId}
+            )
+            AND ${stillDeleted}
+        `;
+        // The purge keeps these for Codex usage history; a new run would read the old run's.
+        yield* sql`
+          DELETE FROM orchestration_events
+          WHERE sequence IN (
+            SELECT sequence FROM orchestration_events
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE application_event_version = 2
+              AND aggregate_kind = 'thread'
+              AND stream_id = ${threadId}
+              AND event_type = 'run.updated'
+              AND sequence < (
+                SELECT MAX(sequence) FROM orchestration_events
+                WHERE application_event_version = 2
+                  AND aggregate_kind = 'thread'
+                  AND stream_id = ${threadId}
+              )
+          )
+            AND ${stillDeleted}
+        `;
+      },
+      Effect.mapError(
+        (cause) =>
+          new ProjectionMaintenanceError({ operation: "clear deleted thread runs", cause }),
+      ),
+    );
 
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
@@ -570,7 +668,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
-        const purgedRowCount = yield* purgeThreads(undefined, betweenPages);
+        const { purgedRowCount } = yield* purgeThreads(undefined, betweenPages);
 
         const legacy = yield* pruneImportedLegacyHistory(
           head,
@@ -596,6 +694,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
+    return ProjectionMaintenanceV2.of({
+      pruneEventStore,
+      purgeDeletedThread,
+      clearDeletedThreadRuns,
+    });
   }),
 );

@@ -31,6 +31,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as CheckpointRefCleanup from "../orchestration-v2/CheckpointRefCleanup.ts";
+import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -223,6 +225,8 @@ const make = Effect.gen(function* () {
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const checkpointRefs = yield* CheckpointRefCleanup.CheckpointRefCleanup;
+  const checkpoints = yield* CheckpointService.CheckpointServiceV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
@@ -321,23 +325,24 @@ const make = Effect.gen(function* () {
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
-          const persistRuntime = runtimes.upsert(
-            {
-              threadId,
-              providerName: driver,
-              providerInstanceId: thread.providerInstanceId,
-              adapterKey: driver,
-              runtimeMode,
-              status: "stopped",
-              lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
-                  ? { threadId, resume: thread.providerSessionId }
-                  : { threadId: nativeThreadId },
-              runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
-            },
-            { onConflict: "ignore" },
-          );
+          const persistRuntime = (onConflict: "ignore" | "update") =>
+            runtimes.upsert(
+              {
+                threadId,
+                providerName: driver,
+                providerInstanceId: thread.providerInstanceId,
+                adapterKey: driver,
+                runtimeMode,
+                status: "stopped",
+                lastSeenAt: thread.updatedAt,
+                resumeCursor:
+                  thread.source === "claudeAgent"
+                    ? { threadId, resume: thread.providerSessionId }
+                    : { threadId: nativeThreadId },
+                runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
+              },
+              { onConflict },
+            );
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {
@@ -394,7 +399,7 @@ const make = Effect.gen(function* () {
               }),
             );
             if (!current) return false;
-            yield* persistRuntime;
+            yield* persistRuntime("ignore");
             yield* runtimes.recordImportedTranscript({ threadId, source });
             importedThreadIds.add(threadId);
             return null;
@@ -498,6 +503,12 @@ const make = Effect.gen(function* () {
               payload: providerThread,
             },
           ];
+          // Each import tries again; the warnings before this one name the repository and error.
+          const keptDeleted = (reason: string) =>
+            Effect.logWarning("A re-imported deleted thread stays deleted for now", {
+              threadId,
+              reason,
+            }).pipe(Effect.as(null));
           // A deleted thread comes back as its transcript alone. Finish its purge, then create
           // it again in the tombstone: clients reload a thread whose replay holds a creation.
           const committed = Option.isNone(existing)
@@ -505,27 +516,39 @@ const make = Effect.gen(function* () {
             : yield* threadCommands.withLock(
                 threadId,
                 Effect.gen(function* () {
-                  yield* maintenance.purgeDeletedThread(threadId);
                   // The purge leaves a thread that a live fork still shows or that queued teardown
-                  // still reads; its title marks one that ran. That teardown works by thread id,
-                  // so it must not find the thread restored.
-                  const kept = yield* orchestrator.getThreadRecords(threadId, []);
-                  if (
-                    kept.thread.deletedAt === null ||
-                    kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
-                  ) {
-                    return null;
-                  }
-                  // The tombstone keeps the first import's creation event, and its id with it.
-                  return yield* eventSink.write({
-                    unlessNativeThreadOwned: providerThread,
-                    events: yield* Effect.forEach(events, (event) =>
-                      Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
-                        ...event,
-                        id,
-                      })),
-                    ),
+                  // still reads. That teardown works by thread id, so it must not find the thread
+                  // restored.
+                  if (!(yield* maintenance.purgeDeletedThread(threadId)).purged) return null;
+                  // A restored thread's runs take over the deleted runs' ids and checkpoint refs,
+                  // its tracked repositories' snapshots included. Refs go first and must all go:
+                  // one left would pass for a new turn's baseline.
+                  const repositories = yield* checkpoints.forgetThread({
+                    threadId,
+                    projectId: appThread.projectId,
+                    worktreePath: appThread.worktreePath,
                   });
+                  if (repositories === null) return yield* keptDeleted("repositories unreadable");
+                  const restored = yield* checkpointRefs.restoreThread({
+                    threadId,
+                    repositories,
+                    restore: Effect.gen(function* () {
+                      yield* maintenance.clearDeletedThreadRuns(threadId);
+                      // The tombstone keeps the first import's creation event, and its id.
+                      return yield* eventSink.write({
+                        unlessNativeThreadOwned: providerThread,
+                        events: yield* Effect.forEach(events, (event) =>
+                          Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+                            ...event,
+                            id,
+                          })),
+                        ),
+                      });
+                    }),
+                  });
+                  return Option.isSome(restored)
+                    ? restored.value
+                    : yield* keptDeleted("checkpoint refs could not all be removed");
                 }),
               );
           if (committed === null) return false;
@@ -533,7 +556,8 @@ const make = Effect.gen(function* () {
             yield* outcome.returnSlot;
             return null;
           }
-          yield* persistRuntime;
+          // A restored thread starts over from its transcript, so the deleted one's runtime goes.
+          yield* persistRuntime(Option.isNone(existing) ? "ignore" : "update");
           yield* runtimes.recordImportedTranscript({ threadId, source });
           return true;
         }).pipe(
