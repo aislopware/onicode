@@ -29,6 +29,11 @@ describe("commandProgramName", () => {
     ["pwsh -CommandWithArgs 'npm test $args' --watch", "npm"],
     ["pwsh -cwa 'git status'", "git"],
     ['pwsh -cus oni -c "npm test"', "npm"],
+    ["cmd /c env FOO=1 git status", "git"],
+    ["cmd /c bash -lc 'git status'", "git"],
+    ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
+    ['powershell -Command "git;pwd" > out.txt', "git"],
+    ['cmd /c "git&&npm test" 2>&1', "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
