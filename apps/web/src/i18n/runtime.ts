@@ -17,7 +17,7 @@ export interface I18nSnapshot {
   readonly translations: LocaleTranslations;
 }
 
-const loadedTranslations: LocaleTranslations = { [DEFAULT_LOCALE]: {} };
+let loadedTranslations: LocaleTranslations = { [DEFAULT_LOCALE]: {} };
 const pendingLoads = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 let snapshot: I18nSnapshot = {
@@ -36,7 +36,10 @@ function loadLocale(locale: string): Promise<void> {
   if (!load) {
     // GT resolves a failed load to an empty catalog. Leave it uncached: English renders now
     // and the next request retries.
+    const catalogs = loadedTranslations;
     load = getTranslationsSnapshot(locale).then((loaded) => {
+      // A test reset dropped this load; its catalog would belong to GT's replaced cache.
+      if (catalogs !== loadedTranslations) return;
       pendingLoads.delete(locale);
       const translations = loaded[locale];
       if (translations && Object.keys(translations).length > 0) {
@@ -96,6 +99,23 @@ export function subscribeI18n(listener: () => void): () => void {
 
 export function getI18nSnapshot(): I18nSnapshot {
   return snapshot;
+}
+
+/**
+ * Back to English with the browser's formatting, as at startup. Drops the loaded catalogs too: they
+ * mirror GT's cache, which `initializeI18n` replaces, and `m()` reads that cache.
+ */
+export function __resetI18nForTests(): void {
+  loadedTranslations = { [DEFAULT_LOCALE]: {} };
+  pendingLoads.clear();
+  requestedLocale = { catalogLocale: DEFAULT_LOCALE, formattingLocale: undefined };
+  snapshot = {
+    locale: DEFAULT_LOCALE,
+    formattingLocale: undefined,
+    translations: { ...loadedTranslations },
+  };
+  setActiveLocale(DEFAULT_LOCALE, undefined);
+  for (const listener of listeners) listener();
 }
 
 /** The active language's catalog; unlike the snapshot, a formatting-locale change keeps it. */
