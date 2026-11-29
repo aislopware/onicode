@@ -5187,3 +5187,4 @@ c08740e098	take	taken as is
 be0e8a5f16	take	taken as is
 1b63f99376	take	CONFLICT: kept Onicode's ThreadHoverCardPopup structure, applied upstream's child-thread selection; mobile SubagentRow follow-up
 49c42d9467	take	taken as is; feeds Onicode's push notifications and Live Activity (server-side awareness)
+87e1ca752b	take	adapted: oni_mcp_servers_read added to ONICODE_READ_ONLY_MCP_TOOL_NAMES (Onicode derives Claude/Antigravity read-only lists from it); kept Onicode's computer/browser session fields, its sudo instruction line, eval rows and docs note on computer/browser servers; dropped upstream's agentFeedback test (no agentFeedback in Onicode); agentContextBudget re-measured (+103/+103/+1471); secret-mcp-server-token eval dry-run builds, not run (proxy has no GPT/Claude models today)

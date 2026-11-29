@@ -467,6 +467,7 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_preview_list",
   "oni_environment_read",
   "oni_environment_links",
+  "oni_mcp_servers_read",
   "oni_theme_read",
   "html_preview",
   "html_render",
