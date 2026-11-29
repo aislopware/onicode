@@ -1,7 +1,7 @@
 import type { HostPressureKind } from "@onicode/contracts";
 import type { useGT } from "gt-react-native";
 
-import type { HostPressureAlert, StrainedHost } from "../../state/presentation";
+import type { HostPressureAlert, StrainedHost } from "../../state/host-pressure-alert";
 
 type GT = ReturnType<typeof useGT>;
 
