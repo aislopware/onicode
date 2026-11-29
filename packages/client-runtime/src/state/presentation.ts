@@ -4,6 +4,7 @@ import {
   type EnvironmentMachineKind,
   type EnvironmentId,
   type HostHardwareSnapshot,
+  HOST_PRESSURE_KINDS,
   type HostPressure,
   type ServerConfig,
   type ServerProvider,
@@ -356,6 +357,9 @@ export function createEnvironmentSummaryAtoms(input: {
   };
 }
 
+const sameSevereSince = (left: HostPressure["severeSince"], right: HostPressure["severeSince"]) =>
+  HOST_PRESSURE_KINDS.every((kind) => left?.[kind] === right?.[kind]);
+
 const sameHostPressure = (left: HostPressure, right: HostPressure) =>
   left === right ||
   (left.memory === right.memory &&
@@ -363,6 +367,7 @@ const sameHostPressure = (left: HostPressure, right: HostPressure) =>
     left.io === right.io &&
     left.disk === right.disk &&
     left.diskFreeBytes === right.diskFreeBytes &&
+    sameSevereSince(left.severeSince, right.severeSince) &&
     left.heaviestAgents.length === 0 &&
     right.heaviestAgents.length === 0);
 
