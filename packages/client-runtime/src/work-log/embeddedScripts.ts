@@ -449,13 +449,11 @@ function interpreterArgs(
         if ((shellInline || useStdin) && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
           return { scripts, scriptFromFile: true };
         }
-        // `-c` makes the first operand the script, so more options may follow it. zsh and ksh
-        // read the rest of a bundle after `o` as an option name: `-onoclobber` holds no `-c`.
-        const letters =
-          program === "zsh" || program === "ksh" ? name.replace(/[oO].*/su, "") : name;
-        if (interpreter.inline(letters)) shellInline = true;
-        // `-s` reads the script from stdin even with operands; zsh and ksh attach `-o` names (`-oshwordsplit`).
-        const opts = program === "zsh" || program === "ksh" ? flag.split(/[oO]/u, 1)[0]! : flag;
+        // zsh and ksh attach `-o` names (`-oshwordsplit`).
+        const opts = program === "zsh" || program === "ksh" ? flag.split("o", 1)[0]! : flag;
+        // `-c` makes the first operand the script, so more options may follow it.
+        if (interpreter.inline(opts)) shellInline = true;
+        // `-s` reads the script from stdin even with operands.
         if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
         if (value === undefined) index += shellOptionValues(program, flag);
         continue;
@@ -499,7 +497,9 @@ function shellOptionValues(program: string, flag: string): number {
     return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
   }
   // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).
-  if (program === "zsh" || program === "ksh") return /^[-+][a-zA-Z]*[oO]$/u.test(flag) ? 1 : 0;
+  if (program === "zsh" || program === "ksh") {
+    return /^[-+][a-zA-Z]+$/u.test(flag) && flag.indexOf("o") === flag.length - 1 ? 1 : 0;
+  }
   return /^[-+][a-zA-Z]+$/u.test(flag) ? (flag.match(/[oO]/gu)?.length ?? 0) : 0;
 }
 
