@@ -1170,6 +1170,40 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "mcp-servers-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Listed MCP servers {count} time} other {Listed MCP servers {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to list MCP servers {count} time} other {Tried to list MCP servers {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "mcp-servers-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Updated MCP servers {count} time} other {Updated MCP servers {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to update MCP servers {count} time} other {Tried to update MCP servers {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "theme-read": {
       const count = selected.length;
       label = done

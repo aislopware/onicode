@@ -171,6 +171,8 @@ describe("Antigravity Auto", () => {
         [request("Run mcp_onicode_oni_thread_list?"), "allow"],
         [request("Run mcp_onicode_send_to_user?"), "allow"],
         [request("Run mcp_onicode_tool_search?"), "allow"],
+        [request("Run mcp_onicode_oni_mcp_servers_read?"), "allow"],
+        [request("Run mcp_onicode_oni_mcp_server_update?"), "deny"],
         [request("Run mcp_onicode_tool_call?", { name: "preview_status", arguments: {} }), "deny"],
         // A proxied call is read-only when the tool it names is.
         [
