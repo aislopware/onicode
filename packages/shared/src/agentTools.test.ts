@@ -5,6 +5,7 @@ import {
   ProjectId,
   requiredScopesForServerSettingsPatch,
   ServerSettings,
+  ServerSettingsPatch,
   type McpServerConfig,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
@@ -15,6 +16,8 @@ import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
 const projectId = ProjectId.make("project-a");
+const decodeSettings = Schema.decodeSync(ServerSettings);
+const decodePatch = Schema.decodeUnknownExit(ServerSettingsPatch);
 
 const linear: McpServerConfig = {
   enabled: true,
@@ -184,9 +187,15 @@ describe("mcpServers patches", () => {
     ]);
   });
 
-  it("rejects Onicode's own server name", () => {
-    const decode = Schema.decodeUnknownExit(ServerSettings);
-    expect(decode({ mcpServers: { onicode: linear } })._tag).toBe("Failure");
-    expect(decode({ mcpServers: { linear } })._tag).toBe("Success");
+  it("refuses Onicode's own server name in a write and leaves it out of stored settings", () => {
+    expect(decodePatch({ mcpServers: { onicode: linear } })._tag).toBe("Failure");
+    expect(
+      decodePatch({
+        projectSettingsOverrideKeys: { [projectId]: { set: { mcpServers: { onicode: linear } } } },
+      })._tag,
+    ).toBe("Failure");
+    expect(decodePatch({ mcpServers: { linear } })._tag).toBe("Success");
+    const stored = decodeSettings({ mcpServers: { onicode: linear, linear } });
+    expect(Object.keys(stored.mcpServers)).toEqual(["linear"]);
   });
 });

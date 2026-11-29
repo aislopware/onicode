@@ -68,6 +68,7 @@ import {
   DisabledSkillsProjectOverride,
   McpServerConfig,
   McpServerName,
+  McpServerProjectOverride,
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
@@ -1910,6 +1911,8 @@ const ModelSelectionPatch = Schema.Struct({
 
 const ProjectSettingsOverridesPatch = Schema.Struct({
   ...ProjectSettingsOverrides.fields,
+  // Stored settings leave out a server they can't read; a write with one is refused.
+  mcpServers: Schema.optional(Schema.Record(McpServerName, McpServerProjectOverride)),
   sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyleSettings),
 });
 
