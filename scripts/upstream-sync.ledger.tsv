@@ -5223,3 +5223,4 @@ b629e2eabd	take	taken as is (provider-neutral attachment text extraction)
 610aacf91c	take	adopted upstream's updateProjectMcpServer beside Onicode's updateProjectSettingsOverride (both vetted by the managed policy; added a lock test); budget conflict kept Onicode's numbers, MCP tool list measured 68358 (+206, upstream's delta); eval row kept beside Onicode's; mcp-tool-use evals not run
 0fbd32628b	take	taken as is
 d7a8b574be	take	conflicts resolved: upstream's LineageSubagentTooltip inside Onicode's ThreadHoverCardPopup structure; Onicode's peer-stop test kept
+3952ee33ec	take	16 CONFLICTs resolved onto upstream's layout engine, re-applying Onicode's threadTitleText, project icon fallbacks, msg constants, motion-reduce, ThreadDetails essential-density contentKey/tasks key/context breakdown; full-strength borders; card layout test mocks useServerConfig; catalogs regenerated; docs moved to thread-sidebar.md

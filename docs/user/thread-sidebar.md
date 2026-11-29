@@ -72,6 +72,14 @@ in a new thread's model picker to add or remove them. A regular click returns to
 single model. Choose a base branch and send. Each selection starts a separate thread
 and worktree while you stay in the new thread composer. This requires a Git project.
 
+## Choose what thread rows show
+
+On desktop, open **Settings → Appearance → Sidebar thread rows** and select
+**Customize**. Drag items such as the branch, environment, pull request, or
+agent between a row's lines, or onto **Hidden**. The preview shows the result
+as you go. On mobile, the same choices are in **Settings → Thread rows**: touch
+and hold an item to move it.
+
 ## Pin and reorder threads
 
 Pin a thread from its menu, or from the pin button that appears when you hover or
@@ -338,8 +346,8 @@ access to the environment and is not available on Windows.
 
 To choose what the thread details card shows, right-click the card or open
 **Settings → Appearance → Thread details**. Hidden rows keep their keyboard
-shortcuts, such as Open in editor and project scripts. **Reset to default** brings
-back the standard rows.
+shortcuts, such as Open in editor and project scripts. Drag the grip at an item's
+left edge to move it on the card. **Reset to default** brings back the standard rows.
 
 ## Open a thread beside the one you are in
 
