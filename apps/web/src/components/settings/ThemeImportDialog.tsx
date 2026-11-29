@@ -2,7 +2,6 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { cn } from "../../lib/utils";
@@ -20,6 +19,7 @@ import {
   pairVsCodeThemes,
   parseThemeImport,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "../../vscodeThemeImport";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -363,10 +363,8 @@ function ThemeImportBody({
   ): ThemeDefinition => {
     // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
     if (preferredName) {
-      const name = preferredName
-        .slice(0, splitsSurrogatePair(preferredName, 48) ? 47 : 48)
-        .trimEnd();
-      if (name.toLowerCase() !== theme.label.toLowerCase()) {
+      const name = truncateThemeName(preferredName).trimEnd();
+      if (name && name.toLowerCase() !== theme.label.toLowerCase()) {
         const candidate = renameTheme(theme, name);
         if (!isThemeIdTaken(candidate.id)) return candidate;
       }
