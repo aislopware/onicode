@@ -5190,3 +5190,4 @@ be0e8a5f16	take	taken as is
 87e1ca752b	take	adapted: oni_mcp_servers_read added to ONICODE_READ_ONLY_MCP_TOOL_NAMES (Onicode derives Claude/Antigravity read-only lists from it); kept Onicode's computer/browser session fields, its sudo instruction line, eval rows and docs note on computer/browser servers; dropped upstream's agentFeedback test (no agentFeedback in Onicode); agentContextBudget re-measured (+103/+103/+1471); secret-mcp-server-token eval dry-run builds, not run (proxy has no GPT/Claude models today)
 6ee834eb81	take	CONFLICT: kept Onicode's isRemote test (batch 1855: bare names keep ? and #), applied upstream's withoutScpQuery for SCP remotes
 0e9071ccff	take	CONFLICT: kept Onicode's "Saving…" ellipsis; mobile saves through a native prompt
+fc6397d0b1	take	taken as is
