@@ -24,6 +24,12 @@ export function resolveNewBranchName(query: string): string {
   return sanitizeNewRefName(query.trim());
 }
 
+/** Case variants share one loose ref file on macOS and Windows, so the server refuses them too. */
+export function hasBranchNamed(refs: ReadonlyArray<VcsRef>, name: string): boolean {
+  const lowered = name.toLowerCase();
+  return refs.some((ref) => ref.name.toLowerCase() === lowered);
+}
+
 export function toBranchActionErrorMessage(error: unknown): string {
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }

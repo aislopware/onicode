@@ -7963,6 +7963,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* driver.createRef({ cwd, refName: "Julius/ABC-123" });
+        const caseVariant = yield* driver
+          .createRef({ cwd, refName: "julius/abc-123" })
+          .pipe(Effect.flip);
+        assert.equal(caseVariant.detail, "A branch named 'Julius/ABC-123' already exists.");
+        assert.sameMembers(yield* driver.listLocalBranchNames(cwd), [
+          initialBranch,
+          "Julius/ABC-123",
+        ]);
         const failed = yield* driver
           .renameBranch({
             cwd,
@@ -7972,6 +7980,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           })
           .pipe(Effect.exit);
         assert.equal(failed._tag, "Failure");
+        const renamedToVariant = yield* driver
+          .renameBranch({
+            cwd,
+            oldBranch: initialBranch,
+            newBranch: "julius/abc-123",
+            exactName: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(renamedToVariant.detail, "A branch named 'Julius/ABC-123' already exists.");
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
         const renamed = yield* driver.renameBranch({
           cwd,
@@ -7980,6 +7997,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           exactName: true,
         });
         assert.equal(renamed.branch, "Julius/ABC-124.v2");
+        // A search page leads with the exact name, ahead of the current branch that also matches.
+        yield* driver.createRef({ cwd, refName: "Julius/ABC-123-wip", switchRef: true });
+        const page = yield* driver.listRefs({
+          cwd,
+          refresh: true,
+          query: "julius/abc-123",
+          limit: 1,
+        });
+        assert.equal(page.refs[0]?.name, "Julius/ABC-123");
+        // Packed, so Git's own existence check is case-sensitive even on macOS.
+        const remote = yield* makeTmpDir("git-remote-case-");
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/julius/abc-123"]);
+        yield* git(cwd, ["fetch", "origin"]);
+        yield* git(cwd, ["pack-refs", "--all"]);
+        const tracked = yield* driver
+          .switchRef({ cwd, refName: "origin/julius/abc-123" })
+          .pipe(Effect.flip);
+        assert.equal(tracked.detail, "A branch named 'Julius/ABC-123' already exists.");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "Julius/ABC-123-wip");
       }),
     );
 

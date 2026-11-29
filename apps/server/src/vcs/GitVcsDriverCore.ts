@@ -327,7 +327,12 @@ function filterBranchesForListQuery(
   }
 
   const normalizedQuery = query.toLowerCase();
-  return refs.filter((refName) => refName.name.toLowerCase().includes(normalizedQuery));
+  const matches = refs.filter((refName) => refName.name.toLowerCase().includes(normalizedQuery));
+  // The exact name leads, so a picker deciding whether to offer a create sees it on the first page.
+  return [
+    ...matches.filter((refName) => refName.name.toLowerCase() === normalizedQuery),
+    ...matches.filter((refName) => refName.name.toLowerCase() !== normalizedQuery),
+  ];
 }
 
 function paginateBranches(input: {
@@ -1808,6 +1813,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         timeoutMs: 5_000,
       },
     ).pipe(Effect.map((result) => result.exitCode === 0));
+
+  // `Fix` beside `fix` shares one loose ref file on macOS and Windows, so either can read the
+  // other. Refused on every platform so a repository behaves the same wherever it is cloned.
+  const refuseCaseVariantBranch = Effect.fn("refuseCaseVariantBranch")(function* (
+    operation: string,
+    cwd: string,
+    branch: string,
+    args: ReadonlyArray<string>,
+    renamedFrom?: string,
+  ) {
+    const { stdout } = yield* executeGit(
+      `${operation}.caseVariants`,
+      cwd,
+      ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
+      { maxOutputBytes: 16 * 1024 * 1024 },
+    );
+    const lowered = branch.toLowerCase();
+    const variant = stdout
+      .split("\n")
+      .find((name) => name !== branch && name !== renamedFrom && name.toLowerCase() === lowered);
+    if (variant === undefined) return;
+    return yield* new GitCommandError({
+      ...gitCommandContext({ operation, cwd, args }),
+      detail: `A branch named '${variant}' already exists.`,
+    });
+  });
 
   const resolveAvailableBranchName = Effect.fn("resolveAvailableBranchName")(function* (
     cwd: string,
@@ -6253,12 +6284,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     // `git branch` does not read a lone - as the previous checkout.
     const startPoint = input.startPoint === "-" ? "@{-1}" : input.startPoint;
-    yield* executeGitWithStableDiagnostics(
-      operation,
-      input.cwd,
-      ["branch", "--no-track", "--", input.branch, startPoint],
-      { fallbackErrorDetail },
-    );
+    const args = ["branch", "--no-track", "--", input.branch, startPoint];
+    yield* refuseCaseVariantBranch(operation, input.cwd, input.branch, args);
+    yield* executeGitWithStableDiagnostics(operation, input.cwd, args, { fallbackErrorDetail });
     const startRef = yield* executeGit(
       `${operation}.resolveStartPoint`,
       input.cwd,
@@ -7883,16 +7911,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const targetBranch = input.exactName
           ? input.newBranch
           : yield* resolveAvailableBranchName(input.cwd, input.newBranch);
+        const args = ["branch", "-m", "--", input.oldBranch, targetBranch];
+        if (input.exactName) {
+          yield* refuseCaseVariantBranch(
+            "GitVcsDriver.renameBranch",
+            input.cwd,
+            targetBranch,
+            args,
+            input.oldBranch,
+          );
+        }
 
-        yield* executeGit(
-          "GitVcsDriver.renameBranch",
-          input.cwd,
-          ["branch", "-m", "--", input.oldBranch, targetBranch],
-          {
-            timeoutMs: 10_000,
-            fallbackErrorDetail: "git branch rename failed",
-          },
-        ).pipe(
+        yield* executeGit("GitVcsDriver.renameBranch", input.cwd, args, {
+          timeoutMs: 10_000,
+          fallbackErrorDetail: "git branch rename failed",
+        }).pipe(
           // Git exits non-zero after moving the ref when it cannot rewrite the locked config.
           Effect.catch((error) =>
             Effect.all(
@@ -8019,10 +8052,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Not rolled back on failure: Git may already have switched HEAD to it (post-checkout hooks).
       if (newTrackingBranch) {
         const startRef = `refs/remotes/${input.refName}`;
+        const createArgs = ["branch", "--no-track", "--", newTrackingBranch, startRef];
+        yield* refuseCaseVariantBranch(
+          "GitVcsDriver.switchRef.createTrackingBranch",
+          input.cwd,
+          newTrackingBranch,
+          createArgs,
+        );
         yield* executeGitWithStableDiagnostics(
           "GitVcsDriver.switchRef.createTrackingBranch",
           input.cwd,
-          ["branch", "--no-track", "--", newTrackingBranch, startRef],
+          createArgs,
           { fallbackErrorDetail: "git branch create failed" },
         );
         // An untracked branch of this name would make every later switch to the remote detach.
@@ -8084,7 +8124,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
-      yield* executeGit("GitVcsDriver.createRef", input.cwd, ["branch", "--", input.refName], {
+      const args = ["branch", "--", input.refName];
+      yield* refuseCaseVariantBranch("GitVcsDriver.createRef", input.cwd, input.refName, args);
+      yield* executeGit("GitVcsDriver.createRef", input.cwd, args, {
         timeoutMs: 10_000,
         fallbackErrorDetail: "git branch create failed",
         // `branch.autoSetupMerge=always` records HEAD's branch as the upstream.

@@ -37,6 +37,7 @@ const state = vi.hoisted(() => ({
   afterRequest: undefined as (() => void) | undefined,
   unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
+  confirmThreadDelete: undefined as boolean | undefined,
 }));
 
 vi.mock("react", () => ({
@@ -79,6 +80,9 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
+vi.mock("../../state/preferences", () => ({
+  asksBeforeThreadDeleteAtom: "asks-before-thread-delete",
+}));
 vi.mock("../../state/atom-registry", async () => {
   const registry = (await import("effect/reactivity")).AtomRegistry.make();
   const stub = {
@@ -94,24 +98,26 @@ vi.mock("../../state/atom-registry", async () => {
             ? state.holdingRows
             : atom === "thread-shells"
               ? state.shells
-              : atom === "queued-thread-keys" || atom === "pending-sync"
-                ? new Set<string>()
-                : new Map(
-                    [...state.scopes.keys()].map((environmentId) => [
-                      environmentId,
-                      {
-                        environment: {
-                          capabilities: {
-                            threadSettlement: true,
-                            threadSnooze: true,
-                            threadPinning: true,
-                            threadPinReorder: true,
-                            threadTitleRegeneration: true,
+              : atom === "asks-before-thread-delete"
+                ? state.confirmThreadDelete !== false
+                : atom === "queued-thread-keys" || atom === "pending-sync"
+                  ? new Set<string>()
+                  : new Map(
+                      [...state.scopes.keys()].map((environmentId) => [
+                        environmentId,
+                        {
+                          environment: {
+                            capabilities: {
+                              threadSettlement: true,
+                              threadSnooze: true,
+                              threadPinning: true,
+                              threadPinReorder: true,
+                              threadTitleRegeneration: true,
+                            },
                           },
                         },
-                      },
-                    ]),
-                  ),
+                      ]),
+                    ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -245,6 +251,7 @@ beforeEach(() => {
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
   state.heldActions = new Map();
+  state.confirmThreadDelete = undefined;
 });
 
 afterEach(() => {
@@ -319,6 +326,23 @@ describe("thread list operation permissions", () => {
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
     expect(state.archivedRefreshes).toEqual([]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+
+  it("deletes threads and side chats without asking when delete confirmation is off", async () => {
+    state.confirmThreadDelete = false;
+    const threadDeleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
+    useThreadListActions().confirmDeleteThread(makeThread());
+    await threadDeleted;
+    const sideChatDeleted = new Promise<EnvironmentThreadShell>((resolve) =>
+      useConfirmDeleteSideChat(resolve)(makeThread({ id: ThreadId.make("side-chat") })),
+    );
+    await sideChatDeleted;
+
+    expect(state.dialogs).toEqual([]);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "delete", input: { threadId: "thread" } }),
+      expect.objectContaining({ action: "delete", input: { threadId: "side-chat" } }),
+    ]);
   });
 });
 

@@ -18,7 +18,11 @@ import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts";
 import { supportsSharedSettingsSync } from "@onicode/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import {
+  asksBeforeThreadDeleteAtom,
+  mobilePreferencesAtom,
+  saveMobilePreferences,
+} from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
@@ -255,6 +259,26 @@ export function NewThreadSettingsSection() {
         value={useLastProject}
         onValueChange={(value) => {
           void savePreferences({ useLastProjectForNewThreads: value });
+        }}
+      />
+    </SettingsSection>
+  );
+}
+
+export function ConfirmationSettingsSection() {
+  const gt = useGT();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const confirmThreadDelete = useAtomValue(asksBeforeThreadDeleteAtom);
+
+  return (
+    <SettingsSection title={gt("Confirmations")}>
+      <SettingsSwitchRow
+        icon="trash"
+        label={gt("Delete confirmation")}
+        subtitle={gt("Ask before deleting a thread and its chat history.")}
+        value={confirmThreadDelete}
+        onValueChange={(value) => {
+          void savePreferences({ confirmThreadDelete: value });
         }}
       />
     </SettingsSection>

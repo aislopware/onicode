@@ -190,6 +190,8 @@ export interface Preferences {
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
+  /** Unset asks, as desktop's `confirmThreadDelete` does. */
+  readonly confirmThreadDelete?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
@@ -288,6 +290,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workingShelfEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
+    confirmThreadDelete?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
@@ -438,6 +441,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
+  }
+  if (typeof parsed.confirmThreadDelete === "boolean") {
+    preferences.confirmThreadDelete = parsed.confirmThreadDelete;
   }
   if (parsed.errorReportingEnabled !== undefined) {
     // An unreadable consent counts as an opt-out, so the next save keeps reporting off.
