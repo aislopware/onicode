@@ -5157,3 +5157,4 @@ dd107651e0	take	adapted: same four text-muted-foreground -> text-foreground-mute
 09fafd6214	take	taken as is
 992fc07e35	take	adapted: errors use Onicode's translatableError and the useMessages resolver instead of new Error(m(...)); scenario uses ControlOrMeta+p for the desktop target
 571c999606	skip	only T3 Connect and Clerk account pages, removed in Onicode
+a606c97cb5	take	adapted: the dxfs skip list is a Set, as Onicode's all() takes; DocumentText VERSION 37->38 so text extracted before this batch's ODP (71472c5b14) and XLSX changes is redone
