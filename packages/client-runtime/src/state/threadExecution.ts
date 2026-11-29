@@ -32,6 +32,7 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  withOwedDelegateHolds,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -509,7 +510,7 @@ export function deriveThreadStructureRuntime(
     derivePendingBackgroundWork({
       latestRun: latestRunProjection,
       providerThreads: projection.providerThreads,
-      turnItems: projection.turnItems,
+      turnItems: withOwedDelegateHolds(projection),
       activeProviderThreadId: projection.thread.activeProviderThreadId,
       runs: projection.runs,
       pullRequests: projection.thread.pullRequests,

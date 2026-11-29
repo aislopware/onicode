@@ -276,6 +276,22 @@ describe("orderDiffFilesForReview", () => {
       "dist/a.js",
       "pnpm-lock.yaml",
     ]);
+    // A test follows the first source with its stem, not a later stylesheet beside it.
+    expect(
+      order([
+        file("src/theme.test.ts"),
+        file("src/Button.test.tsx"),
+        file("src/Button.css", ['@import "./theme.css";']),
+        file("src/theme.css"),
+        file("src/Button.tsx"),
+      ]),
+    ).toEqual([
+      "src/Button.tsx",
+      "src/theme.css",
+      "src/Button.css",
+      "src/Button.test.tsx",
+      "src/theme.test.ts",
+    ]);
   });
 
   it("orders tests by the source beside them when another folder has the same name", () => {

@@ -428,6 +428,15 @@ describe("summarizeToolGroup approvals", () => {
     expect(toolGroupSummaryKind([command, approval])).toBe("command");
   });
 
+  it("still fails the group when the approval was declined", () => {
+    const declined: WorkLogPresentationEntry = { ...approval, toolLifecycleStatus: "declined" };
+    expect(summarizeToolGroup([command, approval]).hasFailure).toBe(false);
+    expect(summarizeToolGroup([command, declined])).toEqual({
+      summary: "Ran 1 command",
+      hasFailure: true,
+    });
+  });
+
   it("still summarizes a group that only holds an approval", () => {
     expect(summarizeToolGroup([approval]).summary).toBe("Used 1 tool");
   });

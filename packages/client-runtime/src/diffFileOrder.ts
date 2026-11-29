@@ -276,7 +276,8 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   orderedSource.forEach((path, index) => {
     const base = baseName(path);
     if (!sourcePositions.has(base)) sourcePositions.set(base, index);
-    pathPositions.set(stripExtension(path), index);
+    const stem = stripExtension(path);
+    if (!pathPositions.has(stem)) pathPositions.set(stem, index);
   });
   const orderedTests = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "test")

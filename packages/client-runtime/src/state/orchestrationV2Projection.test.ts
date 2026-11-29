@@ -19,7 +19,10 @@ import {
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  restoreCachedProjectionVisibility,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -237,6 +240,49 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const next = applyOrchestrationV2ProjectionEvent(projection, event);
     expect(next?.visibleTurnItems).toBe(visibleTurnItems);
     expect(next?.visibleTurnItems[0]).toBe(visibleTurnItems[0]);
+  });
+
+  it("restores a hidden delivered queued message but keeps an equal decoded copy", () => {
+    const delivered: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-delivered"),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "user_message",
+      messageId: MessageId.make("message-delivered"),
+      inputIntent: "queued_turn",
+      text: "delivered",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    };
+    const hidden = { ...emptyProjection, runs: [run], turnItems: [delivered] };
+    const restored = restoreCachedProjectionVisibility(hidden);
+    expect(restored.visibleTurnItems.map((row) => row.item)).toEqual([delivered]);
+
+    // Decoding gives `turnItems` and `visibleTurnItems` separate copies of one item.
+    const decoded = {
+      ...restored,
+      visibleTurnItems: restored.visibleTurnItems.map((row) => ({
+        ...row,
+        item: {
+          ...delivered,
+          attachments: [],
+          updatedAt: DateTime.makeUnsafe(now.epochMilliseconds),
+        },
+      })),
+    };
+    expect(restoreCachedProjectionVisibility(decoded)).toBe(decoded);
   });
 
   it("keeps a run's result over the copy a lifecycle update read before it", () => {

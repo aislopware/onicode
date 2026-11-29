@@ -11,7 +11,10 @@ import {
 import { turnChanges } from "@onicode/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@onicode/client-runtime/state/context-window";
 import { isSlashCommand } from "@onicode/shared/composerTrigger";
-import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import {
+  derivePendingBackgroundWork,
+  withOwedDelegateHolds,
+} from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
@@ -1703,9 +1706,13 @@ export function deriveThreadPendingBackgroundTasks(projection: ThreadStructure |
           (task) => !foregroundTaskIds.has(task.taskId),
         ),
       })),
-      turnItems: projection.turnItems.filter(
-        (item) => item.runId === null || !liveRunIds.has(item.runId),
-      ),
+      turnItems: withOwedDelegateHolds({
+        turnItems: projection.turnItems.filter(
+          (item) => item.runId === null || !liveRunIds.has(item.runId),
+        ),
+        subagents: projection.subagents,
+        runs: projection.runs,
+      }),
       activeProviderThreadId: projection.thread.activeProviderThreadId,
       hasActiveRun: false,
       runs: projection.runs,

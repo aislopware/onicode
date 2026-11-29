@@ -53,6 +53,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { threadShellFromProjection } from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -394,6 +395,15 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         assert.equal(shell?.status, "completed");
         assert.deepEqual(
           shell?.pendingBackgroundTasks?.map((task) => task.kind),
+          held,
+        );
+        // The shell derived from the in-memory projection holds for the same window.
+        const projected = threadShellFromProjection(
+          yield* orchestrator.getThreadProjection(threadId),
+        );
+        assert.equal(projected.status, "completed");
+        assert.deepEqual(
+          projected.pendingBackgroundTasks?.map((task) => task.kind),
           held,
         );
       }),
