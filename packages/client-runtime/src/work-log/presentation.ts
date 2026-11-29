@@ -881,7 +881,11 @@ export function summarizeToolGroup(
     index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
   );
   const summary = joinClauses(sentenceLabels, resolve);
-  return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
+  // Approvals and integration calls stay out of the labels but still fail the group.
+  const hasFailure =
+    summaries.some((group) => group.failedCount > 0) ||
+    toolEntries.some(workEntryDisplayIndicatesToolFailure);
+  return { summary, hasFailure };
 }
 
 export function toolGroupSummaryKind(

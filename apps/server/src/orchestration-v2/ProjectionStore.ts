@@ -94,6 +94,7 @@ import { createOrchestrationV2TurnItemVisibility } from "@onicode/shared/orchest
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
+  withOwedDelegateHolds,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -2012,7 +2013,11 @@ export function threadShellFromProjection(
   const pendingBackgroundTasks = derivePendingBackgroundWork({
     latestRun,
     providerThreads: projection.providerThreads,
-    turnItems: projection.turnItems,
+    turnItems: withOwedDelegateHolds({
+      turnItems: projection.turnItems,
+      subagents: projection.subagents,
+      runs,
+    }),
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
     pullRequests: projection.thread.pullRequests,
@@ -9274,7 +9279,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       -- A finished delegate's result commits before its wake run exists, and a delivery run ends
       -- before the next delivery is claimed, so an owed task holds the parent while its open
       -- cohort has a delivery reserved. Without an owning instance it holds completion, not
-      -- caller access.
+      -- caller access. withOwedDelegateHolds is the same rule for in-memory projections.
       UNION ALL
       SELECT i.thread_id, json_set(i.payload_json, '$.status', 'waiting') AS payload_json,
         NULL AS owning_provider_instance_id

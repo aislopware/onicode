@@ -2,6 +2,7 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
   ThreadId,
@@ -258,6 +259,73 @@ function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
   return String(item.id);
 }
 
+const FINISHED_TASK_STATUSES = new Set<OrchestrationV2Subagent["status"]>([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+
+const ACTIVE_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
+  "preparing",
+  "starting",
+  "running",
+]);
+
+/**
+ * A finished delegate's result commits before its wake run exists, and a delivery run ends before
+ * the next delivery is claimed, so a task still owed to its open cohort reads as waiting while that
+ * cohort has a delivery reserved. Mirrors the ProjectionStore shell read; a live run is delivering.
+ */
+export function withOwedDelegateHolds<
+  Item extends {
+    readonly type: OrchestrationV2TurnItem["type"];
+    readonly status: OrchestrationV2TurnItem["status"];
+    readonly threadId: ThreadId;
+    readonly nodeId: OrchestrationV2TurnItem["nodeId"];
+  },
+>(input: {
+  readonly turnItems: ReadonlyArray<Item>;
+  readonly subagents: ReadonlyArray<
+    Pick<
+      OrchestrationV2Subagent,
+      "id" | "threadId" | "runId" | "origin" | "status" | "completionDelivery"
+    >
+  >;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "delegatedCompletion">>;
+}): ReadonlyArray<Item> {
+  if (input.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) return input.turnItems;
+  const owed = new Map<string, ThreadId>();
+  for (const task of input.subagents) {
+    const state = task.completionDelivery?.state;
+    if (
+      task.origin !== "app_owned" ||
+      !FINISHED_TASK_STATUSES.has(task.status) ||
+      (state !== "pending" && state !== "claimed")
+    ) {
+      continue;
+    }
+    const run = input.runs.find((candidate) => candidate.id === task.runId);
+    if (
+      run !== undefined &&
+      run.status !== "rolled_back" &&
+      run.delegatedCompletion?.disposition === "open" &&
+      run.delegatedCompletion.delivery !== null
+    ) {
+      owed.set(task.id, task.threadId);
+    }
+  }
+  if (owed.size === 0) return input.turnItems;
+  return input.turnItems.map((item) =>
+    item.type === "subagent" &&
+    item.nodeId !== null &&
+    owed.get(item.nodeId) === item.threadId &&
+    FINISHED_TASK_STATUSES.has(item.status)
+      ? { ...item, status: "waiting" as const }
+      : item,
+  );
+}
+
 /** Items Stop ends, without the pending list's settled-run gate. */
 export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTurnItem>(input: {
   readonly turnItems: ReadonlyArray<Item>;
@@ -288,11 +356,7 @@ export function derivePendingBackgroundWork(input: {
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
-    input.hasActiveRun ??
-    input.runs?.some(
-      (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
-    ) ??
-    false;
+    input.hasActiveRun ?? input.runs?.some((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? false;
   if (hasActiveRun) {
     return [];
   }

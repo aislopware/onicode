@@ -15,6 +15,7 @@ import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
 } from "@onicode/shared/orchestrationV2Timeline";
+import * as Equal from "effect/Equal";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
@@ -274,6 +275,15 @@ function restoreQueuedUserItems(
     )
       continue;
     if (!shouldShowLocalTurnItem(projection, item)) continue;
+    // A decoded snapshot holds an equal but separate copy of each visible item.
+    const shown = visibleTurnItems.find((row) => row.sourceItemId === item.id);
+    if (
+      shown?.visibility === "local" &&
+      shown.sourceThreadId === item.threadId &&
+      (shown.item === item || Equal.equals(shown.item, item))
+    ) {
+      continue;
+    }
     visibleTurnItems = upsertVisibleTurnItem(
       { ...projection, visibleTurnItems },
       item,
