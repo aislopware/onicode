@@ -310,11 +310,12 @@ export const layerKeyValues = Layer.effect(
         yield* sql`DELETE FROM workflow_store WHERE key = ${key}`.pipe(Effect.orDie);
       }),
       list: Effect.fn("KeyValues.list")(function* (prefix) {
+        // LIKE would read `%` and `_` in a prefix as patterns; a range does not.
         const end = prefixUpperBound(prefix);
-        // A range, not LIKE, which would read `%` and `_` in a prefix as patterns.
         const rows = yield* sql<{ key: string; value_json: string }>`
           SELECT key, value_json FROM workflow_store
-          WHERE key >= ${prefix}${end === null ? sql`` : sql` AND key < ${end}`} ORDER BY key
+          WHERE ${sql.and([sql`key >= ${prefix}`, ...(end === null ? [] : [sql`key < ${end}`])])}
+          ORDER BY key
         `.pipe(Effect.orDie);
         return rows.map((row) => ({ key: row.key, valueJson: row.value_json }));
       }),

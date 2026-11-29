@@ -962,6 +962,7 @@ it.effect("KeyValues.list matches keys whose next character is the highest code 
 
       assert.deepStrictEqual(yield* keys("case/"), ["case/abc", `case/${maxScalar}tail`]);
       assert.deepStrictEqual(yield* keys(maxScalar), [`${maxScalar}x`]);
+      assert.include(yield* keys(""), `${maxScalar}x`);
     }).pipe(Effect.provide(layerKeyValues)),
   ),
 );
