@@ -12,9 +12,7 @@ const WINDOWS_SHELL_PROGRAMS = new Set([
   "pwsh",
   "pwsh.exe",
 ]);
-const SHELL_OPTIONS_WITH_VALUE = new Set(["-o", "-O", "--rcfile", "--init-file"]);
-// `-euo pipefail` and `+o history`: a short-option bundle ending in o or O takes the next word.
-const SHELL_OPTION_BUNDLE_WITH_VALUE = /^[-+][a-zA-Z]*[oO]$/;
+const SHELL_LONG_OPTIONS_WITH_VALUE = new Set(["--rcfile", "--init-file"]);
 const TIMEOUT_OPTION =
   /^(?:-(?:[fpv]+|[fpv]*[ks].+)|--(?:foreground|preserve-status|verbose)|--(?:kill-after|signal)=.+)$/u;
 const SHELL_COMMAND_WRAPPERS = new Set(["builtin", "command", "exec"]);
@@ -243,6 +241,20 @@ const TERMINAL_SHELL_PROGRAMS = new Set([
   "while",
 ]);
 
+// Words a shell option takes. bash's `-O` names a shopt option; zsh's `-O` is CORRECT_ALL.
+// zsh and ksh take an `-o` name attached (`-oextendedglob`); other shells read one word
+// per o or O in a bundle (`-euo pipefail`).
+export function shellOptionValues(program: string, flag: string): number {
+  if (flag.startsWith("--")) {
+    return (program === "bash" || program === "sh") && SHELL_LONG_OPTIONS_WITH_VALUE.has(flag)
+      ? 1
+      : 0;
+  }
+  if (!/^[-+][a-zA-Z]+$/u.test(flag)) return 0;
+  if (program === "zsh" || program === "ksh") return flag.indexOf("o") === flag.length - 1 ? 1 : 0;
+  return flag.match(/[oO]/gu)?.length ?? 0;
+}
+
 function shellCommandArgumentIndex(
   shell: string,
   tokens: ReadonlyArray<string>,
@@ -251,16 +263,10 @@ function shellCommandArgumentIndex(
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
     if (option === "--" || !/^[-+]/.test(option)) return null;
+    // Option values come before the script, as in `bash -co pipefail 'ls'`.
+    index += shellOptionValues(shell, option);
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
-    const attachesName = shell === "zsh" || shell === "ksh";
-    const takesValue = attachesName
-      ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
-      : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
-      index += 1;
-      continue;
-    }
-    const flags = attachesName ? option.split("o", 1)[0]! : option;
+    const flags = shell === "zsh" || shell === "ksh" ? option.split("o", 1)[0]! : option;
     if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags)) {
       // fish takes the next token as the script even when it is `--`.
       return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);

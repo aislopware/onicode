@@ -109,9 +109,11 @@ export const seedDevReplayInstance = Effect.fn(
     }
   }
   if (agentPath === undefined) return;
-  // Not this server's binary: under desktop dev that is Electron, which hangs on ACP `initialize`
-  // without the desktop's ELECTRON_RUN_AS_NODE. `node` resolves on each host's PATH.
-  const commandPath = "node";
+  // Under desktop dev this server is Electron, which hangs on ACP `initialize` without the desktop's
+  // ELECTRON_RUN_AS_NODE. The dev runner's own node also works where PATH has only a `.cmd` shim.
+  const commandPath =
+    (yield* HostProcess.Environment).ONICODE_DEV_NODE_PATH ||
+    (process.versions.electron === undefined ? yield* HostProcess.ExecutablePath : "node");
   const serverSettings = yield* Settings.ServerSettingsService;
   const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
   const existingConfig = existing?.config as Record<string, unknown> | undefined;

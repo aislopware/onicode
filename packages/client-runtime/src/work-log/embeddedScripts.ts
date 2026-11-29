@@ -10,7 +10,7 @@ import {
   type WordPart,
 } from "unbash";
 
-import { powerShellParameter } from "./commandLabel.ts";
+import { powerShellParameter, shellOptionValues } from "./commandLabel.ts";
 
 /** starts[i]..ends[i] spans the original spelling of text[i], including escapes. */
 export interface EmbeddedScript {
@@ -61,7 +61,6 @@ const flagIn =
 const SHELL: Interpreter = {
   language: "shellscript",
   inline: (flag) => /^-[a-zA-Z]*c[a-zA-Z]*$/u.test(flag),
-  valueOptions: new Set(["-o", "-O", "--rcfile", "--init-file"]),
   stdin: "without-script-file",
 };
 
@@ -490,18 +489,6 @@ function interpreterArgs(
 }
 
 const LONG_OPTIONS_FIRST = new Set(["bash", "dash", "sh"]);
-
-/** How many following words a shell option consumes as values. */
-function shellOptionValues(program: string, flag: string): number {
-  if (flag.startsWith("--")) {
-    return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
-  }
-  // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).
-  if (program === "zsh" || program === "ksh") {
-    return /^[-+][a-zA-Z]+$/u.test(flag) && flag.indexOf("o") === flag.length - 1 ? 1 : 0;
-  }
-  return /^[-+][a-zA-Z]+$/u.test(flag) ? (flag.match(/[oO]/gu)?.length ?? 0) : 0;
-}
 
 function sliceMapped(mapped: MappedText, start: number): MappedText {
   if (start === 0) return mapped;

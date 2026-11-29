@@ -56,6 +56,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { RpcSchema } from "effect/rpc";
 
+import { asyncDisposeWithTest, disposeWithTest } from "./render";
+
 export const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
 export const PROJECT_ID = ProjectId.make("project-render");
 const CODEX = ProviderInstanceId.make("codex");
@@ -705,23 +707,21 @@ export function installFakeEnvironment(
     if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);
     return realFetch(input, init);
   };
-  return {
-    [Symbol.dispose]: () => {
-      globalThis.fetch = realFetch;
-      // Stays done until the next install, so a call made in between ends at once too.
-      Deferred.doneUnsafe(unanswered, Effect.die("The test that made this call ended"));
-      threads = [];
-      baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
-      publishServerConfig();
-      dispatched = [];
-      acceptCommands = false;
-      projects = [project];
-      holdCommand = () => false;
-      pendingDispatches = [];
-      pendingAssetUrls = [];
-      reconnectRefusal = null;
-    },
-  };
+  return disposeWithTest(() => {
+    globalThis.fetch = realFetch;
+    // Stays done until the next install, so a call made in between ends at once too.
+    Deferred.doneUnsafe(unanswered, Effect.die("The test that made this call ended"));
+    threads = [];
+    baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+    publishServerConfig();
+    dispatched = [];
+    acceptCommands = false;
+    projects = [project];
+    holdCommand = () => false;
+    pendingDispatches = [];
+    pendingAssetUrls = [];
+    reconnectRefusal = null;
+  });
 }
 
 /**
@@ -787,12 +787,10 @@ export function answerRpc(
 ): Disposable {
   const previous = handlers[method];
   handlers[method] = handler;
-  return {
-    [Symbol.dispose]: () => {
-      if (previous) handlers[method] = previous;
-      else delete handlers[method];
-    },
-  };
+  return disposeWithTest(() => {
+    if (previous) handlers[method] = previous;
+    else delete handlers[method];
+  });
 }
 
 /** Lists an installed thread on a shell subscribed in an earlier test, whose snapshot lacks it. */
@@ -871,9 +869,7 @@ export async function emitProjectRepositoryIdentity(
   repositoryIdentity: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>,
 ): Promise<AsyncDisposable> {
   await offerAndAwaitRepositoryIdentity(repositoryIdentity);
-  return {
-    [Symbol.asyncDispose]: () => offerAndAwaitRepositoryIdentity(null),
-  };
+  return asyncDisposeWithTest(() => offerAndAwaitRepositoryIdentity(null));
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */

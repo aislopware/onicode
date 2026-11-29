@@ -8,6 +8,9 @@ describe("commandProgramName", () => {
     ['bash -lc -- "printf ok"', "printf"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
     ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
+    ["zsh -O -c 'echo hi'", "echo"],
+    ["bash -O extglob -c 'echo hi'", "echo"],
+    ["bash -co pipefail 'ls -la'", "ls"],
     ['bash +x +o history -c "ls -la"', "ls"],
     // fish runs `--` itself as the script; "printf ok" is a positional argument
     ['fish -c -- "printf ok"', "--"],

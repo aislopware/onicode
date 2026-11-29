@@ -154,7 +154,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
-  it.effect.each(HostProcess.Platform.defaultValue() === "linux" ? [true, false] : [])(
+  it.effect.each(HostProcess.Platform.defaultValue() !== "win32" ? [true, false] : [])(
     "follows directory symlinks before '..' in a link target (destination exists: %s)",
     (destinationExists) =>
       Effect.gen(function* () {

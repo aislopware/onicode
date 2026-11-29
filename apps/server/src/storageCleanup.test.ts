@@ -850,6 +850,69 @@ describe("checkpoint ref cleanup", () => {
       ),
   );
 
+  it.effect("holds a restore until a running sweep releases the shared lock", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const timestamp = DateTime.formatIso(at(0));
+        const heldWorktree = `${config.baseDir}/held-worktree`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: "deleted",
+          project_id: "project-1",
+          title: "deleted",
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: timestamp,
+          updated_at: timestamp,
+          archived_at: null,
+          deleted_at: timestamp,
+          payload_json: JSON.stringify({ worktreePath: heldWorktree }),
+        })}`;
+        const sweepHolds = yield* Deferred.make<void>();
+        const releaseSweep = yield* Deferred.make<void>();
+        const statted: string[] = [];
+        const cleanup = yield* CheckpointRefCleanup.make.pipe(
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.make({
+              ...fs,
+              stat: (path) =>
+                Effect.suspend(() => {
+                  statted.push(path);
+                  return path === heldWorktree
+                    ? Deferred.succeed(sweepHolds, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseSweep)),
+                        Effect.andThen(fs.stat(path)),
+                      )
+                    : fs.stat(path);
+                }),
+            }),
+          ),
+        );
+
+        const sweep = yield* cleanup.removeDeletedThreadRefs().pipe(Effect.forkChild);
+        yield* Deferred.await(sweepHolds);
+        const beforeRestore = statted.length;
+        // Its first step is a synchronous stat, so a restore that got past the lock would show one.
+        const restore = yield* cleanup
+          .restoreThread({
+            threadId: ThreadId.make("restored"),
+            repositories: [],
+            restore: Effect.succeed("restored"),
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        expect(statted.slice(beforeRestore)).toEqual([]);
+
+        yield* Deferred.succeed(releaseSweep, undefined);
+        yield* Fiber.join(sweep);
+        expect(yield* Fiber.join(restore)).toEqual(Option.some("restored"));
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("keeps deleted fork ancestry while a live or archived descendant needs it", () =>
     runCleanupTest(
       Effect.gen(function* () {
