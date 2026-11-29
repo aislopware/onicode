@@ -61,6 +61,7 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
@@ -597,6 +598,11 @@ function xml(
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
+      // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
+      (odf &&
+        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+          odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
+        )) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
       (odf &&
         node.name === "section" &&
