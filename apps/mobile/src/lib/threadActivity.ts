@@ -76,6 +76,7 @@ import {
 import { claudeResumeCompactionAge } from "@onicode/shared/claudeCompaction";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import { truncate } from "@onicode/shared/String";
+import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
 import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
 import type { McpAppReference } from "@onicode/shared/mcpApp";
 import {
@@ -106,6 +107,8 @@ export interface ThreadFeedActivity {
   readonly canExpand: boolean;
   readonly fetchesDetail: boolean;
   readonly getFullDetail: () => string | null;
+  /** The full detail lists a read's paths, one per line. */
+  readonly fullDetailIsPaths?: boolean;
   readonly getCopyText: () => string;
   readonly icon:
     | "agent"
@@ -134,8 +137,11 @@ export interface ThreadFeedActivity {
   readonly workEntry: WorkLogPresentationEntry;
   readonly groupedToolDetail?: boolean;
   readonly live?: boolean;
-  /** Lone calls carry the group header's label and id until a second call joins. */
-  readonly groupStandIn?: { readonly groupId: string; readonly label: string };
+  /**
+   * Lone calls carry the group header's label and id until a second call joins. No label leaves
+   * it to the row, which knows the workspace root to shorten paths with.
+   */
+  readonly groupStandIn?: { readonly groupId: string; readonly label?: string };
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -293,10 +299,24 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
+/** A read's detail lists one path per line. */
+export function workspaceRelativeLines(
+  text: string | null,
+  workspaceRoot: string | null | undefined,
+): string | null {
+  return (
+    text
+      ?.split("\n")
+      .map((path) => formatWorkspaceRelativePath(path, workspaceRoot))
+      .join("\n") ?? null
+  );
+}
+
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
   resolve: MessageResolver = m,
+  workspaceRoot?: string | null,
 ): string {
   if (entry.itemType === "fork") return entry.label;
   if (expanded && entry.itemType === "reasoning")
@@ -329,7 +349,7 @@ export function workEntryRowLabel(
     const [firstPath] = entry.changedFiles ?? collectToolFilePaths(entry.toolData);
     if (firstPath) {
       return formatReadToolLabel(
-        firstPath,
+        formatWorkspaceRelativePath(firstPath, workspaceRoot),
         Math.max(0, (entry.changedFiles?.length ?? 1) - 1),
         resolve,
       );
@@ -343,10 +363,10 @@ export function workEntryRowLabel(
       : entry.detail) ??
     (entry.changedFiles?.length
       ? entry.changedFiles.length === 1
-        ? entry.changedFiles[0]!
+        ? formatWorkspaceRelativePath(entry.changedFiles[0]!, workspaceRoot)
         : resolve(
             msg("{path} +{count} more", {
-              path: entry.changedFiles[0]!,
+              path: formatWorkspaceRelativePath(entry.changedFiles[0]!, workspaceRoot),
               count: String(entry.changedFiles.length - 1),
             }),
           )
@@ -934,6 +954,7 @@ function toFeedActivity(
         : turnItemHasDetail(item) || workEntry.questionAnswer !== undefined),
     fetchesDetail: turnItemNeedsDetailFetch(item),
     getFullDetail,
+    ...(readPaths === null ? {} : { fullDetailIsPaths: true }),
     getCopyText,
     icon: workEntry.toolSurface ?? itemIcon(item),
     logo: toolPresentation?.logo ?? null,
@@ -2347,6 +2368,10 @@ function appendToolGroupRows(
   const latestActivity = latestActiveActivity ?? activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
   const singleActivity = activities.length === 1 ? latestActivity : null;
+  const rowLabelsItself =
+    singleActivity !== null &&
+    singleActivity.workEntry.itemType === "dynamic_tool" &&
+    toolGroupAction(singleActivity.workEntry) === "read";
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
     resolve,
@@ -2381,7 +2406,13 @@ function appendToolGroupRows(
       id,
       createdAt: singleActivity.createdAt,
       runId: singleActivity.runId,
-      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],
+      activities: [
+        {
+          ...singleActivity,
+          live: shimmer,
+          groupStandIn: rowLabelsItself ? { groupId } : { groupId, label: summary },
+        },
+      ],
       // No trailing margin lets Thinking or a growing group replace the row without shifting the feed.
       continuesWorkLog: true,
     });

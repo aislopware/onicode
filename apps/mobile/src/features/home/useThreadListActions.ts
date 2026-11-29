@@ -120,6 +120,57 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
+function invalidateThreadUndo(key: string) {
+  for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+}
+
+function forgetDeletedThread(key: string) {
+  invalidateThreadUndo(key);
+  clearComposerDraft(key);
+}
+
+/** Side chats never reach the archive, so deleting one leaves archived threads alone. */
+export function useConfirmDeleteSideChat(onDeleted: (sideChat: EnvironmentThreadShell) => void) {
+  const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const deletingKeys = useRef(new Set<string>());
+  const failureTitle = () => m(msg("Could not delete the side chat"));
+  const deleteSideChat = async (sideChat: EnvironmentThreadShell) => {
+    const key = scopedThreadKey(sideChat.environmentId, sideChat.id);
+    if (!checkThreadOperationPermission(sideChat, failureTitle())) return;
+    if (deletingKeys.current.has(key)) return;
+    deletingKeys.current.add(key);
+    selectionHaptic();
+    const result = await withThreadDismissal(
+      key,
+      () =>
+        deleteMutation({
+          environmentId: sideChat.environmentId,
+          input: { threadId: sideChat.id },
+        }),
+      (outcome) => outcome._tag === "Success",
+    );
+    deletingKeys.current.delete(key);
+    if (result._tag === "Failure") {
+      Dialog.alert(failureTitle(), actionFailureMessage("delete", result.cause));
+      return;
+    }
+    forgetDeletedThread(key);
+    onDeleted(sideChat);
+  };
+  return (sideChat: EnvironmentThreadShell) => {
+    if (!checkThreadOperationPermission(sideChat, failureTitle())) return;
+    Dialog.confirm({
+      title: m(msg('Delete side chat "{title}"?', { title: sideChat.title })),
+      message: m(msg("This permanently clears its conversation history.")),
+      confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
+      destructive: true,
+      onConfirm: () => {
+        void deleteSideChat(sideChat);
+      },
+    });
+  };
+}
+
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -205,13 +256,11 @@ function useThreadActionExecutor(
         return false;
       }
       onSucceeded?.(result.value);
-      if (action === "archive" || action === "delete") {
-        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-      }
+      if (action === "archive") invalidateThreadUndo(key);
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") clearComposerDraft(key);
+      if (action === "delete") forgetDeletedThread(key);
       onCompleted?.(action, thread);
       return true;
     })();

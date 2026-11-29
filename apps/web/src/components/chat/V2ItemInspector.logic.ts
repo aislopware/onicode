@@ -1,7 +1,7 @@
 import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@onicode/contracts";
 import { turnItemHasDetail } from "@onicode/client-runtime/work-log/item-detail";
 
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
 
 export function formatFileChangeLine(
   change: OrchestrationV2FileChangeDetail,

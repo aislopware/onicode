@@ -10,7 +10,7 @@ import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
-  replaceComposerContextReferences,
+  removeComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@onicode/shared/composerContextReferences";
 import {
@@ -98,9 +98,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
   );
-  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
-    startedIds.has(ref.contextId) ? "" : ref.source,
-  );
+  const recoveredText = removeComposerContextReferences(editDraft.text, startedIds).text;
   const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
@@ -195,6 +193,30 @@ export function endQueuedRunEdit(
  */
 export const startQueuedRunEditSave = queuedRunEdits.startSave;
 
+function attachmentIdsIn(context: OrchestrationMessageContext | undefined): ReadonlySet<string> {
+  return new Set(
+    context?.records.flatMap((record) => ("attachmentId" in record ? [record.attachmentId] : [])),
+  );
+}
+
+/**
+ * The server attachments the edit still sends. As in a draft, a file shown as a chip goes when the
+ * draft drops the chip and comes back if an undo restores it; an image stays as a tile.
+ */
+export function liveQueuedEditAttachments(
+  edit: Pick<QueuedRunEdit, "existingAttachments" | "context">,
+  draftContext: OrchestrationMessageContext | undefined,
+): ReadonlyArray<ChatAttachment> {
+  const chipped = attachmentIdsIn(edit.context);
+  if (chipped.size === 0) return edit.existingAttachments;
+  const kept = attachmentIdsIn(draftContext);
+  const live = edit.existingAttachments.filter(
+    (attachment) =>
+      attachment.type === "image" || !chipped.has(attachment.id) || kept.has(attachment.id),
+  );
+  return live.length === edit.existingAttachments.length ? edit.existingAttachments : live;
+}
+
 /** Attachments replace wholesale; resend kept server attachments with uploads in composer order. */
 export function resolveQueuedEditPayload(input: {
   readonly edit: QueuedRunEdit;
@@ -203,15 +225,19 @@ export function resolveQueuedEditPayload(input: {
   readonly uploaded: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
 }): {
   readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-  readonly context: OrchestrationMessageContext | undefined;
+  /** Always set: an edit without one keeps the queued message's old records. */
+  readonly context: OrchestrationMessageContext;
 } {
-  const attachments = [...input.edit.existingAttachments, ...input.uploaded];
+  const attachments = [
+    ...liveQueuedEditAttachments(input.edit, input.draftContext),
+    ...input.uploaded,
+  ];
   const rebound = uploadedComposerContext(
     input.draftContext,
     input.draftAttachments,
     input.uploaded,
   );
-  if (rebound === undefined) return { attachments, context: undefined };
+  if (rebound === undefined) return { attachments, context: { version: 1, records: [] } };
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
@@ -222,6 +248,6 @@ export function resolveQueuedEditPayload(input: {
   );
   return {
     attachments,
-    context: records.length > 0 ? { version: 1, records } : undefined,
+    context: { version: 1, records },
   };
 }

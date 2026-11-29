@@ -75,7 +75,7 @@ import { compactDynamicToolOutput } from "@onicode/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@onicode/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@onicode/shared/mcpApp";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@onicode/shared/toolActivity";
 import {

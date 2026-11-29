@@ -9,7 +9,12 @@ export type ThreadInspectorPresentation =
   | { readonly onClose: () => void };
 
 export function ThreadInspectorHeader(
-  props: ThreadInspectorPresentation & { readonly title: string; readonly subtitle?: string },
+  props: ThreadInspectorPresentation & {
+    readonly title: string;
+    readonly subtitle?: string;
+    /** A deleted thread has nothing to maximize. */
+    readonly deleted?: boolean;
+  },
 ) {
   const gt = useGT();
   if ("onMaximize" in props) {
@@ -17,13 +22,17 @@ export function ThreadInspectorHeader(
       <AppBar
         title={props.title}
         subtitle={props.subtitle}
-        actions={[
-          {
-            accessibilityLabel: gt("Maximize thread"),
-            icon: "arrow.up.left.and.arrow.down.right",
-            onPress: props.onMaximize,
-          },
-        ]}
+        actions={
+          props.deleted
+            ? undefined
+            : [
+                {
+                  accessibilityLabel: gt("Maximize thread"),
+                  icon: "arrow.up.left.and.arrow.down.right",
+                  onPress: props.onMaximize,
+                },
+              ]
+        }
       />
     );
   }

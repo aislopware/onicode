@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildFileLinkParentSuffixByPath,
   fileLinkLabel,
+  formatWorkspaceRelativePath,
   parseFileUrlHref,
   splitFilePathPosition,
   resolvePathLinkTarget,
@@ -198,5 +199,27 @@ describe("fileLinkLabel", () => {
     expect(
       fileLinkLabel({ path }, buildFileLinkParentSuffixByPath([path, "/repo/other/a.txt"])),
     ).toBe("a.txt · repo/\uc2dc\uc548");
+  });
+});
+
+describe("formatWorkspaceRelativePath", () => {
+  it("labels only relative paths, not Windows paths outside the workspace", () => {
+    const workspaceRoot = "C:\\Users\\mike\\dev-stuff\\onicode";
+    expect(
+      formatWorkspaceRelativePath("C:\\Users\\mike\\.claude\\settings.json:3", workspaceRoot),
+    ).toBe("C:/Users/mike/.claude/settings.json:3");
+    expect(formatWorkspaceRelativePath("D:/data/report.csv", workspaceRoot)).toBe(
+      "D:/data/report.csv",
+    );
+    expect(formatWorkspaceRelativePath("src/app.ts", workspaceRoot)).toBe("onicode/src/app.ts");
+  });
+
+  it("keeps home paths as written instead of labelling them as workspace paths", () => {
+    expect(formatWorkspaceRelativePath("~/.claude/CLAUDE.md", "/workspace/onicode")).toBe(
+      "~/.claude/CLAUDE.md",
+    );
+    expect(formatWorkspaceRelativePath("~\\.claude\\CLAUDE.md:3", "C:\\dev\\onicode")).toBe(
+      "~/.claude/CLAUDE.md:3",
+    );
   });
 });
