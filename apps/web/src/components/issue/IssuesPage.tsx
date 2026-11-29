@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  continueIssuePage,
+  askMoreIssues,
+  createIssuePageReader,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issuePageLoading,
   issueTrackerKey,
-  createIssuePageRereader,
   type HeldIssuePage,
 } from "@onicode/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@onicode/client-runtime/state/issue-trackers";
@@ -252,39 +253,39 @@ export function IssuesPage() {
   );
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
+  const held = holdIssuePages(list.answers, pages, targets);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
-  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+  const readPage = async (
+    environmentId: EnvironmentId,
+    cursors: IssueListCursors,
+    signal: AbortSignal,
+  ) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
     if (!input) return { failure: m(msg("The next page failed.")) };
-    const result = await loadPage({ environmentId, input: { ...input, cursors } });
+    const result = await loadPage({ environmentId, input: { ...input, cursors } }, { signal });
     if (result._tag !== "Failure") return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
       failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
     };
   };
-  const [rereadPages] = useState(createIssuePageRereader);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
+  const [pageReader] = useState(createIssuePageReader);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Reads the pages "Load more" asked for, and those it had reached again under a refreshed first page.
   useEffect(() => {
-    rereadPages(held, readPage, (environmentId, next) =>
+    pageReader.sync(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
-  const [loadingMore, setLoadingMore] = useState<string | null>(null);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Leaving the page cancels the page reads still in flight.
+  useEffect(() => pageReader.stop, [pageReader]);
   // One tracker group's button carries on that tracker's scopes only.
-  const loadMore = async (environmentId: EnvironmentId, host: string) => {
-    const page = held.get(environmentId);
-    const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
-    if (!page || page.rereading || Object.keys(cursors).length === 0 || loadingMore !== null)
-      return;
-    setLoadingMore(`${environmentId} ${host}`);
-    const result = await readPage(environmentId, cursors);
-    setLoadingMore(null);
-    setPages((current) =>
-      new Map(current).set(environmentId, continueIssuePage(page, result, cursors)),
-    );
-  };
+  const loadMore = (environmentId: EnvironmentId, host: string) =>
+    setPages((current) => {
+      const page = holdIssuePages(list.answers, current, targets).get(environmentId);
+      if (!page) return current;
+      const asked = askMoreIssues(page, issueCursorsForHost(page.nextCursors, host));
+      return asked === page ? current : new Map(current).set(environmentId, asked);
+    });
 
   // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
   // would be, and each tracker's rows carry on from their own cursors.
@@ -648,7 +649,11 @@ export function IssuesPage() {
               );
             })}
             {group.more.map((environmentId) => {
-              const moreFailure = held.get(environmentId)?.moreFailure ?? null;
+              const page = held.get(environmentId);
+              const moreFailure = page?.moreFailure ?? null;
+              const loading = page !== undefined && issuePageLoading(page, group.tracker.host);
+              // One read runs per environment, so another tracker's page waits for it.
+              const busy = page === undefined || issuePageLoading(page);
               return (
                 <Fragment key={environmentId}>
                   {moreFailure === null ? null : (
@@ -658,10 +663,10 @@ export function IssuesPage() {
                     size="sm"
                     variant="ghost-muted"
                     className="self-start"
-                    disabled={loadingMore !== null}
-                    onClick={() => void loadMore(environmentId, group.tracker.host)}
+                    disabled={busy}
+                    onClick={() => loadMore(environmentId, group.tracker.host)}
                   >
-                    {loadingMore === `${environmentId} ${group.tracker.host}` ? (
+                    {loading ? (
                       <T>Loading…</T>
                     ) : moreFailure === null ? (
                       <T>Load more</T>

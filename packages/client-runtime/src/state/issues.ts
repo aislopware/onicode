@@ -283,15 +283,11 @@ export function createIssueEnvironmentAtoms<R, E>(
     /**
      * A continuation of the listing, run as a command rather than read as a query: a page is
      * asked for once and laid over the rows held, and a refresh of the first page forgets it.
+     * Never shared: a reread after a write asks with the same cursors as the read before it.
      */
     listPage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:list-page",
       tag: WS_METHODS.issuesList,
-      scheduler: commandScheduler,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
-      },
     }),
     detail,
     summary,

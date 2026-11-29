@@ -1,12 +1,13 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
-  continueIssuePage,
+  askMoreIssues,
+  createIssuePageReader,
   groupIssues,
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
-  createIssuePageRereader,
+  issuePageLoading,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@onicode/client-runtime/issue-list";
@@ -161,46 +162,43 @@ export function IssuesScreen(
   const list = useIssueList(targets);
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
+  const held = holdIssuePages(list.answers, pages, targets);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
-  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
-    const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
+  const readPage = async (
+    environmentId: EnvironmentId,
+    cursors: IssueListCursors,
+    signal: AbortSignal,
+  ) => {
+    const result = await loadPage({ environmentId, input: { ...listInput, cursors } }, { signal });
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
       failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
     };
   };
-  const [rereadPages] = useState(createIssuePageRereader);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
+  const [pageReader] = useState(createIssuePageReader);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Reads the pages "Load more" asked for, and those it had reached again under a refreshed first page.
   useEffect(() => {
-    rereadPages(held, readPage, (environmentId, next) =>
+    pageReader.sync(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
-  const [loadingMore, setLoadingMore] = useState(false);
-  const loading = useRef(false);
-  const continuable = [...held].filter(
-    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
-  );
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Leaving the list cancels the page reads still in flight.
+  useEffect(() => pageReader.stop, [pageReader]);
+  const loadingMore = [...held.values()].some((page) => issuePageLoading(page));
+  const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
-  const loadMore = async (retry = false) => {
+  const loadMore = (retry = false) => {
     // With nothing to continue, the spinner and new pages would only re-fire onEndReached forever.
-    if (loading.current || continuable.length === 0 || (moreFailure !== null && !retry)) return;
-    loading.current = true;
-    setLoadingMore(true);
-    const loaded = await Promise.all(
-      continuable.map(
-        async ([environmentId, page]) =>
-          [
-            environmentId,
-            continueIssuePage(page, await readPage(environmentId, page.nextCursors)),
-          ] as const,
-      ),
-    );
-    loading.current = false;
-    setLoadingMore(false);
-    setPages(new Map([...held, ...loaded]));
+    if (loadingMore || continuable.length === 0 || (moreFailure !== null && !retry)) return;
+    setPages((current) => {
+      const next = new Map(current);
+      for (const [environmentId, page] of holdIssuePages(list.answers, current, targets)) {
+        const asked = askMoreIssues(page, page.nextCursors);
+        if (asked !== page) next.set(environmentId, asked);
+      }
+      return next;
+    });
   };
 
   const groups = groupIssues(held, query, projects, sort);
@@ -316,7 +314,7 @@ export function IssuesScreen(
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
-        onEndReached={() => void loadMore()}
+        onEndReached={() => loadMore()}
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
@@ -480,7 +478,7 @@ export function IssuesScreen(
               <Button
                 label={gt("Try again")}
                 accessibilityLabel={gt("Retry loading more issues")}
-                onPress={() => void loadMore(true)}
+                onPress={() => loadMore(true)}
               />
             </View>
           ) : continuable.length > 0 ? (
@@ -489,7 +487,7 @@ export function IssuesScreen(
               <Button
                 label={gt("Load more")}
                 accessibilityLabel={gt("Load more issues")}
-                onPress={() => void loadMore()}
+                onPress={() => loadMore()}
               />
             </View>
           ) : undefined
