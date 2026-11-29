@@ -5224,3 +5224,4 @@ b629e2eabd	take	taken as is (provider-neutral attachment text extraction)
 0fbd32628b	take	taken as is
 d7a8b574be	take	conflicts resolved: upstream's LineageSubagentTooltip inside Onicode's ThreadHoverCardPopup structure; Onicode's peer-stop test kept
 3952ee33ec	take	16 CONFLICTs resolved onto upstream's layout engine, re-applying Onicode's threadTitleText, project icon fallbacks, msg constants, motion-reduce, ThreadDetails essential-density contentKey/tasks key/context breakdown; full-strength borders; card layout test mocks useServerConfig; catalogs regenerated; docs moved to thread-sidebar.md
+23da16f3e0	take	Clerk/Connect files skipped (removed); kept Onicode's formatting-locale argument and added upstream's Time format setting on top (formatDateTimeTimestamp takes an optional locale)

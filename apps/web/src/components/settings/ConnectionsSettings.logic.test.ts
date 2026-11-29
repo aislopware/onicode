@@ -83,13 +83,24 @@ describe("formatAccessTimestamp", () => {
       },
     };
     const value = "2026-01-15T23:30:00.000Z";
-    expect(formatAccessTimestamp(value, "en-US")).toBe(
+    expect(formatAccessTimestamp(value, "locale", "en-US")).toBe(
       new Intl.DateTimeFormat("en-US", {
         dateStyle: "medium",
         timeStyle: "short",
         timeZone: "Asia/Tokyo",
       }).format(new Date(value)),
     );
+  });
+
+  const afternoon = new Date(2026, 0, 2, 13, 5).toISOString();
+
+  it("follows the Time format setting", () => {
+    expect(formatAccessTimestamp(afternoon, "24-hour", "en-US")).toContain("13:05");
+    expect(formatAccessTimestamp(afternoon, "12-hour", "en-US")).toMatch(/1:05\s?PM/);
+  });
+
+  it("keeps a value it cannot parse", () => {
+    expect(formatAccessTimestamp("soon", "24-hour", "en-US")).toBe("soon");
   });
 });
 

@@ -1,11 +1,12 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
+import type { TimestampFormat } from "@onicode/contracts/settings";
 import { msg } from "gt-react";
 
 import { resolveDesktopPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl } from "@onicode/shared/remote";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { wallClockAsUtc } from "../../timestampFormat";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
   type ServerClientSessionRecord,
   type ServerPairingLinkRecord,
@@ -176,16 +177,12 @@ export async function applyWslEnableSelection(input: {
   return await bridge.setWslBackendEnabled(true);
 }
 
-export function formatAccessTimestamp(value: string, locale: string | undefined): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(wallClockAsUtc(parsed));
+export function formatAccessTimestamp(
+  value: string,
+  timestampFormat: TimestampFormat,
+  locale: string | undefined,
+): string {
+  return formatDateTimeTimestamp(value, timestampFormat, locale) || value;
 }
 
 export function parseManualDesktopSshTarget(
