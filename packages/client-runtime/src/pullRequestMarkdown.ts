@@ -1,3 +1,4 @@
+import { markdownParagraphLines } from "@onicode/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@onicode/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -508,6 +509,7 @@ function splitBodyAt(
   };
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
+  let prose: ReadonlySet<number> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -524,6 +526,13 @@ function splitBodyAt(
     const indent = indentColumns(line);
     const blank = line.trim().length === 0;
     if (openFence !== null && !blank && indent < openFence.indent) openFence = null;
+    const fenceMatch = FENCE_PATTERN.exec(line);
+    // Only a list starting at 1 can interrupt a paragraph, so `2. ~~~` there is prose.
+    const ordered = openFence === null ? /^\d+/u.exec(fenceMatch?.[1] ?? "")?.[0] : undefined;
+    if (ordered && ordered !== "1" && (prose ??= markdownParagraphLines(body)).has(index + 1)) {
+      markdown.push(line);
+      continue;
+    }
     if (openFence === null && !blank) {
       while (indent < (listItems.at(-1) ?? 0)) listItems.pop();
       const item = LIST_ITEM_PATTERN.exec(line);
@@ -531,7 +540,6 @@ function splitBodyAt(
         listItems.push(indent + item[1]!.length + (item[2]!.length > 4 ? 1 : item[2]!.length));
       }
     }
-    const fenceMatch = FENCE_PATTERN.exec(line);
     if (openFence !== null) {
       // A fence closes only on the same marker, at least as long as the one that opened it, with
       // nothing after it and at most three columns past its item's content: `~~~` cannot end a

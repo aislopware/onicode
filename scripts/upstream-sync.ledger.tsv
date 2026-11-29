@@ -5172,3 +5172,4 @@ f98130d9b5	take	taken as is; Onicode's @pierre/diffs 1.7.2 revealLine takes the 
 5f6bbfe579	take	adapted: Onicode's computer/browser stdio servers kept beside the user's servers (Claude, Codex, ACP, OpenCode v2), with only Onicode's pre-approved; computer and browser reserved as server names; snippet reader applied in Onicode's inline settings decode (no decodeSettingsFile); serverGetSettings handler/scope not taken (Onicode has no such method); relay AgentAwarenessRelay change skipped (relay removed)
 78aa12a497	take	combined Onicode's escape-aware link label and linkText unescape with upstream's balanced/escaped-parenthesis address
 3c430133ad	take	taken as is
+790011923a	take	kept Onicode's list-aware fence scanner; added upstream's paragraph check before list tracking
