@@ -10,6 +10,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -107,11 +108,13 @@ describe("deriveProviderInstanceConfigMap", () => {
 });
 
 describe("seedDevReplayInstance", () => {
-  const seed = (dev: boolean) =>
+  const seed = (dev: boolean, environment: NodeJS.ProcessEnv = {}) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       yield* seedDevReplayInstance().pipe(
         Effect.provideService(ServerConfig.ServerConfig, { ...config, dev }),
+        Effect.provideService(HostProcess.Environment, environment),
+        Effect.provideService(HostProcess.ExecutablePath, "/server/node"),
       );
       const settings = yield* ServerSettingsService;
       return (yield* settings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
@@ -141,18 +144,23 @@ describe("seedDevReplayInstance", () => {
     ),
   );
 
-  effectIt.effect("points a dev server at the replay agent and keeps user edits", () =>
-    seed(true).pipe(
-      Effect.map((instance) => {
-        expect(instance?.displayName).toBe("My replay");
-        expect(instance?.enabled).toBe(false);
-        expect(instance?.config).toMatchObject({
-          source: "local",
-          commandPath: "node",
-          commandArgs: [expect.stringMatching(/scripts[/\\]dev-replay-agent\.ts$/)],
-        });
-      }),
-    ),
+  effectIt.effect.each([
+    [{ ONICODE_DEV_NODE_PATH: "/dev-runner/node" }, "/dev-runner/node"],
+    [{}, "/server/node"],
+  ] as const)(
+    "points a dev server at the replay agent and keeps user edits (%o)",
+    ([environment, commandPath]) =>
+      seed(true, environment).pipe(
+        Effect.map((instance) => {
+          expect(instance?.displayName).toBe("My replay");
+          expect(instance?.enabled).toBe(false);
+          expect(instance?.config).toMatchObject({
+            source: "local",
+            commandPath,
+            commandArgs: [expect.stringMatching(/scripts[/\\]dev-replay-agent\.ts$/)],
+          });
+        }),
+      ),
   );
 });
 

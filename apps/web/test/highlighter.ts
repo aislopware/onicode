@@ -5,6 +5,8 @@ import {
   type SupportedLanguages,
 } from "@pierre/diffs";
 
+import { asyncDisposeWithTest } from "./render";
+
 // The shared highlighter is module state; one left loaded changes how later tests in the file render.
 export async function loadSharedHighlighter(langs: SupportedLanguages[]): Promise<AsyncDisposable> {
   try {
@@ -13,5 +15,5 @@ export async function loadSharedHighlighter(langs: SupportedLanguages[]): Promis
     await disposeHighlighter();
     throw error;
   }
-  return { [Symbol.asyncDispose]: disposeHighlighter };
+  return asyncDisposeWithTest(disposeHighlighter);
 }

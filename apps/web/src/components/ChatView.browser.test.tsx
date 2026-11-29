@@ -77,7 +77,7 @@ import {
   threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, disposeWithTest, fakeTimers, render } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -106,14 +106,12 @@ function acceptAttachmentUploads(gate?: () => Promise<void>): Disposable {
     if (gate) void gate().then(land);
     else queueMicrotask(land);
   });
-  return {
-    [Symbol.dispose]: () => {
-      send.mockRestore();
-      status.mockRestore();
-      mint[Symbol.dispose]();
-      verify[Symbol.dispose]();
-    },
-  };
+  return disposeWithTest(() => {
+    send.mockRestore();
+    status.mockRestore();
+    mint[Symbol.dispose]();
+    verify[Symbol.dispose]();
+  });
 }
 
 // One input event, where typing a key at a time takes seconds on a loaded CI runner.

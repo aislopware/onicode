@@ -2,7 +2,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { playwright } from "vite-plus/test/browser-playwright";
-import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
+import {
+  configDefaults,
+  defineProject,
+  type TestProjectInlineConfiguration,
+} from "vite-plus/test/config";
 import "vite-plus/test/config";
 import { defineConfig, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
@@ -11,6 +15,7 @@ import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { FrozenBrowserWatchdog } from "./test/frozenBrowserWatchdog";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
 const repoEnv = loadRepoEnv();
@@ -280,6 +285,7 @@ export default defineConfig(() => {
     worker: { format: "es" },
     test: {
       projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
+      reporters: [...configDefaults.reporters, new FrozenBrowserWatchdog()],
     },
   };
 });

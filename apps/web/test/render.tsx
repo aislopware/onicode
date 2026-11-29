@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { vi } from "vite-plus/test";
+import { onTestFinished, vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
 
 declare global {
@@ -101,6 +101,7 @@ export async function render(
     },
   };
 
+  onTestFinished(() => screen[Symbol.asyncDispose]());
   try {
     await screen.rerender(ui);
   } catch (error) {
@@ -110,10 +111,34 @@ export async function render(
   return screen;
 }
 
+/**
+ * A timed-out test never reaches its `using` disposals, so the next tests would run beside its
+ * timers, stubs and app. This also runs `dispose` when the test ends, and only once.
+ */
+export function disposeWithTest(dispose: () => void): Disposable {
+  let disposed = false;
+  const once = () => {
+    if (disposed) return;
+    disposed = true;
+    dispose();
+  };
+  onTestFinished(once);
+  return { [Symbol.dispose]: once };
+}
+
+/** {@link disposeWithTest} for a resource whose disposal is async. */
+export function asyncDisposeWithTest(dispose: () => Promise<void>): AsyncDisposable {
+  let disposed: Promise<void> | undefined;
+  const once = () => (disposed ??= dispose());
+  // A disposal that already failed reported it through its `await using`.
+  onTestFinished(() => (disposed ? disposed.then(undefined, () => {}) : once()));
+  return { [Symbol.asyncDispose]: once };
+}
+
 /** Fake timers for one test: `using _timers = fakeTimers()`. */
 export function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]): Disposable {
   vi.useFakeTimers(config);
-  return { [Symbol.dispose]: () => void vi.useRealTimers() };
+  return disposeWithTest(() => void vi.useRealTimers());
 }
 
 /** Replaces one global for one test and restores exactly that global on dispose. */
@@ -125,10 +150,8 @@ export function stubGlobal(name: string, value: unknown): Disposable {
     enumerable: true,
     writable: true,
   });
-  return {
-    [Symbol.dispose]() {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else Reflect.deleteProperty(globalThis, name);
-    },
-  };
+  return disposeWithTest(() => {
+    if (original) Object.defineProperty(globalThis, name, original);
+    else Reflect.deleteProperty(globalThis, name);
+  });
 }

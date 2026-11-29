@@ -254,7 +254,12 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const configuredBaseDir = oniHome?.trim() || undefined;
   const resolvedBaseDir = yield* resolveBaseDir(configuredBaseDir);
 
-  const output: NodeJS.ProcessEnv = { ...baseEnv, ONICODE_PORT: String(serverPort) };
+  const output: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    ONICODE_PORT: String(serverPort),
+    // The server launches Replay (dev) with this node.
+    ONICODE_DEV_NODE_PATH: yield* HostProcess.ExecutablePath,
+  };
 
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;

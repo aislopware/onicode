@@ -8,7 +8,7 @@ import {
 import { initializeI18n } from "../src/i18n/initializeI18n";
 import { __resetI18nForTests, startI18n, whenLocaleReady } from "../src/i18n/runtime";
 import { ensureLocalApi } from "../src/localApi";
-import { act } from "./render";
+import { act, disposeWithTest } from "./render";
 
 export interface TestLocale extends Disposable {
   /** Saves another app language and waits for its catalog, as the Language setting does. */
@@ -50,5 +50,5 @@ export async function testLocale(language: string): Promise<TestLocale> {
   startI18n();
   await setLanguage(language);
   const owned = stack.move();
-  return { setLanguage, [Symbol.dispose]: () => owned.dispose() };
+  return { setLanguage, [Symbol.dispose]: disposeWithTest(() => owned.dispose())[Symbol.dispose] };
 }

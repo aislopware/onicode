@@ -118,6 +118,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(env.ONICODE_PORT, "13775");
         assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5735");
         assert.equal(env.ONICODE_DESKTOP_REMOTE_DEBUGGING_PORT, "19224");
+        assert.equal(env.ONICODE_DEV_NODE_PATH, process.execPath);
         assert.equal(env.ONICODE_MODE, undefined);
         assert.equal(env.ONICODE_HOST, undefined);
         assert.equal(env.ONICODE_DEV, undefined);

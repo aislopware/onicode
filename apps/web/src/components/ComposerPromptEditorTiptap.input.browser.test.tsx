@@ -694,14 +694,24 @@ it("types into the code block right after a language is picked", async () => {
   await userEvent.click(screen.getByRole("combobox", { name: /^Code language/ }));
   await userEvent.keyboard("python");
   // A deferred focus waits a frame, and keys typed meanwhile are lost; hold frames to see the gap.
-  const held: FrameRequestCallback[] = [];
-  const frames = vi
-    .spyOn(window, "requestAnimationFrame")
-    .mockImplementation((callback) => held.push(callback));
+  // Held ids are negative so they never cancel a real frame, and a frame cancelled while held
+  // never runs.
+  const held = new Map<number, FrameRequestCallback>();
+  let lastId = 0;
+  const cancelFrame = window.cancelAnimationFrame.bind(window);
+  const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    held.set(--lastId, callback);
+    return lastId;
+  });
+  const cancels = vi
+    .spyOn(window, "cancelAnimationFrame")
+    .mockImplementation((id) => (held.has(id) ? void held.delete(id) : cancelFrame(id)));
   await userEvent.click(page.getByRole("option", { name: "Python", exact: true }));
   const focusedOnPick = document.activeElement;
   frames.mockRestore();
-  for (const callback of held) callback(0);
+  cancels.mockRestore();
+  const time = document.timeline.currentTime;
+  for (const callback of held.values()) callback(typeof time === "number" ? time : 0);
   expect(focusedOnPick).toBe(screen.getByTestId("composer-editor").element());
   // The popup closes after its exit frames; its return focus must not take the caret back.
   await expect
@@ -1098,12 +1108,20 @@ it.each(["none", "caret", "selection"] as const)(
           new KeyboardEvent("keydown", { key: "b", ctrlKey: true, altKey: true, bubbles: true }),
         );
       }
-      scroller.style.width = `${width}px`;
-      await vi.waitFor(() => {
-        const after =
-          editor.view.coordsAtPos(position.pos).top - scroller.getBoundingClientRect().top;
-        expect(Math.abs(after - before)).toBeLessThan(25);
+      // The editor corrects in the resize delivery itself, ahead of this later observer, so the
+      // test awaits that delivery instead of polling for it under a one-second cap.
+      const resized = new Promise<void>((resolve) => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(scroller);
       });
+      scroller.style.width = `${width}px`;
+      await resized;
+      const after =
+        editor.view.coordsAtPos(position.pos).top - scroller.getBoundingClientRect().top;
+      expect(Math.abs(after - before)).toBeLessThan(25);
       expect(editor.state.selection.toJSON()).toEqual(selection);
       expect(editor.view.hasFocus()).toBe(focused);
     }
