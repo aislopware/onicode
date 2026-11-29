@@ -36,9 +36,8 @@ and the server log says which variable.
 
 A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
 line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
-ask an agent to set its keys again. If a key does end up in the file, Onicode moves any value with
-text besides variable references (other than a scheme like `Bearer `) to the secret store when
-the file loads, but don't rely on that.
+ask an agent to set its keys again. Onicode never changes a value you write: a key typed into the
+file stays there in plain text and reaches the server as written.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
 `onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,

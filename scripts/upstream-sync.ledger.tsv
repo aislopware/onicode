@@ -5198,3 +5198,4 @@ d1a1ede52b	take	taken as is
 15e232c391	skip	removed surface: agent feedback reports (Onicode has no feedback CLI or FeedbackStore), as with 796103f4b7
 a6516fb971	take	taken as is
 8613f47656	take	taken as is; pending's [only touches areas Onicode removed] tag was wrong, Onicode has this pairing screen
+fd8bb222c1	take	taken as is: upstream reverses its own move of hand-written MCP values into the secret store (from 87e1ca752b); simpler and never rewrites the user's file
