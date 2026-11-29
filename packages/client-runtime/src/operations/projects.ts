@@ -246,7 +246,10 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
   // Only a URL or `host:path` has a query or fragment; local paths keep `#` and `?`, and SCP
   // paths keep a literal `#` in the repository name.
-  const isRemote = trimmed.includes("://") || (!isHostPath(trimmed) && /^[^/\\]+:/.test(trimmed));
+  const isRemote =
+    trimmed.includes("://") ||
+    isScpLikeCloneUrl(trimmed) ||
+    (!isHostPath(trimmed) && /^[^/\\]+:/.test(trimmed));
   const withoutQuery = isRemote
     ? isScpLikeCloneUrl(trimmed)
       ? withoutScpQuery(trimmed)
