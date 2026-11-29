@@ -252,8 +252,15 @@ export function safeDecodeURIComponent(value: string): string {
   }
 }
 
+// Markdown whitespace is ASCII, so a path may end in U+00A0. A `$` regex would be quadratic.
+function trimAscii(value: string): string {
+  let end = value.length;
+  while (/[ \t\r\n]/.test(value[end - 1] ?? "")) end--;
+  return value.slice(0, end).replace(/^[ \t\r\n]+/, "");
+}
+
 export function normalizeMarkdownLinkDestination(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = trimAscii(value);
   return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
 }
 
@@ -452,8 +459,8 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const source =
     (normalized.toLowerCase().startsWith("file:") ? parseFileUrlHref(normalized) : null) ??
     splitMarkdownLinkSearchAndHash(normalized);
-  const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(source.path.trim()));
-  const hash = safeDecodeURIComponent(source.hash.trim());
+  const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(trimAscii(source.path)));
+  const hash = safeDecodeURIComponent(trimAscii(source.hash));
   if (path.length === 0 || hasExternalScheme(path)) return null;
 
   const position = parseFilePathLink(path, hash);
@@ -812,7 +819,10 @@ const PARAGRAPH_END = String.raw`\n(?:[ \t\r]*| {0,3}>[ \t\r>]*)\n`;
 const ESCAPE = String.raw`\\[!-/:-@[-\`{-~]`;
 
 function markdownLinkTailScanner(markdown: string) {
-  const whitespaceEnd = markdownRunEndFinder(markdown, new RegExp(`\\S|${PARAGRAPH_END}`, "g"));
+  const whitespaceEnd = markdownRunEndFinder(
+    markdown,
+    new RegExp(`[^ \\t\\r\\n]|${PARAGRAPH_END}`, "g"),
+  );
   const doubleQuoteEnd = markdownRunEndFinder(
     markdown,
     new RegExp(`${ESCAPE}|"|${PARAGRAPH_END}`, "g"),
@@ -827,7 +837,7 @@ function markdownLinkTailScanner(markdown: string) {
   );
   const titleWhitespaceEnd = markdownRunEndFinder(
     markdown,
-    new RegExp(`\\S|${PARAGRAPH_END}`, "g"),
+    new RegExp(`[^ \\t\\r\\n]|${PARAGRAPH_END}`, "g"),
   );
   return (start: number) => {
     const end = whitespaceEnd(start);
@@ -848,7 +858,8 @@ function markdownLinkTailScanner(markdown: string) {
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
 function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
-  const delimiter = /[\s()\\]/g;
+  // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
+  const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
   let depth = 0;
   while (true) {
@@ -868,7 +879,10 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
 }
 
 export function markdownLinkDestinationScanner(markdown: string) {
-  const whitespaceEnd = markdownRunEndFinder(markdown, new RegExp(`\\S|${PARAGRAPH_END}`, "g"));
+  const whitespaceEnd = markdownRunEndFinder(
+    markdown,
+    new RegExp(`[^ \\t\\r\\n]|${PARAGRAPH_END}`, "g"),
+  );
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
@@ -953,7 +967,7 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       // A link cannot contain a link, but it can contain an image.
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
-      const href = markdown.slice(destination.hrefStart, destination.hrefEnd).trim();
+      const href = trimAscii(markdown.slice(destination.hrefStart, destination.hrefEnd));
       if (href) hrefs.push(href);
     }
   }
