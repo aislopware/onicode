@@ -23,6 +23,7 @@ import type { HttpClient } from "effect/http";
 import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import * as RpcHttp from "../rpc/http.ts";
+import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState } from "./session.ts";
 import { fetchEnvironmentShellSnapshot } from "./shellSnapshotHttp.ts";
@@ -434,5 +435,28 @@ describe("authenticated environment HTTP requests", () => {
       );
       expect(harness.calls[0]!.init.credentials).toBeUndefined();
     }),
+  );
+
+  // Hosts from before the `/:use` ticket route answer 404 there but still issue bare tickets.
+  it.effect(
+    "falls back to the bare ticket path for media streams on a host without the audience route",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness((requestNumber) =>
+          requestNumber === 1
+            ? Response.json({ message: "Not Found" }, { status: 404 })
+            : Response.json({ ticket: "bare-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        );
+        const access = yield* resolveDeviceHubAccess({
+          prepared: { ...PREPARED, httpAuthorization: { _tag: "Bearer", token: "bearer-token" } },
+          hubBasePath: "/api/preview-stream",
+        }).pipe(Effect.provide(harness.httpLayer));
+
+        expect(access.query).toEqual({ wsTicket: "bare-ticket" });
+        expect(harness.calls.map((call) => call.url)).toEqual([
+          `${PREPARED.httpBaseUrl}/api/auth/websocket-ticket/media`,
+          `${PREPARED.httpBaseUrl}/api/auth/websocket-ticket`,
+        ]);
+      }),
   );
 });

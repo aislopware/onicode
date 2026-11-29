@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { HttpClient } from "effect/http";
 
+import { issueWebSocketTicketWithFallback } from "../authorization/remote.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
@@ -22,15 +23,21 @@ const TICKET_TIMEOUT_MS = 8_000;
 export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(function* (
   prepared: PreparedConnection,
 ) {
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
-    prepared,
-    group: "auth",
-    method: "POST",
-    url: (urls) => urls.webSocketTicketFor({ params: { use: "media" } }),
-    timeoutMs: TICKET_TIMEOUT_MS,
-    request: ({ client, headers }) =>
-      client.webSocketTicketFor({ headers, params: { use: "media" } }),
-  });
+  // Hosts from before the media ticket route only serve the bare path; each attempt builds its own URL.
+  return yield* issueWebSocketTicketWithFallback("media", (use) =>
+    executeAuthenticatedEnvironmentHttpRequest({
+      prepared,
+      group: "auth",
+      method: "POST",
+      url: (urls) =>
+        use === undefined ? urls.webSocketTicket() : urls.webSocketTicketFor({ params: { use } }),
+      timeoutMs: TICKET_TIMEOUT_MS,
+      request: ({ client, headers }) =>
+        use === undefined
+          ? client.webSocketTicket({ headers })
+          : client.webSocketTicketFor({ headers, params: { use } }),
+    }),
+  );
 });
 
 export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDeviceHubAccess")(
