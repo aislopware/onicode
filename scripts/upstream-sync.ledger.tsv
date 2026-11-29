@@ -5152,3 +5152,4 @@ cc1317aceb	skip	kept Onicode's per-thread alert: alerts are keyed by alert_path,
 3356eef4a7	take	adapted: wrapper, key handler and select-none button applied inside Onicode's NotebookPreview (kept its empty-notebook placeholder, line-capped text and solid borders)
 34e3806b46	take	adapted: writeTextSegment carries Onicode's closedStatus; only completed assistant segments count as closing replies, so a reply a steer cut off stays interrupted (the existing steer test failed on the raw port)
 94d26165e4	take	taken; conflict kept Onicode's blockedOnTheWay check beside upstream's realPath link test
+dd107651e0	take	adapted: same four text-muted-foreground -> text-foreground-muted swaps applied to Onicode's banner (its rows and locale-aware explanations differ)
