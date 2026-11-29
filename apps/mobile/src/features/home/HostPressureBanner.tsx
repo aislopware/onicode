@@ -119,7 +119,7 @@ function SingleMachineDetails(props: { readonly entry: StrainedHost }) {
       {severeHostPressureKinds(pressure).map((kind) => (
         <View key={kind} className="gap-1">
           <WarningTitle title={kindTitle(gt, kind, null)} />
-          <AppText textRole="caption" className="text-muted-foreground">
+          <AppText textRole="caption" className="text-foreground-muted">
             {kindExplanation(gt, kind, pressure, locale, resolve)}
           </AppText>
         </View>
@@ -150,7 +150,7 @@ function MachinesDetails(props: {
               {kindTitle(gt, kind, null)}
             </AppText>
           ) : null}
-          <AppText textRole="caption" className="text-muted-foreground">
+          <AppText textRole="caption" className="text-foreground-muted">
             {kindExplanation(gt, kind, null, locale, resolve)}
           </AppText>
         </View>
@@ -172,7 +172,7 @@ function MachinesDetails(props: {
                 {entry.label}
               </AppText>
               {kinds.length > 1 ? (
-                <AppText textRole="caption" className="text-muted-foreground">
+                <AppText textRole="caption" className="text-foreground-muted">
                   {severeHostPressureKinds(entry.pressure)
                     .map((kind) => kindTitle(gt, kind, null))
                     .join(" · ")}
@@ -262,7 +262,7 @@ function HostPressureAgentRow(props: {
           {name}
         </AppText>
       </Pressable>
-      <AppText textRole="footnote" className="text-muted-foreground tabular-nums">
+      <AppText textRole="footnote" className="text-foreground-muted tabular-nums">
         {usage}
       </AppText>
       {threadId !== null && props.canForceStop && permitted ? (
