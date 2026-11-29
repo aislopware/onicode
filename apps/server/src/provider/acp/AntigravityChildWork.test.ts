@@ -544,53 +544,198 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
-  it.effect("counts a detached child the runtime reported idle as no longer at work", () =>
+  it.effect(
+    "counts a detached child reported idle as no longer at work until a later message wakes it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-idle-" });
+        const busy = "44444444-4444-4000-8000-444444444444";
+        const followedUp = "55555555-5555-4000-8000-555555555555";
+        const answered = "66666666-6666-4000-8000-666666666666";
+        const queued = "77777777-7777-4000-8000-777777777777";
+        const unreceipted = "99999999-9999-4000-8000-999999999999";
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+        const inbox = (conversationId: string, name: string, message: unknown) =>
+          writeJson([conversationId, ".system_generated", "messages", `${name}.json`], message);
+        // agy marks each message it delivers in the inbox's read.json.
+        const delivered = (conversationId: string, ...names: ReadonlyArray<string>) =>
+          writeJson(
+            [conversationId, ".system_generated", "messages", "read.json"],
+            Object.fromEntries(names.map((name) => [name, true])),
+          );
+        const child = (
+          conversationId: string,
+          callId: string,
+          timestamp?: string,
+          receipts = true,
+        ) =>
+          Effect.all([
+            writeJson([ROOT, ".system_generated", "subagents", `${conversationId}.json`], {
+              conversationId,
+              subagentDescriptor: { typeName: "self", role: "self" },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            inbox(conversationId, "launch", {
+              sender: ROOT,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp,
+              content: "Reply directly with PONG. Do not call send_message.",
+              sourceMetadata: {
+                tool: { conversationId: ROOT, toolCall: { id: callId, name: "invoke_subagent" } },
+              },
+            }),
+            ...(receipts ? [delivered(conversationId, "launch")] : []),
+          ]);
+        const followUp = (conversationId: string, timestamp: string) =>
+          inbox(conversationId, "followup", {
+            sender: ROOT,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp,
+            content: "Now also check LICENSE",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: `followup-${conversationId}`, name: "send_message" },
+              },
+            },
+          });
+        const report = (conversationId: string, timestamp: string) =>
+          inbox(ROOT, `report-${conversationId}`, {
+            sender: conversationId,
+            recipient: ROOT,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp,
+            content: "Done.",
+          });
+
+        // Shapes as agy 1.5.19 writes them when a `self` child ends its turn without send_message:
+        // the record stays ALIVE and the parent's inbox gets a `system` notice naming the child.
+        yield* child(CHILD, "call_idle");
+        yield* inbox(ROOT, "idle", {
+          id: "idle",
+          recipient: ROOT,
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          content: `Subagent ${CHILD} has gone idle. This was the subagent's most recent response: PONG`,
+          sourceMetadata: {
+            conversationId: CHILD,
+            stepIndex: 1,
+            rootConversationId: ROOT,
+            contentKind: "CONTENT_KIND_CONVERSATION",
+          },
+        });
+
+        // Other system notices report nobody, even one naming a child in its metadata.
+        yield* child(busy, "call_busy");
+        yield* inbox(ROOT, "busy-notice", {
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_HIGH",
+          content: `Subagent ${busy} is waiting on a long command.`,
+          sourceMetadata: { conversationId: busy, contentKind: "CONTENT_KIND_CONVERSATION" },
+        });
+        yield* inbox(ROOT, "restart", {
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_LOW",
+          content: "[Notice] All your subagents and background tasks have been stopped.",
+        });
+
+        // Inboxes only grow: a follow-up after the child's report puts it back to work, until it
+        // reports again. A low-priority notice wakes nothing.
+        yield* child(followedUp, "call_followed_up", "2026-11-28T10:00:00.000000Z");
+        yield* report(followedUp, "2026-11-28T10:00:01.500000Z");
+        yield* followUp(followedUp, "2026-11-28T10:00:02.250000Z");
+        yield* child(answered, "call_answered", "2026-11-28T10:00:00.000000Z");
+        yield* followUp(answered, "2026-11-28T10:00:02.000000Z");
+        yield* delivered(answered, "launch", "followup");
+        yield* report(answered, "2026-11-28T10:00:03.000000Z");
+        yield* inbox(answered, "cancelled", {
+          sender: "system",
+          priority: "MESSAGE_PRIORITY_LOW",
+          timestamp: "2026-11-28T10:00:04.000000Z",
+          content: "[Notice] Background task cancelled.",
+        });
+        // A follow-up sent while the child's turn ran is older than that turn's report, but agy
+        // has not delivered it yet, so the child works on.
+        yield* child(queued, "call_queued", "2026-11-28T10:00:00.000000Z");
+        yield* followUp(queued, "2026-11-28T10:00:02.000000Z");
+        yield* report(queued, "2026-11-28T10:00:03.000000Z");
+        // With no read.json in the child's inbox nothing shows that follow-up queued, so the
+        // later report stands rather than holding the turn open for good.
+        yield* child(unreceipted, "call_unreceipted", "2026-11-28T10:00:00.000000Z", false);
+        yield* followUp(unreceipted, "2026-11-28T10:00:02.000000Z");
+        yield* report(unreceipted, "2026-11-28T10:00:03.000000Z");
+
+        const atWork = yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: [
+            "call_idle",
+            "call_busy",
+            "call_followed_up",
+            "call_answered",
+            "call_queued",
+            "call_unreceipted",
+          ],
+        });
+        expect([...atWork].sort()).toEqual(["call_busy", "call_followed_up", "call_queued"]);
+      }),
+  );
+
+  it.effect("skips a parent-inbox message it cannot decode instead of hiding every child", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-idle-" });
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-undecodable-" });
+      const reported = "88888888-8888-4000-8000-888888888888";
       const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
         return fs
           .makeDirectory(path.dirname(file), { recursive: true })
           .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
       };
+      const child = (conversationId: string, callId: string) =>
+        Effect.all([
+          writeJson([ROOT, ".system_generated", "subagents", `${conversationId}.json`], {
+            conversationId,
+            subagentDescriptor: { typeName: "self", role: "self" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+          writeJson([conversationId, ".system_generated", "messages", "launch.json"], {
+            sender: ROOT,
+            content: LAUNCH.prompt,
+            sourceMetadata: {
+              tool: { conversationId: ROOT, toolCall: { id: callId, name: "invoke_subagent" } },
+            },
+          }),
+        ]);
+      const parentInbox = (name: string, message: unknown) =>
+        writeJson([ROOT, ".system_generated", "messages", `${name}.json`], message);
 
-      // Shapes as agy 1.5.19 writes them when a `self` child ends its turn without send_message:
-      // the record stays ALIVE and the parent's inbox gets a `system` notice naming the child.
-      yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
-        conversationId: CHILD,
-        subagentDescriptor: { typeName: "self", role: "self" },
-        state: "SUBAGENT_STATE_ALIVE",
-      });
-      yield* writeJson([CHILD, ".system_generated", "messages", "launch.json"], {
-        sender: ROOT,
-        content: "Reply directly with PONG. Do not call send_message.",
-        sourceMetadata: {
-          tool: { conversationId: ROOT, toolCall: { id: "call_idle", name: "invoke_subagent" } },
-        },
-      });
-      yield* writeJson([ROOT, ".system_generated", "messages", "idle.json"], {
-        id: "idle",
-        recipient: ROOT,
+      yield* child(CHILD, "call_working");
+      yield* child(reported, "call_reported");
+      yield* parentInbox("report", { sender: reported, content: "Done." });
+      // A notice with a null conversation id, and a shape the decoder does not know.
+      yield* parentInbox("null-metadata", {
         sender: "system",
-        priority: "MESSAGE_PRIORITY_HIGH",
-        content: `Subagent ${CHILD} has gone idle. This was the subagent's most recent response: PONG`,
-        sourceMetadata: {
-          conversationId: CHILD,
-          stepIndex: 1,
-          rootConversationId: ROOT,
-          contentKind: "CONTENT_KIND_CONVERSATION",
-        },
+        content: "Notice",
+        sourceMetadata: { conversationId: null },
       });
+      yield* parentInbox("unknown-shape", { sender: 5 });
 
       expect(
         yield* readAntigravityChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call_idle"],
+          toolCallIds: ["call_working", "call_reported"],
         }),
-      ).toEqual([]);
+      ).toEqual(["call_working"]);
     }),
   );
 
@@ -660,6 +805,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { action: "add", name: "retired", brief: "Old task" },
           "stopped",
         );
+        // shard-2 reported once, then post_message woke it back to "working".
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "shard-2-report.json"],
+          JSON.stringify({ sender: workerTwo, content: "First pass done." }),
+        );
         yield* writeFile(
           [ROOT, ".system_generated", "swarm", "members.json"],
           JSON.stringify({
@@ -679,7 +829,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           }),
         );
 
-        // shard-1 is parked on mentions and retired is killed; only shard-2 keeps call_batch active.
+        // shard-1 is parked on mentions and retired is killed; only shard-2 keeps call_batch active,
+        // its roster state outranking its earlier report.
         expect(
           yield* readAntigravityChildrenAtWork({
             profileDirectory: profile,
@@ -813,6 +964,19 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             content: "priority=MESSAGE_PRIORITY_LOW server restart notice",
           })}\n`,
         );
+        expect(yield* pending()).toBe(false);
+
+        // Nor does agy's own reminder, which names no priority, or a step with no content.
+        const trailingStep = (content?: string) =>
+          write(
+            ["logs", "transcript.jsonl"],
+            `${JSON.stringify({ step_index: 3, type: "SYSTEM_MESSAGE", status: "DONE", content })}\n`,
+          );
+        yield* trailingStep(
+          "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nReminder: work efficiently.\n</SYSTEM_MESSAGE>",
+        );
+        expect(yield* pending()).toBe(false);
+        yield* trailingStep();
         expect(yield* pending()).toBe(false);
 
         // Corrupt read.json fails closed rather than treating messages as unread.

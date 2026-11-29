@@ -1175,13 +1175,15 @@ const decodeChildMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       sender: Schema.String,
+      priority: Schema.optional(Schema.String),
+      timestamp: Schema.optional(Schema.String),
       content: Schema.optional(Schema.String),
       sourceMetadata: Schema.optional(
         Schema.Struct({
-          conversationId: Schema.optional(Schema.String),
+          conversationId: Schema.optional(Schema.NullOr(Schema.String)),
           tool: Schema.optional(
             Schema.Struct({
-              conversationId: Schema.optional(Schema.String),
+              conversationId: Schema.optional(Schema.NullOr(Schema.String)),
               toolCall: Schema.optional(
                 Schema.Struct({
                   id: Schema.String,
@@ -1211,7 +1213,10 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
   ),
 );
 
-/** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
+/**
+ * A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven;
+ * skips a message whose shape it does not know.
+ */
 async function readInbox(profileRoot: string, conversationId: string) {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -1221,13 +1226,14 @@ async function readInbox(profileRoot: string, conversationId: string) {
     (name) => name.endsWith(".json") && name !== "read.json",
   );
   if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
-  return Promise.all(
+  const messages = await Promise.all(
     names.map(async (name) => {
       const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
       if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      return Option.getOrThrow(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")));
+      return Option.getOrUndefined(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")));
     }),
   );
+  return messages.filter((message) => message !== undefined);
 }
 
 type ChildMessage = Awaited<ReturnType<typeof readInbox>>[number];
@@ -1254,7 +1260,7 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
   const tool = message.sourceMetadata?.tool;
   const call = tool?.toolCall;
   return message.sender === rootSessionId &&
-    (tool?.conversationId === undefined || tool.conversationId === rootSessionId) &&
+    (tool?.conversationId ?? rootSessionId) === rootSessionId &&
     (call?.name === "invoke_subagent" || call?.name === "swarm")
     ? call
     : undefined;
@@ -1290,6 +1296,7 @@ interface DiskSwarmMember {
   readonly role: string;
   readonly killed: boolean;
   readonly parked: boolean;
+  readonly working: boolean;
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -1315,7 +1322,8 @@ async function readDiskSwarmMembersByConversationId(
     if (role === "coordinator") continue;
     const killed = member.desired_state === "KILLED" || member.phase === "KILLED";
     const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
-    byConversation.set(convId, { name, role, killed, parked });
+    const working = member.wake_mode === "working";
+    byConversation.set(convId, { name, role, killed, parked, working });
   }
   return byConversation;
 }
@@ -1413,7 +1421,12 @@ async function findDetachedInvokeRecord(
 
 const PENDING_REPLY_TAIL_BYTES = 64 * 1024;
 const HIGH_PRIORITY_MESSAGE = "MESSAGE_PRIORITY_HIGH";
-const LOW_PRIORITY_MESSAGE = "MESSAGE_PRIORITY_LOW";
+
+/**
+ * agy wakes a conversation for a high-priority message only. A low one waits for the next wake;
+ * every message agy delivers names its priority, and a transcript step naming none is its reminder.
+ */
+const wakesConversation = (priority: string | undefined) => priority === HIGH_PRIORITY_MESSAGE;
 
 const decodeReadReceipts = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Boolean)),
@@ -1431,6 +1444,8 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
 async function hasUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
+  /** Whether a message counts as unread in an inbox with no read.json at all. */
+  unreceiptedIsUnread: boolean,
 ): Promise<boolean> {
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -1452,6 +1467,8 @@ async function hasUnreadWakingInboxMessage(
     const decodedReceipts = decodeReadReceipts(rawReceipts);
     if (Option.isNone(decodedReceipts)) return false;
     readReceipts = decodedReceipts.value;
+  } else if (!unreceiptedIsUnread) {
+    return false;
   }
   for (const name of messageNames) {
     const fileId = name.slice(0, -5);
@@ -1463,7 +1480,7 @@ async function hasUnreadWakingInboxMessage(
     const decoded = decodeInboxPriorityMessage(raw);
     if (Option.isNone(decoded)) continue;
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
-    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) return true;
+    if (wakesConversation(decoded.value.priority)) return true;
   }
   return false;
 }
@@ -1573,13 +1590,12 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId, true)) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
       if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
-      return (
-        lastStep.content === undefined ||
-        lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
-        !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
+      // One step can deliver a batch of messages, each with its own priority.
+      return [...(lastStep.content ?? "").matchAll(/\bpriority=(\w+)/g)].some(([, priority]) =>
+        wakesConversation(priority),
       );
     };
     return yield* Effect.tryPromise({
@@ -1589,11 +1605,27 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
+/** The child a parent-inbox message reports: its own message, or the runtime's idle notice. */
+function reportedChildId(message: ChildMessage): string | undefined {
+  if (message.sender !== "system") return message.sender;
+  // A child that ends its turn without send_message gets a notice naming it in metadata.
+  const childId = message.sourceMetadata?.conversationId;
+  return typeof childId === "string" && message.content?.includes(`${childId} has gone idle`)
+    ? childId
+    : undefined;
+}
+
+/** An untimed message takes `untimed`, so an untimed report stands and wakes nothing. */
+function messageTime(message: ChildMessage, untimed: number): number {
+  const time = message.timestamp === undefined ? Number.NaN : Date.parse(message.timestamp);
+  return Number.isNaN(time) ? untimed : time;
+}
+
 /**
- * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
- * a child is done, or waits for guidance, once its message or idle notice is in the parent's
- * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
- * records prove nothing.
+ * agy 1.5 children outlive `invoke_subagent`: one is done once its report or idle notice is in the
+ * parent's inbox or its record says killed. Inboxes only grow, so a later or still unread waking
+ * message, or a swarm wake_mode "working", puts it back to work. None at work when the records
+ * prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
@@ -1609,30 +1641,47 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           ? undefined
           : await listDetachedChildIds(profileRoot, input.rootSessionId);
       if (profileRoot === undefined || childIds === undefined) return [];
-      const reported = new Set(
-        (await readInbox(profileRoot, input.rootSessionId)).map((message) =>
-          // A child that ends its turn without send_message is reported by the runtime's
-          // "has gone idle" notice, which names the child only in its metadata.
-          message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender,
-        ),
-      );
+      const reportedAt = new Map<string, number>();
+      for (const message of await readInbox(profileRoot, input.rootSessionId)) {
+        const childId = reportedChildId(message);
+        if (childId === undefined) continue;
+        const time = messageTime(message, Number.POSITIVE_INFINITY);
+        reportedAt.set(childId, Math.max(reportedAt.get(childId) ?? time, time));
+      }
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
       );
       const atWork = new Set<string>();
       for (const childId of childIds) {
-        if (reported.has(childId)) continue;
         const swarmMember = swarmMembers.get(childId);
         if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+        const inbox = await readInbox(profileRoot, childId);
+        const lastReport = reportedAt.get(childId);
+        if (lastReport !== undefined && swarmMember?.working !== true) {
+          const lastWake = inbox.reduce(
+            (latest, message) =>
+              message.sender === childId || !wakesConversation(message.priority)
+                ? latest
+                : Math.max(latest, messageTime(message, Number.NEGATIVE_INFINITY)),
+            Number.NEGATIVE_INFINITY,
+          );
+          // A follow-up sent during the child's turn predates that turn's report yet stays queued.
+          // Only read.json shows one queued: without it, a handled follow-up would never settle.
+          if (
+            lastWake <= lastReport &&
+            !(await hasUnreadWakingInboxMessage(profileRoot, childId, false))
+          )
+            continue;
+        }
         const directTaskId = `swarm:${childId}`;
         if (input.toolCallIds.includes(directTaskId)) {
           atWork.add(directTaskId);
         }
-        for (const message of await readInbox(profileRoot, childId)) {
+        for (const message of inbox) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
           if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
             atWork.add(launch.id);
