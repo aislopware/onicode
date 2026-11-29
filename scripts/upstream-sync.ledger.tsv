@@ -5212,3 +5212,4 @@ c3772c3285	take	CONFLICT in the test table only: kept Onicode's env -S and looku
 b391d7f861	take	taken as is
 0ccda30f2d	take	CONFLICT: kept Onicode's isPowerShellCommand (also -CommandWithArgs/-cwa) with upstream's whole-payload parsing; test table keeps both sides' rows
 bf3dec9b5b	take	taken as is
+8ce22420f9	take	taken as is
