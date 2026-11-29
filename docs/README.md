@@ -20,6 +20,7 @@ and every feature guide.
 - [Keyboard shortcuts](./user/keybindings.md)
 - [Voice input](./user/voice-input.md)
 - [Text generation models](./user/text-generation.md)
+- [MCP servers and skills](./user/tools.md)
 - [SnapShots](./user/snap-shot.md)
 - [Visual replies](./user/html-renders.md)
 - [Built-in browser](./user/browser.md)

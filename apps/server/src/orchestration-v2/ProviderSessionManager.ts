@@ -58,7 +58,8 @@ import * as BrowserUseService from "../browserUse/BrowserUseService.ts";
 import * as ComputerService from "../computer/ComputerService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import type { McpStdioServer } from "@onicode/provider-core/server/mcpSession";
+import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@onicode/provider-core/server/mcpSession";
+import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -385,11 +386,6 @@ function releasedRuntimeRequestStatusFor(
   return reason === "manual_shutdown" || reason === "server_shutdown" ? "cancelled" : "expired";
 }
 
-const sameStdioServer = (left: McpStdioServer | undefined, right: McpStdioServer | undefined) =>
-  left?.command === right?.command &&
-  left?.args.join("\0") === right?.args.join("\0") &&
-  JSON.stringify(left?.env) === JSON.stringify(right?.env);
-
 function sessionKey(providerSessionId: ProviderSessionId): string {
   return String(providerSessionId);
 }
@@ -563,7 +559,13 @@ export const layerWithOptions = (
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
           if (Option.isNone(serverSettings)) {
-            return { browser: true, device: false, computer: false, browserUse: undefined };
+            return {
+              browser: true,
+              device: false,
+              computer: false,
+              browserUse: undefined,
+              tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+            };
           }
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
@@ -613,6 +615,8 @@ export const layerWithOptions = (
                     !browserUseOverridden && settings.enableAgentBrowserUse,
                     browser,
                   ),
+                  // Project tool settings are keyed by id, so they apply without the project.
+                  tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                 };
               }
             }
@@ -625,20 +629,34 @@ export const layerWithOptions = (
                 effective.enableAgentBrowserUse,
                 effective.enableAgentBrowserAccess,
               ),
+              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
             };
           }).pipe(
             Effect.catch((cause) =>
-              Effect.logWarning(
-                "Could not resolve agent access; withholding browser, device and computer tools.",
-                { threadId, cause },
-              ).pipe(
-                Effect.as({
+              Effect.gen(function* () {
+                yield* Effect.logWarning(
+                  "Could not resolve agent access; withholding browser, device, computer and user MCP servers.",
+                  { threadId, cause },
+                );
+                // Servers can be withheld, but skills belong to the provider: every skill still
+                // known to be off stays off.
+                const lastKnown = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+                const threadOff = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.map((thread) =>
+                    Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
+                      on ? [] : [name],
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => []),
+                );
+                return {
                   browser: false,
                   device: false,
                   computer: false,
                   browserUse: undefined,
-                }),
-              ),
+                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                };
+              }),
             ),
           );
         },
@@ -732,6 +750,7 @@ export const layerWithOptions = (
                   device: deviceToolsAvailable,
                   computer: computerAllowed,
                   browserUse: browserUseAllowed,
+                  tools,
                 } = yield* agentAccessSettings(threadId, providerInstanceId);
                 const computerMcpServer =
                   computerAllowed && Option.isSome(computerService)
@@ -799,23 +818,20 @@ export const layerWithOptions = (
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
-                    // The drivers are no part of the credential, so a changed one swaps in place.
+                    // The drivers and the user's tools are no part of the credential, so they are
+                    // re-read on every prepare and swap in place; a reopened process picks them up.
                     const browserMcpServer = yield* browserMcpServerFor(resolved);
-                    if (
-                      !sameStdioServer(existing.computerMcpServer, computerMcpServer) ||
-                      !sameStdioServer(existing.browserMcpServer, browserMcpServer)
-                    ) {
-                      const {
-                        computerMcpServer: _computer,
-                        browserMcpServer: _browser,
-                        ...kept
-                      } = existing;
-                      yield* mcpSessions.set({
-                        ...kept,
-                        ...(computerMcpServer ? { computerMcpServer } : {}),
-                        ...(browserMcpServer ? { browserMcpServer } : {}),
-                      });
-                    }
+                    const {
+                      computerMcpServer: _computer,
+                      browserMcpServer: _browser,
+                      ...kept
+                    } = existing;
+                    yield* mcpSessions.set({
+                      ...kept,
+                      ...(computerMcpServer ? { computerMcpServer } : {}),
+                      ...(browserMcpServer ? { browserMcpServer } : {}),
+                      tools,
+                    });
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -838,6 +854,7 @@ export const layerWithOptions = (
                   ...credential.config,
                   ...(computerMcpServer ? { computerMcpServer } : {}),
                   ...(browserMcpServer ? { browserMcpServer } : {}),
+                  tools,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
