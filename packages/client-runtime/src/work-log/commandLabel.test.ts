@@ -120,6 +120,8 @@ describe("commandProgramName", () => {
     ["sudo -- test -f /etc/hosts && git status", "git"],
     ["[ -d /tmp ] || exit 1; make", "make"],
     ["work=$(mktemp -d) || exit 1; make", "make"],
+    ["true || exit 1; make", "make"],
+    ["builtin true || exit 1; make", "make"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -171,6 +173,8 @@ describe("commandProgramName", () => {
     "cd /tmp || exit 1 || make",
     "cd /tmp || exit 1 | make",
     "false || exit 1; make",
+    "false && cd /tmp || exit 1; make",
+    "false && git status || exit 1; make",
   ])("does not treat shell lookup and commandless wrapper forms as executions: %s", (command) => {
     expect(commandProgramName(command)).toBeNull();
   });
