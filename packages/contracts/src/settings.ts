@@ -2185,9 +2185,14 @@ export function requiredScopesForServerSettingsPatch(
     changesSettings = true;
   }
   // A project's own server is a command too. Switching an inherited one on or off is a setting.
+  const definesServer = (servers: (typeof ProjectSettingsOverridesPatch.Type)["mcpServers"]) =>
+    Object.values(servers ?? {}).some((server) => server.transport !== undefined);
   if (
     Object.values(patch.projectSettingsOverrides ?? {}).some((entry) =>
-      Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined),
+      definesServer(entry?.mcpServers),
+    ) ||
+    Object.values(patch.projectSettingsOverrideKeys ?? {}).some((keys) =>
+      definesServer(keys.set?.mcpServers),
     )
   ) {
     changesProviders = true;

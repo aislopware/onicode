@@ -34,7 +34,7 @@ next load tries again. Secrets are stored under the server's name, so after rena
 secret values show as empty again; write them in once more. Set `"enabled": false` on a server to
 switch it off without removing it. The names `onicode` and `onicode-direct` are taken by Onicode's
 own servers. While computer use or browser use is on, Onicode's own `computer` or `browser` server
-replaces one of yours with that name.
+replaces one of yours with that name. On OpenCode 2.x both run side by side.
 
 These servers come on top of the ones each agent loads from its own config, which Onicode never
 edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get

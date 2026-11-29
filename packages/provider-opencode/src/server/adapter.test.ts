@@ -48,6 +48,7 @@ import * as ProviderContinuationRequests from "@onicode/provider-core/server/Pro
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionConfig,
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
 
@@ -146,6 +147,7 @@ function skillAction(rules: ReturnType<typeof openCodePermissionRules>, skill: s
 const setUserTools = Effect.fn("setUserTools")(function* (
   threadId: ThreadId,
   tools: Partial<McpProviderSessionTools>,
+  own: Pick<McpProviderSessionConfig, "computerMcpServer"> = {},
 ) {
   const sessions = yield* McpProviderSessions.McpProviderSessions;
   yield* sessions.set({
@@ -157,6 +159,7 @@ const setUserTools = Effect.fn("setUserTools")(function* (
     authorizationHeader: "Bearer test",
     browserToolsAvailable: false,
     tools: { ...EMPTY_MCP_PROVIDER_SESSION_TOOLS, ...tools },
+    ...own,
   });
 });
 
@@ -1079,14 +1082,22 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
         const added: string[] = [];
-        yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
-          servers: [
-            {
-              name: "reports",
-              transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-            },
-          ],
-        });
+        yield* setUserTools(
+          ThreadId.make(`thread-opencode-${suffix}`),
+          {
+            servers: [
+              {
+                name: "reports",
+                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+              },
+              {
+                name: "computer",
+                transport: { type: "stdio", command: "my-computer-mcp", args: [], env: [] },
+              },
+            ],
+          },
+          { computerMcpServer: { command: "onicode-computer", args: [], env: {} } },
+        );
         yield* makeOpenCodeRuntimeHarness(
           suffix,
           "root",
@@ -1107,7 +1118,7 @@ describe("OpenCodeAdapterV2", () => {
         );
         return added;
       });
-      assert.deepEqual(yield* register("user-mcp-owned", true), ["onicode", "reports"]);
+      assert.deepEqual(yield* register("user-mcp-owned", true), ["onicode", "computer", "reports"]);
       // Another thread in the same directory would reach a server added to a shared one.
       assert.deepEqual(yield* register("user-mcp-external", false), []);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),

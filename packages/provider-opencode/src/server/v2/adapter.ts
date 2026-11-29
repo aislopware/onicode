@@ -499,7 +499,7 @@ export const oniMcpServerName = Effect.fn("oniMcpServerName")(function* (threadI
 /**
  * The user's servers are registered per directory like Onicode's own, so each
  * thread registers its own copies under `oniu-<thread digest>-<name>` (at most
- * 61 characters, under OpenCode's 64) and its rules allow only those.
+ * 62 characters, under OpenCode's 64) and its rules allow only those.
  */
 const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
   const crypto = yield* Digest.Digest;
