@@ -5206,3 +5206,4 @@ c3772c3285	take	CONFLICT in the test table only: kept Onicode's env -S and looku
 012011a86f	take	CONFLICT: kept Onicode's existing de/sv folder-picker strings; ja and zh take upstream's wording, which matches the rest of those catalogs (フォルダー, 添加文件)
 0319f32a2c	take	adapted: took severeSince (optional contract field), server episode tracking and client-runtime host-pressure-dismissals; desktop gets the dismiss row in Onicode's sidebar icon popover; kept Onicode's sidebar icon (not the xs text pill) and Onicode's mobile header pill + environment pages instead of upstream's bottom toast (maintainer's 2026-11-16 design), mobile hide queued as a follow-up; dropped T3 Connect hunks (connectDevicesSeenThrough, connect-device-notices); docs note in remote-access.md; ported out of order after a1ab5f44ca..012011a86f (only translation catalogs overlap, other keys)
 3e65556df0	take	taken as is
+32e684fb95	take	taken as is
