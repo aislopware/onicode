@@ -163,6 +163,61 @@ describe("thread links", () => {
     expect(relabelThreadLinks(unbalanced, local, () => "Renamed")).toBe(unbalanced);
   });
 
+  it.each(["Release", "Release [draft]"])("keeps literal thread IDs with label %j", (label) => {
+    for (const [href, id] of [
+      ["oni-thread://v2/there/a&amp;b", "a&amp;b"],
+      ["<oni-thread://v2/there/a&amp;b>", "a&amp;b"],
+      [String.raw`oni-thread://v2/there/task\(a\)`, "task(a)"],
+    ] as const) {
+      expect(threadLinkRefs(`[${label}](${href})`, local)).toEqual([ref("there", id)]);
+    }
+  });
+
+  it.each(["Release", "Release [draft]"])("keeps titled links with label %j", (label) => {
+    for (const href of ["oni-thread://v2/there/t1", "<oni-thread://v2/there/t1>"]) {
+      const markdown = `[${label}](${href} "Title")`;
+      expect(replaceThreadLinks(markdown, () => "linked")).toBe(markdown);
+    }
+  });
+
+  it.each(["", "!"])("rewrites a plain multiline label (%j)", (prefix) => {
+    const markdown = `${prefix}[Release\nnotes](oni-thread://v2/there/t1)`;
+    expect(replaceThreadLinks(markdown, (_link, label) => `{${label}}`)).toBe(
+      `${prefix}{Release\nnotes}`,
+    );
+  });
+
+  it.each([
+    ["Release [draft]", String.raw`oni-thread://v2/there/task\.foo`, "task.foo"],
+    ['Release <i title="][">', "oni-thread://v2/there/t1", "t1"],
+    ["Release [draft]\nnotes", "oni-thread://v2/there/t1", "t1"],
+    ["Release [draft]", " oni-thread://v2/there/t1 ", "t1"],
+    ["Release `[` notes", "oni-thread://v2/there/t1", "t1"],
+    [String.raw`Release [[draft]] \[notes\]`, "<oni-thread://v2/there/t1>", "t1"],
+    ["Release [draft]", "oni-thread://v2/there/task(a)", "task(a)"],
+    ["Release [draft]", "<oni-thread://v2/there/t1>", "t1"],
+  ])("rewrites the whole link with nested label %s and destination %s", (label, href, threadId) => {
+    expect(
+      replaceThreadLinks(`See [${label}](${href}).`, (link, text) => `{${link.threadId}: ${text}}`),
+    ).toBe(`See {${threadId}: ${label}}.`);
+  });
+
+  it.each(["", "!"])("keeps a thread URL inside an ordinary destination (%j)", (prefix) => {
+    const markdown = `${prefix}[Read [draft] oni-thread://v2/there/t1](https://example.com)`;
+    expect(replaceThreadLinks(markdown, () => "linked")).toBe(markdown);
+  });
+
+  it("rewrites a thread destination on a nested-bracket image like a flat image", () => {
+    const markdown = "![Release [draft]](oni-thread://v2/there/t1)";
+    expect(replaceThreadLinks(markdown, (_link, label) => `{${label}}`)).toBe("!{Release [draft]}");
+  });
+
+  it("rewrites a nested label when Markdown nesting exceeds GFM's stack", () => {
+    const quotes = ">".repeat(6000);
+    const markdown = `${quotes} [Release [draft]](oni-thread://v2/there/t1)`;
+    expect(replaceThreadLinks(markdown, () => "linked")).toBe(`${quotes} linked`);
+  });
+
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
     expect(
       relabelThreadLinks(
