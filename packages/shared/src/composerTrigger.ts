@@ -174,9 +174,9 @@ export function isSlashCommand(message: {
   return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
 }
 
-/** `/clear` as the whole message arms a fresh session instead of sending. */
+/** `/clear` or its Claude Code aliases `/reset` and `/new`, alone, arm a fresh session. */
 export function isClearComposerCommand(text: string): boolean {
-  return /^\/clear\s*$/i.test(text.trim());
+  return /^\/(?:clear|reset|new)\s*$/i.test(text.trim());
 }
 
 /**

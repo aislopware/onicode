@@ -515,7 +515,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hasCompactableConversation: props.hasCompactableConversation,
     onChangeDraftMessage,
     offersUsageLimits: usageLimitsOffered,
-    onUsageLimits: usageLimitsOffered && holdsOnlyText ? openUsageLimits : undefined,
+    // Picking the command leaves the draft's attachments in place, as on desktop.
+    onUsageLimits: usageLimitsOffered ? openUsageLimits : undefined,
     onOpenModelPicker: settingsSheetPresentation.open,
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
@@ -695,14 +696,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         Dialog.alert(
           gt("Queued message not updated"),
           gt("A queued message can't start a fresh session. Remove {command} to save it.", {
-            command: "/clear",
+            command: draftText.trim(),
           }),
         );
       } else {
         Dialog.alert(
           gt("Message not sent"),
           gt("Answer the request first, then send {command} to start a fresh session.", {
-            command: "/clear",
+            command: draftText.trim(),
           }),
         );
       }

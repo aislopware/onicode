@@ -13,7 +13,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 130 });
       // Run 3 is a /clear, run 4 a fresh run whose prompt is missing, run 5 a wake. Runs 6 and 7
-      // are scheduled fresh runs whose provider thread is missing or names no first run.
+      // are scheduled fresh runs whose provider thread is missing or names no first run; run 8's
+      // provider thread has a malformed payload, and run 9's own payload is malformed.
       for (const [ordinal, providerThreadId, fresh] of [
         [1, "main", false],
         [2, "scheduled", true],
@@ -22,13 +23,16 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
         [5, "scheduled", false],
         [6, null, true],
         [7, "placeholder", true],
+        [8, "malformed", true],
+        [9, "broken-run", null],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_runs (
             run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at,
             payload_json
           ) VALUES (${`run-${ordinal}`}, 'thread', ${ordinal}, 'codex', ${providerThreadId},
-            'completed', ${at}, ${JSON.stringify(fresh ? { freshContext: true } : {})})
+            'completed', ${at},
+            ${fresh === null ? "{broken" : JSON.stringify(fresh ? { freshContext: true } : {})})
         `;
       }
       for (const [ordinal, payload] of [
@@ -36,6 +40,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
         [3, {}],
         [6, { scheduledTaskId: "hourly" }],
         [7, { scheduledTaskId: "hourly" }],
+        [8, { scheduledTaskId: "hourly" }],
+        [9, { scheduledTaskId: "hourly" }],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -50,13 +56,15 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
         ["cleared", 3],
         ["unprompted", 4],
         ["placeholder", null],
+        ["malformed", 8],
+        ["broken-run", 9],
       ] as const) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_provider_threads (
             provider_thread_id, thread_id, provider, status, first_run_ordinal, updated_at,
             payload_json
           ) VALUES (${id}, 'thread', 'codex', 'idle', ${firstRunOrdinal}, ${at},
-            ${JSON.stringify({ id })})
+            ${id === "malformed" ? "{broken" : JSON.stringify({ id })})
         `;
       }
 
@@ -74,8 +82,10 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
       assert.deepEqual(
         providerThreads.map((row) => [row.provider_thread_id, row.payload_json]),
         [
+          ["broken-run", '{"id":"broken-run"}'],
           ["cleared", '{"id":"cleared"}'],
           ["main", '{"id":"main"}'],
+          ["malformed", "{broken"],
           ["placeholder", '{"id":"placeholder"}'],
           ["scheduled", '{"id":"scheduled","scheduledSession":true}'],
           ["unprompted", '{"id":"unprompted"}'],
@@ -94,6 +104,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("131_ScheduledSession
           [5, 1],
           [6, 1],
           [7, 1],
+          [8, 0],
+          [9, 0],
         ],
       );
     }),

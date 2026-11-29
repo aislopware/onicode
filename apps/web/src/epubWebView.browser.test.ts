@@ -47,8 +47,7 @@ function narratedBook() {
       <item id="end" href="end.xhtml" media-type="application/xhtml+xml"/>
       <item id="read" href="read.smil" media-type="application/smil+xml"/>
     </manifest><spine><itemref idref="chapter"/><itemref idref="end"/></spine></package>`,
-    "chapter.xhtml":
-      '<html><body><p id="first">First phrase</p><p id="second">Second phrase</p></body></html>',
+    "chapter.xhtml": `<html><body><p id="first">First phrase</p>${"<p>Between</p>".repeat(200)}<p id="second">Second phrase</p></body></html>`,
     "end.xhtml": "<html><body><p>End</p></body></html>",
     "read.smil": `<smil xmlns="http://www.w3.org/ns/SMIL"><body>
       <par><text src="chapter.xhtml#first"/><audio src="audio.wav" clipEnd="4s"/></par>
@@ -74,7 +73,7 @@ it("asks for a password-protected book's password until the right one opens it",
   expect(webView.posted.filter((message) => message.type === "error")).toEqual([]);
 });
 
-it("sizes the text and reads the chapter aloud from the app's controls", async () => {
+it("sizes the text and narrates from the app's controls, through a dark switch", async () => {
   using webView = openReader();
   const book = URL.createObjectURL(new Blob([narratedBook()]));
   void reader.start({ src: book, dark: false });
@@ -117,6 +116,31 @@ it("sizes the text and reads the chapter aloud from the app's controls", async (
   expect(highlighted()).toBe("second");
   expect(play).toHaveBeenCalledOnce();
 
+  // A dark switch reloads the chapter in its frame where the reader is, and the narration plays
+  // on as on desktop.
+  void reader.show(0, "second");
+  const top = chapter()?.contentWindow?.scrollY ?? 0;
+  expect(top).toBeGreaterThan(0);
+  const frame = chapter();
+  const light = frame?.contentDocument;
+  reader.theme({ dark: true, background: "#000" });
+  expect(chapter()?.srcdoc).toContain("color-scheme:dark");
+  await vi.waitFor(() => {
+    expect(chapter()?.contentDocument).not.toBe(light);
+    expect(chapter()?.contentDocument?.getElementById("second")).toBeTruthy();
+    expect(chapter()?.contentWindow?.scrollY).toBeCloseTo(top, 0);
+  });
+  expect(chapter()).toBe(frame);
+  expect(pause).not.toHaveBeenCalled();
+  audio.dispatchEvent(new Event("timeupdate"));
+  expect(highlighted()).toBe("second");
+  expect(webView.posted.filter((message) => message.type === "narration").at(-1)).toEqual({
+    type: "narration",
+    available: true,
+    playing: true,
+    failed: false,
+  });
+
   void reader.show(1);
   await vi.waitFor(() => expect(chapter()?.contentDocument?.body?.textContent?.trim()).toBe("End"));
   expect(pause).toHaveBeenCalled();
@@ -129,5 +153,14 @@ it("sizes the text and reads the chapter aloud from the app's controls", async (
   await vi.waitFor(() =>
     expect(chapter()?.contentDocument?.documentElement.style.zoom).toBe("1.5"),
   );
+
+  // A switch while a chapter is still loading keeps the anchor it was opened at.
+  await reader.show(0, "second");
+  reader.theme({ dark: false, background: "#fff" });
+  await vi.waitFor(() => {
+    expect(chapter()?.srcdoc).not.toContain("color-scheme:dark");
+    expect(chapter()?.contentDocument?.getElementById("second")).toBeTruthy();
+    expect(chapter()?.contentWindow?.scrollY).toBeGreaterThan(0);
+  });
   URL.revokeObjectURL(book);
 });

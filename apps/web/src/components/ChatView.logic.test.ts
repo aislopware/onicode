@@ -17,6 +17,7 @@ import {
   withMessageContext,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
+  presentThreadShellFromProjection,
   resolveProactiveTurnDiffAction,
 } from "./ChatView.logic";
 import {
@@ -1666,6 +1667,97 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ),
     ).toEqual([{ taskId: "task-1", kind: "background_task" }]);
   });
+});
+
+describe("presentThreadShellFromProjection queuedUserRun", () => {
+  const base = makeThreadProjectionFixture();
+  const at = base.updatedAt;
+  const run = (ordinal: number, status: string) => ({
+    id: RunId.make(`run-${ordinal}`),
+    ordinal,
+    status,
+    rootNodeId: "node-root",
+    userMessageId: MessageId.make(`message-${ordinal}`),
+    requestedAt: at,
+    startedAt: status === "queued" ? null : at,
+    completedAt: status === "queued" ? null : at,
+  });
+  const message = (ordinal: number, origin: object = {}) => ({
+    id: MessageId.make(`message-${ordinal}`),
+    role: "user",
+    updatedAt: at,
+    ...origin,
+  });
+  const usageLimit = {
+    id: TurnItemId.make("usage-limit"),
+    type: "error",
+    status: "failed",
+    runId: RunId.make("run-1"),
+    nodeId: "node-root",
+    ordinal: 1,
+    updatedAt: at,
+    completedAt: at,
+    failure: { class: "usage_limit", message: "Plan limit reached." },
+  };
+  const session = (id: string, updatedAt: DateTime.Utc, lastError: string | null) => ({
+    id: ProviderSessionId.make(id),
+    providerInstanceId: base.thread.providerInstanceId,
+    driver: "codex",
+    status: "ready",
+    updatedAt,
+    lastError,
+  });
+  const projection = (overrides: object) =>
+    ({ ...base, ...overrides }) as unknown as ReturnType<typeof makeThreadProjectionFixture>;
+
+  it.each([
+    [
+      "the user's queued message",
+      [run(1, "completed"), run(2, "queued")],
+      [message(2)],
+      [],
+      [],
+      true,
+    ],
+    [
+      "a queued scheduled task",
+      [run(1, "completed"), run(2, "queued")],
+      [message(2, { scheduledTaskId: "task-1" })],
+      [],
+      [],
+      false,
+    ],
+    [
+      "the user's message held by a usage limit",
+      [run(1, "failed"), run(2, "queued")],
+      [message(2)],
+      [usageLimit],
+      [],
+      false,
+    ],
+    [
+      "a usage limit the newest session still reports, listed before an older session",
+      [run(1, "failed"), run(2, "queued")],
+      [message(2)],
+      [usageLimit],
+      [
+        session("session-new", DateTime.add(at, { minutes: 1 }), null),
+        session("session-old", at, "Connection lost."),
+      ],
+      false,
+    ],
+  ])(
+    "reports %s as the server's shell does",
+    (_, runs, messages, turnItems, providerSessions, queued) => {
+      const shell = presentThreadShellFromProjection(
+        EnvironmentId.make("environment-test"),
+        base.thread.id,
+        projection({ runs, messages, turnItems, providerSessions }),
+        { updatedAt: at, lastVisitedAt: null },
+      );
+      expect(shell.queuedUserRun).toBe(queued);
+    },
+  );
 });
 
 describe("prepareRevertedMessageAttachments", () => {

@@ -2423,6 +2423,76 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live("a soft reset's HEAD.lock and ref move refresh local status once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const gitDir = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-head-lock-" });
+      const headPath = path.join(gitDir, "HEAD");
+      const refPath = path.join(gitDir, "refs", "heads", "main");
+      yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
+      yield* fs.makeDirectory(path.dirname(refPath), { recursive: true });
+      yield* fs.writeFileString(refPath, "88a38bfa\n");
+      const withInsertions = (insertions: number): VcsStatusLocalResult => ({
+        ...baseLocalStatus,
+        refName: "main",
+        hasWorkingTreeChanges: insertions > 0,
+        workingTree: {
+          files: insertions > 0 ? [{ path: "lib.txt", insertions, deletions: 0 }] : [],
+          insertions,
+          deletions: 0,
+        },
+      });
+      const state = {
+        currentLocalStatus: withInsertions(0),
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath,
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const subscribed = yield* Deferred.make<void>();
+        const reset = yield* Deferred.make<void>();
+        const indexed = yield* Deferred.make<void>();
+        let latest: VcsStatusResult | null = null;
+        yield* Stream.runForEach(
+          broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+          (event) =>
+            Effect.gen(function* () {
+              latest = applyGitStatusStreamEvent(latest, event);
+              yield* Deferred.succeed(subscribed, undefined);
+              if (latest.workingTree.insertions === 10) yield* Deferred.succeed(reset, undefined);
+              if (latest.workingTree.insertions === 20) yield* Deferred.succeed(indexed, undefined);
+            }),
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(subscribed);
+        const reads = state.localStatusCalls;
+
+        // `git reset --soft`: HEAD.lock is held while the branch ref moves, then unlinked.
+        state.currentLocalStatus = withInsertions(10);
+        const headLock = path.join(gitDir, "HEAD.lock");
+        yield* fs.writeFileString(headLock, "");
+        yield* fs.writeFileString(`${refPath}.lock`, "4b825dc6\n");
+        yield* fs.rename(`${refPath}.lock`, refPath);
+        yield* fs.remove(headLock);
+        yield* Deferred.await(reset);
+
+        // A later index write refreshes after any event the reset raised was handled.
+        state.currentLocalStatus = withInsertions(20);
+        const indexLock = path.join(gitDir, "index.lock");
+        yield* fs.writeFileString(indexLock, "index");
+        yield* fs.rename(indexLock, path.join(gitDir, "index"));
+        yield* Deferred.await(indexed);
+
+        assert.equal(state.localStatusCalls, reads + 2);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "a terminal checkout or soft reset in a reftable repository refreshes local status",
     () =>

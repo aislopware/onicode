@@ -64,6 +64,7 @@ import {
   resolveDefaultWorktreeBaseBranch,
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
+  resolveNewBranchName,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   toBranchActionErrorMessage,
@@ -287,9 +288,7 @@ export function BranchToolbarBranchSelector({
     {
       environmentId,
       cwd: branchCwd,
-      // Substring search needs sanitized names to detect new-branch collisions; refs cannot contain ASCII
-      // spaces.
-      query: sanitizeNewRefName(branchQuery),
+      query: resolveNewBranchName(branchQuery),
     },
     messages,
   );
@@ -317,8 +316,7 @@ export function BranchToolbarBranchSelector({
     canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
       ? `__checkout_pull_request__:${prReference}`
       : null;
-  // A nonbreaking space at either end is part of the name, so only Git's whitespace is trimmed.
-  const newRefName = sanitizeNewRefName(branchQuery);
+  const newRefName = resolveNewBranchName(branchQuery);
   const canCreateBranch =
     canChangeThreadBranch && !isSelectingWorktreeBase && newRefName.length > 0;
   const hasExactBranchMatch = branchByName.has(newRefName);

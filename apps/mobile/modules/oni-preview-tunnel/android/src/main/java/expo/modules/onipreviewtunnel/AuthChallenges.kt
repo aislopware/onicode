@@ -49,31 +49,39 @@ internal class AuthChallenges {
 }
 
 /**
- * The http(s) origins the newest page requested, at most [MAX_ORIGINS], so a challenge that names
- * only its host can be matched to a scheme and port. WebView's threads add; the main thread reads.
+ * The origin the newest page's main-frame request reached, after its redirects, while a challenge
+ * that names only its host can only be that request's: until a page commits or anything else is
+ * requested. Never after: WebView shows no request's end, so a request of the page showing may be
+ * challenged after a newer main-frame request went out, and only the first page's challenges get a
+ * scheme and port. Service-worker fetches skip shouldInterceptRequest, so one answered before the
+ * first commit is still named after the main frame. WebView's threads write; the main thread reads.
  */
-internal class RequestedOrigins {
+internal class MainFrameOrigin {
   private var page = 0
-  private val origins = LinkedHashSet<String>()
+  private var origin: String? = null
+  private var released = false
 
+  /** The main-frame request of `page`, or a redirect it took. */
   @Synchronized
-  fun add(page: Int, scheme: String?, authority: String?) {
-    if (page < this.page) return
-    if (page > this.page) {
-      this.page = page
-      origins.clear()
-    }
+  fun request(page: Int, scheme: String?, authority: String?) {
+    if (released || page < this.page) return
+    this.page = page
     val normalized = scheme?.lowercase()
     val webOrigin = normalized == "http" || normalized == "https"
-    if (webOrigin && !authority.isNullOrEmpty() && origins.size < MAX_ORIGINS) {
-      origins.add("$normalized://${authority.substringAfterLast('@')}")
+    origin = if (webOrigin && !authority.isNullOrEmpty()) {
+      "$normalized://${authority.substringAfterLast('@')}"
+    } else {
+      null
     }
   }
 
+  /** A page committed or something else was requested, so a challenge may come from elsewhere. */
   @Synchronized
-  fun of(page: Int): List<String> = if (page == this.page) origins.toList() else emptyList()
-
-  private companion object {
-    const val MAX_ORIGINS = 32
+  fun release() {
+    released = true
+    origin = null
   }
+
+  @Synchronized
+  fun of(page: Int): String? = if (page == this.page) origin else null
 }

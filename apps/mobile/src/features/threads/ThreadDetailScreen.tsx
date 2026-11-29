@@ -83,7 +83,10 @@ import { formatModelSlugName, resolveSelectableModel } from "@onicode/shared/mod
 import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@onicode/contracts";
 import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import type { ActiveTurnComposerAction } from "@onicode/client-runtime/state/composer-dispatch";
+import {
+  composerOffersFreshSession,
+  type ActiveTurnComposerAction,
+} from "@onicode/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -1003,15 +1006,17 @@ function ThreadDetailBody(
     jumpMessageLoaded,
     selectedThreadKey,
   ]);
-  // A queued-run edit, question or approval owns the composer, and its send carries no fresh session.
   const freshSessionAvailable =
     !props.draftMode &&
-    props.canOperateThread &&
-    props.queuedRunEdit === null &&
-    props.activePendingApproval === null &&
-    props.activePendingUserInput === null &&
-    props.selectedThread.latestRun != null &&
-    props.serverConfig?.environment.capabilities.freshContext === true;
+    composerOffersFreshSession({
+      freshSessionSupported:
+        props.selectedThread.latestRun != null &&
+        props.serverConfig?.environment.capabilities.freshContext === true,
+      requestPending: props.activePendingApproval !== null || props.activePendingUserInput !== null,
+      editingQueuedMessage: props.queuedRunEdit !== null,
+      canOperateThread: props.canOperateThread,
+      connected: props.connectionStateLabel === "connected",
+    });
   const hasCompactableConversation =
     selectedThreadFeed.some(
       (entry) =>

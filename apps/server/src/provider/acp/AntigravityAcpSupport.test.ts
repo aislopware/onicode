@@ -433,27 +433,31 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
     }),
   );
 
-  it.effect.each(["image/jpeg", "image/gif", "image/heic"])(
-    "sends PNG bytes declared %s inline as image/png",
-    (mimeType) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeAttachmentFixture();
-        const mislabelled = { ...imageAttachment, mimeType };
-        const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-        yield* fixture.write(mislabelled, bytes);
-        const prompt = yield* buildAntigravityPrompt({
-          input: "Explain this image.",
-          attachments: [mislabelled],
-          resolveAttachmentPath: fixture.resolve,
-          promptCapabilities: { image: true, audio: true, embeddedContext: true },
-        });
+  const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const bmpBytes = Buffer.from("BM6\0\0\0", "latin1");
+  it.effect.each([
+    { kind: "PNG", bytes: pngSignature, mimeType: "image/jpeg", sentAs: "image/png" },
+    { kind: "PNG", bytes: pngSignature, mimeType: "image/gif", sentAs: "image/png" },
+    { kind: "PNG", bytes: pngSignature, mimeType: "image/heic", sentAs: "image/png" },
+    { kind: "BMP", bytes: bmpBytes, mimeType: "image/bmp", sentAs: "image/bmp" },
+  ])("sends $kind bytes declared $mimeType inline as $sentAs", ({ bytes, mimeType, sentAs }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const mislabelled = { ...imageAttachment, mimeType };
+      yield* fixture.write(mislabelled, bytes);
+      const prompt = yield* buildAntigravityPrompt({
+        input: "Explain this image.",
+        attachments: [mislabelled],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true, audio: true, embeddedContext: true },
+      });
 
-        expect(prompt).toContainEqual({
-          type: "image",
-          data: bytes.toString("base64"),
-          mimeType: "image/png",
-        });
-      }),
+      expect(prompt).toContainEqual({
+        type: "image",
+        data: bytes.toString("base64"),
+        mimeType: sentAs,
+      });
+    }),
   );
 
   it.effect.each(["utf8", "utf16le", "utf16be"] as const)(
@@ -652,11 +656,21 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       }),
   );
 
-  it.effect.each(["image/gif", "image/png"])("keeps GIF bytes declared %s path-only", (mimeType) =>
+  it.effect.each([
+    { kind: "GIF", bytes: Buffer.from("GIF89a"), mimeType: "image/gif" },
+    { kind: "GIF", bytes: Buffer.from("GIF89a"), mimeType: "image/png" },
+    {
+      kind: "HEIC",
+      bytes: Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypheic")]),
+      mimeType: "image/png",
+    },
+    { kind: "BMP", bytes: bmpBytes, mimeType: "image/png" },
+    { kind: "unknown", bytes: Buffer.from("pixels"), mimeType: "image/bmp" },
+  ])("keeps $kind bytes declared $mimeType path-only", ({ bytes, mimeType }) =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
       const attachment = { ...imageAttachment, name: "animation.gif", mimeType };
-      const upload = yield* fixture.write(attachment, "GIF89a");
+      const upload = yield* fixture.write(attachment, bytes);
       const input = `Analyze the image at ${upload.filePath}`;
       const prompt = yield* buildAntigravityPrompt({
         input,
@@ -682,7 +696,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   it.effect("rejects oversized images using file size instead of upload metadata", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
-      const upload = yield* fixture.write(imageAttachment, "");
+      const upload = yield* fixture.write(imageAttachment, pngSignature);
       yield* fixture.fs.truncate(upload.filePath, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1);
       const error = yield* buildAntigravityPrompt({
         input: "Read this attachment.",
@@ -754,7 +768,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       const fixture = yield* makeAttachmentFixture();
       const pdf = yield* fixture.write(pdfAttachment, "");
       yield* fixture.fs.truncate(pdf.filePath, 50 * 1024 * 1024);
-      yield* fixture.write(imageAttachment, new Uint8Array([1]));
+      yield* fixture.write(imageAttachment, pngSignature);
       const error = yield* buildAntigravityPrompt({
         input: "Inspect both attachments.",
         attachments: [pdfAttachment, imageAttachment],

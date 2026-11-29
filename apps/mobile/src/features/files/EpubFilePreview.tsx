@@ -1,5 +1,4 @@
-import { ZIP_ERROR_CODES } from "@onicode/client-runtime/zip/error";
-import { zipErrorText } from "@onicode/client-runtime/zip/error-messages";
+import { epubFailureText } from "@onicode/client-runtime/preview/epub-failure-messages";
 import { File } from "expo-file-system";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -101,10 +100,8 @@ export function EpubFilePreview(props: {
   const tooLarge = () => ({ message: gt("Preview limited to files under 50 MB."), retry: false });
   const unrendered = () => ({ message: gt("The file could not be rendered."), retry: true });
   const failureFor = (code: string | null) => {
-    if (code === "epub-drm")
-      return { message: gt("This ebook requires a reader that supports its DRM."), retry: false };
-    const zipCode = ZIP_ERROR_CODES.find((known) => known === code);
-    return zipCode ? { message: zipErrorText(zipCode, messages), retry: false } : unrendered();
+    const message = epubFailureText(code, messages);
+    return message === null ? unrendered() : { message, retry: false };
   };
   const call = (...args: Parameters<typeof epubPreviewCall>) =>
     webView.current?.injectJavaScript(epubPreviewCall(...args));

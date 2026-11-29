@@ -104,14 +104,20 @@ function trimPunctuation(link: string): string {
   return link.slice(0, end);
 }
 
-/** Drops a citation (`https://a.dev/login[1]`): a bracket group ends a link only in its host. */
+/**
+ * Drops a citation (`https://a.dev/login[1]`): a numeric bracket group after the path or a query
+ * value. One in the host or a query key (`?ids[1]`, `?scope[read]`) is part of the link.
+ */
 function trimCitation(link: string): string {
-  const citation = /\[[^[\]]+\]$/u.exec(link);
+  const citation = /\[\d+\]$/u.exec(link);
   if (citation === null) return link;
   const authority = link.indexOf("//") + 2;
   const path = link.slice(authority).search(/[/?#]/u);
   if (path === -1 || citation.index < authority + path) return link;
-  return trimPunctuation(link.slice(0, citation.index));
+  const before = link.slice(0, citation.index);
+  const query = before.lastIndexOf("?");
+  if (query > before.lastIndexOf("#") && !/=[^&]*$/u.test(before.slice(query))) return link;
+  return trimPunctuation(before);
 }
 
 /** Drops a closing `*` or `_` run only when the same run opened emphasis before the link and is still open. */

@@ -44,17 +44,38 @@ class AuthChallengesTest {
   }
 
   @Test
-  fun requestedOriginsKeepOnlyTheNewestPagesWebOrigins() {
-    val origins = RequestedOrigins()
-    origins.add(1, "http", "localhost:3000")
-    origins.add(2, "HTTP", "ada:pw@localhost:5173")
-    origins.add(2, "http", "localhost:5173")
-    origins.add(2, "blob", "localhost:5173")
-    // A request of the page before arrives late.
-    origins.add(1, "http", "localhost:3000")
-    origins.add(2, "https", "[::1]:8443")
+  fun aChallengeNamesTheMainFramesOriginOnlyUntilAnythingElseIsRequested() {
+    val origin = MainFrameOrigin()
+    origin.request(1, "HTTP", "ada:pw@localhost:5173")
+    assertEquals("http://localhost:5173", origin.of(1))
+    // A main-frame redirect to another port on the same host is where its challenge comes from.
+    origin.request(1, "http", "localhost:3000")
+    assertEquals("http://localhost:3000", origin.of(1))
+    // A newer page's main frame cancels the older one's request; a late one of it changes nothing.
+    origin.request(2, "https", "[::1]:8443")
+    origin.request(1, "http", "localhost:3000")
+    assertEquals("https://[::1]:8443", origin.of(2))
+    assertNull(origin.of(1))
 
-    assertEquals(listOf("http://localhost:5173", "https://[::1]:8443"), origins.of(2))
-    assertEquals(emptyList<String>(), origins.of(1))
+    // A sub-resource can be redirected to any port unseen, as /api to localhost:3000 can be.
+    origin.release()
+    assertNull(origin.of(2))
+    origin.request(2, "http", "localhost:5173")
+    assertNull(origin.of(2))
+
+    val other = MainFrameOrigin()
+    other.request(1, "blob", "localhost:5173")
+    assertNull(other.of(1))
+  }
+
+  @Test
+  fun aNewPageIsNotNamedWhileAnEarlierPagesRequestCanStillBeChallenged() {
+    val origin = MainFrameOrigin()
+    origin.request(1, "http", "localhost:5173")
+    // Page 1 commits and sends /api to localhost:3000.
+    origin.release()
+    // Page 2's main frame goes out before /api's 401 arrives, and that names only the host.
+    origin.request(2, "http", "localhost:5173")
+    assertNull(origin.of(2))
   }
 }

@@ -723,33 +723,35 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
           outputs: ['{"branch":"fix/login-button"}'],
         });
         const imageSize = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+        const jpeg = (marker: string) =>
+          Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(marker)]);
         const images = [
           {
             id: "ag-text-svg",
             name: "vector.svg",
             mimeType: "image/svg+xml",
-            head: "<svg/>",
+            head: Buffer.from("<svg/>"),
             size: 6,
           },
           {
             id: "ag-text-one",
             name: "one.png",
             mimeType: "image/png",
-            head: "one",
+            head: jpeg("one"),
             size: imageSize,
           },
           {
             id: "ag-text-two",
             name: "two.png",
             mimeType: "image/png",
-            head: "two",
+            head: jpeg("two"),
             size: imageSize,
           },
           {
             id: "ag-text-six",
             name: "six.png",
             mimeType: "image/png",
-            head: "six",
+            head: jpeg("six"),
             size: imageSize,
           },
         ];
@@ -775,7 +777,7 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
             mimeType: image.mimeType,
             sizeBytes: image.size,
           })!;
-          yield* fixture.fs.writeFileString(target, image.head);
+          yield* fixture.fs.writeFile(target, image.head);
           yield* fixture.fs.truncate(target, image.size);
         }
         yield* fixture.fs.writeFileString(fixture.host.resolveAttachmentPath(document)!, "hello");
@@ -800,11 +802,11 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
         const promptBlocks = fixture.state.prompts[0]?.prompt ?? [];
         const sentImages = promptBlocks.filter((block) => block.type === "image");
         expect(sentImages).toHaveLength(2);
-        // base64 of each image's first three bytes: "one" ("b25l"), "two" ("dHdv").
-        expect(sentImages[0]).toMatchObject({ type: "image", mimeType: "image/png" });
-        expect(sentImages[0]?.data.startsWith("b25l")).toBe(true);
-        expect(sentImages[1]).toMatchObject({ type: "image", mimeType: "image/png" });
-        expect(sentImages[1]?.data.startsWith("dHdv")).toBe(true);
+        // base64 of each image's JPEG signature and marker: "one" ("b25l"), "two" ("dHdv").
+        expect(sentImages[0]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
+        expect(sentImages[0]?.data.startsWith("/9j/b25l")).toBe(true);
+        expect(sentImages[1]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
+        expect(sentImages[1]?.data.startsWith("/9j/dHdv")).toBe(true);
         yield* fixture.assertCleaned;
       }),
   );
@@ -902,11 +904,11 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
           id: "ag-text-retry-image",
           name: "screen.png",
           mimeType: "image/png",
-          sizeBytes: 5,
+          sizeBytes: 8,
         };
         yield* fixture.fs.writeFile(
           fixture.host.resolveAttachmentPath(attachment)!,
-          Buffer.from("hello"),
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         );
         const input = { ...fixture.titleInput, attachments: [attachment] };
         expect(yield* fixture.textGeneration.generateThreadTitle(input)).toEqual({
@@ -947,11 +949,11 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
           id: "ag-text-no-retry",
           name: "screen.png",
           mimeType: "image/png",
-          sizeBytes: 5,
+          sizeBytes: 8,
         };
         yield* fixture.fs.writeFile(
           fixture.host.resolveAttachmentPath(attachment)!,
-          Buffer.from("hello"),
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         );
         const input = { ...fixture.titleInput, attachments: [attachment] };
 

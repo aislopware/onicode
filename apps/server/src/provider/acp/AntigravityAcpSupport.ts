@@ -380,6 +380,12 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
 );
 
 const IMAGE_MIME_TYPES = new Set(["image/bmp", "image/jpeg", "image/png", "image/webp"]);
+
+// The shared sniffer knows no BMP; its two-byte signature counts only with the declared type.
+const antigravityImageMimeType = (bytes: Uint8Array, declaredMimeType: string) =>
+  imageMimeTypeFromBytes(bytes) ??
+  (declaredMimeType === "image/bmp" && bytes[0] === 0x42 && bytes[1] === 0x4d ? "image/bmp" : "");
+
 const AUDIO_MIME_TYPES = new Set([
   "audio/aac",
   "audio/flac",
@@ -493,16 +499,17 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     const info = yield* fileSystem.stat(attachmentPath).pipe(Effect.mapError(unreadable));
     if (info.type !== "File") return yield* unreadable();
     const declaredMimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-    // The bytes decide inline or path-only; the declared type counts only for unknown formats.
+    // The bytes decide inline or path-only: a mislabelled image stays in the session.
     const mimeType =
       attachment.type === "image" && input.promptCapabilities?.image === true
-        ? (imageMimeTypeFromBytes(
+        ? antigravityImageMimeType(
             yield* fileSystem.stream(attachmentPath, { bytesToRead: IMAGE_SIGNATURE_BYTES }).pipe(
               Stream.runCollect,
               Effect.map((chunks) => Buffer.concat(chunks)),
               Effect.mapError(unreadable),
             ),
-          ) ?? declaredMimeType)
+            declaredMimeType,
+          )
         : declaredMimeType;
     const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
     const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);

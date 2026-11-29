@@ -18,8 +18,10 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -2062,6 +2064,19 @@ it.effect("admits MCP requests while the thread's forge lookup has not answered"
     Effect.gen(function* () {
       const lookupStarted = yield* Deferred.make<void>();
       let lookups = 0;
+      // The server's clock reports a retry's forge wait, so a retry that waits fails at once.
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const retryForgeWait = yield* Deferred.make<void>();
+      let retrying = false;
+      const serverClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (duration) =>
+          Effect.suspend(() =>
+            retrying && Duration.toMillis(duration) === 1000
+              ? Deferred.succeed(retryForgeWait, undefined)
+              : Effect.void,
+          ).pipe(Effect.andThen(testClock.sleep(duration))),
+      };
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: "hungForgeToken",
@@ -2110,6 +2125,7 @@ it.effect("admits MCP requests while the thread's forge lookup has not answered"
       );
       yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
         Layer.build,
+        Effect.provideService(Clock.Clock, serverClock),
       );
       const httpClient = yield* HttpClient.HttpClient;
       const initialize = (id: number) =>
@@ -2128,7 +2144,12 @@ it.effect("admits MCP requests while the thread's forge lookup has not answered"
       yield* TestClock.adjust("1 second");
       expect((yield* Fiber.join(first)).status).toBe(200);
       // The clock stays put: a retry no longer waits on the lookup that already kept one waiting.
-      expect((yield* initialize(2)).status).toBe(200);
+      retrying = true;
+      const retry = yield* initialize(2).pipe(
+        Effect.map((response) => response.status),
+        Effect.raceFirst(Deferred.await(retryForgeWait).pipe(Effect.as("waited again"))),
+      );
+      expect(retry).toBe(200);
       expect(lookups).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

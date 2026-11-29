@@ -1,6 +1,7 @@
 import {
   escapeMarkdownProse,
   type PastedTextRun,
+  type ProseParagraph,
   restoreMarkdownLinkRuns,
 } from "@onicode/shared/pastedMarkdownLinks";
 
@@ -341,13 +342,68 @@ function serializeChildren(node: Node, inTableCell = false): string {
   return out;
 }
 
+const INLINE_TAGS = new Set([
+  "A",
+  "ABBR",
+  "B",
+  "BDI",
+  "BDO",
+  "CITE",
+  "CODE",
+  "DATA",
+  "DEL",
+  "DFN",
+  "EM",
+  "I",
+  "INS",
+  "KBD",
+  "MARK",
+  "Q",
+  "S",
+  "SAMP",
+  "SMALL",
+  "SPAN",
+  "STRONG",
+  "SUB",
+  "SUP",
+  "TIME",
+  "U",
+  "VAR",
+]);
+
+/** The raw text around `text` in its nearest block, where math delimiters can pair. */
+function paragraphAround(text: Node): ProseParagraph {
+  let block = text.parentNode;
+  while (block?.parentNode && INLINE_TAGS.has((block as Element).tagName)) {
+    block = block.parentNode;
+  }
+  let before = "";
+  let after = "";
+  let found = false;
+  const visit = (parent: Node) => {
+    for (const child of parent.childNodes) {
+      if (child === text) found = true;
+      else if (child.nodeType === Node.TEXT_NODE) {
+        if (found) after += child.textContent ?? "";
+        else before += child.textContent ?? "";
+      } else visit(child);
+    }
+  };
+  if (block) visit(block);
+  return { before, after };
+}
+
 function serializeNode(node: Node, inTableCell = false): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
     // A <br> already wrote the line ending that follows it.
     if (node.previousSibling?.nodeName === "BR") text = text.replace(/^\n/, "");
     if (text.includes("\n") && text.trim().length === 0) return "\n";
-    return escapeTablePipes(escapeMarkdownProse(text, { label: linkLabelDepth > 0 }), inTableCell);
+    const prose = escapeMarkdownProse(text, {
+      label: linkLabelDepth > 0,
+      paragraph: () => paragraphAround(node),
+    });
+    return escapeTablePipes(prose, inTableCell);
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;

@@ -73,6 +73,7 @@ import {
   composerProviderSessionViews,
   type ProviderSessionView,
 } from "@onicode/client-runtime/provider-session-views";
+import { composerOffersFreshSession } from "@onicode/client-runtime/state/composer-dispatch";
 import { useProviderSessionViewStore } from "../providerSessionViewStore";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
@@ -2767,11 +2768,13 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
-  const freshSessionCommandAvailable =
-    freshSessionAvailable &&
-    activePendingApproval === null &&
-    pendingUserInputs.length === 0 &&
-    !queuedRunEdit.isEditing;
+  const freshSessionCommandAvailable = composerOffersFreshSession({
+    freshSessionSupported: freshSessionAvailable,
+    requestPending: activePendingApproval !== null || pendingUserInputs.length > 0,
+    editingQueuedMessage: queuedRunEdit.isEditing,
+    canOperateThread,
+    connected: !activeEnvironmentUnavailable,
+  });
   const sessionViews = composerProviderSessionViews(
     isServerThread && activeThreadKey !== null ? activeProviderStatus : null,
     { editingQueuedMessage: queuedRunEdit.isEditing },

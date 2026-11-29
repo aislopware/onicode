@@ -35,7 +35,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Progress } from "../../components/ui/Progress";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import * as Dialog from "../../components/ui/Dialog";
-import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import {
@@ -730,6 +730,22 @@ type EntryContent =
       readonly cause: unknown;
     };
 
+// FilePreviewSession reads a new source object as a re-tap, so the viewer keeps the one it opened with.
+function ArchiveEntryViewer(props: {
+  readonly source: FilePreviewSource;
+  readonly onOpenError: (error: unknown) => void;
+  readonly onRequestClose: () => void;
+}) {
+  const [source] = useState(props.source);
+  return (
+    <FilePreviewModal
+      source={source}
+      onOpenError={props.onOpenError}
+      onRequestClose={props.onRequestClose}
+    />
+  );
+}
+
 function ZipEntryView(props: {
   readonly archiveName: string;
   readonly entry: ZipEntry;
@@ -960,7 +976,8 @@ function ZipEntryView(props: {
         />
       )}
       {viewerKind && uri && viewerOpen ? (
-        <FilePreviewModal
+        <ArchiveEntryViewer
+          key={uri}
           source={{ kind: viewerKind, name: entry.name, mimeType, uri }}
           onOpenError={(error) => {
             pendingViewerError.current = nativeViewerErrorMessage(error);

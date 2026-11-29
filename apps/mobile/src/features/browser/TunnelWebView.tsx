@@ -28,8 +28,8 @@ export interface TunnelAuthRequest {
   readonly origin: string;
   /** The site's own text, empty when it sent none. */
   readonly realm: string;
-  /** Android only: the http(s) origins the page requested, to name the host's scheme and port. */
-  readonly origins?: readonly string[];
+  /** Android only: the main frame's origin, sent only while the challenge can be its own. */
+  readonly mainFrameOrigin?: string;
 }
 
 const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated", "address", "conflict"] as const;

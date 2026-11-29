@@ -8,6 +8,7 @@ import { threadContextRecord } from "@onicode/shared/composerContextReferences";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
+  composerDraftHoldsOnlyText,
   composerHoldsNoAttachedContext,
   composerPanelCommand,
   loadBalancingSendWarning,
@@ -154,6 +155,15 @@ describe("composerHoldsNoAttachedContext", () => {
       false,
     );
     expect(composerHoldsNoAttachedContext({ ...empty, preparingImageCount: 1 })).toBe(false);
+  });
+
+  it("lets a stored draft whose only extra is an expired terminal context open a panel", () => {
+    const draft = { ...empty, terminalContexts: [{ text: "" }], replyTo: null };
+    expect(composerDraftHoldsOnlyText(draft, 0)).toBe(true);
+    expect(composerDraftHoldsOnlyText(draft, 1)).toBe(false);
+    expect(composerDraftHoldsOnlyText({ ...draft, replyTo: {} }, 0)).toBe(false);
+    expect(composerDraftHoldsOnlyText(null, 0)).toBe(true);
+    expect(composerDraftHoldsOnlyText(null, 1)).toBe(false);
   });
 });
 

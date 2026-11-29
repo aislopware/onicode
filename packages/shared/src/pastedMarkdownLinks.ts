@@ -27,15 +27,29 @@ const CHARACTER_REFERENCE: Record<string, string> = {
 const characterReferences = (text: string) =>
   text.replace(/[\\[\]`]/g, (character) => CHARACTER_REFERENCE[character]!);
 
+/** The paragraph's raw text before and after the text being escaped. */
+export interface ProseParagraph {
+  readonly before: string;
+  readonly after: string;
+}
+
 /**
  * Keeps a drive path as written while no backslash in it pairs with a bracket as math. In a link
  * label, `label` also keeps what would end or nest the label, or open code, from doing so.
  */
-function escapeDrivePath(path: string, label: boolean, last: boolean): string {
-  return path.replace(DRIVE_PATH_MARKUP, (run) => {
+function escapeDrivePath(
+  path: string,
+  label: boolean,
+  last: boolean,
+  pairsAsMath: (mark: "[" | "]", start: number, end: number) => boolean,
+): string {
+  return path.replace(DRIVE_PATH_MARKUP, (run, offset: number) => {
     const mark = run.at(-1);
     if (mark === "[" || mark === "]") {
-      return label ? characterReferences(run) : characterReferences(run.slice(0, -1)) + mark;
+      if (label) return characterReferences(run);
+      return run.length > 1 && pairsAsMath(mark, offset, offset + run.length)
+        ? characterReferences(run.slice(0, -1)) + mark
+        : run;
     }
     if (mark === "`") return label && run.length % 2 === 1 ? characterReferences(run) : run;
     // A label's closing bracket would be escaped by a backslash that ends it.
@@ -45,9 +59,16 @@ function escapeDrivePath(path: string, label: boolean, last: boolean): string {
 
 /**
  * Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close.
- * In a link label, `label` also escapes what would end or nest the label.
+ * In a link label, `label` also escapes what would end or nest the label. `paragraph` is the text
+ * around `text`, which a drive path's `\[` or `\]` could pair with as display math.
  */
-export function escapeMarkdownProse(text: string, { label = false } = {}): string {
+export function escapeMarkdownProse(
+  text: string,
+  {
+    label = false,
+    paragraph,
+  }: { readonly label?: boolean; readonly paragraph?: () => ProseParagraph } = {},
+): string {
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     // Check each word once; testing every escape's growing prefix would be quadratic.
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
@@ -71,7 +92,14 @@ export function escapeMarkdownProse(text: string, { label = false } = {}): strin
         return match.replace(/[\s\S]/g, "\\$&");
       });
     const last = wordOffset + word.length === text.length;
-    return prose + escapeDrivePath(word.slice(driveStart), label, last);
+    const pathStart = wordOffset + driveStart;
+    // Prose `[` goes out as `\[`, so any `[` before a drive path's `\]` may open math it closes.
+    const pairsAsMath = (mark: "[" | "]", start: number, end: number) =>
+      mark === "["
+        ? text.includes("\\]", pathStart + end) || paragraph?.().after.includes("\\]") === true
+        : text.lastIndexOf("[", pathStart + start - 1) !== -1 ||
+          paragraph?.().before.includes("[") === true;
+    return prose + escapeDrivePath(word.slice(driveStart), label, last, pairsAsMath);
   });
 }
 

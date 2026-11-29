@@ -1,4 +1,4 @@
-import { act, useState, type ReactNode } from "react";
+import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { ComposerContextId, EnvironmentId, type ComposerContextRecord } from "@onicode/contracts";
@@ -7,6 +7,7 @@ import type { FilePreviewModalProps, FilePreviewViewerProps } from "./ui/FilePre
 
 const harness = vi.hoisted(() => ({
   presentations: 0,
+  finished: false,
   viewer: null as FilePreviewViewerProps | null,
   drawing: null as unknown,
 }));
@@ -17,6 +18,8 @@ vi.mock("./ui/FilePreviewModal", async () => {
   function Viewer(props: FilePreviewViewerProps) {
     useState(() => harness.presentations++);
     harness.viewer = props;
+    const { onPresent } = props;
+    useEffect(() => onPresent?.(() => harness.finished), [onPresent]);
     return null;
   }
   return {
@@ -114,6 +117,8 @@ it("presents a chip's image once across re-renders and a newly selected chip's i
   await render(first);
   expect(harness.presentations).toBe(1);
 
+  // The native viewer has closed, but its close has not reached the sheet yet.
+  harness.finished = true;
   await render(first);
   expect(harness.presentations).toBe(1);
 

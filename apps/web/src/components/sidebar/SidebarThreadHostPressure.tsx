@@ -25,8 +25,8 @@ function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: Threa
     return pressure === undefined ? "memory" : hostPressureRanking(pressure);
   });
   const connected = useAtomValue(
-    environmentPresentations.presentationsAtom,
-    (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
+    environmentPresentations.connectionPhaseAtom(environmentId),
+    (phase) => phase === "connected",
   );
   if (agent === null || !connected) return null;
   const usage = hostPressureAgentUsage(gt, agent, rankedBy, locale, messages);

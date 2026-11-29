@@ -337,9 +337,9 @@ Provider commands must start the message to run. Onicode commands such as
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.
 
-Send `/clear` on its own, or pick it from the slash menu, to start a fresh session
-in the same thread. Your next message goes to a new provider session that doesn't see the
-earlier messages, and the thread marks where it began with **New session**.
+Send `/clear` (or `/reset` or `/new`) on its own, or pick it from the slash menu, to start
+a fresh session in the same thread. Your next message goes to a new provider session that
+doesn't see the earlier messages, and the thread marks where it began with **New session**.
 Earlier messages and diffs stay in the thread. Dismiss the notice above the
 composer to keep the current session instead. `/clear` is not available while the agent
 waits for your answer to a request, or while you edit a queued message.

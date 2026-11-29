@@ -40,6 +40,7 @@ type PullRequestBodyTableCell = {
 // is checked against the enclosing list item's content, so any amount matches here.
 const FENCE_PATTERN = /^[ \t]*((?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
 const LIST_ITEM_PATTERN = /^[ \t]*([-+*]|\d{1,9}[.)])( +)(?=\S)/u;
+const THEMATIC_BREAK_PATTERN = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/u;
 
 /** Tabs advance to the next multiple of four, as Markdown measures indentation. */
 function indentColumns(line: string): number {
@@ -526,7 +527,7 @@ function splitBodyAt(
     if (openFence !== null && !blank && indent < openFence.indent) openFence = null;
     if (openFence === null && !blank) {
       while (indent < (listItems.at(-1) ?? 0)) listItems.pop();
-      const item = LIST_ITEM_PATTERN.exec(line);
+      const item = THEMATIC_BREAK_PATTERN.test(line) ? null : LIST_ITEM_PATTERN.exec(line);
       if (item !== null && indent - (listItems.at(-1) ?? 0) <= 3) {
         listItems.push(indent + item[1]!.length + (item[2]!.length > 4 ? 1 : item[2]!.length));
       }

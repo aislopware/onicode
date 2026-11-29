@@ -55,6 +55,7 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       if (realContextOverride) return realContextOverride;
       contextRequests.push({ profileId, isolated: isolationKey !== undefined });
       if (contextFailure) throw contextFailure;
+      contextStarted?.resolve();
       await contextGate?.promise;
       const context = makeContext(this.onClose);
       const setupFailure = pageSetupFailure;
@@ -398,6 +399,7 @@ const encoderStreams: Array<{ frameRate: number | undefined; bitsPerSecond: numb
 let decodeGate: PromiseWithResolvers<void> | null = null;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
 let contextGate: PromiseWithResolvers<void> | null = null;
+let contextStarted: PromiseWithResolvers<void> | null = null;
 let heldStill: (() => Promise<void>) | null = null;
 let pageCopy = "";
 let keyCopy = "";
@@ -605,6 +607,7 @@ beforeEach(() => {
   decodeGate = null;
   contextRequests.length = 0;
   contextGate = null;
+  contextStarted = null;
   heldStill = null;
   contextFailure = null;
   pageSetupFailure = null;
@@ -970,6 +973,66 @@ it.effect.each(["desktop" as const, undefined])(
           input: { open: false },
         });
         expect(reused.tabId).toBe(tabId);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "status of a server tab kept only in the manager reads it without starting its page",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const manager = yield* Manager.PreviewManager;
+        // Another agent's tab, as one restored after a restart, starts only when an action needs it.
+        const kept = yield* manager.open({
+          threadId: scope.thread.threadId,
+          url: "https://example.com/kept",
+          runtime: "server",
+          automationOwner: "agent-b",
+        });
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: PreviewTabId.make(kept.tabId),
+          operation: "status",
+          input: {},
+        });
+        expect(status).toMatchObject({
+          tabId: kept.tabId,
+          url: "https://example.com/kept",
+          loading: false,
+          visible: false,
+          control: { owner: "agent", ownedByCaller: false },
+        });
+        expect(status.tabs).toEqual([
+          expect.objectContaining({ tabId, owner: "agent", ownedByCaller: true }),
+          {
+            tabId: kept.tabId,
+            url: "https://example.com/kept",
+            owner: "agent",
+            ownedByCaller: false,
+            visible: false,
+          },
+        ]);
+        expect(contexts).toHaveLength(1);
+
+        // An unclaimed server tab starts as it opens; until its page is up it reports loading.
+        const launchGate = (contextGate = Promise.withResolvers<void>());
+        const launching = (contextStarted = Promise.withResolvers<void>());
+        yield* Effect.addFinalizer(() => Effect.sync(() => launchGate.resolve()));
+        const opening = yield* manager.open({
+          threadId: scope.thread.threadId,
+          url: "https://example.com/opening",
+          runtime: "server",
+        });
+        yield* Effect.promise(() => launching.promise);
+        const pending = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: PreviewTabId.make(opening.tabId),
+          operation: "status",
+          input: {},
+        });
+        expect(pending).toMatchObject({ tabId: opening.tabId, loading: true });
       }),
     ).pipe(Effect.provide(layer)),
 );

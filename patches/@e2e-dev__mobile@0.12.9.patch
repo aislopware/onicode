@@ -515,6 +515,15 @@ index 449d286..a10688d 100644
                  case 'check':
                  case 'uncheck': {
                      const wanted = action.kind === 'check';
+@@ -1477,7 +1479,7 @@ export class AgentDeviceSurface {
+             throw unsupported('agent-device cannot clear the focused field without a node; type into a listed field by id to replace its value');
+         }
+         const before = this.latestScreen;
+-        await this.command('keyboard.type', (client) => input.send(() => client.interactions.type({ text })), operation.signal);
++        await this.command('keyboard.type', (client) => input.send(() => client.interactions.type({ text }), 0, fillAnswerMs(text)), operation.signal);
+         this.markAction(before);
+     }
+     /**
 @@ -1640,15 +1642,16 @@ export class AgentDeviceSurface {
          const app = this.pinnedApp;
          if (app === undefined)

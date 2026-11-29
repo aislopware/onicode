@@ -8,7 +8,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
-import { resolveBranchTriggerLabel, sanitizeNewRefName } from "./BranchToolbar.logic";
+import { resolveBranchTriggerLabel, resolveNewBranchName } from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
@@ -43,7 +43,7 @@ export function WorktreeBaseBranchPicker({
     {
       environmentId,
       cwd,
-      query: sanitizeNewRefName(query),
+      query: resolveNewBranchName(query),
     },
     messages,
   );

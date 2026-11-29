@@ -563,7 +563,8 @@ const layerBase: Layer.Layer<
       }
       if (run === undefined) {
         const [stored] = yield* sql<{ readonly run_id: RunId; readonly fresh: number | null }>`
-          SELECT run_id, json_extract(payload_json, '$.freshContext') AS fresh
+          SELECT run_id, CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.freshContext') END AS fresh
           FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId} AND ordinal = ${ordinal}
         `;
@@ -586,7 +587,8 @@ const layerBase: Layer.Layer<
         }
       }
       const [storedPrompt] = yield* sql<{ readonly ordinal: number; readonly scheduled: number }>`
-        SELECT ordinal, json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled
+        SELECT ordinal, CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.scheduledTaskId') END IS NOT NULL AS scheduled
         FROM orchestration_v2_projection_turn_items
         WHERE run_id = ${runId} AND type = 'user_message'
         ORDER BY ordinal
@@ -631,7 +633,8 @@ const layerBase: Layer.Layer<
             readonly scheduled_session: number | null;
           }>`
             SELECT thread_id, first_run_ordinal,
-              json_extract(payload_json, '$.scheduledSession') AS scheduled_session
+              CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.scheduledSession') END AS scheduled_session
             FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${payload.id}
           `;
@@ -646,29 +649,34 @@ const layerBase: Layer.Layer<
           stored.set(payload.id, current);
         }
         // Ids derive from native ids, so an adapter can reach a record another thread imported.
-        if (
-          current !== null &&
-          current.threadId !== null &&
-          payload.appThreadId !== null &&
-          current.threadId !== payload.appThreadId
-        ) {
+        // A copy without an app thread is its writer's, and never frees an owned record.
+        const owner = current?.threadId ?? null;
+        if (owner !== null && (payload.appThreadId ?? event.threadId) !== owner) {
+          yield* Effect.logWarning("Dropped a provider thread update for another app thread", {
+            providerThreadId: payload.id,
+            ownerThreadId: owner,
+            appThreadId: payload.appThreadId,
+            eventThreadId: event.threadId,
+          });
           continue;
         }
+        const appThreadId = payload.appThreadId ?? owner;
         // A first run, once recorded, never changes, so only a new one needs the runs read.
         const scheduledSession =
-          payload.firstRunOrdinal === null || payload.appThreadId === null
+          payload.firstRunOrdinal === null || appThreadId === null
             ? current?.scheduledSession === true
             : current !== null && current.firstRunOrdinal === payload.firstRunOrdinal
               ? current.scheduledSession
-              : yield* scheduledFreshRunAt(payload.appThreadId, payload.firstRunOrdinal, events);
+              : yield* scheduledFreshRunAt(appThreadId, payload.firstRunOrdinal, events);
         stored.set(payload.id, {
-          threadId: payload.appThreadId,
+          threadId: appThreadId,
           firstRunOrdinal: payload.firstRunOrdinal,
           scheduledSession,
         });
+        const owned = { ...payload, appThreadId };
         stamped.push({
           ...event,
-          payload: scheduledSession ? { ...payload, scheduledSession } : payload,
+          payload: scheduledSession ? { ...owned, scheduledSession } : owned,
         });
       }
       return stamped;
@@ -825,7 +833,8 @@ const layerBase: Layer.Layer<
               WHERE driver = ${imported.driver}
                 AND provider_instance_id = ${imported.providerInstanceId}
                 AND thread_id IS NOT ${imported.appThreadId}
-                AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
+                AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
             if (owners.length > 0) return { committed: [], outcomes: [] };
@@ -884,7 +893,8 @@ const layerBase: Layer.Layer<
             }>`
             SELECT
               status,
-              json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
+              CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.activeAttemptId') END AS active_attempt_id
             FROM orchestration_v2_projection_runs
             WHERE run_id = ${input.runId}
               AND thread_id = ${input.threadId}
@@ -970,7 +980,8 @@ const layerBase: Layer.Layer<
             readonly last_run_ordinal: number | null;
           }>`
             SELECT
-              json_extract(r.payload_json, '$.activeAttemptId') AS active_attempt_id,
+              CASE WHEN json_valid(r.payload_json)
+                THEN json_extract(r.payload_json, '$.activeAttemptId') END AS active_attempt_id,
               p.last_run_ordinal
             FROM orchestration_v2_projection_provider_threads p
             JOIN orchestration_v2_projection_runs r

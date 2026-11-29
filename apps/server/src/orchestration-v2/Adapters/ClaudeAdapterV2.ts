@@ -3548,14 +3548,10 @@ function isSupportedClaudeImageMimeType(
   return supportedClaudeImageMimeTypes.has(mimeType);
 }
 
-/** The bytes decide the type; the declared type counts only when they match no known format. */
-export function claudeImageMediaType(
-  bytes: Uint8Array,
-  declaredMimeType: string,
-): SupportedClaudeImageMimeType | undefined {
-  const mimeType =
-    imageMimeTypeFromBytes(bytes) ?? declaredMimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  return isSupportedClaudeImageMimeType(mimeType) ? mimeType : undefined;
+/** Only the bytes decide: Claude rejects a mislabelled image, and it stays in the session after. */
+export function claudeImageMediaType(bytes: Uint8Array): SupportedClaudeImageMimeType | undefined {
+  const mimeType = imageMimeTypeFromBytes(bytes);
+  return mimeType !== null && isSupportedClaudeImageMimeType(mimeType) ? mimeType : undefined;
 }
 
 export function makeClaudeUserMessage(input: {
@@ -3894,7 +3890,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
           }),
       ),
     );
-    const mediaType = claudeImageMediaType(bytes, attachment.mimeType);
+    const mediaType = claudeImageMediaType(bytes);
     // Formats Claude cannot read, such as HEIC, stay as the path in the message text.
     if (mediaType === undefined) continue;
     const retainedBytes = claudeImageBlockBytes(bytes.length);

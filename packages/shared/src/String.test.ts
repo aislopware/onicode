@@ -28,12 +28,17 @@ describe("truncate", () => {
     vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
     vi.resetModules();
     try {
-      const { truncate: hermesTruncate } = await import("./String.ts");
+      const { graphemeCeil: hermesCeil, truncate: hermesTruncate } = await import("./String.ts");
       expect(hermesTruncate("cafe\u0301!", 4)).toBe("caf...");
       expect(hermesTruncate("नमस्ते", 3)).toBe("नम...");
       expect(hermesTruncate("บ้านที่", 6)).toBe("บ้าน...");
       expect(hermesTruncate("👍🏽".repeat(3), 3)).toBe("👍🏽...");
       expect(hermesTruncate("👩\u200d👩\u200d👦!", 3)).toBe("...");
+      expect(hermesCeil("cafe\u0301!", 4)).toBe(5);
+      expect(hermesCeil("e\u0301e\u0301", 2)).toBe(2);
+      expect(hermesCeil("😀x", 1)).toBe(2);
+      expect(hermesCeil("👍🏽!", 2)).toBe(4);
+      expect(hermesCeil("👩\u200d👦!", 3)).toBe(5);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
