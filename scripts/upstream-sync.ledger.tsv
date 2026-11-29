@@ -5156,3 +5156,4 @@ dd107651e0	take	adapted: same four text-muted-foreground -> text-foreground-mute
 479e358838	take	taken as is
 09fafd6214	take	taken as is
 992fc07e35	take	adapted: errors use Onicode's translatableError and the useMessages resolver instead of new Error(m(...)); scenario uses ControlOrMeta+p for the desktop target
+571c999606	skip	only T3 Connect and Clerk account pages, removed in Onicode
