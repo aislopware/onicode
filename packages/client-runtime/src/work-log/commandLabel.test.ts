@@ -7,6 +7,7 @@ describe("commandProgramName", () => {
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
+    ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ['bash +x +o history -c "ls -la"', "ls"],
     // fish runs `--` itself as the script; "printf ok" is a positional argument
     ['fish -c -- "printf ok"', "--"],
@@ -35,6 +36,7 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    ["zsh -onoclobber run.sh", "zsh"],
     ["my-shell -c 'git status'", "my-shell"],
     ["$HOME/.bun/bin/bun test", "bun"],
     ["pwsh -v", "pwsh"],
@@ -223,6 +225,7 @@ describe("commandDisplayText with shell option terminators", () => {
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
+    ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
