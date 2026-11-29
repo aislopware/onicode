@@ -5227,3 +5227,4 @@ d7a8b574be	take	conflicts resolved: upstream's LineageSubagentTooltip inside Oni
 23da16f3e0	take	Clerk/Connect files skipped (removed); kept Onicode's formatting-locale argument and added upstream's Time format setting on top (formatDateTimeTimestamp takes an optional locale)
 d9098b2eca	take	taken as is
 71d21e7f09	take	taken as is
+54c4adac11	take	CONFLICT: kept Onicode's projectOverridesPatch inside upstream's acknowledged-settings write; scenario ported (desktop target via WEB)
