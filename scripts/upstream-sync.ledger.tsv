@@ -5135,3 +5135,4 @@ fa7f7e91f4	take	adopted Onicode's graphemeFloor over upstream's combining-mark l
 44830100cf	take	taken as is
 5eeb993e89	take	conflicts resolved: kept Onicode's graphemeFloor import (used elsewhere in the worker), officeArchive (Onicode already replaced JSZip) and the notebookText cap on merged streams (bounds preview work on huge saved streams); notebookStreamText applied inside them; DocumentText VERSION 36->37 since notebook text changes
 32f85dfef1	take	taken; scenario ported to the desktop harness (Onicode names, WEB fixture as in workflow-run-title-keeps-whole-characters)
+352ac772e7	take	adapted: no hosted links in Onicode, so THREAD_DESTINATION and readParsedThreadDestination drop the hosted branch; parsedLinkSource keeps Onicode's onDefinition callback; adopted upstream's parseMarkdown over Onicode's (also survives a CommonMark RangeError); tests and scenario use oni-thread://v2 hrefs (task&#46; row dropped: only hosted URLs decode entities)
