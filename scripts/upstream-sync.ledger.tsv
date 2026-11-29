@@ -5203,3 +5203,4 @@ fd8bb222c1	take	taken as is: upstream reverses its own move of hand-written MCP 
 a1ab5f44ca	take	taken as is
 12f36ffc30	take	CONFLICT: kept Onicode's resolveNewBranchName import next to upstream's shouldIncludeBranchPickerItem; new test types into Onicode's 'Search refs…' placeholder (upstream uses three dots)
 c3772c3285	take	CONFLICT in the test table only: kept Onicode's env -S and lookup rows next to upstream's sudo rows
+012011a86f	take	CONFLICT: kept Onicode's existing de/sv folder-picker strings; ja and zh take upstream's wording, which matches the rest of those catalogs (フォルダー, 添加文件)
