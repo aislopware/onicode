@@ -5133,5 +5133,5 @@ fa7f7e91f4	take	adopted Onicode's graphemeFloor over upstream's combining-mark l
 32f9669327	take	taken as is; mobile catches up with web's recoverQueuedMessageEdit chip stripping
 867da42053	take	taken; test-table conflict resolved keeping both sides
 44830100cf	take	taken as is
-5eeb993e89	take	conflicts resolved: kept Onicode's graphemeFloor import, officeArchive (no jszip) and notebookText cap on merged streams; notebookStreamText applied inside them
+5eeb993e89	take	conflicts resolved: kept Onicode's graphemeFloor import (used elsewhere in the worker), officeArchive (Onicode already replaced JSZip) and the notebookText cap on merged streams (bounds preview work on huge saved streams); notebookStreamText applied inside them; DocumentText VERSION 36->37 since notebook text changes
 32f85dfef1	take	taken; scenario ported to the desktop harness (Onicode names, WEB fixture as in workflow-run-title-keeps-whole-characters)
