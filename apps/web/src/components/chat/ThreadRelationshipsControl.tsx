@@ -10,6 +10,7 @@ import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
+  currentSubagentModel,
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
   type RuntimeSubagent,
@@ -270,15 +271,16 @@ function LineageSubagentTooltip({
   );
   const child =
     props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
-  const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
-  const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
+  const current = currentSubagentModel(props, child);
   return (
     <SubagentTooltipContent
       {...props}
-      model={selection?.model ?? props.model}
-      providerInstanceId={providerInstanceId}
-      modelSelection={selection ?? props.modelSelection}
-      provider={props.providers?.find((provider) => provider.instanceId === providerInstanceId)}
+      model={current.model}
+      providerInstanceId={current.providerInstanceId}
+      modelSelection={current.modelSelection}
+      provider={props.providers?.find(
+        (provider) => provider.instanceId === current.providerInstanceId,
+      )}
       childThread={child}
     />
   );
@@ -951,9 +953,8 @@ export function ThreadRelationshipsPanel(props: {
         threadId,
       isSubagent,
     });
-    const childSelection = agent?.origin === "app_owned" ? node?.thread?.modelSelection : undefined;
-    const providerInstanceId =
-      childSelection?.instanceId ?? agent?.providerInstanceId ?? node?.thread?.providerInstanceId;
+    const agentModel = agent ? currentSubagentModel(agent, node?.thread) : undefined;
+    const providerInstanceId = agentModel?.providerInstanceId ?? node?.thread?.providerInstanceId;
     const provider = providers?.find((entry) => entry.instanceId === providerInstanceId);
     const providerDriver = provider?.driver ?? agent?.driver;
     const canStopWorkflow =

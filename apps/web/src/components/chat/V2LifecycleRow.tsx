@@ -25,6 +25,7 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@onicode/client-runtime/state/subagent-display";
+import { currentSubagentModel } from "@onicode/client-runtime/state/subagentRuntime";
 import {
   ProviderDriverKind,
   type ModelSelection,
@@ -628,16 +629,21 @@ function SubagentTimelineTooltip(
   const childProject = useProject(
     child && childRef ? scopeProjectRef(childRef.environmentId, child.projectId) : null,
   );
+  const current = currentSubagentModel(props, child);
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
-      model={props.model}
-      providerInstanceId={props.providerInstanceId}
+      model={current.model}
+      providerInstanceId={current.providerInstanceId}
       origin={props.origin}
-      modelSelection={props.modelSelection}
-      provider={providers.find((provider) => provider.instanceId === props.providerInstanceId)}
+      modelSelection={current.modelSelection}
+      provider={providers.find((provider) => provider.instanceId === current.providerInstanceId)}
       providers={providers}
-      driver={props.remote === undefined ? props.driver : undefined}
+      driver={
+        props.remote === undefined && current.providerInstanceId === props.providerInstanceId
+          ? props.driver
+          : undefined
+      }
       elapsed={props.elapsed}
       status={props.status}
       result={props.result}

@@ -5,11 +5,19 @@ import {
   createEnvironmentSummaryAtoms,
   createHostPressuresAtom,
 } from "@onicode/client-runtime/state/presentation";
-import { type EnvironmentId, type HostPressure, severeHostPressureKinds } from "@onicode/contracts";
+import { minuteTick } from "@onicode/client-runtime/clock";
+import type { EnvironmentId } from "@onicode/contracts";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
+import { minuteTickToEpochMs } from "../lib/clock";
+import {
+  type HostPressureAlert,
+  hasTimedHostPressureDismissal,
+  nextHostPressureAlert,
+} from "./host-pressure-alert";
+import { mobilePreferencesAtom } from "./preferences";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { createThreadListEnvironmentsAtom } from "./thread-list-environments";
 
@@ -30,52 +38,29 @@ export const hostPressuresAtom = createHostPressuresAtom({
   hostHardwareAtom: serverEnvironment.hostHardwareWatch,
 });
 
-export interface StrainedHost {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly pressure: HostPressure;
-  readonly canForceStop: boolean;
-}
+export type { HostPressureAlert, StrainedHost } from "./host-pressure-alert";
 
-export interface HostPressureAlert {
-  readonly strained: ReadonlyArray<StrainedHost>;
-  /** Whether the user has other machines, so a lone strained one is named. */
-  readonly named: boolean;
-}
-
-const sameStrainedHost = (left: StrainedHost, right: StrainedHost) =>
-  left.environmentId === right.environmentId &&
-  left.label === right.label &&
-  left.pressure === right.pressure &&
-  left.canForceStop === right.canForceStop;
+/** The minute, as epoch ms, while something reads it. */
+const nowMinuteAtom = Atom.make((get) => {
+  get.addFinalizer(
+    minuteTick.subscribe(() => get.setSelf(minuteTickToEpochMs(minuteTick.getSnapshot()))),
+  );
+  return minuteTickToEpochMs(minuteTick.getSnapshot());
+}).pipe(Atom.withLabel("mobile-now-minute"));
 
 /** Connected machines under severe pressure; a machine that is merely busy is fine. */
 export const hostPressureAlertAtom = Atom.make((get): HostPressureAlert | null => {
-  const configs = get(environmentPresentations.serverConfigsAtom);
-  const pressures = get(hostPressuresAtom);
-  const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<StrainedHost> => {
-    const pressure = pressures.get(environmentId);
-    return pressure !== undefined && severeHostPressureKinds(pressure).length > 0
-      ? [
-          {
-            environmentId,
-            label: config.environment.label,
-            pressure,
-            canForceStop: config.environment.capabilities.threadForceStop === true,
-          },
-        ]
-      : [];
+  const preferences = get(mobilePreferencesAtom);
+  // Until preferences load it is unknown what was hidden, so nothing shows rather than flashing.
+  if (!AsyncResult.isSuccess(preferences)) return null;
+  const dismissals = preferences.value.hostPressureDismissals ?? [];
+  return nextHostPressureAlert(Option.getOrNull(get.self<HostPressureAlert | null>()), {
+    configs: get(environmentPresentations.serverConfigsAtom),
+    pressures: get(hostPressuresAtom),
+    dismissals,
+    // Only a timed hide needs the clock, so an untouched warning never ticks.
+    now: hasTimedHostPressureDismissal(dismissals, Date.now()) ? get(nowMinuteAtom) : Date.now(),
   });
-  if (strained.length === 0) return null;
-  const next = { strained, named: configs.size > 1 };
-  const previous = Option.getOrNull(get.self<HostPressureAlert | null>());
-  // The provider puts this in context for every header, so an unchanged warning keeps its object.
-  return previous !== null &&
-    previous.named === next.named &&
-    previous.strained.length === strained.length &&
-    previous.strained.every((entry, index) => sameStrainedHost(entry, strained[index]!))
-    ? previous
-    : next;
 }).pipe(Atom.withLabel("mobile-host-pressure-alert"));
 
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(

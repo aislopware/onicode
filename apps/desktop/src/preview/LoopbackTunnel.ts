@@ -36,6 +36,7 @@ import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 const ACCESS_TIMEOUT = "15 seconds";
 const PROBE_TIMEOUT = "3 seconds";
 const MAX_FORWARD_CONNECTIONS = 64;
+const EPHEMERAL_BIND_ATTEMPTS = 8;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
 // Chromium accepts response heads up to this size.
@@ -861,32 +862,44 @@ const make = Effect.gen(function* () {
     const existing = forwarded.get(key);
     if (existing) return existing.forward;
     const scope = yield* Scope.fork(listenerScope);
-    // Each attempt binds in its own scope, so a half-bound pair is released before the next.
-    const bind = (port: number) =>
-      Scope.fork(scope).pipe(
-        Effect.flatMap((attempt) =>
-          bindLoopback(port).pipe(
-            // With SO_REUSEADDR, macOS can hand out the port the wildcard server holds.
-            Effect.filterOrFail(
-              (bound) => port !== 0 || bound.port !== remotePort,
-              () =>
-                new LoopbackTunnelForwardError({
-                  environmentId,
-                  port: remotePort,
-                  cause: "The free port was the local server's.",
-                }),
-            ),
-            Scope.provide(attempt),
-            Effect.onError(() => Scope.close(attempt, Exit.void)),
-          ),
+    const bind = (port: number, attempt: Scope.Scope) =>
+      bindLoopback(port).pipe(
+        // With SO_REUSEADDR, macOS can hand out the port the wildcard server holds.
+        Effect.filterOrFail(
+          (bound) => port !== 0 || bound.port !== remotePort,
+          () =>
+            new LoopbackTunnelForwardError({
+              environmentId,
+              port: remotePort,
+              cause: "The free port was the local server's.",
+            }),
         ),
+        Scope.provide(attempt),
       );
-    const bindElsewhere = bind(0).pipe(Effect.retry({ times: 2 }));
+    // A rejected free port stays bound until one is kept, so the kernel cannot hand it back.
+    const bindElsewhere = Effect.gen(function* () {
+      const rejected = yield* Scope.fork(scope);
+      for (let attempt = 1; ; attempt++) {
+        const kept = yield* Scope.fork(scope);
+        const result = yield* Effect.result(bind(0, kept));
+        if (Result.isSuccess(result)) {
+          yield* Scope.close(rejected, Exit.void);
+          return result.success;
+        }
+        yield* Scope.addFinalizer(rejected, Scope.close(kept, Exit.void));
+        if (attempt === EPHEMERAL_BIND_ATTEMPTS) return yield* result.failure;
+      }
+    });
     const bound = yield* (
       servedOnWildcard
         ? bindElsewhere
         : // Taken here, or privileged: any free port still reaches the environment's.
-          bind(remotePort).pipe(Effect.catch(() => bindElsewhere))
+          Scope.fork(scope).pipe(
+            Effect.flatMap((attempt) =>
+              bind(remotePort, attempt).pipe(Effect.onError(() => Scope.close(attempt, Exit.void))),
+            ),
+            Effect.catch(() => bindElsewhere),
+          )
     ).pipe(
       Effect.onError(() => Scope.close(scope, Exit.void)),
       Effect.mapError(

@@ -69,6 +69,7 @@ function memberRowSubagent(
     // A member's parent thread is the coordinator's thread, the one showing this opening.
     threadId: coordinatorThreadId,
     childThreadId: member.childThreadId as ThreadId | null,
+    origin: "provider_native" as const,
     model: member.model,
     modelSelection: workflowMemberModelSelection(member, opening.providerInstanceId!),
     driver: opening.driver!,

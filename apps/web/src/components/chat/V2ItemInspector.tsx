@@ -7,6 +7,7 @@ import type {
   ScopedThreadRef,
 } from "@onicode/contracts";
 import {
+  fileSearchDetailShowsPattern,
   isJsonToolText,
   toolCallLines,
   turnItemDetailRevision,
@@ -36,7 +37,7 @@ import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
-import { fileSearchInspectorShowsPattern, formatFileChangeLine } from "./V2ItemInspector.logic";
+import { formatFileChangeLine } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
   readonly onInitialOutputReady?: (() => void) | undefined;
@@ -373,7 +374,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         </div>
       ) : null}
 
-      {item.type === "file_search" && fileSearchInspectorShowsPattern(item) ? (
+      {item.type === "file_search" && fileSearchDetailShowsPattern(item) ? (
         <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
       ) : null}
 

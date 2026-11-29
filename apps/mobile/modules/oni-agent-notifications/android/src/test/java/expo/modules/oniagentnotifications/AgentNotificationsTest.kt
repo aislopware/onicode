@@ -841,6 +841,32 @@ class AgentNotificationsThreadAlertTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun aLatePushStaysAwayAfterTheNewerAlertIsDismissed() {
+    val now = System.currentTimeMillis()
+    AgentNotifications.receive(context, update("newer", false) + ("updated_at" to now.toString()))
+    manager.cancel("oni-agent-alert", threadAlertId)
+    AgentNotifications.receive(
+      context,
+      update("older", false) + ("updated_at" to (now - 1000).toString())
+    )
+    assertTrue(manager.activeNotifications.isEmpty())
+
+    // Only the last 64 threads are remembered, the oldest first to go.
+    for (index in 1..64) {
+      AgentNotifications.receive(
+        context,
+        update("thread-$index", false) + ("alert_path" to "/threads/environment/$index")
+      )
+    }
+    manager.cancelAll()
+    AgentNotifications.receive(
+      context,
+      update("forgotten", false) + ("updated_at" to (now - 2000).toString())
+    )
+    assertEquals(threadAlertId, manager.activeNotifications.single().id)
+  }
+
+  @Test
   fun openingAThreadClearsItsAlertAndASummaryWithNothingLeftToGather() {
     val other = "/threads/environment/other"
     AgentNotifications.configure(context, "device", "onicode-dev", false)

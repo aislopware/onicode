@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  isJsonToolText,
+  turnItemHasDetail,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
 
 describe("isJsonToolText", () => {
   it.each([
@@ -219,6 +224,7 @@ describe("MCP app tool output", () => {
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
+    title?: string,
   ): OrchestrationV2TurnItem {
     const {
       toolName: _toolName,
@@ -226,8 +232,22 @@ describe("file search output text", () => {
       output: _output,
       ...base
     } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
-    return { ...base, type: "file_search", pattern: "needle", results };
+    return {
+      ...base,
+      type: "file_search",
+      pattern: "needle",
+      results,
+      ...(title === undefined ? {} : { title }),
+    };
   }
+
+  it("has detail only when it holds results or a pattern the row label leaves out", () => {
+    expect(turnItemHasDetail(searchItem([]))).toBe(false);
+    expect(turnItemHasDetail(searchItem([], "Searched needle"))).toBe(false);
+    expect(turnItemHasDetail(searchItem([], "  "))).toBe(false);
+    expect(turnItemHasDetail(searchItem([], "Search the source"))).toBe(true);
+    expect(turnItemHasDetail(searchItem([{ fileName: "a.ts" }], "Searched needle"))).toBe(true);
+  });
 
   it("prints matches under one heading per file", () => {
     expect(
