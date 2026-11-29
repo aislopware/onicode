@@ -244,6 +244,14 @@ describe("host pressures", () => {
       h.registry.set(h.configs(SECOND), withCapabilities({}));
       expect(h.registry.get(atom)).toEqual(new Map([[FIRST, reported]]));
 
+      // A new episode of the same problem is news: hiding it "until it clears" keys on its time.
+      const returned = { ...reported, severeSince: { disk: 90_000 } };
+      h.registry.set(h.configs(FIRST), {
+        ...withCapabilities({ hostPressure: true }),
+        hostPressure: returned,
+      });
+      expect(h.registry.get(atom).get(FIRST)?.severeSince).toEqual({ disk: 90_000 });
+
       // A disconnected machine's last reading is stale, not a current warning.
       h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
       polled.length = 0;
