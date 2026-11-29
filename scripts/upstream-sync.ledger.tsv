@@ -5173,3 +5173,4 @@ f98130d9b5	take	taken as is; Onicode's @pierre/diffs 1.7.2 revealLine takes the 
 78aa12a497	take	combined Onicode's escape-aware link label and linkText unescape with upstream's balanced/escaped-parenthesis address
 3c430133ad	take	taken as is
 790011923a	take	kept Onicode's list-aware fence scanner; added upstream's paragraph check before list tracking
+826ca1d231	take	taken as is; mobile preferences have no length bound
