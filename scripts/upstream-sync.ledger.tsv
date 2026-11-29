@@ -5168,3 +5168,4 @@ f98130d9b5	take	taken as is; Onicode's @pierre/diffs 1.7.2 revealLine takes the 
 8d08350ffd	take	test only; Onicode's documentTextWorker already drops drawings anywhere inside an ODS cell (stack.some), and passes the new rows; no DocumentText VERSION bump since output is unchanged
 81be055b39	take	taken as is (webhook workflows are an Onicode feature since #734)
 59d8fc0615	take	test only; kept Onicode's destination scanner, which already stops its opening whitespace at PARAGRAPH_END (blockquote-aware) and passes the new rows
+72d700a78c	take	worker taken as is; kept Onicode's floating-drawing line rule (a char-anchored frame starts its own line, like floating text boxes), so the ODT char-anchor expectation breaks before the alt text; DocumentText VERSION 38->39 since extracted text changes
