@@ -2004,6 +2004,7 @@ function FilePreviewPanelContent({
                 key={positionKey}
                 name={relativePath}
                 text={file.data.contents}
+                truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ||
