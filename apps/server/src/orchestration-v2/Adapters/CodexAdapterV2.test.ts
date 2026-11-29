@@ -3709,6 +3709,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
               },
             },
+            {
+              name: "reports",
+              transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+            },
           ],
           disabledSkills: ["grill-me"],
           fingerprint: "a",
@@ -3756,6 +3760,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.deepEqual(config["mcp_servers.linear"], {
         url: "https://mcp.linear.app/mcp",
         http_headers: { Authorization: "Bearer lin" },
+      });
+      // Its ports belong to the thread, like those of a config.toml server.
+      assert.deepEqual(config["mcp_servers.reports"], {
+        command: "reports-mcp",
+        args: [],
+        env: { ONICODE_THREAD_ID: `thread-${scenario}` },
       });
       assert.isUndefined(config.mcp_servers);
       assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
