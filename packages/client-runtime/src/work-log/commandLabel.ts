@@ -1228,6 +1228,12 @@ function programAfterSkippedCommand(
   return null;
 }
 
+function isOrGuardExit(program: string, separator: string | null, afterOrGuard: boolean) {
+  return (
+    afterOrGuard && (program === "exit" || program === "return") && !separator?.startsWith("|")
+  );
+}
+
 function wrappedShellCommandProgramName(
   wrapper: string,
   tokens: ReadonlyArray<string>,
@@ -1236,6 +1242,7 @@ function wrappedShellCommandProgramName(
   remainingCommand: string | null,
   separator: string | null,
   segmentsRemaining: number,
+  afterOrGuard: boolean,
 ): string | null {
   let index = start;
 
@@ -1298,12 +1305,18 @@ function wrappedShellCommandProgramName(
     target &&
     target === target.toLowerCase() &&
     NON_DESCRIPTIVE_SHELL_PROGRAMS.has(target) &&
-    !TERMINAL_SHELL_PROGRAMS.has(target) &&
+    (!TERMINAL_SHELL_PROGRAMS.has(target) || isOrGuardExit(target, separator, afterOrGuard)) &&
     remainingCommand
   ) {
     return (target === "true" || target === ":") && separator === "||"
       ? programAfterSkippedCommand(remainingCommand, "||", depth, segmentsRemaining)
-      : commandProgramNameInternal(remainingCommand, depth, "shell", segmentsRemaining - 1);
+      : commandProgramNameInternal(
+          remainingCommand,
+          depth,
+          "shell",
+          segmentsRemaining - 1,
+          separator === "||",
+        );
   }
   return null;
 }
@@ -1325,6 +1338,7 @@ function parseCommandProgramName(
   depth: number,
   context: CommandProgramContext,
   segmentsRemaining: number,
+  afterOrGuard = false,
 ): string | null {
   if (depth >= 8 || segmentsRemaining <= 0) return null;
   const commandWithoutComments = commandWithoutLeadingShellComments(command);
@@ -1435,6 +1449,7 @@ function parseCommandProgramName(
             depth,
             "shell",
             segmentsRemaining - 1,
+            commandSplit.separator === "||",
           )
         : null;
     }
@@ -1571,6 +1586,7 @@ function parseCommandProgramName(
         commandSplit.remainingCommand,
         commandSplit.separator,
         segmentsRemaining,
+        afterOrGuard,
       );
     }
     if (
@@ -1579,7 +1595,9 @@ function parseCommandProgramName(
       isUnqualifiedToken &&
       tokenProgram &&
       NON_DESCRIPTIVE_SHELL_PROGRAMS.has(tokenProgram) &&
-      (!TERMINAL_SHELL_PROGRAMS.has(tokenProgram) || tokenProgram === "false") &&
+      (!TERMINAL_SHELL_PROGRAMS.has(tokenProgram) ||
+        tokenProgram === "false" ||
+        isOrGuardExit(tokenProgram, commandSplit.separator, afterOrGuard)) &&
       commandSplit.remainingCommand
     ) {
       const guard =
@@ -1595,6 +1613,7 @@ function parseCommandProgramName(
             depth,
             "shell",
             segmentsRemaining - 1,
+            tokenProgram !== "false" && commandSplit.separator === "||",
           );
     }
     if (
@@ -1630,6 +1649,7 @@ function parseCommandProgramName(
       depth,
       executionContext,
       segmentsRemaining - 1,
+      executionContext === "shell" && commandSplit.separator === "||",
     );
   }
   return null;
@@ -1640,12 +1660,13 @@ function commandProgramNameInternal(
   depth: number,
   context: CommandProgramContext,
   segmentsRemaining = MAX_COMMAND_SEGMENTS,
+  afterOrGuard = false,
 ): string | null {
   if (segmentsRemaining <= 0) return null;
   const calledProgram = powerShellCallOperatorProgramName(command);
   if (calledProgram !== undefined) return calledProgram;
   return (
-    parseCommandProgramName(command, depth, context, segmentsRemaining) ??
+    parseCommandProgramName(command, depth, context, segmentsRemaining, afterOrGuard) ??
     (context === "shell" ? literalCommandAliasProgramName(command) : null)
   );
 }
