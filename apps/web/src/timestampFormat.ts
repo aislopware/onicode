@@ -74,7 +74,7 @@ export const weekStartsOn = resolveWeekStartsOn(timestampLocale);
 
 // A formatter keeps the default zone it was built in, so default-zone formatters run in UTC
 // on the wall-clock time, which Date reads from the current zone.
-export function wallClockAsUtc(date: Date): Date {
+function wallClockAsUtc(date: Date): Date {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
 }
 
@@ -191,20 +191,25 @@ export function formatShortTimestamp(
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
 }
 
-const dateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
+const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
-export function formatDateTimeTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
+export function formatDateTimeTimestamp(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  locale: string | undefined = timestampLocale,
+): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
-  let formatter = dateTimeFormatterCache.get(timestampFormat);
+  const cacheKey = `${timestampFormat}:${locale ?? ""}`;
+  let formatter = dateTimeFormatterCache.get(cacheKey);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(timestampLocale, {
+    formatter = new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
       timeStyle: "short",
       ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
       timeZone: "UTC",
     });
-    dateTimeFormatterCache.set(timestampFormat, formatter);
+    dateTimeFormatterCache.set(cacheKey, formatter);
   }
   return formatter.format(wallClockAsUtc(date));
 }
