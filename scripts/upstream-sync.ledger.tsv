@@ -5163,3 +5163,4 @@ e8f398b589	take	taken; conflict was only the row's paren layout. Mobile counterp
 68f9195170	take	kept Onicode's odfSectionHidden helper, added the drawooo:display check beside it; test uses Onicode's Map archive in place of JSZip
 2933415fdf	take	test only; kept Onicode's ICON_HREF_RE unescape: it already passes the new case and also unescapes \/ and other escapes, which upstream's quote-only unescape leaves in the path
 4c89cd59b3	take	without the relay DPoP signer and RemoteEnvironmentAuthorization Onicode removed; test kept to the bearer case
+38a1ed97cf	take	kept Onicode's PARAGRAPH_END/ESCAPE scanner patterns (blockquote-aware paragraph ends); applied upstream's ASCII-only whitespace inside them
