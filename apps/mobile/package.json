@@ -128,6 +128,7 @@
     "@babel/core": "^7.29.13",
     "@e2e-dev/mobile": "0.12.9",
     "@effect/vitest": "catalog:",
+    "@onicode/web": "workspace:*",
     "@pierre/trees": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/react": "catalog:",
