@@ -3038,6 +3038,76 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps an earlier reply as the answer when a steer cuts off the last one", () =>
+    Effect.gen(function* () {
+      const answer = "Here is the rewritten prompt: build a CLI that backs up photos nightly.";
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        {
+          initialToolCalls: [
+            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
+            {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "The Stop hook asks me to check X first." },
+            },
+          ],
+          promptCapabilities: { image: true },
+        },
+      );
+      const { session, providerThread, usage, send, startTurn, until } = opened;
+      yield* startTurn(1, false);
+      const streaming = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.streaming &&
+          event.turnItem.text !== answer,
+      );
+      const providerTurnId = streaming.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+
+      yield* session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-antigravity-steer-no-reply"),
+          text: "Stop there.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* send(usage);
+      yield* opened.releaseSteer;
+      const run = [...streaming, ...(yield* until((event) => event.type === "turn.terminal"))];
+      const replies = new Map<
+        string,
+        { readonly text: string; readonly status: unknown; readonly phase: unknown }
+      >();
+      for (const event of run) {
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+          continue;
+        }
+        replies.set(event.turnItem.id, {
+          text: event.turnItem.text,
+          status: event.turnItem.status,
+          phase: event.turnItem.phase,
+        });
+      }
+      const [earlier, cutOff] = [...replies.values()];
+      assert.equal(replies.size, 2);
+      assert.equal(earlier?.text, answer);
+      assert.equal(earlier?.phase, "final_answer");
+      assert.equal(cutOff?.status, "interrupted");
+      assert.isUndefined(cutOff?.phase);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
