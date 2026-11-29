@@ -443,6 +443,55 @@ it.effect("keeps manual Issues refresh intent through an overlapping write", () 
   }),
 );
 
+it.effect("reads an Issues page again after a write instead of joining the read before it", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<IssueListInput>();
+    const release = yield* Deferred.make<void>();
+    const page = (cursor: string): IssueListResult => ({
+      viewers: {},
+      trackers: [],
+      entries: [],
+      errors: [],
+      nextCursors: { "github.com acme/api": cursor },
+    });
+    let reads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.issuesList]: (input: IssueListInput) =>
+          Queue.offer(started, input).pipe(
+            Effect.andThen(
+              ++reads === 1
+                ? Deferred.await(release).pipe(Effect.as(page("before-write")))
+                : Effect.succeed(page("after-write")),
+            ),
+          ),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const issues = createIssueEnvironmentAtoms(runtime, () => Atom.make(0));
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const target = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { state: "all", cursors: { "github.com acme/api": "page-2" } },
+    } as const;
+
+    const before = yield* issues.listPage
+      .run(registry, target)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Queue.take(started);
+    // Page cursors repeat between reads, so the reread asks with the same input.
+    const after = yield* issues.listPage
+      .run(registry, target)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(after)).nextCursors).toEqual({
+      "github.com acme/api": "after-write",
+    });
+    yield* Fiber.join(before);
+  }),
+);
+
 describe("preview event subscriptions", () => {
   it.effect("delivers every open and close when RPC events arrive in batches", () =>
     Effect.gen(function* () {
