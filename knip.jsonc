@@ -122,9 +122,11 @@
         "src/features/browser/preview-stream.browser.ts!",
         "src/features/remote-desktop/remote-desktop.browser.ts!",
       ],
-      // Fonts are configured as asset paths; Expo autolinks the native packages.
+      // Fonts are configured as asset paths; Expo autolinks the native packages. The EPUB
+      // WebView script is built from apps/web sources, so a mobile-only install needs its deps.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
+        "@onicode/web",
         "@onicode/mobile-review-diff-native",
         "@onicode/mobile-terminal-native",
       ],
