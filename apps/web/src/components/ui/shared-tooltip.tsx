@@ -39,6 +39,7 @@ interface SharedTooltipContent {
   readonly align?: "start" | "center" | "end";
   readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly sideOffset?: number;
+  readonly holdPositionOnExit?: boolean;
   readonly variant?: "default" | "glass" | "code";
   readonly className?: string;
   readonly shortcut?: string | null | undefined;
@@ -47,6 +48,7 @@ interface SharedTooltipContent {
 
 interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
+  readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
   readonly open: boolean;
 }
 
@@ -77,6 +79,21 @@ function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) 
     : tokens.filter((token) => token !== id);
   if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
   else element.removeAttribute("aria-describedby");
+}
+
+function createPositionAnchor(anchor: HTMLElement) {
+  let rect: DOMRect | undefined;
+  let frozen = false;
+  return {
+    contextElement: anchor,
+    getBoundingClientRect() {
+      if (!frozen || !rect) rect = anchor.getBoundingClientRect();
+      return rect;
+    },
+    freeze() {
+      frozen = true;
+    },
+  };
 }
 
 const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
@@ -133,15 +150,21 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [api] = useState<SharedTooltipApi>(() => {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       clearTimer();
+      const next = {
+        ...content,
+        anchor,
+        positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
+        open: true,
+      };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
-      if (!current.current) flushSync(() => commit({ ...content, anchor, open: false }));
+      if (!current.current) flushSync(() => commit({ ...next, open: false }));
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < TOOLTIP_WARM_MS;
       if (immediate || open || reopen) {
-        commit({ ...content, anchor, open: true });
+        commit(next);
         return;
       }
-      pending.current = { ...content, anchor, open: true };
+      pending.current = next;
       timer.current = setTimeout(() => {
         const next = pending.current;
         pending.current = null;
@@ -159,6 +182,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (current.current?.anchor !== anchor || !current.current.open) return;
+      // Hover-only triggers can move as soon as the pointer leaves, during the close grace period.
+      current.current.positionAnchor?.freeze();
       clearTimer();
       timer.current = setTimeout(() => {
         if (current.current?.open) lastClosedAt.current = performance.now();
@@ -188,7 +213,12 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (existingHover) hovered.current.set(anchor, { ...existingHover, content });
         if (pending.current?.anchor === anchor) {
           // Content replaces the old, so a slot the trigger dropped does not linger.
-          pending.current = { ...content, anchor, open: pending.current.open };
+          pending.current = {
+            ...content,
+            anchor,
+            positionAnchor: pending.current.positionAnchor,
+            open: pending.current.open,
+          };
         }
         const active = current.current;
         if (!active || active.anchor !== anchor) return;
@@ -205,19 +235,21 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         ) {
           return;
         }
-        commit({ ...content, anchor, open: active.open });
+        commit({ ...content, anchor, positionAnchor: active.positionAnchor, open: active.open });
       },
       hide,
       dismiss(anchor) {
         clearTimer();
         if (current.current?.anchor !== anchor) return;
         if (current.current.open) lastClosedAt.current = 0;
+        current.current.positionAnchor?.freeze();
         commit({ ...current.current, open: false });
       },
       release(anchor) {
         hovered.current.delete(anchor);
         if (pending.current?.anchor === anchor) clearTimer();
         if (current.current?.anchor === anchor && current.current.open) {
+          current.current.positionAnchor?.freeze();
           commit({ ...current.current, open: false });
         }
       },
@@ -247,7 +279,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         >
           <TooltipPopup
             id={popupId}
-            anchor={state.anchor}
+            anchor={state.positionAnchor ?? state.anchor}
             side={state.side ?? "top"}
             align={state.align ?? "center"}
             {...(state.collisionAvoidance ? { collisionAvoidance: state.collisionAvoidance } : {})}
@@ -373,6 +405,7 @@ export function SharedTooltipTrigger({
   align,
   collisionAvoidance,
   sideOffset,
+  holdPositionOnExit = false,
   variant,
   className,
   shortcut,
@@ -386,6 +419,7 @@ export function SharedTooltipTrigger({
   align?: SharedTooltipContent["align"];
   collisionAvoidance?: SharedTooltipContent["collisionAvoidance"];
   sideOffset?: SharedTooltipContent["sideOffset"];
+  holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
   shortcut?: SharedTooltipContent["shortcut"];
@@ -398,6 +432,7 @@ export function SharedTooltipTrigger({
       render: () => label,
       contentKey: label,
       side,
+      holdPositionOnExit,
       ...(align ? { align } : {}),
       ...(collisionAvoidance ? { collisionAvoidance } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
