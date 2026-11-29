@@ -5186,3 +5186,4 @@ d962b44fd3	take	taken; test conflict resolved keeping Onicode's ScrollView mock 
 c08740e098	take	taken as is
 be0e8a5f16	take	taken as is
 1b63f99376	take	CONFLICT: kept Onicode's ThreadHoverCardPopup structure, applied upstream's child-thread selection; mobile SubagentRow follow-up
+49c42d9467	take	taken as is; feeds Onicode's push notifications and Live Activity (server-side awareness)
