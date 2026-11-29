@@ -54,9 +54,10 @@ export function withVcsRefsPersistenceLock<A, E, R>(
  * snapshot. A refresh that wins the lock is cleared afterward; one that loses
  * observes the new revision and cannot repersist its pre-mutation result.
  */
-export const invalidateCachedVcsRefs = Effect.fn("VcsRefsState.invalidateCached")(function* (
+const clearCachedVcsRefs = Effect.fn("VcsRefsState.invalidateCached")(function* (
   registry: AtomRegistry.AtomRegistry,
   target: CachedVcsRefsInvalidationTarget,
+  updateDigests: () => void,
 ) {
   const cache = yield* Persistence.EnvironmentCacheStore;
   yield* withVcsRefsPersistenceLock(
@@ -75,12 +76,21 @@ export const invalidateCachedVcsRefs = Effect.fn("VcsRefsState.invalidateCached"
           ),
         ),
       );
+      updateDigests();
       invalidateVcsRefs(registry, target, persistedCacheReadable);
     }),
   );
 });
 
-// Ref digests from each cwd's last status refresh; the cached branch list is at least that new.
+export const invalidateCachedVcsRefs = (
+  registry: AtomRegistry.AtomRegistry,
+  target: CachedVcsRefsInvalidationTarget,
+) =>
+  clearCachedVcsRefs(registry, target, () =>
+    registry.set(refsDigestsByEnvironment(target.environmentId), new Map()),
+  );
+
+// Ref digests from each cwd's last status refresh; cleared when ref-changing commands settle.
 const refsDigestsByEnvironment = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
     Atom.keepAlive,
@@ -97,22 +107,28 @@ export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalida
     registry: AtomRegistry.AtomRegistry,
     target: CachedVcsRefsInvalidationTarget,
     refsDigest: string | undefined,
+    startedAtRevision?: number,
     force = false,
   ) {
     const digestsAtom = refsDigestsByEnvironment(target.environmentId);
+    const isStale = () =>
+      startedAtRevision !== undefined &&
+      registry.get(vcsRefsCacheStateAtom(target)).revision !== startedAtRevision;
     if (
       !force &&
       refsDigest !== undefined &&
-      registry.get(digestsAtom).get(target.cwd) === refsDigest
+      registry.get(digestsAtom).get(target.cwd) === refsDigest &&
+      !isStale()
     ) {
       return;
     }
-    registry.update(digestsAtom, (digests) => {
-      const next = new Map(digests);
-      if (refsDigest === undefined) next.delete(target.cwd);
-      else next.set(target.cwd, refsDigest);
-      return next;
+    yield* clearCachedVcsRefs(registry, target, () => {
+      registry.update(digestsAtom, (digests) => {
+        const next = new Map(digests);
+        if (refsDigest === undefined || isStale()) next.delete(target.cwd);
+        else next.set(target.cwd, refsDigest);
+        return next;
+      });
     });
-    yield* invalidateCachedVcsRefs(registry, target);
   },
 );

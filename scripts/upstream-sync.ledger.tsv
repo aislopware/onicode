@@ -5192,3 +5192,4 @@ be0e8a5f16	take	taken as is
 0e9071ccff	take	CONFLICT: kept Onicode's "Saving…" ellipsis; mobile saves through a native prompt
 fc6397d0b1	take	taken as is
 bba19f7981	take	taken as is
+939693c3fa	take	CONFLICT: kept Onicode's force flag (refreshLocalStatusAndRefsForPicker) alongside upstream's startedAtRevision stale check and digest clearing; test counts shifted by Onicode's extra picker step
