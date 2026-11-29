@@ -21,6 +21,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildThreadFeed,
   workEntryRowLabel,
+  workspaceRelativeLines,
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
@@ -620,7 +621,7 @@ describe("buildThreadFeed", () => {
       type: "file_change",
       fileName: "src/a.ts",
       changes: [
-        { operation: "update", path: "src/a.ts" },
+        { operation: "update", path: "/repo/src/a.ts" },
         { operation: "add", path: "src/b.ts" },
         { operation: "update", path: "src/renamed.ts", oldPath: "src/original.ts" },
       ],
@@ -628,8 +629,34 @@ describe("buildThreadFeed", () => {
     const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
       entry.type === "activity-group" ? entry.activities : [],
     )[0]!;
-    expect(workEntryRowLabel(activity.workEntry)).toBe("src/a.ts +2 more");
+    expect(workEntryRowLabel(activity.workEntry, false, undefined, "/repo")).toBe(
+      "repo/src/a.ts +2 more",
+    );
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
+  });
+
+  it("shows a lone read relative to the workspace", () => {
+    const read: OrchestrationV2TurnItem = {
+      ...base("lone-read", "2026-06-20T00:00:02.000Z", 1),
+      type: "dynamic_tool",
+      toolName: "Read",
+      input: { path: "/repo/package.json" },
+    };
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), projected(read, 1)]),
+      null,
+      new Set([runId]),
+    );
+    const row = presented.flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    // No stand-in label: the row labels itself, with the workspace root it knows.
+    expect(row.groupStandIn).toEqual({ groupId: expect.any(String) });
+    expect(workEntryRowLabel(row.workEntry, false, undefined, "/repo")).toBe(
+      "Read repo/package.json",
+    );
+    expect(row.fullDetailIsPaths).toBe(true);
+    expect(workspaceRelativeLines(row.getFullDetail(), "/repo")).toBe("repo/package.json");
   });
 
   it("labels a running command without command text by its status", () => {

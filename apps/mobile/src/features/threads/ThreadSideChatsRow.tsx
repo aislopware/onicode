@@ -1,5 +1,12 @@
-import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ThreadId,
+} from "@onicode/contracts";
+import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
+import { useNavigation, useRoute } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
+import { Fragment } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -7,7 +14,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { useSideChats } from "../../state/entities";
-import { useThreadListActions } from "../home/useThreadListActions";
+import { useEnvironmentScope } from "../../state/session";
+import { useConfirmDeleteSideChat } from "../home/useThreadListActions";
+import type { ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /**
@@ -19,10 +28,34 @@ export function ThreadSideChatsRow(props: {
   readonly threadId: ThreadId;
 }) {
   const sideChats = useSideChats({ environmentId: props.environmentId, threadId: props.threadId });
-  const openLinkedThread = useOpenLinkedThread();
-  const { confirmDeleteThread } = useThreadListActions();
-  const gt = useGT();
   if (sideChats.length === 0) return null;
+  return <SideChats environmentId={props.environmentId} sideChats={sideChats} />;
+}
+
+function SideChats(props: {
+  readonly environmentId: EnvironmentId;
+  readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+}) {
+  const openLinkedThread = useOpenLinkedThread();
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const navigation = useNavigation();
+  const routeKey = useRoute().key;
+  const confirmDeleteSideChat = useConfirmDeleteSideChat((sideChat) => {
+    // A side chat open in the inspector column closes with it, as the desktop pane does.
+    const params = navigation.getState()?.routes.find((route) => route.key === routeKey)?.params;
+    const inspector =
+      params !== undefined && "inspector" in params
+        ? (params.inspector as ThreadInspectorTarget | undefined)
+        : undefined;
+    if (
+      inspector?.type === "thread" &&
+      inspector.environmentId === sideChat.environmentId &&
+      inspector.threadId === sideChat.id
+    ) {
+      navigation.setParams({ inspector: undefined });
+    }
+  });
+  const gt = useGT();
   return (
     <View
       className={cn(
@@ -40,14 +73,50 @@ export function ThreadSideChatsRow(props: {
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1">
         <View className="flex-row gap-1 pr-4">
-          {sideChats.map((sideChat) => {
+          {props.sideChats.map((sideChat) => {
             const needs =
               sideChat.hasPendingApprovals || sideChat.pendingSubagentRequest === "approval"
                 ? "approval"
                 : sideChat.hasPendingUserInput || sideChat.pendingSubagentRequest
                   ? "input"
                   : null;
-            return (
+            const chip = (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  needs === null
+                    ? gt("Open side chat {title}", { title: sideChat.title })
+                    : needs === "approval"
+                      ? gt("Open side chat {title}, needs approval", { title: sideChat.title })
+                      : gt("Open side chat {title}, needs input", { title: sideChat.title })
+                }
+                className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
+                accessibilityActions={
+                  canOperate ? [{ name: "delete", label: gt("Delete side chat") }] : undefined
+                }
+                onAccessibilityAction={({ nativeEvent }) => {
+                  if (canOperate && nativeEvent.actionName === "delete") {
+                    confirmDeleteSideChat(sideChat);
+                  }
+                }}
+                onPress={() =>
+                  openLinkedThread({ environmentId: props.environmentId, threadId: sideChat.id })
+                }
+              >
+                {needs === null ? null : (
+                  <View
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      needs === "approval" ? "bg-warning-foreground" : "bg-adaptive-indigo-600-300",
+                    )}
+                  />
+                )}
+                <Text className="shrink text-xs text-foreground" numberOfLines={1}>
+                  {sideChat.title}
+                </Text>
+              </Pressable>
+            );
+            return canOperate ? (
               <Menu
                 key={sideChat.id}
                 shouldOpenOnLongPress
@@ -61,42 +130,13 @@ export function ThreadSideChatsRow(props: {
                   },
                 ]}
                 onPressAction={({ nativeEvent }) => {
-                  if (nativeEvent.event === "delete") confirmDeleteThread(sideChat);
+                  if (nativeEvent.event === "delete") confirmDeleteSideChat(sideChat);
                 }}
               >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    needs === null
-                      ? gt("Open side chat {title}", { title: sideChat.title })
-                      : needs === "approval"
-                        ? gt("Open side chat {title}, needs approval", { title: sideChat.title })
-                        : gt("Open side chat {title}, needs input", { title: sideChat.title })
-                  }
-                  className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
-                  accessibilityActions={[{ name: "delete", label: gt("Delete side chat") }]}
-                  onAccessibilityAction={(event) => {
-                    if (event.nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
-                  }}
-                  onPress={() =>
-                    openLinkedThread({ environmentId: props.environmentId, threadId: sideChat.id })
-                  }
-                >
-                  {needs === null ? null : (
-                    <View
-                      className={cn(
-                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                        needs === "approval"
-                          ? "bg-warning-foreground"
-                          : "bg-adaptive-indigo-600-300",
-                      )}
-                    />
-                  )}
-                  <Text className="shrink text-xs text-foreground" numberOfLines={1}>
-                    {sideChat.title}
-                  </Text>
-                </Pressable>
+                {chip}
               </Menu>
+            ) : (
+              <Fragment key={sideChat.id}>{chip}</Fragment>
             );
           })}
         </View>

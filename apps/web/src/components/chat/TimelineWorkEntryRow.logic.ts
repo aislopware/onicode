@@ -6,7 +6,7 @@ import {
 } from "@onicode/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@onicode/shared/toolActivity";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";

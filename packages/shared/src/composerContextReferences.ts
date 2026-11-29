@@ -281,6 +281,34 @@ export function replaceComposerContextReferences(
   return result + text.slice(cursor);
 }
 
+/**
+ * Removes the chips for `contextIds`, each with one space beside it so no double space is left.
+ * `cursor` is where the first one was; a chip at the end also takes the trailing whitespace.
+ */
+export function removeComposerContextReferences(
+  text: string,
+  contextIds: ReadonlySet<string>,
+): { readonly text: string; readonly cursor: number } {
+  const occurrences = collectComposerContextReferences(text).filter((occurrence) =>
+    contextIds.has(occurrence.contextId),
+  );
+  if (occurrences.length === 0) return { text, cursor: text.length };
+  let result = text;
+  let cursor = text.length;
+  for (const occurrence of occurrences.reverse()) {
+    let { start, end } = occurrence;
+    if (result[end] === " ") end += 1;
+    else if (result[start - 1] === " ") start -= 1;
+    result = `${result.slice(0, start)}${result.slice(end)}`;
+    cursor = start;
+  }
+  if (cursor >= result.length) {
+    result = result.trimEnd();
+    cursor = result.length;
+  }
+  return { text: result, cursor };
+}
+
 const CONTEXT_ENVELOPE_TAG = "oni_context";
 const CONTEXT_ENTRY_TAG = "context";
 

@@ -270,6 +270,39 @@ export function referencedComposerContext(text: string, context?: OrchestrationM
   return records.length === context.records.length ? context : { version: 1 as const, records };
 }
 
+/**
+ * Drops the records of attachments leaving a draft. An annotation's chip still names its
+ * screenshot, so it loses only that link.
+ */
+export function withoutAttachmentRecords(
+  context: OrchestrationMessageContext | undefined,
+  removed: (attachmentId: string) => boolean,
+) {
+  if (!context) return undefined;
+  const removedIds = new Set(
+    context.records.flatMap((record) =>
+      "attachmentId" in record && removed(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  if (removedIds.size === 0) return context;
+  const records = context.records.flatMap(
+    (record): Array<OrchestrationMessageContext["records"][number]> => {
+      if (removedIds.has(record.contextId)) return [];
+      if (
+        record.kind === "preview-annotation" &&
+        "screenshotContextId" in record &&
+        record.screenshotContextId !== undefined &&
+        removedIds.has(record.screenshotContextId)
+      ) {
+        const { screenshotContextId: _screenshotContextId, ...annotation } = record;
+        return [annotation];
+      }
+      return [record];
+    },
+  );
+  return records.length > 0 ? { version: 1 as const, records } : undefined;
+}
+
 /** Uploads change attachment ids; keep context bindings attached to the same ordered file. */
 export function uploadedComposerContext(
   context: OrchestrationMessageContext | undefined,

@@ -148,6 +148,7 @@ describe("seedDevReplayInstance", () => {
         expect(instance?.enabled).toBe(false);
         expect(instance?.config).toMatchObject({
           source: "local",
+          commandPath: "node",
           commandArgs: [expect.stringMatching(/scripts[/\\]dev-replay-agent\.ts$/)],
         });
       }),

@@ -3,7 +3,7 @@ import { groupFileSearchResults } from "@onicode/client-runtime/work-log/item-de
 import { splitSearchText, type SearchRange } from "@onicode/shared/paletteSearch";
 import { useGT } from "gt-react";
 
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { formatWorkspaceRelativePath } from "@onicode/shared/fileLinks";
 
 const MAX_HIGHLIGHTS_PER_LINE = 20;
 const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;

@@ -1,6 +1,7 @@
 import { threadTitleText } from "@onicode/client-runtime/operations";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { liveQueuedEditAttachments } from "../../state/queued-run-edit";
 import { alertIfSideChatStarting } from "../../state/side-chat-starts";
 import type { ComposerTextPaste } from "../../native/OniComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -21,6 +22,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type RuntimeRequestId,
   type ServerConfig as OniServerConfig,
   type UsageLimitsReport,
@@ -207,6 +209,8 @@ export interface ThreadComposerProps {
   readonly draftKey?: string;
   readonly queuedEdit?: {
     readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+    /** The queued message's own context, which says which of its attachments were chips. */
+    readonly context: OrchestrationMessageContext | undefined;
     readonly saving: boolean;
     readonly onRemoveExistingAttachment: (attachmentId: string) => void;
   } | null;
@@ -368,13 +372,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   } = useComposerDraft(composerDraftKey);
   const recallingPrompt = useComposerPromptRecallActive(composerDraftKey, draftMessage);
   const queuedEdit = props.queuedEdit ?? null;
+  const queuedEditHoldsAttachments =
+    queuedEdit !== null && liveQueuedEditAttachments(queuedEdit, draftContext).length > 0;
   const imagesConverting = useNativeImagesConverting(composerDraftKey);
   const pendingNativeImageCount = useNativeImagesConvertingCount(composerDraftKey);
   const hasContent =
     draftMessage.trim().length > 0 ||
     draftAttachments.length > 0 ||
     imagesConverting ||
-    (queuedEdit?.existingAttachments.length ?? 0) > 0;
+    queuedEditHoldsAttachments;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);
@@ -687,7 +693,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       holdsOnlyText:
         attachments.length === 0 &&
         context === undefined &&
-        (queuedEdit?.existingAttachments.length ?? 0) === 0,
+        (queuedEdit === null || liveQueuedEditAttachments(queuedEdit, context).length === 0),
       freshSessionSupported,
       freshSessionOffered: props.onFreshSession !== undefined,
     });
@@ -837,12 +843,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (attachment) => uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)],
   );
   const attachmentTileCount = stripAttachments.length + pendingNativeImageCount;
-  const hasEditingAttachments =
-    (queuedEdit !== null && queuedEdit.existingAttachments.length > 0) || attachmentTileCount > 0;
+  const queuedEditAttachments =
+    queuedEdit === null ? [] : liveQueuedEditAttachments(queuedEdit, draftContext);
+  const hasEditingAttachments = queuedEditAttachments.length > 0 || attachmentTileCount > 0;
   // Removable attachments: inside the card, or above the focused one-row composer.
   const editingAttachments = hasEditingAttachments ? (
     <>
-      {queuedEdit !== null && queuedEdit.existingAttachments.length > 0 ? (
+      {queuedEdit !== null && queuedEditAttachments.length > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
@@ -850,7 +857,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         >
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
-            attachments={queuedEdit.existingAttachments}
+            attachments={queuedEditAttachments}
             disabled={isSubmissionLocked}
             onRemove={(attachmentId) => {
               nativeImageSubmit.cancel();

@@ -33,12 +33,17 @@ import type {
 import { draftModelPickMatchesThread } from "@onicode/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
-import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import {
+  createComposerContextHistory,
+  referencedComposerContext,
+  withoutAttachmentRecords,
+} from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   sanitizeComposerContextLabel,
+  removeComposerContextReferences,
   replaceComposerContextReferences,
 } from "@onicode/shared/composerContextReferences";
 import { imageMimeType } from "@onicode/shared/image";
@@ -1269,6 +1274,23 @@ export function appendComposerDraftAttachments(
   return rejected.length;
 }
 
+/** The chips and records of the attachments `removed` picks go with them. */
+function withoutAttachmentReferences(
+  draft: Pick<ComposerDraft, "text" | "context">,
+  removed: (attachmentId: string) => boolean,
+) {
+  const removedIds = new Set(
+    draft.context?.records.flatMap((record) =>
+      "attachmentId" in record && removed(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  const text = removeComposerContextReferences(draft.text, removedIds).text;
+  return {
+    text,
+    context: withoutAttachmentRecords(referencedComposerContext(text, draft.context), removed),
+  };
+}
+
 export function replaceComposerDraftAttachments(
   draftKey: string,
   attachments: ReadonlyArray<DraftComposerAttachment>,
@@ -1277,18 +1299,9 @@ export function replaceComposerDraftAttachments(
   const retainedIds = new Set(attachments.map((attachment) => attachment.id));
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const droppedContextIds = new Set(
-      existing.context?.records
-        .filter((record) => "attachmentId" in record && !retainedIds.has(record.attachmentId))
-        .map((record) => record.contextId),
-    );
-    const text = replaceComposerContextReferences(existing.text, (ref) =>
-      droppedContextIds.has(ref.contextId) ? "" : ref.source,
-    );
     const draft = {
       ...existing,
-      text,
-      context: referencedComposerContext(text, existing.context),
+      ...withoutAttachmentReferences(existing, (attachmentId) => !retainedIds.has(attachmentId)),
       attachments,
     };
     return withComposerDraft(current, draftKey, draft);
@@ -1376,18 +1389,9 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const removedIds = new Set(
-      existing.context?.records
-        .filter((record) => "attachmentId" in record && record.attachmentId === imageId)
-        .map((record) => record.contextId),
-    );
-    const text = replaceComposerContextReferences(existing.text, (ref) =>
-      removedIds.has(ref.contextId) ? "" : ref.source,
-    );
     const draft = {
       ...existing,
-      text,
-      context: referencedComposerContext(text, existing.context),
+      ...withoutAttachmentReferences(existing, (attachmentId) => attachmentId === imageId),
       attachments: existing.attachments.filter((image) => image.id !== imageId),
     };
     return withComposerDraft(current, draftKey, draft);

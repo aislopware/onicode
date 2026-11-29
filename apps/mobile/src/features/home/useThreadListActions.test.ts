@@ -198,7 +198,7 @@ vi.mock("../../state/threads", () => ({
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
-import { useThreadListActions } from "./useThreadListActions";
+import { useConfirmDeleteSideChat, useThreadListActions } from "./useThreadListActions";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
 const otherEnvironmentId = EnvironmentId.make("other");
@@ -304,6 +304,20 @@ describe("thread list operation permissions", () => {
     await deleted;
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
+    expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+
+  it("deletes a side chat without refreshing the archive, then clears its draft", async () => {
+    const draft = { text: "unsent", attachments: [] };
+    appAtomRegistry.set(composerDraftsAtom, { "primary:thread": draft, "primary:other": draft });
+    let onDeleted!: (sideChat: EnvironmentThreadShell) => void;
+    const deleted = new Promise<EnvironmentThreadShell>((resolve) => (onDeleted = resolve));
+    useConfirmDeleteSideChat(onDeleted)(makeThread());
+    state.dialogs[0]!.onConfirm();
+
+    expect(await deleted).toMatchObject({ id: "thread" });
+    expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
+    expect(state.archivedRefreshes).toEqual([]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
   });
 });

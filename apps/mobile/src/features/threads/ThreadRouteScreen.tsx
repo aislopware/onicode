@@ -188,8 +188,9 @@ interface ThreadRouteScreenProps extends ThreadRouteScreenRouteProps {
 }
 
 function ThreadUnavailableScreen(props: {
-  readonly actionLabel: string;
-  readonly onAction: () => void;
+  readonly deleted?: boolean;
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
 }) {
   const gt = useGT();
   return (
@@ -206,7 +207,11 @@ function ThreadUnavailableScreen(props: {
       >
         <EmptyState
           title={gt("Thread unavailable")}
-          detail={gt("This thread is not available in the current mobile snapshot.")}
+          detail={
+            props.deleted
+              ? gt("This thread was deleted or is no longer available.")
+              : gt("This thread is not available in the current mobile snapshot.")
+          }
           actionLabel={props.actionLabel}
           onAction={props.onAction}
         />
@@ -289,11 +294,13 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
     setErrorBeforeConnected(detailError);
   }
+  const deleted = selectedThreadDetailState.status === "deleted";
   const withInspectorHeader = (content: ReactNode) =>
     props.inspectorPresentation ? (
       <InspectorHeaderShownContext value>
         <ThreadInspectorHeader
           title={selectedThread ? threadTitleText(selectedThread.title, m) : gt("Thread")}
+          deleted={deleted}
           {...props.inspectorPresentation}
         />
         {content}
@@ -346,6 +353,9 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   ) {
     return <UnavailableThreadDraftRedirect environmentId={environmentId} />;
   }
+
+  // Reconnecting cannot bring a deleted thread back.
+  if (deleted) return withInspectorHeader(<ThreadUnavailableScreen deleted />);
 
   // Reconnecting cannot help an environment this app does not support; its settings say why.
   const canReconnect = routeEnvironmentRuntime !== null && routeConnectionState !== "unsupported";
@@ -1032,6 +1042,7 @@ function ThreadRouteContent(
     <ThreadInspectorHeader
       title={selectedThread ? threadTitleText(selectedThread.title, m) : gt("Thread")}
       subtitle={threadStatusLabel ?? undefined}
+      deleted={selectedThreadDetailState.status === "deleted"}
       {...props.inspectorPresentation}
     />
   ) : null;

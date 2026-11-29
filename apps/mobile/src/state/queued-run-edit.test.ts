@@ -68,6 +68,14 @@ const image = (id: string): ChatAttachment => ({
   sizeBytes: 10,
 });
 
+const file = (id: string): ChatAttachment => ({
+  type: "file",
+  id: ChatAttachmentId.make(id),
+  name: `${id}.txt`,
+  mimeType: "text/plain",
+  sizeBytes: 10,
+});
+
 function edit(attachments: ReadonlyArray<ChatAttachment>): QueuedRunEdit {
   return {
     runId: RunId.make("run-1"),
@@ -105,6 +113,18 @@ describe("resolveQueuedEditPayload", () => {
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept", "uploaded"]);
   });
 
+  it("clears the queued context when the edit removed every chip", () => {
+    // The server keeps a queued message's context when an edit omits it.
+    const payload = resolveQueuedEditPayload({
+      edit: { ...edit([file("gone")]), context: context(["gone"]) },
+      draftContext: undefined,
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    expect(payload).toEqual({ attachments: [], context: { version: 1, records: [] } });
+  });
+
   it("rebinds context records from the draft's ids to the uploaded ones", () => {
     const payload = resolveQueuedEditPayload({
       edit: edit([]),
@@ -128,6 +148,50 @@ describe("resolveQueuedEditPayload", () => {
 
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept"]);
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
+  });
+
+  it("drops a server file whose chip the draft removed, as a draft does", () => {
+    const fileRecord = (attachmentId: string, index: number) => ({
+      version: 1 as const,
+      kind: "file" as const,
+      contextId: ComposerContextId.make(`ctx-file-${index}`),
+      label: `${attachmentId}.txt`,
+      attachmentId,
+      name: `${attachmentId}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 10,
+    });
+    const chips = context(["kept", "image-unchipped"]);
+    const payload = resolveQueuedEditPayload({
+      edit: {
+        ...edit([
+          image("kept"),
+          image("image-unchipped"),
+          file("file-kept"),
+          file("file-unchipped"),
+          image("plain"),
+        ]),
+        context: {
+          version: 1,
+          records: [...chips.records, fileRecord("file-kept", 0), fileRecord("file-unchipped", 1)],
+        },
+      },
+      draftContext: { version: 1, records: [chips.records[0]!, fileRecord("file-kept", 0)] },
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    // An image stays as a tile without its chip; a file goes with its chip.
+    expect(payload.attachments.map((attachment) => attachment.id)).toEqual([
+      "kept",
+      "image-unchipped",
+      "file-kept",
+      "plain",
+    ]);
+    expect(payload.context?.records.map((record) => record.contextId)).toEqual([
+      "ctx-0",
+      "ctx-file-0",
+    ]);
   });
 });
 
@@ -284,7 +348,7 @@ describe("beginQueuedRunEdit", () => {
     ]);
     const withChips = context(["kept", "gone"]);
     const [keptRecord, goneRecord] = withChips.records;
-    const originalText = `look ${formatComposerContextReference(keptRecord!)} and ${formatComposerContextReference(goneRecord!)}`;
+    const originalText = `look ${formatComposerContextReference(goneRecord!)} and ${formatComposerContextReference(keptRecord!)}`;
     beginQueuedRunEdit(
       threadKey,
       { ...edit([image("kept"), image("gone")]), originalText, context: withChips },
@@ -294,11 +358,56 @@ describe("beginQueuedRunEdit", () => {
     removeQueuedRunEditAttachment(threadKey, "gone");
 
     const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId));
-    expect(draft.text).toContain(formatComposerContextReference(keptRecord!));
-    expect(draft.text).not.toContain(formatComposerContextReference(goneRecord!));
+    expect(draft.text).toBe(`look and ${formatComposerContextReference(keptRecord!)}`);
     expect(draft.context?.records.map((record) => record.contextId)).toEqual([
       keptRecord!.contextId,
     ]);
+  });
+
+  it("drops a removed screenshot from its annotation's context right away", () => {
+    const threadKey = "env-exit:thread-removed-screenshot";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    const screenshot = context(["shot"]).records[0]!;
+    const annotationId = ComposerContextId.make("ctx-annotation");
+    const withAnnotation: OrchestrationMessageContext = {
+      version: 1,
+      records: [
+        screenshot,
+        {
+          version: 1,
+          kind: "preview-annotation",
+          contextId: annotationId,
+          label: "Checkout",
+          annotationId: "ann_1",
+          pageUrl: "http://localhost:3000/checkout",
+          pageTitle: "Checkout",
+          comment: "Make this bigger",
+          targetSummary: "1 selected element",
+          styleChanges: [],
+          screenshotContextId: screenshot.contextId,
+        },
+      ],
+    };
+    const chip = formatComposerContextReference({
+      kind: "preview-annotation",
+      contextId: annotationId,
+      label: "Checkout",
+    });
+    beginQueuedRunEdit(
+      threadKey,
+      { ...edit([image("shot")]), originalText: `fix ${chip}`, context: withAnnotation },
+      runs,
+    );
+
+    removeQueuedRunEditAttachment(threadKey, "shot");
+
+    const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId));
+    const records = draft.context?.records;
+    expect(records?.map((record) => record.contextId)).toEqual([annotationId]);
+    expect(records?.[0]).not.toHaveProperty("screenshotContextId");
   });
 
   it("treats a removed server attachment as a change when the run starts", () => {
