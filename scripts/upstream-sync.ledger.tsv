@@ -5159,3 +5159,4 @@ dd107651e0	take	adapted: same four text-muted-foreground -> text-foreground-mute
 571c999606	skip	only T3 Connect and Clerk account pages, removed in Onicode
 a606c97cb5	take	adapted: the dxfs skip list is a Set, as Onicode's all() takes; DocumentText VERSION 37->38 so text extracted before this batch's ODP (71472c5b14) and XLSX changes is redone
 da01975a03	take	taken as is
+e8f398b589	take	taken; conflict was only the row's paren layout. Mobile counterpart left as a follow-up: apps/mobile threadActivity.ts still uses turnItemHasDetail
