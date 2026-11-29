@@ -578,8 +578,12 @@ export function resolveOniMcpToolDefinition(
 const ACTION_SUMMARIES: Readonly<
   Record<string, (input: SummaryInput) => OniMcpToolSummaryAction | undefined>
 > = {
-  oni_thread_configure: ({ modelSelection }) =>
-    modelSelection === undefined ? "thread-configuration" : "thread-configure",
+  oni_thread_configure: ({ modelSelection, toolOverrides }) =>
+    modelSelection !== undefined
+      ? "thread-configure"
+      : toolOverrides !== undefined
+        ? "thread-update"
+        : "thread-configuration",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
 };

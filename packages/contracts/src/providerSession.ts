@@ -76,6 +76,8 @@ export const ProviderMcpServer = Schema.Struct({
   tools: Schema.Array(
     Schema.Struct({ name: Schema.String, description: Schema.optional(Schema.String) }),
   ),
+  /** Onicode left this server of yours out of the session: these environment variables aren't set. */
+  missingVariables: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ProviderMcpServer = typeof ProviderMcpServer.Type;
 

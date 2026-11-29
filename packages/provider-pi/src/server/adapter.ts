@@ -49,6 +49,7 @@ import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@onicode/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@onicode/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -1517,7 +1518,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...shared,
             title: toolName,
             type: "dynamic_tool",
-            ...mcpToolPresentation({ toolName }),
+            ...mcpToolPresentation({
+              toolName,
+              ownServers: McpProviderSession.ownMcpServerNames(
+                yield* mcpSessions.read(shared.threadId),
+              ),
+            }),
             toolName,
             input: args ?? {},
             ...(output === undefined ? {} : { output }),

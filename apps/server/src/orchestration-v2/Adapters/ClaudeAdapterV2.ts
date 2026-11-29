@@ -5165,6 +5165,7 @@ type ClaudeToolPresentation = ReturnType<typeof mcpToolPresentation>;
 
 function claudeToolPresentationsFromAssistantMessage(
   message: SDKMessage,
+  ownServers: ReadonlyArray<string>,
 ): ReadonlyMap<string, ClaudeToolPresentation> {
   const presentations = new Map<string, ClaudeToolPresentation>();
   const meta = message.type === "assistant" ? Reflect.get(message, "tool_use_meta") : undefined;
@@ -5186,6 +5187,7 @@ function claudeToolPresentationsFromAssistantMessage(
         title: Reflect.get(entry, "display_name"),
         serverDisplayName: Reflect.get(entry, "server_display_name"),
         iconUrl: Reflect.get(entry, "icon_url"),
+        ownServers,
       }),
     );
   }
@@ -6306,6 +6308,8 @@ interface ActiveClaudeToolCall {
 }
 
 interface ClaudeSubagentProjectionTarget {
+  /** The thread whose session runs the subagent, and so whose MCP servers it calls. */
+  readonly sessionThreadId: ThreadId;
   readonly childThreadId: ThreadId;
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
   readonly nextOrdinal: () => number;
@@ -9120,6 +9124,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const toolCalls = previous?.toolCalls ?? new Map<string, ActiveClaudeToolCall>();
             let nextItemOrdinal = previous?.nextItemOrdinal ?? 100;
             const target: ClaudeSubagentProjectionTarget = {
+              sessionThreadId: input.coordinator.task.threadId,
               childThreadId,
               childRootNodeId,
               nextOrdinal: () => ++nextItemOrdinal,
@@ -10088,6 +10093,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const subagentProjectionTarget = (
           subagent: ActiveClaudeSubagent,
         ): ClaudeSubagentProjectionTarget => ({
+          sessionThreadId: subagent.task.threadId,
           childThreadId: subagent.childThreadId,
           childRootNodeId: subagent.childRootNodeId,
           nextOrdinal: () => ++subagent.nextChildItemOrdinal,
@@ -10454,8 +10460,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const at =
             Option.getOrUndefined(DateTime.make(text(field(line, "timestamp")) ?? "")) ??
             (yield* DateTime.now);
-          const presentations = claudeToolPresentationsFromAssistantMessage(line);
-          for (const toolUse of claudeToolUseBlocksFromAssistantMessage(line)) {
+          const toolUses = claudeToolUseBlocksFromAssistantMessage(line);
+          const ownServers =
+            toolUses.length === 0
+              ? []
+              : McpProviderSession.ownMcpServerNames(
+                  yield* mcpSessions.read(target.sessionThreadId),
+                );
+          const presentations = claudeToolPresentationsFromAssistantMessage(line, ownServers);
+          for (const toolUse of toolUses) {
             if (target.toolCalls.has(toolUse.id)) continue;
             yield* startSubagentToolCall(target, {
               nativeItemId: toolUse.id,
@@ -10465,6 +10478,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 presentations.get(toolUse.id) ??
                 mcpToolPresentation({
                   toolName: toolUse.name.replace(/^mcp__claude_ai_/u, "mcp__"),
+                  ownServers,
                 }),
               startedAt: at,
             });
@@ -13740,8 +13754,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
 
-          const toolPresentations = claudeToolPresentationsFromAssistantMessage(message);
-          for (const toolUse of claudeToolUseBlocksFromAssistantMessage(message)) {
+          const toolUses = claudeToolUseBlocksFromAssistantMessage(message);
+          const ownServers =
+            toolUses.length === 0
+              ? []
+              : McpProviderSession.ownMcpServerNames(
+                  yield* mcpSessions.read(context.input.threadId),
+                );
+          const toolPresentations = claudeToolPresentationsFromAssistantMessage(
+            message,
+            ownServers,
+          );
+          for (const toolUse of toolUses) {
             const nativeToolInput = claudeNativeToolInputFromUnknown(toolUse.input);
             if (toolUse.name === "Agent") {
               rememberClaudeSubagentLaunch(
@@ -13772,6 +13796,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolPresentations.get(toolUse.id) ??
                 mcpToolPresentation({
                   toolName: toolUse.name.replace(/^mcp__claude_ai_/u, "mcp__"),
+                  ownServers,
                 }),
             });
             const heldPlan = heldProposedPlansByToolUseId.get(toolUse.id);

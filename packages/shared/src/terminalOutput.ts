@@ -1094,11 +1094,13 @@ export function terminalOutputSpans(
   return spans;
 }
 
-// Colours and the cursor, erase and mode controls a saved transcript cannot replay.
-const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
+// ECMA-48 controls a saved transcript cannot replay: CSI in 7-bit and 8-bit form, terminated OSC
+// strings such as hyperlinks, then any other escape (charset, keypad, save cursor).
+const PLAIN_TEXT_CONTROLS =
+  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)|\u001b[ -/]*[0-~]/gu;
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(CSI_PATTERN, "");
+  return text.replace(PLAIN_TEXT_CONTROLS, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last

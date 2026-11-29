@@ -110,6 +110,10 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
     url: Schema.optionalKey(TrimmedNonEmptyString),
     headers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
   });
+const McpServerRead = Schema.Struct({
+  ...mcpServerFields(McpValueRead).fields,
+  missingVariables: Schema.optionalKey(Schema.Array(Schema.String)),
+});
 const mcpShared = {
   ...shared,
   dependencies: [...shared.dependencies, SecretRequests.SecretRequests, Project.ProjectService],
@@ -117,14 +121,12 @@ const mcpShared = {
 const McpServersReadTool = Tool.make("oni_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`.",
+    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`. `missingVariables`: unset, so sessions leave the server out.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
   }),
-  success: Schema.Struct({
-    servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
-  }),
+  success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
@@ -138,9 +140,7 @@ const McpServerUpdateTool = Tool.make("oni_mcp_server_update", {
     name: McpServerName,
     server: Schema.NullOr(mcpServerFields(McpValueWrite)),
   }),
-  success: Schema.Struct({
-    servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
-  }),
+  success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
 }).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,

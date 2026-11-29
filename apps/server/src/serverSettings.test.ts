@@ -2440,6 +2440,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("leaves out MCP servers it cannot read, and keeps them in settings.json on save", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const unreadable = {
+        onicode__x: { command: "x-mcp" },
+        broken: { command: 42 },
+      };
+      const projectUnreadable = { tracker__y: { command: "tracker-mcp" } };
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          defaultRuntimeMode: "full-access",
+          mcpServers: { docs: { command: "docs-mcp" }, ...unreadable },
+          projectSettingsOverrides: { "project-a": { mcpServers: projectUnreadable } },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      assert.equal(settings.defaultRuntimeMode, "full-access");
+      assert.deepEqual(Object.keys(settings.mcpServers), ["docs"]);
+
+      yield* serverSettings.updateSettings({ defaultRuntimeMode: "approval-required" });
+      const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.equal(persisted.defaultRuntimeMode, "approval-required");
+      assert.deepInclude(persisted.mcpServers, unreadable);
+      assert.property(persisted.mcpServers, "docs");
+      assert.deepEqual(
+        persisted.projectSettingsOverrides["project-a"].mcpServers,
+        projectUnreadable,
+      );
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("shows a hand-renamed MCP server's secret as missing in settings.json", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;

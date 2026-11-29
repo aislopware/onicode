@@ -65,6 +65,9 @@ describe("resolveOniMcpSummaryAction", () => {
       "thread-transfers",
     );
     expect(resolveOniMcpSummaryAction("oni_thread_configure", {})).toBe("thread-configuration");
+    expect(
+      resolveOniMcpSummaryAction("oni_thread_configure", { toolOverrides: { skills: {} } }),
+    ).toBe("thread-update");
     expect(resolveOniMcpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );

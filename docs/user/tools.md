@@ -13,9 +13,11 @@ until the file is fixed. The server log says what it couldn't read.
 ## MCP servers
 
 Servers go under `mcpServers`, keyed by name. A name starts with a lowercase letter and uses only
-lowercase letters, digits, `-` and `_`, up to 48 characters. Otherwise the JSON from a server's docs
-works as written. Never put a key or token in this file. Name an environment variable instead, as
-`${NAME}`, `${NAME:-default}` or `${env:NAME}`:
+lowercase letters, digits, `-` and `_`, up to 48 characters, with no `__` and no `_` at the end.
+Onicode leaves out a server whose name or entry it can't read and keeps the rest of the file working;
+the server log names the server, and the entry stays in the file as you wrote it. Otherwise the JSON
+from a server's docs works as written. Never put a key or token in this file. Name an environment
+variable instead, as `${NAME}`, `${NAME:-default}` or `${env:NAME}`:
 
 ```json
 {
@@ -31,13 +33,14 @@ works as written. Never put a key or token in this file. Name an environment var
 
 Onicode fills in variables when an agent session starts, from the environment Onicode runs in. On
 macOS and Linux it also reads them from your login shell, so an `export` in your shell profile works
-for the desktop app too. A server that names a variable that isn't set is left out of the session,
-and the server log says which variable.
+for the desktop app too. A server that names a variable that isn't set is left out of the session.
+In a Claude thread, `/mcp` shows it as not started and names the variable; agents see it too.
 
 A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
 line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
 ask an agent to set its keys again. Onicode never changes a value you write: a key typed into the
-file stays there in plain text and reaches the server as written.
+file stays there in plain text and reaches the server as written. Your paired devices and the
+agents on this environment can read it too.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
 `onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,
@@ -52,8 +55,9 @@ supported yet.
 
 Antigravity loads every server's tools at the start of a session and keeps only as many as fit its
 tool budget, so a large server can lose tools. Its Gemini models also refuse a turn when one tool
-definition is malformed. If Antigravity turns start failing after you add a server, switch that
-server off for the project with `"enabled": false`.
+definition is malformed. When that happens, the turn fails with Gemini's message, and Antigravity
+runs without your servers in that thread until its tools change. Switch the server with the bad tool
+off with `"enabled": false`; the others come back the next time Antigravity starts for the thread.
 
 ## Skills
 
@@ -84,3 +88,9 @@ A server with a command or URL is added to the project, replacing an environment
 name. One with only `"enabled"` switches an environment server off or on for the project. Under
 `disabledSkills`, `true` hides a skill in the project and `false` brings back one the environment
 hides.
+
+## Per thread
+
+Ask an agent to switch a server or skill on or off for one thread. The switch takes effect in the
+thread's next agent session. It can't change while that thread is working, so an agent can't switch
+its own thread's tools mid-turn.

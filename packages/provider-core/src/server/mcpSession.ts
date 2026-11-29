@@ -33,6 +33,12 @@ export function parseMcpToolExposureMode(
   return trimmed === "deferred" || trimmed === "deferred-proxy" ? trimmed : undefined;
 }
 
+/** A user server left out of a session because environment variables it names aren't set. */
+export interface McpLeftOutServer {
+  readonly name: string;
+  readonly missingVariables: ReadonlyArray<string>;
+}
+
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
  * session is prepared. Adapters add the servers next to `onicode` and hide
@@ -43,6 +49,8 @@ export interface McpProviderSessionTools {
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
+  /** Enabled servers that `servers` lacks, so clients can say why. */
+  readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
   /**
    * Changes whenever `servers` or `disabledSkills` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
@@ -91,6 +99,11 @@ export const stdioMcpServers = (
     ? [[BROWSER_MCP_SERVER_NAME, config.browserMcpServer] as const]
     : []),
 ];
+
+/** The names of {@link stdioMcpServers}: where a tool came from Onicode's own driver. */
+export const ownMcpServerNames = (
+  config: Pick<McpProviderSessionConfig, "computerMcpServer" | "browserMcpServer"> | undefined,
+): ReadonlyArray<string> => stdioMcpServers(config).map(([name]) => name);
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

@@ -3477,6 +3477,10 @@ it.effect(
           },
         },
       ]);
+      // Kept for the session's MCP server list, which says why it's missing.
+      assert.deepEqual(captured?.tools?.leftOut, [
+        { name: "tracker", missingVariables: ["TRACKER_TOKEN"] },
+      ]);
     }),
 );
 

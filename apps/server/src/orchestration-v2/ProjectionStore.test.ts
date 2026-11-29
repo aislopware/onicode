@@ -4008,6 +4008,15 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.isNull(yield* store.getLimitRecoveryWakeAt(now));
     assert.deepEqual(yield* store.getPullRequestLinkKeys, []);
     assert.deepEqual(yield* store.getThreadWorktreePaths(), []);
+    // Lists that decode the payload leave the thread out instead of failing.
+    const shellIds = (yield* store.getShellSnapshot()).threads.map((shell) => shell.id);
+    assert.include(shellIds, id("unsettled"));
+    assert.notInclude(shellIds, id("malformed"));
+    const awarenessIds = (yield* store.getAgentAwarenessSnapshot()).threads.map(
+      (entry) => entry.id,
+    );
+    assert.include(awarenessIds, id("unsettled"));
+    assert.notInclude(awarenessIds, id("malformed"));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -8335,13 +8344,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
           WHERE thread_id = ${laterThreadId}`;
       yield* setPayload("{}");
-      const failure = yield* sql
-        .withTransaction(projectionStore.readShellSnapshot())
-        .pipe(
-          Effect.flatMap(Effect.flip),
-          Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))),
-        );
-      assert.strictEqual(failure._tag, "ProjectionStoreReadError");
+      // One unreadable thread is left out; the rest of the shell still reads.
+      const [unreadable, pullRequests] = yield* Effect.all([
+        sql.withTransaction(projectionStore.readShellSnapshot()).pipe(Effect.flatten),
+        projectionStore.getPullRequestSnapshot({}),
+      ]).pipe(Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))));
+      assert.deepEqual(shellIds(unreadable), [readThreadId]);
+      assert.deepEqual(
+        pullRequests.threads
+          .map((thread) => thread.id)
+          .filter((id) => id === readThreadId || id === laterThreadId),
+        [readThreadId],
+      );
     }),
   );
 
@@ -8361,10 +8375,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           WHERE thread_id = ${otherThreadId}`;
       yield* setPayload("{}");
       const [unscoped, scoped] = yield* Effect.all([
-        projectionStore.getShellSnapshot().pipe(Effect.flip),
+        projectionStore.getShellSnapshot(),
         projectionStore.getShellSnapshot({ projectId, location: "active" }),
       ]).pipe(Effect.ensuring(Effect.orDie(setPayload(stored!.payload_json))));
-      assert.strictEqual(unscoped._tag, "ProjectionStoreReadError");
+      assert.notInclude(
+        unscoped.threads.map((thread) => thread.id),
+        otherThreadId,
+      );
       assert.sameMembers(
         scoped.threads.map((thread) => thread.id),
         [activeThreadId, forkThreadId],

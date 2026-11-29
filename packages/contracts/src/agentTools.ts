@@ -1,5 +1,7 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   ForwardCompatibleArray,
@@ -18,11 +20,11 @@ import { ProviderInstanceId } from "./providerInstance.ts";
  */
 
 /**
- * Lowercase letters, digits, `-` and `_`, starting with a letter: the subset
- * every provider accepts as a server key and tool prefix (Claude names tools
- * `mcp__<server>__<tool>`, OpenCode `<server>_<tool>`).
+ * Lowercase letters, digits, `-` and `_`, starting with a letter, which every provider accepts
+ * as a server key and tool prefix. No `__` or trailing `_`: Claude names tools
+ * `mcp__<server>__<tool>`, so `onicode__x` would be routed to, and pre-approved as, Onicode's own.
  */
-const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
+const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9-]*(?:_[a-z0-9-]+)*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
 /** Onicode's own server, which every session already gets. */
 const ONICODE_MCP_SERVER_NAME = "onicode";
@@ -92,10 +94,36 @@ export const McpServerProjectOverride = Schema.Struct({
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
-export const McpServers = Schema.Record(McpServerName, McpServerConfig);
+const readableMcpServerName = Schema.decodeUnknownOption(McpServerName);
+
+/** Servers by name. An entry that doesn't decode is dropped, so one bad entry leaves the rest working. */
+const lenientMcpServerRecord = <Value extends Schema.Top>(value: Value) => {
+  const record = Schema.Record(McpServerName, value);
+  const readableValue = Schema.decodeUnknownOption(value as never);
+  return Schema.Record(Schema.String, Schema.Unknown).pipe(
+    Schema.decodeTo(
+      record,
+      SchemaTransformation.transform<
+        (typeof record)["Encoded"],
+        { readonly [name: string]: unknown }
+      >({
+        decode: (raw) =>
+          Object.fromEntries(
+            Object.entries(raw).filter(
+              ([name, entry]) =>
+                Option.isSome(readableMcpServerName(name)) && Option.isSome(readableValue(entry)),
+            ),
+          ) as (typeof record)["Encoded"],
+        encode: (servers) => servers,
+      }),
+    ),
+  );
+};
+
+export const McpServers = lenientMcpServerRecord(McpServerConfig);
 export type McpServers = typeof McpServers.Type;
 
-export const McpServerProjectOverrides = Schema.Record(McpServerName, McpServerProjectOverride);
+export const McpServerProjectOverrides = lenientMcpServerRecord(McpServerProjectOverride);
 export type McpServerProjectOverrides = typeof McpServerProjectOverrides.Type;
 
 /**
@@ -163,7 +191,8 @@ export const AgentToolsListInput = Schema.Struct({
 export type AgentToolsListInput = typeof AgentToolsListInput.Type;
 
 export const AgentToolsMcpServer = Schema.Struct({
-  name: McpServerName,
+  // Not McpServerName: an older environment can list a name today's rules reject.
+  name: TrimmedNonEmptyString,
   /** Its command line or URL, never a secret. */
   summary: Schema.String,
   definedBy: Schema.Literals(["settings", "project"]),
@@ -171,6 +200,10 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  /** Left out of sessions while these environment variables aren't set. */
+  missingVariables: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Onicode's own computer or browser server, which is on, replaces it. */
+  replacedByOnicode: Schema.optionalKey(Schema.Boolean),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

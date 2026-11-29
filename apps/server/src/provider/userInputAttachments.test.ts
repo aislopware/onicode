@@ -2437,13 +2437,14 @@ describe("question answer paths", () => {
               '<Relationships><Relationship Id="a" Target="worksheets/totals.xml"/></Relationships>',
             // LibreOffice Calc saves its default cell format as a custom General format.
             "xl/styles.xml":
-              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="General"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/></numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="General"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="166" formatCode=" general "/><numFmt numFmtId="167" formatCode="[$-409]General"/><numFmt numFmtId="168" formatCode="General;[Red]-General"/><numFmt numFmtId="169" formatCode="General;General"/></numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="169"/></cellXfs></styleSheet>',
             "xl/worksheets/totals.xml":
-              '<worksheet><sheetData><row><c r="A1" s="0" t="n"><v>628</v></c><c r="B1" s="1" t="n"><v>46095</v></c></row></sheetData></worksheet>',
+              '<worksheet><sheetData><row><c r="A1" s="0" t="n"><v>628</v></c><c r="B1" s="1" t="n"><v>46095</v></c><c r="C1" s="2"><v>1</v></c><c r="D1" s="3"><v>2</v></c><c r="E1" s="4"><v>-3</v></c><c r="F1" s="5"><v>-4</v></c></row></sheetData></worksheet>',
           },
           expected: [],
+          // A negative section without its minus shows -4 as 4, so that format keeps its note.
           exact:
-            "## Sheet: Totals\n628\t46095 [Excel numFmtId=165; format=yyyy\\-mm\\-dd; date system 1900]",
+            "## Sheet: Totals\n628\t46095 [Excel numFmtId=165; format=yyyy\\-mm\\-dd; date system 1900]\t1\t2\t-3\t-4 [Excel numFmtId=169; format=General;General; date system 1900]",
         },
         {
           ext: "xlsx",
@@ -2824,6 +2825,7 @@ describe("question answer paths", () => {
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:ooo="http://openoffice.org/2010/draw" xmlns:foreign="urn:example"><office:body><office:presentation><draw:page>' +
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
+              '<draw:custom-shape ooo:display=" printer "><text:p>Print-only stamp</text:p></draw:custom-shape>' +
               '<draw:frame ooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
               '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
               "</draw:page></office:presentation></office:body></office:document-content>",

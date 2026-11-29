@@ -89,6 +89,10 @@ const MISSING_SIGNATURE_ERROR = errorPayload(
 const INVALID_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid `signature` in `thinking` block"}}, Status: INVALID_ARGUMENT, Details: []',
 );
+// Gemini refuses the whole tool list for one MCP tool whose array schema lacks `items`.
+const TOOL_SCHEMA_ERROR = errorPayload(
+  "Error 400, Message: * GenerateContentRequest.tools[0].function_declarations[16].parameters.properties[steps].items: missing field., Status: INVALID_ARGUMENT, Details: []",
+);
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
 );
@@ -342,6 +346,22 @@ describe("watchAntigravityPromptOutcome", () => {
         assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
         assert.equal(outcome?.threadDisposition, "broken");
       }
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, TOOL_SCHEMA_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "provider_error",
+            message:
+              "Gemini rejected an MCP tool's input schema: * GenerateContentRequest.tools[0].function_declarations[16].parameters.properties[steps].items: missing field.",
+            code: "INVALID_TOOL_SCHEMA",
+            retryable: false,
+          }),
+          rejectedToolSchemas: true,
+        },
+      );
       // A completed tool keeps its usage, and the turn still fails.
       assert.equal(
         (yield* turn(

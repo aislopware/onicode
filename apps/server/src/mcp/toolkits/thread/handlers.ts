@@ -15,6 +15,7 @@ import { topOfPinnedRunOrderKey } from "@onicode/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
+import { listThreadAgentTools, withThreadToolSwitches } from "../../resolveAgentTools.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -222,27 +223,61 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   oni_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.toolOverrides === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
           projection: { thread },
         } = yield* readThread(input.threadId);
+        const tools = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
+          Effect.mapError(unavailable),
+        );
         return {
           threadId: thread.id,
           modelSelection: thread.modelSelection,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
+          tools: {
+            mcpServers: tools.mcpServers.map(
+              ({ summary: _summary, definedBy: _definedBy, ...server }) => server,
+            ),
+            skills: tools.skills.map(({ name, settingsEnabled, enabled }) => ({
+              name,
+              settingsEnabled,
+              enabled,
+            })),
+          },
         };
       }),
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const requested = yield* required(input.modelSelection, "modelSelection");
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        let sequence: number | undefined;
+        if (input.toolOverrides !== undefined) {
+          const listed = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
+            Effect.mapError(unavailable),
+          );
+          const next = withThreadToolSwitches(listed, thread.toolOverrides, input.toolOverrides);
+          if ("unknown" in next) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `This thread has no MCP server or skill named ${next.unknown}.`,
+            });
+          }
+          sequence = (yield* threads
+            .dispatch({
+              type: "thread.tool-overrides.set",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              toolOverrides: next.overrides,
+            })
+            .pipe(Effect.mapError(dispatchFailure))).sequence;
+        }
+        if (input.modelSelection === undefined) return { sequence: sequence! };
         // The thread runs in this folder, whose own provider config can add models.
         const cwd =
           thread.worktreePath ??
@@ -251,6 +286,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
             Effect.orElseSucceed(() => undefined),
           ));
+        const requested = input.modelSelection;
         const modelSelection = yield* OrchestrationMcp.validateModelSelection(requested, cwd, {
           agentMode: {
             callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,

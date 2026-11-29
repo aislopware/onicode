@@ -133,6 +133,7 @@ export interface McpToolPresentation {
 export const mcpToolPresentation = Effect.fn("CodexToolPresentation.mcpToolPresentation")(
   function* (
     item: Extract<CodexLifecycleItem, { readonly type: "mcpToolCall" }>,
+    ownServers: ReadonlyArray<string>,
   ): Effect.fn.Return<McpToolPresentation, never, Digest.Digest> {
     const result = asUnknownRecord(item.result);
     const metadata = asUnknownRecord(result?._meta);
@@ -231,6 +232,7 @@ export const mcpToolPresentation = Effect.fn("CodexToolPresentation.mcpToolPrese
       source: sourceMetadata,
       iconUrl: sourceLogo?._tag === "themed-logo" ? sourceLogo.logoUrl : undefined,
       iconUrlDark: sourceLogo?._tag === "themed-logo" ? sourceLogo.logoUrlDark : undefined,
+      ownServers,
     });
   },
 );

@@ -18,12 +18,13 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@onicode/contracts";
-import { useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
+import { m } from "../../i18n/messages";
 import { contextChipColorVariable } from "../../lib/contextChipAccents";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -186,7 +187,9 @@ export function ContextUsageDetails(props: {
       <ul className="flex flex-col">{used.map(({ category, color }) => row(category, color))}</ul>
       {deferred.length > 0 ? (
         <>
-          <p className="px-2.5 pt-2 pb-0.5 text-2xs text-muted-foreground">Loaded on use</p>
+          <p className="px-2.5 pt-2 pb-0.5 text-2xs text-muted-foreground">
+            <T>Loaded on use</T>
+          </p>
           <ul className="flex flex-col">{deferred.map((category) => row(category, null))}</ul>
         </>
       ) : null}
@@ -265,28 +268,38 @@ function CompactCategoryRow(props: {
 function ContextUsageContent(props: SessionTarget) {
   const query = useContextUsage(props);
   const usage = query.data;
+  const gt = useGT();
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Context window</DialogTitle>
+        <DialogTitle>
+          <T>Context window</T>
+        </DialogTitle>
         <DialogDescription>
           {usage
-            ? `${usage.model} · ${formatContextWindowTokens(usage.totalTokens)} of ${formatContextWindowTokens(usage.maxTokens)} tokens (${Math.round(usage.percentage)}%)`
-            : "What the agent's next request carries."}
+            ? gt("{model} · {used} of {max} tokens ({percent}%)", {
+                model: usage.model,
+                used: formatContextWindowTokens(usage.totalTokens),
+                max: formatContextWindowTokens(usage.maxTokens),
+                percent: Math.round(usage.percentage),
+              })
+            : gt("What the agent's next request carries.")}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         {query.error !== null ? (
           <SessionError error={query.error} />
         ) : usage === null ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">
+            <T>Loading…</T>
+          </p>
         ) : (
           <ContextBreakdown usage={usage} target={props} />
         )}
       </DialogPanel>
       <DialogFooter variant="bare">
         <Button size="sm" variant="outline" disabled={query.isPending} onClick={query.refresh}>
-          Refresh
+          <T>Refresh</T>
         </Button>
       </DialogFooter>
     </>
@@ -298,6 +311,7 @@ function ContextBreakdown(props: {
   readonly target: SessionTarget;
 }) {
   const { usage } = props;
+  const gt = useGT();
   const [expanded, setExpanded] = useState<string | null>(null);
   const colored = contextCategoryAccents(usage.categories)
     .filter(({ category }) => category.tokens > 0)
@@ -307,7 +321,9 @@ function ContextBreakdown(props: {
       <div
         className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
         role="img"
-        aria-label={`${Math.round(usage.percentage)}% of the context window used`}
+        aria-label={gt("{percent}% of the context window used", {
+          percent: Math.round(usage.percentage),
+        })}
       >
         {/* Deferred tools load on demand, so they take no room until used. */}
         {colored
@@ -340,7 +356,7 @@ function ContextBreakdown(props: {
               </span>
               <span className="w-12 text-end tabular-nums text-muted-foreground">
                 {category.kind === "deferred"
-                  ? "on use"
+                  ? gt("on use")
                   : percentOf(category.tokens, usage.maxTokens)}
               </span>
             </>
@@ -378,9 +394,11 @@ function ContextBreakdown(props: {
       <p className="text-xs text-muted-foreground">
         {usage.isAutoCompactEnabled
           ? usage.autoCompactThreshold !== undefined
-            ? `Auto-compacts at ${formatContextWindowTokens(usage.autoCompactThreshold)} tokens.`
-            : "Auto-compact is on."
-          : "Auto-compact is off."}
+            ? gt("Auto-compacts at {tokens} tokens.", {
+                tokens: formatContextWindowTokens(usage.autoCompactThreshold),
+              })
+            : gt("Auto-compact is on.")
+          : gt("Auto-compact is off.")}
       </p>
     </div>
   );
@@ -436,6 +454,7 @@ function CategoryDetail(props: {
   readonly compact?: boolean;
 }) {
   const { usage, target, compact } = props;
+  const gt = useGT();
   const show = useProviderSessionViewStore((state) => state.show);
   const openInPreferredEditor = useOpenInPreferredEditor(
     target.environmentId,
@@ -454,11 +473,19 @@ function CategoryDetail(props: {
     }
     void openInPreferredEditor(path).then((result) => {
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: "Could not open the file", description: path });
+        toastManager.add({
+          type: "error",
+          title: gt("Could not open the file"),
+          description: path,
+        });
       }
     });
   };
-  const empty = <p className="px-2 py-1 text-xs text-muted-foreground">Nothing listed.</p>;
+  const empty = (
+    <p className="px-2 py-1 text-xs text-muted-foreground">
+      <T>Nothing listed.</T>
+    </p>
+  );
   const manage = (view: "mcp" | "memory" | "skills" | "agents", label: string) => (
     <Button
       className={compact ? "self-start" : "mt-1 self-start"}
@@ -480,12 +507,14 @@ function CategoryDetail(props: {
                 <DetailRow
                   key={server.server}
                   label={server.server}
-                  hint={`${server.tools} ${server.tools === 1 ? "tool" : "tools"}`}
+                  hint={gt("{count, plural, one {{count} tool} other {{count} tools}}", {
+                    count: server.tools,
+                  })}
                   tokens={server.tokens}
                   compact={compact}
                 />
               ))}
-          {manage("mcp", "Manage MCP servers")}
+          {manage("mcp", gt("Manage MCP servers"))}
         </div>
       );
     }
@@ -505,7 +534,7 @@ function CategoryDetail(props: {
                   onClick={() => openMemoryFile(file.path)}
                 />
               ))}
-          {manage("memory", "Show memory")}
+          {manage("memory", gt("Show memory"))}
         </div>
       );
     case "skills":
@@ -522,7 +551,7 @@ function CategoryDetail(props: {
                   compact={compact}
                 />
               ))}
-          {manage("skills", "Show skills")}
+          {manage("skills", gt("Show skills"))}
         </div>
       );
     case "agents":
@@ -539,7 +568,7 @@ function CategoryDetail(props: {
                   compact={compact}
                 />
               ))}
-          {manage("agents", "Show agents")}
+          {manage("agents", gt("Show agents"))}
         </div>
       );
   }
@@ -552,11 +581,14 @@ const STATUS_BADGE: Record<
     readonly variant: "success" | "info" | "warning" | "error" | "secondary";
   }
 > = {
-  connected: { label: "Connected", variant: "success" },
-  pending: { label: "Connecting", variant: "info" },
-  "needs-auth": { label: "Needs sign-in", variant: "warning" },
-  failed: { label: "Failed", variant: "error" },
-  disabled: { label: "Disabled", variant: "secondary" },
+  connected: { label: msg("Connected", { $context: "MCP server status" }), variant: "success" },
+  pending: { label: msg("Connecting", { $context: "MCP server status" }), variant: "info" },
+  "needs-auth": {
+    label: msg("Needs sign-in", { $context: "MCP server status" }),
+    variant: "warning",
+  },
+  failed: { label: msg("Failed", { $context: "MCP server status" }), variant: "error" },
+  disabled: { label: msg("Disabled", { $context: "MCP server status" }), variant: "secondary" },
 };
 
 // Servers settle within seconds; back off so a stuck one does not keep the provider busy.
@@ -592,19 +624,27 @@ function McpServersContent(props: SessionTarget) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>MCP servers</DialogTitle>
+        <DialogTitle>
+          <T>MCP servers</T>
+        </DialogTitle>
         <DialogDescription>
-          Servers this thread's agent loaded. Turning one off and signing out are saved in Claude
-          Code's settings, so they also apply outside Onicode.
+          <T>
+            Servers this thread's agent loaded. Turning one off and signing out are saved in Claude
+            Code's settings, so they also apply outside Onicode.
+          </T>
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         {query.error !== null ? (
           <SessionError error={query.error} />
         ) : servers === undefined ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">
+            <T>Loading…</T>
+          </p>
         ) : servers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No MCP servers are configured.</p>
+          <p className="text-sm text-muted-foreground">
+            <T>No MCP servers are configured.</T>
+          </p>
         ) : (
           <ul className="flex flex-col gap-2">
             {servers.map((server) => (
@@ -620,7 +660,7 @@ function McpServersContent(props: SessionTarget) {
       </DialogPanel>
       <DialogFooter variant="bare">
         <Button size="sm" variant="outline" disabled={query.isPending} onClick={refreshNow}>
-          Refresh
+          <T>Refresh</T>
         </Button>
       </DialogFooter>
     </>
@@ -633,6 +673,8 @@ function McpServerRow(props: {
   readonly onChanged: () => void;
 }) {
   const { server, target } = props;
+  const gt = useGT();
+  const messages = useMessages();
   const act = useAtomCommand(providerSessionEnvironment.mcpServerAction, {
     reportFailure: false,
   });
@@ -650,6 +692,8 @@ function McpServerRow(props: {
   const [callbackUrl, setCallbackUrl] = useState("");
   const badge = STATUS_BADGE[server.status];
   const disabled = server.status === "disabled";
+  // Onicode left it out of the session, so the provider can't act on it.
+  const leftOut = server.missingVariables !== undefined;
 
   const run = async (action: ProviderMcpServerAction) => {
     setBusy(action);
@@ -661,7 +705,7 @@ function McpServerRow(props: {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: `Could not update ${server.name}`,
+        title: gt("Could not update {server}", { server: server.name }),
         description: failureMessage(result),
       });
       return;
@@ -687,7 +731,7 @@ function McpServerRow(props: {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: `Could not finish signing in to ${server.name}`,
+        title: gt("Could not finish signing in to {server}", { server: server.name }),
         description: failureMessage(result),
       });
       return;
@@ -702,21 +746,33 @@ function McpServerRow(props: {
       <div className="flex items-center gap-2">
         <span className="min-w-0 truncate font-medium text-sm">{server.name}</span>
         <Badge size="sm" variant={badge.variant}>
-          {badge.label}
+          {messages(badge.label)}
         </Badge>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {[server.scope, server.transport].filter(Boolean).join(" · ")}
         </span>
-        <Switch
-          size="sm"
-          aria-label={disabled ? `Enable ${server.name}` : `Disable ${server.name}`}
-          checked={!disabled}
-          disabled={busy !== null}
-          onCheckedChange={(checked) => void run(checked ? "enable" : "disable")}
-        />
+        {leftOut ? null : (
+          <Switch
+            size="sm"
+            aria-label={
+              disabled
+                ? gt("Enable {server}", { server: server.name })
+                : gt("Disable {server}", { server: server.name })
+            }
+            checked={!disabled}
+            disabled={busy !== null}
+            onCheckedChange={(checked) => void run(checked ? "enable" : "disable")}
+          />
+        )}
       </div>
-      {server.error ? (
-        <p className="wrap-anywhere text-xs text-destructive-foreground">{server.error}</p>
+      {server.missingVariables !== undefined || server.error ? (
+        <p className="wrap-anywhere text-xs text-destructive-foreground">
+          {server.missingVariables === undefined
+            ? server.error
+            : gt("Not started: set {variables} where Onicode runs.", {
+                variables: server.missingVariables.join(", "),
+              })}
+        </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
         {server.tools.length > 0 ? (
@@ -727,20 +783,22 @@ function McpServerRow(props: {
             onClick={() => setShowTools((value) => !value)}
           >
             <ChevronRightIcon className={cn(showTools && "rotate-90")} />
-            {server.tools.length} {server.tools.length === 1 ? "tool" : "tools"}
+            {gt("{count, plural, one {{count} tool} other {{count} tools}}", {
+              count: server.tools.length,
+            })}
           </Button>
         ) : null}
-        {!disabled ? (
+        {!disabled && !leftOut ? (
           <Button
             size="xs"
             variant="outline"
             disabled={busy !== null}
             onClick={() => void run("reconnect")}
           >
-            Reconnect
+            <T>Reconnect</T>
           </Button>
         ) : null}
-        {!disabled && canChangeSignIn && mcpServerCanAuthenticate(server) ? (
+        {!disabled && !leftOut && canChangeSignIn && mcpServerCanAuthenticate(server) ? (
           server.status === "connected" ? (
             <Button
               size="xs"
@@ -748,7 +806,7 @@ function McpServerRow(props: {
               disabled={busy !== null}
               onClick={() => void run("clear-auth")}
             >
-              Sign out
+              <T>Sign out</T>
             </Button>
           ) : (
             <Button
@@ -757,7 +815,7 @@ function McpServerRow(props: {
               disabled={busy !== null}
               onClick={() => void run("authenticate")}
             >
-              Sign in
+              <T>Sign in</T>
             </Button>
           )
         ) : null}
@@ -771,8 +829,10 @@ function McpServerRow(props: {
           }}
         >
           <p className="text-xs text-muted-foreground">
-            Finish signing in in your browser. If it ends on a page that fails to load, paste that
-            page's address here.
+            <T>
+              Finish signing in in your browser. If it ends on a page that fails to load, paste that
+              page's address here.
+            </T>
           </p>
           <div className="flex gap-1.5">
             <Input
@@ -780,14 +840,14 @@ function McpServerRow(props: {
               placeholder="http://localhost:…/callback?code=…"
               value={callbackUrl}
               onChange={(event) => setCallbackUrl(event.target.value)}
-              aria-label={`Sign-in address for ${server.name}`}
+              aria-label={gt("Sign-in address for {server}", { server: server.name })}
             />
             <Button
               size="sm"
               type="submit"
               disabled={busy !== null || callbackUrl.trim().length === 0}
             >
-              Submit
+              <T>Submit</T>
             </Button>
           </div>
         </form>
@@ -812,5 +872,5 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]):
   const error = squashAtomCommandFailure(result);
   return error instanceof Error && error.message.length > 0
     ? error.message
-    : "The provider request failed.";
+    : m(msg("The provider request failed."));
 }

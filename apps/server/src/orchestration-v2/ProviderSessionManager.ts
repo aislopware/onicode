@@ -63,13 +63,8 @@ import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
+import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -552,28 +547,15 @@ export const layerWithOptions = (
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
-        const names = environmentReferenceNames(tools.servers);
-        if (names.length === 0) return tools;
-        const environment = yield* HostProcess.Environment;
-        // Read each time, so a token rotated in the shell profile reaches the next session.
-        const unset = names.filter((name) => environment[name] === undefined);
-        const shell: Partial<Record<string, string>> =
-          unset.length === 0 || Option.isNone(spawner)
-            ? {}
-            : yield* readLoginShellVariables(unset).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-              );
-        const expanded = expandEnvironmentReferences(
-          tools.servers,
-          (name) => environment[name] ?? shell[name],
-        );
-        if (expanded.missing.length > 0) {
+        const expanded = yield* resolveEnvironmentReferences(tools.servers, spawner);
+        if (expanded.servers === tools.servers) return tools;
+        if (expanded.leftOut.length > 0) {
           yield* Effect.logWarning("Left out MCP servers whose environment variables aren't set.", {
             threadId,
-            missing: expanded.missing,
+            leftOut: expanded.leftOut,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills);
+        return agentTools(expanded.servers, tools.disabledSkills, expanded.leftOut);
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;

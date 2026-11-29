@@ -11,6 +11,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -202,10 +203,13 @@ it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows i
           enabled: true,
           url: "https://mcp.linear.app/mcp",
           headers: { Authorization: { stored: true }, "X-Team": "${LINEAR_TEAM}" },
+          // Sessions leave it out until the variable is set.
+          missingVariables: ["LINEAR_TEAM"],
         },
       },
     });
   }).pipe(
+    Effect.provideService(HostProcess.Environment, {}),
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
         Layer.provideMerge(

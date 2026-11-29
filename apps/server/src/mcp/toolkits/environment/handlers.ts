@@ -10,6 +10,7 @@ import {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -18,6 +19,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -45,7 +47,21 @@ export function preferences(settings: ServerSettings) {
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
 /** MCP servers as `oni_mcp_servers_read` shows them: a secret only as `{ stored }`. */
-function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
+const mcpServersView = Effect.fn("EnvironmentToolkit.mcpServersView")(function* (servers: {
+  readonly [name: string]: McpServerEntry;
+}) {
+  const leftOut = yield* leftOutEnvironmentReferences(
+    Object.entries(servers).flatMap(([name, server]) =>
+      server.enabled !== false && server.transport !== undefined
+        ? [{ name, transport: server.transport }]
+        : [],
+    ),
+    yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
+  );
+  const missing = (name: string) => {
+    const missingVariables = leftOut.find((left) => left.name === name)?.missingVariables;
+    return missingVariables === undefined ? {} : { missingVariables };
+  };
   const values = (variables: ReadonlyArray<McpServerVariable>) =>
     Object.fromEntries(
       variables.map((variable) => [
@@ -65,12 +81,18 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                 command: transport.command,
                 args: transport.args,
                 env: values(transport.env),
+                ...missing(name),
               }
-            : { enabled, url: transport.url, headers: values(transport.headers) },
+            : {
+                enabled,
+                url: transport.url,
+                headers: values(transport.headers),
+                ...missing(name),
+              },
       ]),
     ),
   };
-}
+});
 
 type McpValue =
   | string
@@ -257,9 +279,9 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      if (projectId === undefined) return mcpServersView(current.mcpServers);
+      if (projectId === undefined) return yield* mcpServersView(current.mcpServers);
       yield* requireProject(projectId);
-      return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+      return yield* mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
     }),
   ),
   oni_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
@@ -284,7 +306,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           const saved = yield* settings
             .updateProjectMcpServer(projectId, name, entry)
             .pipe(Effect.mapError(unavailable));
-          return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+          return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         }
         const config =
           server === null
@@ -296,7 +318,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const saved = yield* settings
           .updateSettings({ mcpServers: patch })
           .pipe(Effect.mapError(unavailable));
-        return mcpServersView(saved.mcpServers);
+        return yield* mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined
         ? update

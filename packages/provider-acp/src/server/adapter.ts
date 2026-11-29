@@ -497,6 +497,8 @@ interface AcpPromptOutcomeFailure {
   readonly resumeWith?: string;
   /** Maximum automatic resumes on this turn before failing (defaults to 1). */
   readonly maxResumes?: number;
+  /** The model refused the session's tool declarations, as Gemini does for one bad schema. */
+  readonly rejectedToolSchemas?: boolean;
 }
 
 export interface AcpAdapterV2Flavor {
@@ -2123,6 +2125,7 @@ interface ActiveTextSegment {
   dirty: boolean;
   finalAnswer?: boolean;
   interrupted?: boolean;
+  completedAt: DateTime.Utc | null;
 }
 
 interface ActiveTextStream {
@@ -2800,6 +2803,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
+  const ownMcpServerNames = (threadId: ThreadId) =>
+    Effect.map(mcpSessions.read(threadId), McpProviderSession.ownMcpServerNames);
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -2825,6 +2830,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
+  // Tools fingerprints whose user servers the model refused; they stay out until the tools change.
+  const withheldUserMcpServers = new Map<ThreadId, string>();
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
@@ -2832,7 +2839,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         )
       : Effect.gen(function* () {
           yield* mcpSessions.captureToolResults(threadId);
-          const session = yield* mcpSessions.read(threadId);
+          const read = yield* mcpSessions.read(threadId);
+          const session =
+            read?.tools !== undefined &&
+            withheldUserMcpServers.get(threadId) === read.tools.fingerprint
+              ? { ...read, tools: { ...read.tools, servers: [] } }
+              : read;
           const commands = yield* resolveCommands(session);
           return acpMcpContext(
             session,
@@ -2845,6 +2857,47 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
+  const flavorPromptOutcome = flavor.watchPromptOutcome;
+  const watchPromptOutcome =
+    flavorPromptOutcome === undefined
+      ? undefined
+      : Effect.fn("AcpAdapterV2.watchPromptOutcome")(function* (
+          threadId: ThreadId,
+          sessionId: string,
+        ) {
+          const check = yield* flavorPromptOutcome(sessionId);
+          return (
+            result: EffectAcpSchema.PromptResponse,
+            checkOptions?: { readonly retired?: boolean },
+          ): Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined> =>
+            check(result, checkOptions).pipe(
+              Effect.flatMap((outcome) =>
+                Effect.gen(function* () {
+                  if (typeof outcome !== "object" || outcome.rejectedToolSchemas !== true) {
+                    return outcome;
+                  }
+                  const tools = (yield* mcpSessions.read(threadId))?.tools;
+                  // Already without user servers, so they aren't what the model refused.
+                  if (
+                    tools === undefined ||
+                    tools.servers.length === 0 ||
+                    withheldUserMcpServers.get(threadId) === tools.fingerprint
+                  ) {
+                    return outcome;
+                  }
+                  withheldUserMcpServers.set(threadId, tools.fingerprint);
+                  return {
+                    ...outcome,
+                    failure: {
+                      ...outcome.failure,
+                      message: `${outcome.failure.message} Your MCP servers are left out of this thread until its tools change; set "enabled": false on the server with the bad tool in settings.json to bring the others back.`,
+                      retryable: true,
+                    },
+                  };
+                }),
+              ),
+            );
+        });
 
   const readCapabilities = Effect.gen(function* () {
     if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
@@ -4374,7 +4427,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
           const text = segment.text;
-          const now = yield* DateTime.now;
+          // Re-emitting a closed segment, as when it becomes the answer, keeps when it closed.
+          const now = segment.completedAt ?? (yield* DateTime.now);
+          if (completed) segment.completedAt = now;
           const ordinal = yield* resolveItemOrdinal(context, segment.nativeItemId);
           const nodeId = providerNodeId(segment.nativeItemId);
           const turnItemId = providerTurnItemId(segment.nativeItemId);
@@ -4610,8 +4665,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   text: "",
                   emitted: false,
                   dirty: false,
+                  completedAt: null,
                 }
-              : { ...closed, emitted: false, dirty: false };
+              : { ...closed, emitted: false, dirty: false, completedAt: null };
           if (closed === undefined) stream.nextSegment += 1;
           stream.current = segment;
           return segment;
@@ -4851,6 +4907,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         unknownRecord(merged.data.rawOutput)
                       )?._meta,
                     )?.source,
+                    ownServers: yield* ownMcpServerNames(subagent.task.threadId),
                   })),
               toolName:
                 mcpIdentity === undefined
@@ -5082,6 +5139,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         source: unknownRecord(
                           (unknownRecord(rawOutputRecord?.result) ?? rawOutputRecord)?._meta,
                         )?.source,
+                        ownServers: yield* ownMcpServerNames(subagent.task.threadId),
                       }),
                       type: "dynamic_tool",
                       toolName: `${mcpIdentity.server}.${mcpIdentity.tool}`,
@@ -6728,6 +6786,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 source: unknownRecord(
                   (unknownRecord(rawOutputRecord?.result) ?? rawOutputRecord)?._meta,
                 )?.source,
+                ownServers: yield* ownMcpServerNames(context.input.threadId),
               }),
               type: "dynamic_tool",
               toolName,
@@ -12136,9 +12195,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             yield* publishActiveTurn;
             const checkPromptOutcome =
-              flavor.watchPromptOutcome === undefined
+              watchPromptOutcome === undefined
                 ? undefined
-                : yield* flavor.watchPromptOutcome(requestedSessionId);
+                : yield* watchPromptOutcome(context.input.threadId, requestedSessionId);
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
               dispatched: context.promptDispatched,
@@ -12252,9 +12311,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
-                flavor.watchPromptOutcome === undefined
+                watchPromptOutcome === undefined
                   ? undefined
-                  : yield* flavor.watchPromptOutcome(context.nativeThreadId);
+                  : yield* watchPromptOutcome(context.input.threadId, context.nativeThreadId);
               const dispatched = yield* Deferred.make<void, never>();
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,

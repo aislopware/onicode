@@ -58,6 +58,10 @@ const ANTIGRAVITY_CAPACITY_MAX_RETRIES = 5;
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
   /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
+// Gemini refuses the whole request for one tool whose declaration it cannot read, such as an
+// array schema without `items`.
+const REJECTED_TOOL_DECLARATION =
+  /\bGenerateContentRequest\.tools\[\d+\]\.function_declarations\[\d+\]/;
 const RESET_TIMESTAMP = /\bquotaResetTimeStamp:([^\s\]]+)/;
 const RESET_DELAY = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
 // google.rpc.RetryInfo, which plain rate limits carry instead of a quota reset.
@@ -216,6 +220,7 @@ function turnFailure(
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
       readonly maxResumes?: number;
+      readonly rejectedToolSchemas?: boolean;
     }
   | undefined {
   const errorText =
@@ -262,6 +267,19 @@ function turnFailure(
         verificationUrl: verification.metadata?.validation_url,
       }),
     );
+  }
+  if (REJECTED_TOOL_DECLARATION.test(text)) {
+    return {
+      ...reusable(
+        makeProviderFailure({
+          class: "provider_error",
+          message: `Gemini rejected an MCP tool's input schema: ${apiError?.[2]?.trim() ?? REJECTED_TOOL_DECLARATION.exec(text)![0]}`,
+          code: "INVALID_TOOL_SCHEMA",
+          retryable: false,
+        }),
+      ),
+      rejectedToolSchemas: true,
+    };
   }
   const capacityReason = CAPACITY_REASON.exec(text)?.[1];
   if (apiError === null) {

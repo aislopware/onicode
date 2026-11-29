@@ -1787,6 +1787,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   ? mcpToolPresentation({
                       serverName: toolCall.args.providerIdentifier,
                       toolName: toolCall.args.toolName,
+                      ownServers: McpProviderSession.ownMcpServerNames(
+                        yield* mcpSessions.read(active.target.threadId),
+                      ),
                     })
                   : {}),
                 toolName: cursorToolName(toolCall),
