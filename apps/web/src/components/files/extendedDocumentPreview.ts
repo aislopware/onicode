@@ -1,11 +1,8 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@onicode/shared/imageDimensions";
-import { notebookOutputGroups } from "@onicode/shared/notebookOutput";
+import { notebookOutputGroups, notebookStreamText } from "@onicode/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
-import {
-  terminalOutputCollapseRedraws,
-  terminalOutputPlainText,
-} from "@onicode/shared/terminalOutput";
+import { terminalOutputPlainText } from "@onicode/shared/terminalOutput";
 
 import { officeXmlDecoder, type OfficeArchive } from "./officeArchive";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
@@ -588,9 +585,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             return {
               kind: "text" as const,
               // The cap applies to the merged stream, not to each saved record of it.
-              text: terminalOutputCollapseRedraws(
-                terminalOutputPlainText(notebookText(group.text)),
-              ),
+              text: notebookStreamText(notebookText(group.text)),
             };
           }
           const output = record(group.output);
@@ -604,16 +599,16 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           }
           const html = notebookText(data["text/html"]);
           if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
-          const plain = terminalOutputPlainText(
-            notebookText(
-              output.text ??
-                data["text/plain"] ??
-                data["text/markdown"] ??
-                tracebackLines(output.traceback),
-            ),
+          const raw = notebookText(
+            output.text ??
+              data["text/plain"] ??
+              data["text/markdown"] ??
+              tracebackLines(output.traceback),
           );
           const text =
-            output.output_type === "stream" ? terminalOutputCollapseRedraws(plain) : plain;
+            output.output_type === "stream"
+              ? notebookStreamText(raw)
+              : terminalOutputPlainText(raw);
           if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
           const summary = [output.ename, output.evalue]
             .filter((part) => typeof part === "string")
