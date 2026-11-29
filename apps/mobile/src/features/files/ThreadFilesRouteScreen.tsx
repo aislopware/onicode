@@ -430,7 +430,11 @@ function FileContent(props: {
         </FilePreviewNotice>
       ) : null}
       {props.activeMode === "preview" && delimiter ? (
-        <DelimitedFilePreview table={parseDelimitedPreview(props.fileContents, delimiter)} />
+        <DelimitedFilePreview
+          table={parseDelimitedPreview(props.fileContents, delimiter, {
+            inputComplete: !props.truncated,
+          })}
+        />
       ) : props.activeMode === "preview" && isMarkdown ? (
         // Images the agent rewrites reload, as they do in the chat.
         <WorkspaceMutationIdProvider
