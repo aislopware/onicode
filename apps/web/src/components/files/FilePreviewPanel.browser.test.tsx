@@ -4,7 +4,6 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
-  type ClientSettings,
   type ProjectReadFileResult,
   type ScopedThreadRef,
 } from "@onicode/contracts";
@@ -14,6 +13,7 @@ import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { loadSharedHighlighter } from "../../../test/highlighter";
+import { testLocale } from "../../../test/locale";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "~/composerDraftStore";
 import appCss from "~/index.css?inline";
@@ -210,14 +210,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
-import {
-  __resetClientSettingsPersistenceForTests,
-  updateClientSettings,
-} from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
-import { startI18n, whenLocaleReady } from "~/i18n/runtime";
-import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
@@ -2637,41 +2630,16 @@ it("highlights Jupyter kernel languages while keeping labels and raw cells plain
 
 it("groups a truncated preview's byte count in the app language, not the browser's", async () => {
   await using _settings = setup();
-  const { persistence } = ensureLocalApi();
-  let savedSettings: ClientSettings | null = null;
-  using _readSettings = vi
-    .spyOn(persistence, "getClientSettings")
-    .mockImplementation(async () => savedSettings);
-  using _writeSettings = vi
-    .spyOn(persistence, "setClientSettings")
-    .mockImplementation(async (settings) => {
-      savedSettings = settings;
-    });
-  __resetClientSettingsPersistenceForTests();
-  const setLanguage = async (language: string) => {
-    await act(async () => {
-      await updateClientSettings({ language });
-      await whenLocaleReady();
-    });
+  using _locale = await testLocale("de");
+  state.file = {
+    relativePath: "flow.mmd",
+    contents: "graph TD\n  A --> B\n",
+    byteLength: 2_345_678,
+    truncated: true,
   };
-  try {
-    startI18n();
-    await setLanguage("de");
-    state.file = {
-      relativePath: "flow.mmd",
-      contents: "graph TD\n  A --> B\n",
-      byteLength: 2_345_678,
-      truncated: true,
-    };
-    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
-    const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
-    await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
-  } finally {
-    await setLanguage("en");
-    __resetClientSettingsPersistenceForTests();
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
-  }
+  await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+  const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+  await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
 });
 
 it("selects only notebook content on Cmd/Ctrl+A", async () => {

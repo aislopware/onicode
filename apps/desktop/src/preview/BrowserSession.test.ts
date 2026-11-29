@@ -165,12 +165,28 @@ const trustCertificateButton = (options: Electron.MessageBoxOptions): number => 
   return index;
 };
 
+// Node has no `process.versions.chrome`; the layer reads it as Electron's engine version.
+const CHROME_VERSION = "146.0.7680.216";
+
 describe("BrowserSession", () => {
   beforeEach(() => {
     sessions.clear();
     appListeners.clear();
     storage.root = "";
+    electronApp.userAgentFallback = "";
+    electronApp.preferredSystemLanguages = [];
+    defaultSession.setUserAgent.mockReset();
+    const chromeVersion = Object.getOwnPropertyDescriptor(process.versions, "chrome");
+    Object.defineProperty(process.versions, "chrome", {
+      value: CHROME_VERSION,
+      configurable: true,
+      enumerable: true,
+    });
     showErrorBox.mockReset();
+    showMessageBox.mockReset();
+    getMediaAccessStatus.mockReset();
+    askForMediaAccess.mockReset();
+    fromWebContents.mockReset();
     fromPartition.mockReset();
     fromPartition.mockImplementation((partition: string) => {
       const browserSession = {
@@ -195,6 +211,10 @@ describe("BrowserSession", () => {
       sessions.set(partition, browserSession);
       return browserSession;
     });
+    return () => {
+      if (chromeVersion === undefined) Reflect.deleteProperty(process.versions, "chrome");
+      else Object.defineProperty(process.versions, "chrome", chromeVersion);
+    };
   });
 
   it.effect("derives deterministic partitions and memoizes sessions", () =>
@@ -270,7 +290,6 @@ describe("BrowserSession", () => {
           ),
         ),
       ),
-      Effect.ensuring(Effect.sync(() => (electronApp.preferredSystemLanguages = []))),
     ),
   );
 
@@ -282,22 +301,16 @@ describe("BrowserSession", () => {
       for (const browserSession of sessions.values()) {
         assert.strictEqual(browserSession.setSpellCheckerLanguages.mock.calls.length, 0);
       }
-    }).pipe(
-      Effect.provide(layerDarwin),
-      Effect.ensuring(Effect.sync(() => (electronApp.preferredSystemLanguages = []))),
-    ),
+    }).pipe(Effect.provide(layerDarwin)),
   );
 
   it.effect("presents preview sessions and their workers as Chrome, not Electron", () =>
     Effect.gen(function* () {
       const nativeUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Onicode(Alpha)/0.0.33 Chrome/146.0.7680.216 Electron/41.5.0 Safari/537.36";
-      const chromeUserAgent = BrowserSession.chromeUserAgent(
-        nativeUserAgent,
-        process.versions.chrome ?? "",
-      );
+      const chromeUserAgent =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
       electronApp.userAgentFallback = nativeUserAgent;
-      defaultSession.setUserAgent.mockReset();
       fromPartition.mockReset();
       fromPartition.mockImplementation((partition: string) => {
         // Like Electron, a new session starts from the app-wide fallback.
@@ -383,7 +396,7 @@ describe("BrowserSession", () => {
         return response;
       };
       const hints = BrowserSession.lowEntropyClientHints(
-        process.versions.chrome ?? "",
+        CHROME_VERSION,
         yield* HostProcess.Platform,
       );
 
