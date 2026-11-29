@@ -1,12 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
+  canHideHostPressureUntilClear,
+  type HostPressureHide,
+  HostPressureDismissals,
+  hideHostPressure,
+  shownHostPressureKinds,
+} from "@onicode/client-runtime/host-pressure-dismissals";
+import {
   type EnvironmentId,
+  HOST_PRESSURE_KINDS,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
   hostPressureRanking,
-  severeHostPressureKinds,
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -16,6 +23,8 @@ import { memo, useState } from "react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { hostPressuresAtom } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -30,7 +39,11 @@ type Strained = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly pressure: HostPressure;
+  /** Severe kinds this device has not hidden, most actionable first. */
+  readonly kinds: ReadonlyArray<HostPressureKind>;
 };
+
+const DISMISSALS_KEY = "onicode:host-pressure-dismissals";
 
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
@@ -40,10 +53,15 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const [open, setOpen] = useState(false);
   const configs = useServerConfigs();
   const pressures = useAtomValue(hostPressuresAtom);
+  const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
+  // A timed hide ends on the minute it is due.
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
     const pressure = pressures.get(environmentId);
-    return pressure !== undefined && severeHostPressureKinds(pressure).length > 0
-      ? [{ environmentId, label: config.environment.label, pressure }]
+    if (pressure === undefined) return [];
+    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
+    return kinds.length > 0
+      ? [{ environmentId, label: config.environment.label, pressure, kinds }]
       : [];
   });
   const close = () => {
@@ -56,12 +74,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const pillTitle =
     only === null
       ? machinesTitle(gt, strained)
-      : kindTitle(
-          gt,
-          severeHostPressureKinds(only.pressure)[0]!,
-          configs.size > 1 ? only.label : null,
-        );
-  const Icon = KIND_ICONS[titleGroup(severeHostPressureKinds(strained[0]!.pressure)[0]!)];
+      : kindTitle(gt, only.kinds[0]!, configs.size > 1 ? only.label : null);
+  const Icon = KIND_ICONS[titleGroup(strained[0]!.kinds[0]!)];
+  // The click time, not the minute tick, so an hour is a full hour.
+  const hide = (choice: HostPressureHide) => {
+    setOpen(false);
+    setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
+  };
   // Onicode keeps status warnings to an icon in the sidebar's icon row, not a full-width pill.
   return (
     <SidebarMenuItem className="shrink-0">
@@ -91,7 +110,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           ) : (
             <>
               <KindExplanations
-                kinds={severeHostPressureKinds(only.pressure)}
+                kinds={only.kinds}
                 pressure={only.pressure}
                 machineName={configs.size > 1 ? only.label : null}
               />
@@ -102,7 +121,23 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
               />
             </>
           )}
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
+            <span className="text-muted-foreground">
+              <T>Dismiss notice</T>
+            </span>
+            {canHideHostPressureUntilClear(strained) ? (
+              <InlineButton onClick={() => hide("untilClear")}>
+                <T>Until it clears</T>
+              </InlineButton>
+            ) : null}
+            <InlineButton onClick={() => hide("hour")}>
+              <T>For 1 hour</T>
+            </InlineButton>
+            <InlineButton onClick={() => hide("tomorrow")}>
+              <T>Until tomorrow</T>
+            </InlineButton>
+          </div>
+          <div className="mt-2">
             <InlineButton
               tone="muted"
               onClick={() => {
@@ -126,9 +161,7 @@ const KIND_ICONS = { memory: MemoryStickIcon, disk: HardDriveIcon, cpu: CpuIcon 
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
-  const groups = new Set(
-    strained.map((entry) => titleGroup(severeHostPressureKinds(entry.pressure)[0]!)),
-  );
+  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
   if (groups.size > 1) return gt("{count} machines need attention", { count });
   switch ([...groups][0]!) {
     case "memory":
@@ -207,8 +240,8 @@ function MachinesDetails(props: {
   readonly onNavigate: () => void;
 }) {
   const gt = useGT();
-  const kinds = (["memory", "disk", "cpu", "io"] as const).filter((kind) =>
-    props.strained.some((entry) => entry.pressure[kind] === "severe"),
+  const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
+    props.strained.some((entry) => entry.kinds.includes(kind)),
   );
   return (
     <>
@@ -218,9 +251,7 @@ function MachinesDetails(props: {
           <p className="truncate text-xs font-medium">{entry.label}</p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
-              {severeHostPressureKinds(entry.pressure)
-                .map((kind) => kindTitle(gt, kind, null))
-                .join(" · ")}
+              {entry.kinds.map((kind) => kindTitle(gt, kind, null)).join(" · ")}
             </p>
           ) : null}
           <AgentList

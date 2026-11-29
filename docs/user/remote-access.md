@@ -133,6 +133,13 @@ stop an agent there to free the machine for the rest; their threads also show a 
 icon in the thread list. On Windows, and on Linux without pressure stall information,
 memory warns when little of it is left available.
 
+On desktop, the details let you dismiss the notice until the problem clears, for an hour,
+or until tomorrow. Dismissing lasts only on that device, and a different problem always
+shows. A notice dismissed until the problem clears shows again if the problem comes back
+later, or if no device was connected to that machine for a while. The thread warning icons
+stay. A machine on an older Onicode version can't tell when a problem clears, so only the
+timed choices are offered.
+
 ### Balance new threads across machines
 
 Auto balance is off by default. On desktop, enable it in
