@@ -9,7 +9,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useDeadlinePassed } from "../../lib/clock";
-import { type HostPressureAlert, hostPressureAlertAtom } from "../../state/presentation";
+import { hostPressureAlertAtom } from "../../state/host-pressure";
+import type { HostPressureAlert } from "../../state/host-pressure-alert";
 import { useWorkspaceState } from "../../state/workspace";
 import { hostPressureAlertKind, hostPressureAlertTitle } from "./hostPressureTitles";
 import {
