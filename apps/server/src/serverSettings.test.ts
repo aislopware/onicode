@@ -2306,6 +2306,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           docs: { enabled: false },
         },
       });
+
+      const removed = yield* serverSettings.updateProjectMcpServer(project, "docs", null);
+      assert.deepStrictEqual(
+        Object.keys(removed.projectSettingsOverrides[project]?.mcpServers ?? {}),
+        ["linear"],
+      );
+
+      // Removing the last server drops the key, and an entry left empty goes with it.
+      const other = ProjectId.make("project-other");
+      yield* serverSettings.updateProjectMcpServer(other, "docs", { enabled: false });
+      const cleared = yield* serverSettings.updateProjectMcpServer(other, "docs", null);
+      assert.isUndefined(cleared.projectSettingsOverrides[other]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
