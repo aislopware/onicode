@@ -5180,5 +5180,5 @@ ba05524fe9	take	kept Onicode settings file identity check beside upstream's lock
 45099f95e1	take	adopted upstream lowercase -o split over Onicode [oO] letters fix; kept both test rows
 b1b92ca6fa	take	taken as is
 94e4f67a9b	take	taken as is
-e207a1a9e6	take	test only: kept Onicode equivalent toLocaleString(locale) fix
-939b0f9e5e	take	merged upstream || exit guard into Onicode programAfterSkippedCommand logic; kept both test sets
+e207a1a9e6	take	test only; kept Onicode's toLocaleString(locale) count format: equivalent and builds no Intl.NumberFormat per render
+939b0f9e5e	take	added upstream || exit guard; kept Onicode's programAfterSkippedCommand: upstream returns null for `true || x; y` and `false && x || y`, Onicode finds the program that runs
