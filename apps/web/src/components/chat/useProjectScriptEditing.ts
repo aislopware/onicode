@@ -6,6 +6,7 @@ import type {
   ProjectId,
   ProjectScript,
   EnvironmentId,
+  ServerSettings,
 } from "@onicode/contracts";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@onicode/contracts";
 import type { UnifiedSettings } from "@onicode/contracts/settings";
@@ -20,6 +21,7 @@ import { resolveProjectScripts } from "@onicode/shared/projectScripts";
 import { projectOverridesPatch } from "@onicode/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { useRef } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   decodeProjectScriptKeybindingRule,
@@ -45,11 +47,31 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 export function useProjectScriptEditing(input: {
   readonly environmentId: EnvironmentId;
   readonly project: EnvironmentProject | null;
-  readonly scripts: ReadonlyArray<ProjectScript>;
   readonly settings: UnifiedSettings;
 }) {
-  const { environmentId, project, scripts, settings } = input;
+  const { environmentId, project } = input;
   const allProjects = useProjects();
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const acknowledged = useRef<{
+    environmentId: EnvironmentId;
+    streamed: ServerSettings | null;
+    settings: ServerSettings;
+  } | null>(null);
+  // Each change starts from the last one's saved list, so quick imports do not overwrite each other.
+  const enqueue = <A>(run: () => Promise<A>): Promise<A> => {
+    const next = queue.current.then(run);
+    queue.current = next.catch(() => undefined);
+    return next;
+  };
+  const latestSettings = () => {
+    const streamed = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    const saved = acknowledged.current;
+    // Keep the acknowledged write until the config stream catches up with the RPC reply.
+    if (saved?.environmentId === environmentId && saved.streamed === streamed) {
+      return saved.settings;
+    }
+    return streamed ?? input.settings;
+  };
   const updateProjectScriptSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
   });
@@ -60,6 +82,7 @@ export function useProjectScriptEditing(input: {
     reportFailure: false,
   });
   const persistProjectScripts = async (input: {
+    settings: ServerSettings;
     projectId: ProjectId;
     projectCwd: string;
     previousScripts: ReadonlyArray<ProjectScript>;
@@ -68,6 +91,7 @@ export function useProjectScriptEditing(input: {
     keybindingCommand: KeybindingCommand | null;
     onSettingsSaved?: () => void;
   }): Promise<AtomCommandResult<void, unknown>> => {
+    const { settings } = input;
     const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
     const previousKeybinding = keybindingValueForCommand(
       serverConfig?.keybindings ?? [],
@@ -96,34 +120,39 @@ export function useProjectScriptEditing(input: {
           command: input.keybindingCommand,
         })
       : null;
-    const updateResult = mapAtomCommandResult(
-      await updateProjectScriptSettings({
-        environmentId,
-        input: {
-          patch:
-            serverConfig?.environment.capabilities.projectSettingsOverrides === true
-              ? projectOverridesPatch(
-                  [
-                    {
-                      projectId: input.projectId,
-                      keys: ["defaultProjectScripts"],
-                      next: {
-                        ...settings.projectSettingsOverrides[input.projectId],
-                        defaultProjectScripts: input.nextScripts,
-                      },
+    const settingsResult = await updateProjectScriptSettings({
+      environmentId,
+      input: {
+        patch:
+          serverConfig?.environment.capabilities.projectSettingsOverrides === true
+            ? projectOverridesPatch(
+                [
+                  {
+                    projectId: input.projectId,
+                    keys: ["defaultProjectScripts"],
+                    next: {
+                      ...settings.projectSettingsOverrides[input.projectId],
+                      defaultProjectScripts: input.nextScripts,
                     },
-                  ],
-                  serverConfig.environment.capabilities.projectSettingsOverrideKeys === true,
-                )
-              : {
-                  projectScriptOverrides: {
-                    [input.projectId]: input.nextScripts,
                   },
+                ],
+                serverConfig.environment.capabilities.projectSettingsOverrideKeys === true,
+              )
+            : {
+                projectScriptOverrides: {
+                  [input.projectId]: input.nextScripts,
                 },
-        },
-      }),
-      () => undefined,
-    );
+              },
+      },
+    });
+    if (settingsResult._tag === "Success") {
+      acknowledged.current = {
+        environmentId,
+        streamed: appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+        settings: settingsResult.value,
+      };
+    }
+    const updateResult = mapAtomCommandResult(settingsResult, () => undefined);
     if (updateResult._tag === "Failure") {
       return updateResult;
     }
@@ -206,6 +235,8 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
+    const settings = latestSettings();
+    const scripts = resolveProjectScripts(settings, project);
     const nextId = nextProjectScriptId(input.name, [
       ...scripts.map((script) => script.id),
       ...projectScriptIdsInEnvironment(
@@ -220,6 +251,7 @@ export function useProjectScriptEditing(input: {
     ];
 
     return persistProjectScripts({
+      settings,
       projectId: project.id,
       projectCwd: project.workspaceRoot,
       previousScripts: scripts,
@@ -238,6 +270,8 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
+    const settings = latestSettings();
+    const scripts = resolveProjectScripts(settings, project);
     const hasScript = scripts.some((script) => script.id === scriptId);
     if (!hasScript && !retryingCreation) {
       return AsyncResult.failure(Cause.fail(new Error(m(msg("Script not found.")))));
@@ -251,6 +285,7 @@ export function useProjectScriptEditing(input: {
     );
 
     return persistProjectScripts({
+      settings,
       projectId: project.id,
       projectCwd: project.workspaceRoot,
       previousScripts: currentScripts,
@@ -265,11 +300,14 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
+    const settings = latestSettings();
+    const scripts = resolveProjectScripts(settings, project);
     const nextScripts = scripts.filter((script) => script.id !== scriptId);
 
     const deletedName = scripts.find((s) => s.id === scriptId)?.name;
 
     const result = await persistProjectScripts({
+      settings,
       projectId: project.id,
       projectCwd: project.workspaceRoot,
       previousScripts: scripts,
@@ -300,8 +338,14 @@ export function useProjectScriptEditing(input: {
     return result;
   };
   return {
-    saveProjectScript: useStableCallback(saveProjectScript),
-    updateProjectScript: useStableCallback(updateProjectScript),
-    deleteProjectScript: useStableCallback(deleteProjectScript),
+    saveProjectScript: useStableCallback((...args: Parameters<typeof saveProjectScript>) =>
+      enqueue(() => saveProjectScript(...args)),
+    ),
+    updateProjectScript: useStableCallback((...args: Parameters<typeof updateProjectScript>) =>
+      enqueue(() => updateProjectScript(...args)),
+    ),
+    deleteProjectScript: useStableCallback((...args: Parameters<typeof deleteProjectScript>) =>
+      enqueue(() => deleteProjectScript(...args)),
+    ),
   };
 }
