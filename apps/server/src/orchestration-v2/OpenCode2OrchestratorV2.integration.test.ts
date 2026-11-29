@@ -60,10 +60,14 @@ const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry
 });
 const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntry =>
   entry.type === "runtime_exit" ? entry : { ...entry, label };
-/** MCP rules are last-match-wins; allow this thread after denying all Onicode servers. */
+/**
+ * MCP rules are last-match-wins; allow this thread after denying all Onicode servers.
+ * No thread's own MCP servers are allowed, since these threads have none.
+ */
 const mcpRules = (name: string) => [
   { action: "onicode-*", resource: "*", effect: "deny" },
   { action: `onicode-thread_${name}_*`, resource: "*", effect: "allow" },
+  { action: "oniu-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 
