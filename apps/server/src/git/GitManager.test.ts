@@ -8361,7 +8361,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const page = yield* git.listRefs({
           cwd: repoDir,
           refKind: "local",
-          query: localBranch,
+          // Partial, since an exact match always leads the page.
+          query: "pagination",
           refresh: true,
         });
         expect(page.nextCursor !== null).toBe(padding > 0);
