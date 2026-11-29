@@ -3321,6 +3321,286 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // A child idled for its report and then sent a follow-up works again, so the turn waits for it,
+  // and its next report replaces the first.
+  it.effect("shows an idled detached subagent at work again when a follow-up wakes it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-antigravity-kids-",
+      });
+      const records = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const write = (directory: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+            ),
+          );
+      const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+        const directory = records("child-1", "logs");
+        return fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(
+                path.join(directory, "transcript.jsonl"),
+                `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+              ),
+            ),
+          );
+      };
+      const firstReply = {
+        step_index: 1,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: "Found it.",
+      };
+      yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
+      yield* write(records("child-1", "messages"), "launch.json", {
+        sender: "mock-session-1",
+        sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
+      });
+      const opened = yield* openSessionWithRunningCommand({}, profile, {
+        agentVersion: "1.5.11",
+        holdsFirstPrompt: false,
+      });
+      const { session, providerThread, usage, send, startTurn, until, throughPromptSettled } =
+        opened;
+      yield* startTurn(1, false);
+      const prompt = yield* throughPromptSettled;
+      const providerTurnId = prompt.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* TestClock.adjust("10 minutes");
+      yield* session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-antigravity-steer"),
+          text: "Ask the researcher to check the footnotes too",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      const subagentsUntil = (marker: string) =>
+        until((event) => JSON.stringify(event).includes(marker)).pipe(
+          Effect.map((events) =>
+            events.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : [])),
+          ),
+        );
+      // agy marks what it delivered, so the reports raise no pending reply of their own.
+      const parentRead = (...names: ReadonlyArray<string>) =>
+        write(
+          records("mock-session-1", "messages"),
+          "read.json",
+          Object.fromEntries(names.map((name) => [name, true])),
+        );
+
+      yield* writeTranscript([firstReply]);
+      yield* write(records("mock-session-1", "messages"), "report.json", {
+        sender: "child-1",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-11-28T10:00:01.000000Z",
+        content: "Found it.",
+      });
+      yield* parentRead("report");
+      yield* send(usage);
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Sending the researcher the footnotes." },
+      });
+      const idled = (yield* subagentsUntil("Sending the researcher the footnotes.")).at(-1);
+      assert.equal(idled?.status, "idle");
+      assert.equal(idled?.result, "Found it.");
+
+      yield* write(records("child-1", "messages"), "followup.json", {
+        sender: "mock-session-1",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-11-28T10:00:02.000000Z",
+        content: "Also check the footnotes",
+        sourceMetadata: { tool: { toolCall: { id: "call_followup", name: "send_message" } } },
+      });
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_followup",
+        kind: "other",
+        title: "Run send_message",
+        status: "completed",
+        rawInput: { Recipient: "child-1", Message: "Also check the footnotes" },
+      });
+      yield* send(usage);
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "The researcher is on it." },
+      });
+      // A reply end leaves the text segment open, so this chunk lands in its coalesced flush.
+      yield* TestClock.adjust("50 millis");
+      const revived = (yield* subagentsUntil("The researcher is on it.")).at(-1);
+      assert.equal(
+        revived?.status,
+        "running",
+        "the follow-up puts the idled subagent back to work",
+      );
+      assert.isNull(revived?.result ?? null);
+
+      yield* writeTranscript([
+        firstReply,
+        {
+          step_index: 2,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content:
+            "<SYSTEM_MESSAGE>\n[Message] sender=mock-session-1 priority=MESSAGE_PRIORITY_HIGH content=Also check the footnotes\n</SYSTEM_MESSAGE>",
+        },
+        {
+          step_index: 3,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "The footnotes check out.",
+        },
+      ]);
+      yield* write(records("child-1", "messages"), "read.json", { followup: true });
+      yield* write(records("mock-session-1", "messages"), "report-2.json", {
+        sender: "child-1",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-11-28T10:00:03.000000Z",
+        content: "The footnotes check out.",
+      });
+      yield* parentRead("report", "report-2");
+      yield* send(usage);
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "The researcher checked the footnotes." },
+      });
+      yield* TestClock.adjust("50 millis");
+      const idledAgain = (yield* subagentsUntil("The researcher checked the footnotes.")).at(-1);
+      assert.equal(idledAgain?.status, "idle");
+      assert.equal(
+        idledAgain?.result,
+        "The footnotes check out.",
+        "the second report replaces the first",
+      );
+
+      yield* opened.releaseSteer;
+      const terminal = (yield* until((event) => event.type === "turn.terminal")).at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // A child that idled when its turn ended and gets a follow-up in the next turn works under that
+  // turn, which waits for its report.
+  it.effect("tracks a follow-up sent in a later turn to a detached subagent idled earlier", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-antigravity-kids-",
+      });
+      const records = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const write = (directory: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+            ),
+          );
+      yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
+      yield* write(records("child-1", "messages"), "launch.json", {
+        sender: "mock-session-1",
+        sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
+      });
+      // The child reports while turn 1's prompt runs, so turn 1 ends with it idle.
+      yield* write(records("mock-session-1", "messages"), "report.json", {
+        sender: "child-1",
+        timestamp: "2026-11-28T10:00:01.000000Z",
+        content: "Found it.",
+      });
+      const opened = yield* openSessionWithRunningCommand({}, profile);
+      const { usage, send, startTurn, until } = opened;
+      const subagents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        events.flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : []));
+      yield* startTurn(1, false);
+      const firstTurn = yield* until((event) => event.type === "turn.terminal");
+      assert.equal(subagents(firstTurn).at(-1)?.status, "idle");
+
+      yield* startTurn(2, false);
+      yield* write(records("child-1", "messages"), "followup.json", {
+        sender: "mock-session-1",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-11-28T10:00:02.000000Z",
+        content: "Also check the footnotes",
+        sourceMetadata: { tool: { toolCall: { id: "call_followup", name: "send_message" } } },
+      });
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_followup",
+        kind: "other",
+        title: "Run send_message",
+        status: "completed",
+        rawInput: { Recipient: "child-1", Message: "Also check the footnotes" },
+      });
+      yield* send(usage);
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "The researcher is on it." },
+      });
+      // A reply end leaves the text segment open, so this chunk lands in its coalesced flush.
+      yield* TestClock.adjust("50 millis");
+      const revived = subagents(
+        yield* until((event) => JSON.stringify(event).includes("The researcher is on it.")),
+      ).at(-1);
+      assert.equal(
+        revived?.status,
+        "running",
+        "the follow-up puts the idled subagent back to work",
+      );
+      assert.equal(
+        revived?.runId,
+        RunId.make("run-antigravity-wake-2"),
+        "it works under the turn that woke it",
+      );
+
+      // Turn 2's prompt ends with the child still at work, so the turn stays open for its report.
+      yield* opened.releaseSteer;
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed",
+      );
+      yield* write(records("child-1", "messages"), "read.json", { followup: true });
+      yield* write(records("mock-session-1", "messages"), "report-2.json", {
+        sender: "child-1",
+        timestamp: "2026-11-28T10:00:03.000000Z",
+        content: "The footnotes check out.",
+      });
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "The researcher checked the footnotes." },
+      });
+      yield* send(usage);
+      yield* TestClock.adjust("3 seconds");
+      const rest = yield* until((event) => event.type === "turn.terminal");
+      const terminal = rest.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      assert.include(
+        JSON.stringify(rest),
+        "The researcher checked the footnotes.",
+        "turn 2 waits for the woken subagent's report",
+      );
+      assert.equal(subagents(rest).at(-1)?.status, "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report
   // lands in the parent's inbox with no session update. Only the agent's own reply follows.
   it.effect.each([
