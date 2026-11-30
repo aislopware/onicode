@@ -5631,3 +5631,4 @@ fb8bd606a0	take	taken as is (import conflict only)
 19bdbf778e	take	taken, kept Onicode's onicode:// deep link (no hosted app URL)
 ed1decaa86	take	taken as is
 77eb399f8e	take	taken as is
+6d4a83b4fb	take	taken; the oversized-query NFC goes into Onicode's shared boundedPullRequestHostSearch (used by the completion key and both PR list filters) instead of inlining it in pullRequestCompletionKey

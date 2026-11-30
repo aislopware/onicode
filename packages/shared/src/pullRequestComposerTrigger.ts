@@ -76,7 +76,9 @@ const MAX_HOST_SEARCH_UNITS = 100;
  * `query` cut to the 100 code units a host search takes, without ending on half a surrogate pair:
  * a lone surrogate fails the host's search.
  */
-export function boundedPullRequestHostSearch(query: string): string {
+export function boundedPullRequestHostSearch(raw: string): string {
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query = raw.length > MAX_HOST_SEARCH_UNITS ? raw.normalize("NFC") : raw;
   const end = splitsSurrogatePair(query, MAX_HOST_SEARCH_UNITS)
     ? MAX_HOST_SEARCH_UNITS - 1
     : MAX_HOST_SEARCH_UNITS;
@@ -104,9 +106,12 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
-/** Case-folds completion text; final sigma "ς" lowercases apart from "σ", so it is merged. */
+/**
+ * Case-folds completion text into NFC so decomposed accents match precomposed ones; final sigma
+ * "ς" lowercases apart from "σ", so it is merged.
+ */
 export function foldPullRequestCompletionSearch(text: string): string {
-  return text.toLowerCase().replace(/ς/g, "σ");
+  return text.toLowerCase().normalize("NFC").replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
