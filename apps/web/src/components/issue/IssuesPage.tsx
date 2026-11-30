@@ -5,6 +5,7 @@ import {
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
+  issueMoreFailureForHost,
   issueFilterScopes,
   issuePageLoading,
   issueTrackerKey,
@@ -651,7 +652,7 @@ export function IssuesPage() {
             })}
             {group.more.map((environmentId) => {
               const page = held.get(environmentId);
-              const moreFailure = page?.moreFailure ?? null;
+              const moreFailure = page ? issueMoreFailureForHost(page, group.tracker.host) : null;
               const loading = page !== undefined && issuePageLoading(page, group.tracker.host);
               // One read runs per environment, so another tracker's page waits for it.
               const busy = page === undefined || issuePageLoading(page);
