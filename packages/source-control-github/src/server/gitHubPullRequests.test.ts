@@ -11,7 +11,7 @@ it("names a fork's head repository from its owner when gh leaves nameWithOwner o
         number: 642,
         title: "fix: use commit as the default git action without origin",
         url: "https://github.com/aislopware/onicode/pull/642",
-        baseRefName: "main",
+        baseRefName: "main\u00a0",
         headRefName: "fix/git-action-default-without-origin",
         isCrossRepository: true,
         headRepository: { id: "R_1", name: "onicode" },
@@ -21,6 +21,8 @@ it("names a fork's head repository from its owner when gh leaves nameWithOwner o
   );
 
   expect(Result.getOrThrow(decoded)[0]).toMatchObject({
+    // A nonbreaking space is part of a branch name, as Git sees it.
+    baseRefName: "main\u00a0",
     headRepositoryNameWithOwner: "binbandit/onicode",
     headRepositoryOwnerLogin: "binbandit",
   });

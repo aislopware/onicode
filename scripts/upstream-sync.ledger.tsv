@@ -5574,3 +5574,4 @@ bc7396c218	take	taken as is
 41b21deb20	take	kept Onicode's bigint-nanosecond bounds (already exact); ported tests, expecting the exact 120000.0 rather than upstream's float-rounded 120007.7
 b845e0c96d	take	taken; tests placed in Onicode's skipIf(windows) and install.sh describe blocks
 67dce2868b	take	taken as is
+e74385e4c2	take	taken; also applied to GitHub's gh CLI pull request decoder (upstream left baseRefName trimming the nonbreaking space there)
