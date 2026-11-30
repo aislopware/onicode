@@ -5,6 +5,7 @@ import { View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { ONICODE_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
+import { OniWordmark } from "./OniMark";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 
 const STAGE_LABEL =
@@ -31,7 +32,7 @@ export function BrandMark(props: { readonly compact?: boolean }) {
       />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-oni-bold tracking-[-0.4px] text-foreground">Onicode</Text>
+          <OniWordmark unit={1} />
           {stageLabel !== null ? (
             <View className="rounded-full bg-subtle px-2 py-1">
               <Text className="text-3xs font-oni-bold tracking-[1.1px] uppercase text-foreground-muted">

@@ -203,14 +203,10 @@ function AgentActivity(
     </HStack>
   );
 
-  // Image views only honor `resizable` directly (frame/foregroundStyle are
-  // dropped), so we size it via a container frame the resizable image fills and
-  // tint it through the container's foreground style, which the template image
-  // inherits.
-  const renderLogo = (height: number, color: Foreground, modifiers: typeof linkModifiers = []) => (
-    <HStack
-      modifiers={[frame({ width: height * 1.5, height }), foregroundStyle(color), ...modifiers]}
-    >
+  // Image views honor only `resizable` directly, so a container frame sizes the image and its
+  // foreground style tints it. The oni is 16 × 14 cells, one point per cell to stay square.
+  const renderLogo = (color: Foreground, modifiers: typeof linkModifiers = []) => (
+    <HStack modifiers={[frame({ width: 16, height: 14 }), foregroundStyle(color), ...modifiers]}>
       <Image assetName="OniMark" modifiers={[resizable()]} />
     </HStack>
   );
@@ -303,7 +299,7 @@ function AgentActivity(
     banner: (
       <VStack alignment="leading" spacing={10} modifiers={[padding({ all: 14 }), ...linkModifiers]}>
         <HStack spacing={8} alignment="center">
-          {renderMarkColumn(renderLogo(12, secondaryForeground))}
+          {renderMarkColumn(renderLogo(secondaryForeground))}
           {renderEnvironment()}
           <Spacer minLength={10} />
           {renderSummary(true)}
@@ -323,7 +319,7 @@ function AgentActivity(
         <HStack spacing={6} alignment="center">
           {hero
             ? renderGlyph(phaseSymbol(hero.phase), 14, accent)
-            : renderLogo(12, secondaryForeground)}
+            : renderLogo(secondaryForeground)}
           {renderSummary(false)}
           <Spacer minLength={6} />
         </HStack>
@@ -340,7 +336,7 @@ function AgentActivity(
         ) : null}
       </VStack>
     ),
-    compactLeading: renderLogo(14, accent, linkModifiers),
+    compactLeading: renderLogo(accent, linkModifiers),
     // The glyph names the most pressing state, and a number joins it only when it covers several.
     compactTrailing: (
       <HStack
@@ -366,11 +362,11 @@ function AgentActivity(
     ),
     minimal: hero
       ? renderGlyph(phaseSymbol(hero.phase), 15, accent, linkModifiers)
-      : renderLogo(11, accent, linkModifiers),
+      : renderLogo(accent, linkModifiers),
     // The mark stays where the compact view has it, and the state stays on the trailing side.
     expandedLeading: (
       <HStack spacing={8} alignment="center" modifiers={[padding({ leading: 6, vertical: 4 })]}>
-        {renderMarkColumn(renderLogo(12, accent))}
+        {renderMarkColumn(renderLogo(accent))}
         {renderEnvironment()}
       </HStack>
     ),

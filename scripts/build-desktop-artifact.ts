@@ -27,7 +27,6 @@ import {
   releasePackageFiles,
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
-import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
@@ -3587,7 +3586,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
-  yield* applyWebBrandAssets("production", "apps/server/dist/client");
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
   yield* uploadSentrySourceMaps(repoRoot, options.verbose);
 

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
+import { useReducedMotion } from "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
@@ -34,6 +35,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import { AgentSignInHost } from "./features/agent-access/AgentSignInHost";
+import { LAUNCH_SPLASH_SUPPORTED, LaunchSplash } from "./components/LaunchSplash";
 import * as Dialog from "./components/ui/Dialog";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
@@ -242,15 +244,18 @@ function SplashScreenCoordinator() {
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
   const [waitEnded, setWaitEnded] = useState(false);
-  const hidden = useRef(false);
+  const [appReady, setAppReady] = useState(false);
+  const reduceMotion = useReducedMotion();
+  // Decided once: the animated splash takes over from the native one, or the native one hides alone.
+  const [animated, setAnimated] = useState(() => LAUNCH_SPLASH_SUPPORTED && !reduceMotion);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- starts the limit on how long the splash screen waits for cached shells and their rows
   useEffect(() => {
     const timer = setTimeout(() => setWaitEnded(true), SPLASH_WAIT_MS);
     return () => clearTimeout(timer);
   }, []);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- hides the native splash screen once preferences have loaded and the cached rows are laid out
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- lets the splash screen go once preferences have loaded and the cached rows are laid out
   useEffect(() => {
     const canHide = splashCanHide({
       preferencesReady: isReady,
@@ -260,14 +265,22 @@ function SplashScreenCoordinator() {
       homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
       waitEnded,
     });
-    if (!canHide || hidden.current) return;
-    hidden.current = true;
+    if (!canHide || appReady) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- the rows store is read after the commit, so readiness cannot be derived in render
+    setAppReady(true);
     settleLaunchSplashHomeRows();
-    void SplashScreen.hide();
+    if (!animated) void SplashScreen.hide();
     markCrashReportingAppLoaded();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
+  }, [animated, appReady, isReady, shellCachesRead, homeRowsPending, waitEnded]);
 
-  return null;
+  if (!animated) return null;
+  return (
+    <LaunchSplash
+      ready={appReady}
+      onShown={() => void SplashScreen.hide()}
+      onDone={() => setAnimated(false)}
+    />
+  );
 }
 
 function QuickActionsLanguage() {
@@ -320,7 +333,6 @@ function AppContent() {
 
   return (
     <>
-      <SplashScreenCoordinator />
       <QuickActionsLanguage />
       <AndroidNotificationLanguage />
       <SubscriptionUsageCoordinator />
@@ -355,6 +367,8 @@ function AppContent() {
           </SafeAreaProvider>
         </KeyboardProvider>
       </GestureHandlerRootView>
+      {/* Last, so it draws over the app it is waiting for. */}
+      <SplashScreenCoordinator />
     </>
   );
 }

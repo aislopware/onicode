@@ -49,9 +49,7 @@ jobs:
           install-args: --filter=!@onicode/mobile
 
       - name: Build the server and its web client
-        run: |
-          vp run --filter onicode build
-          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+        run: vp run --filter onicode build
 
       - name: Build the CLI executable
         run: node apps/server/scripts/cli.ts build-exe --verbose

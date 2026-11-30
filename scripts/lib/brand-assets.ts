@@ -1,3 +1,7 @@
+import type { OniSplashLayer } from "@onicode/shared/oniSplashScene";
+
+// Development and production share one drawing; the two sets of files stay so each build keeps
+// reading its own paths.
 export const BRAND_ASSET_PATHS = {
   developmentIconComposerProject: "assets/dev/app-icon.icon",
   developmentIosIconPng: "assets/dev/blueprint-ios-1024.png",
@@ -8,41 +12,26 @@ export const BRAND_ASSET_PATHS = {
   productionMacIconPng: "assets/prod/black-macos-1024.png",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
   productionWindowsIconIco: "assets/prod/oni-black-windows.ico",
-  productionSplashLogoPng: "assets/prod/oni-black-splash-logo-180.png",
+  productionIconTilePng: "assets/prod/app-icon-tile.png",
 
   developmentDesktopIconPng: "assets/dev/blueprint-macos-1024.png",
   developmentWindowsIconIco: "assets/dev/blueprint-windows.ico",
-  developmentSplashLogoPng: "assets/dev/blueprint-splash-logo-180.png",
+  developmentIconTilePng: "assets/dev/app-icon-tile.png",
+
+  androidAdaptiveBackgroundPng: "apps/mobile/assets/android-icon-background.png",
+  androidAdaptiveForegroundPng: "apps/mobile/assets/android-icon-foreground.png",
+  androidMonochromeIconPng: "apps/mobile/assets/android-icon-mark.png",
+  androidNotificationIconPng: "apps/mobile/assets/android-notification-icon.png",
+  mobileSplashIconPng: "apps/mobile/assets/splash-icon.png",
+  widgetMarkSvg: "apps/mobile/assets/widget/OniMark.svg",
+  androidAgentActivityMarkXml:
+    "apps/mobile/modules/oni-agent-notifications/android/src/main/res/drawable/agent_activity_mark.xml",
 } as const;
 
-export type WebAssetBrand = "development" | "production";
+const NATIVE_CONTROLS = "apps/mobile/modules/oni-native-controls";
 
-export interface IconOverride {
-  readonly sourceRelativePath: string;
-  readonly targetRelativePath: string;
-}
-
-const SPLASH_LOGO_SOURCE_PATHS_BY_BRAND = {
-  development: BRAND_ASSET_PATHS.developmentSplashLogoPng,
-  production: BRAND_ASSET_PATHS.productionSplashLogoPng,
-} as const satisfies Record<WebAssetBrand, string>;
-
-/** The renderer's only branded file is the boot splash logo that index.html shows. */
-export function resolveWebIconOverrides(
-  brand: WebAssetBrand,
-  targetDirectory: string,
-): ReadonlyArray<IconOverride> {
-  return [
-    {
-      sourceRelativePath: SPLASH_LOGO_SOURCE_PATHS_BY_BRAND[brand],
-      targetRelativePath: `${targetDirectory}/splash-logo.png`,
-    },
-  ];
-}
-
-export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
-
-export const DEVELOPMENT_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides(
-  "development",
-  "apps/web/public",
-);
+/** The splash scene's layers ship inside the native module that draws them, once per platform. */
+export const MOBILE_SPLASH_LAYER_PATHS = (layer: OniSplashLayer) => [
+  `${NATIVE_CONTROLS}/ios/Resources/Splash/oni_splash_${layer}.png`,
+  `${NATIVE_CONTROLS}/android/src/main/res/drawable-nodpi/oni_splash_${layer}.png`,
+];

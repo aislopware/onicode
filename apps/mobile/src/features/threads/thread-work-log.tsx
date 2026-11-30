@@ -71,7 +71,7 @@ import {
 } from "@onicode/client-runtime/work-log/command-label";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { OniWordmark } from "../../components/OniWordmark";
+import { OniMark } from "../../components/OniMark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
@@ -153,7 +153,7 @@ function WorkLogIcon(props: {
   readonly highlighted?: boolean;
 }) {
   const colorClassName = props.highlighted ? "accent-foreground" : props.colorClassName;
-  if (props.icon === "onicode") return <OniWordmark height={15} />;
+  if (props.icon === "onicode") return <OniMark unit={1} />;
   if (props.icon === "computer") {
     return (
       <BrowserAppIcon

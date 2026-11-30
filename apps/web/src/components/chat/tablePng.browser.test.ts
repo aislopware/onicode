@@ -157,7 +157,7 @@ describe("renderTablePng", () => {
     const sources = ["127.0.0.1", "[::1]", "localhost"]
       .filter((hostname) => hostname !== location.hostname)
       .map((hostname) => {
-        const url = new URL("/splash-logo.png", location.href);
+        const url = new URL("/src/components/mcp/logos/claude.png", location.href);
         url.hostname = hostname;
         return url.href;
       });

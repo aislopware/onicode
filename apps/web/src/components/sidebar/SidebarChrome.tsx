@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } fr
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -15,7 +15,6 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { animateOniIdle, OniWordmark } from "../OniWordmark";
 import { APP_STAGE_LABEL } from "../../branding";
 import { showsSidebarStageBackdrop, SidebarStageBackdrop } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
@@ -37,7 +36,6 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
@@ -57,10 +55,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
           />
         </div>
         <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-          {/* The scenery is the header's one accent; the mark and name on top of it only add clutter. */}
-          {onBackdrop ? null : <SidebarBrand />}
           {pillLabel ? (
-            <div className="ml-1 flex h-7 items-center">
+            <div className="ml-1 flex h-7 items-center md:ml-[var(--workspace-titlebar-content-left)]">
               <Badge data-environment-identification="pill" size="sm" variant="secondary">
                 {pillLabel}
               </Badge>
@@ -79,31 +75,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
     </div>
   );
 });
-
-export function SidebarBrandWidthProbe({
-  onWidthChange,
-}: {
-  onWidthChange: (width: number) => void;
-}) {
-  const observeWidth = (probe: HTMLDivElement) => {
-    return observeResize(probe, ([entry]) => {
-      if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
-    });
-  };
-
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
-      ref={observeWidth}
-    >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark />
-        <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" />
-      </div>
-    </div>
-  );
-}
 
 function HistoryNavigationButton({
   direction,
@@ -139,32 +110,6 @@ function HistoryNavigationButton({
     >
       <Icon className="size-3.5" />
     </SharedTooltipTrigger>
-  );
-}
-
-function SidebarBrand() {
-  const gt = useGT();
-  return (
-    <Link
-      aria-label={gt("Onicode home")}
-      className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md text-foreground outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex"
-      ref={animateOniIdle}
-      to="/"
-    >
-      <SidebarBrandMark />
-    </Link>
-  );
-}
-
-function SidebarBrandMark() {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium tracking-tight">
-      <OniWordmark aria-label="Onicode" className="h-4 w-auto shrink-0" />
-      <span className="truncate text-muted-foreground [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
-        {/* oxlint-disable-next-line onicode/no-untranslated-copy -- product wordmark */}
-        {"Oni"}
-      </span>
-    </span>
   );
 }
 

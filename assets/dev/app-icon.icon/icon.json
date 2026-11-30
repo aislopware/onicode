@@ -1,19 +1,39 @@
 {
   "fill": {
-    "solid": "srgb:1.00000,0.17647,0.33333,1.00000"
+    "solid": "srgb:0.71765,0.00392,0.30196,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "mochi.svg",
-          "name": "Mochi"
+          "glass": false,
+          "image-name": "oni.png",
+          "name": "Oni"
         }
       ],
       "shadow": {
-        "kind": "neutral",
+        "kind": "none",
         "opacity": 0.5
       },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "scene.png",
+          "name": "Scene"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
       "translucency": {
         "enabled": false,
         "value": 0.5
