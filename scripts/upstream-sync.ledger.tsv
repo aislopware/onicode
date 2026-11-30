@@ -5645,3 +5645,4 @@ e703353f11	take	test moved to settingsScopeNavigation.browser.test.ts
 3085f80ccb	take	taken as is
 d04a016b11	take	adopted upstream's draft rule over Onicode's available/unsupported guard; kept Onicode's deleted-thread message on the new layout
 1190e52945	take	taken; import conflict only
+08ea385f08	take	rounded-lg added to Onicode's CommandItem classes (kept Onicode's row colours)
