@@ -41,6 +41,9 @@ describe("truncate", () => {
       expect(hermesTruncate("👩\u200d👩\u200d👦!", 3)).toBe("...");
       expect(hermesTruncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");
       expect(hermesTruncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
+      const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+      expect(hermesTruncate(`Go ${england}!`, 5)).toBe("Go...");
+      expect(hermesCeil(`${england}!`, 4)).toBe(14);
       expect(hermesCeil("cafe\u0301!", 4)).toBe(5);
       expect(hermesCeil("e\u0301e\u0301", 2)).toBe(2);
       expect(hermesCeil("😀x", 1)).toBe(2);

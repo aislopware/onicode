@@ -8,8 +8,8 @@ import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-
 import type { AppBarSearch } from "./AppBar.types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { useNativeColumnEstimatedTop } from "../../native/column-bar";
+import { IOS_NAV_BAR_HEIGHT } from "../../native/native-glass";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 

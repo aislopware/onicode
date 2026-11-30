@@ -715,6 +715,7 @@ internal class SelectionAwareEditText(
   }
 
   // Mirrors the iOS key commands with Ctrl for Command. Returns `alternate`, or null to type Return.
+  // Not Meta: Android 14+ takes Meta+Return as Home before the app sees it.
   // No composing-text guard: some IMEs keep a composing region over the last word while hardware typing.
   private fun returnSubmission(keyCode: Int, event: KeyEvent): Boolean? {
     val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
