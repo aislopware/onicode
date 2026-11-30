@@ -71,16 +71,46 @@ index 7d08e55..d26a9dd 100644
      !ifdef INSTALL_MODE_PER_ALL_USERS
        # exact match via findstr anchored to the start of each CSV line
        nsExec::Exec `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
-@@ -91,7 +104,7 @@
-   ${endIf}
+@@ -80,29 +93,39 @@
  
-   ${if} $IsPowerShellAvailable == 0
--    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+ !macro KILL_PROCESS _FILE _FORCE
+   Push $0
+-  ${if} ${_FORCE} == 1
+-    ${if} $IsPowerShellAvailable == 0
++  ${if} $IsPowerShellAvailable == 0
++    ${if} ${_FORCE} == 1
+       StrCpy $0 "-Force"
+     ${else}
+-      StrCpy $0 "/F"
++      StrCpy $0 ""
+     ${endIf}
+-  ${else}
+-    StrCpy $0 ""
 +    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
-   ${else}
++    Pop $0  # Return code
++    # A hung PowerShell stopped nothing; taskkill still can.
++    ${if} $0 == "timeout"
++      StrCpy $IsPowerShellAvailable 1
++    ${endIf}
+   ${endIf}
+-
+-  ${if} $IsPowerShellAvailable == 0
+-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+-  ${else}
++  ${if} $IsPowerShellAvailable != 0
++    ${if} ${_FORCE} == 1
++      StrCpy $0 "/F"
++    ${else}
++      StrCpy $0 ""
++    ${endIf}
      !ifdef INSTALL_MODE_PER_ALL_USERS
        nsExec::Exec `taskkill /IM "${_FILE}" /FI "PID ne $pid"`
-@@ -103,6 +116,9 @@
+     !else
+       nsExec::Exec `"$CmdPath" /C taskkill $0 /IM "${_FILE}" /FI "PID ne $pid" /FI "USERNAME eq %USERNAME%"`
+     !endif
++    Pop $0  # Return code
+   ${endIf}
+   Pop $0
  !macroend 
  
  !macro _CHECK_APP_RUNNING
@@ -90,7 +120,7 @@ index 7d08e55..d26a9dd 100644
    ${GetProcessInfo} 0 $pid $1 $2 $3 $4
    ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
      ${if} ${isUpdated}
-@@ -112,17 +128,23 @@
+@@ -112,17 +135,23 @@
  
      !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
      ${if} $R0 == 0
@@ -116,7 +146,7 @@ index 7d08e55..d26a9dd 100644
  
        !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 0
        # to ensure that files are not "in-use"
-@@ -153,7 +175,7 @@
+@@ -153,7 +182,7 @@
          # App likely running with elevated permissions.
          # Ask user to close it manually
          ${if} $R1 > 1
