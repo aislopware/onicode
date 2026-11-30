@@ -7,7 +7,8 @@ import * as Stream from "effect/Stream";
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { startSecondEnvironment } from "./second-environment.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
+import { rpcClient, runPromise } from "./onicode.ts";
 
 const SECOND_HOME = `${ONICODE_HOME}-second-environment`;
 
@@ -39,7 +40,7 @@ const repository = {
 test(
   "A move can choose between projects on a linked machine",
   WEB,
-  async ({ onicode, app, screen }) => {
+  async ({ onicode, desktop, app, screen }) => {
     const source = await onicode.project("Source checkout", repository);
     const origin = app.baseUrl ?? "";
     const remote = await startSecondEnvironment(SECOND_HOME);
@@ -73,8 +74,10 @@ test(
         messages: ["Start"],
       });
       await onicode.open(thread);
+      // Thread actions is a native menu in the desktop app.
       await screen.getByRole("button", "Thread actions for Ready to move").tap();
-      await screen.getByRole("menuitem", "Continue on another machine…").tap();
+      await expect.poll(() => desktop.contextMenu()).not.toBeNull();
+      await desktop.chooseContextMenuItem("Continue on another machine…");
       await screen.getByText(/Several projects there have this repository/).waitFor();
       await app.screenshot("move-destination-project");
       await expect(screen.getByRole("combobox", "Choose a project")).toBeVisible();

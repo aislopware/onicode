@@ -50,8 +50,16 @@ test(
     await browser.mouse.up();
 
     await app.screenshot("first-stroke-during-gallery-navigation");
-    const caption = screen.getByText(/^(sample|other)\.gif \([12]\/2\)$/, { exact: true });
-    expect(await caption.textContent()).toBe("sample.gif (1/2)");
+    // The header counts "1 / 2" (sample.gif first, other.gif second); it is hidden, not removed,
+    // while drawing, so read it from the DOM.
+    const counter = () =>
+      browser.evaluate(
+        () =>
+          [...document.querySelectorAll("span")]
+            .map((span) => span.textContent)
+            .find((text) => /^[12] \/ 2$/.test(text ?? "")) ?? null,
+      );
+    expect(await counter()).toBe("1 / 2");
     expect(enabledAtStrokeStart).toEqual([false, false]);
     await browser.locator(`${drawing} > path[d]`).first().waitFor({ state: "attached" });
 
@@ -61,6 +69,6 @@ test(
     await browser.mouse.up();
     for (const button of navigation) await expect(button).toBeEnabled();
     await browser.keyboard.press("ArrowLeft");
-    expect(await caption.textContent()).toBe("other.gif (2/2)");
+    expect(await counter()).toBe("2 / 2");
   },
 );
