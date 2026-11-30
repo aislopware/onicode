@@ -355,7 +355,8 @@ fi
 first_onicode="$(command -v onicode 2>/dev/null | tr -s / || true)"
 case "$first_onicode" in "" | "${bin_dir}/onicode") first_onicode= ;; esac
 if [ -n "$first_onicode" ]; then
-  printf '  Another onicode at %s runs first, so run %s%s/onicode%s to use this one.\n\n' "$first_onicode" "$bold" "$bin_dir" "$reset"
+  shown="$(printf '%sx' "${bin_dir}/onicode" | sed "s/'/'\\\\''/g")"
+  printf "  Another onicode at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$first_onicode" "$bold" "${shown%x}" "$reset"
 else
   case ":${PATH}:" in
     *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %sonicode%s to use Onicode here, or %sonicode up%s to use it from your other devices.\n\n' "$bold" "$reset" "$bold" "$reset" ;;

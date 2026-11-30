@@ -2,16 +2,24 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import { Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../service/pinnedRuntime.ts";
-import { installCli, isForegroundProcStat, isForegroundPs, offerCliInstall } from "./install.ts";
+import {
+  installCli,
+  installCommand,
+  isForegroundProcStat,
+  isForegroundPs,
+  offerCliInstall,
+} from "./install.ts";
 
 const VERSION = packageJson.version;
 // These run as Linux, whose PATH splits on ":" and needs exec bits that a Windows host's files lack.
@@ -227,6 +235,36 @@ it.layer(NodeServices.layer)("onicode install", (it) => {
           ),
         ).pipe(Effect.flip);
         assert.include(unrunnable.message, "has % or non-ASCII characters");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "prints a shell-ready launcher command when another onicode runs first",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, provide } = yield* setup;
+        const otherBin = path.join(root, "other-bin");
+        const newBin = path.join(root, "new bin");
+        yield* fs.makeDirectory(otherBin);
+        yield* fs.writeFileString(path.join(otherBin, "onicode"), "", { mode: 0o755 });
+        const output: Array<string> = [];
+        yield* provide(Command.runWith(installCommand, { version: VERSION })([]), {
+          PATH: `${otherBin}:${newBin}`,
+          ONICODE_INSTALL_BIN_DIR: newBin,
+        }).pipe(
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            log: (...args: ReadonlyArray<unknown>) => {
+              output.push(args.join(" "));
+            },
+          }),
+        );
+        assert.include(
+          output.join("\n"),
+          `so run '${path.join(newBin, "onicode")}' to use this one.`,
+        );
       }),
   );
 
