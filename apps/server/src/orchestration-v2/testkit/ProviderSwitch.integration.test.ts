@@ -75,6 +75,7 @@ import {
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
+import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -5213,6 +5214,10 @@ describe("orchestration v2 provider switching", () => {
       const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
       const firstStarted = yield* Deferred.make<void>();
       const releaseFirst = yield* Deferred.make<void>();
+      const offerContinuation =
+        yield* Deferred.make<
+          (request: ProviderContinuationRequests.ProviderContinuationRequest) => Effect.Effect<void>
+        >();
       const secondSelection: ModelSelection = {
         ...CLAUDE_MODEL_SELECTION,
         instanceId: ProviderInstanceId.make("claude-second-account"),
@@ -5239,31 +5244,41 @@ describe("orchestration v2 provider switching", () => {
         }),
       ];
       // Without a shared continuation key, each Claude instance owns its own native history.
+      const captureOffer = Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* Deferred.succeed(offerContinuation, requests.offer);
+      });
       const layerRegistry = sharedHistory
-        ? Layer.succeed(
+        ? Layer.effect(
             ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-            ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
-              get: (instanceId) => {
-                const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
-                return adapter === undefined
-                  ? Effect.fail(
-                      new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({
-                        instanceId,
-                      }),
-                    )
-                  : Effect.succeed(adapter);
-              },
-              list: () => Effect.succeed(adapters.map((adapter) => adapter.instanceId)),
-              getMetadata: () =>
-                Effect.succeed({
-                  driver: CLAUDE_DRIVER,
-                  continuationKey: "claude:shared-native-account-history",
-                  enabled: true,
-                  capabilities: ClaudeProviderCapabilitiesV2,
+            captureOffer.pipe(
+              Effect.as(
+                ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+                  get: (instanceId) => {
+                    const adapter = adapters.find(
+                      (candidate) => candidate.instanceId === instanceId,
+                    );
+                    return adapter === undefined
+                      ? Effect.fail(
+                          new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({
+                            instanceId,
+                          }),
+                        )
+                      : Effect.succeed(adapter);
+                  },
+                  list: () => Effect.succeed(adapters.map((adapter) => adapter.instanceId)),
+                  getMetadata: () =>
+                    Effect.succeed({
+                      driver: CLAUDE_DRIVER,
+                      continuationKey: "claude:shared-native-account-history",
+                      enabled: true,
+                      capabilities: ClaudeProviderCapabilitiesV2,
+                    }),
                 }),
-            }),
+              ),
+            ),
           )
-        : ProviderAdapterRegistry.layerFromAdapters(adapters);
+        : ProviderAdapterRegistry.layerFromAdaptersEffect(captureOffer.pipe(Effect.as(adapters)));
       const handoffThreadId = ThreadId.make("thread:handoff-releases-session");
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5300,9 +5315,33 @@ describe("orchestration v2 provider switching", () => {
         if (queued) {
           yield* Deferred.await(firstStarted);
           yield* send(2, secondSelection);
-          const queuedRunId = (yield* orchestrator.getThreadProjection(handoffThreadId)).runs[1]
-            ?.id;
+          const beforeRelease = yield* orchestrator.getThreadProjection(handoffThreadId);
+          const queuedRunId = beforeRelease.runs[1]?.id;
           assert.isDefined(queuedRunId);
+          // A wake the old session sends now would queue behind the hand-off and reach a
+          // provider that cannot drain it.
+          const wakeEnded = yield* Deferred.make<void>();
+          if (!sharedHistory) {
+            const wakeMessageId = MessageId.make("message:handoff-releases-session:queued-wake");
+            yield* (yield* Deferred.await(offerContinuation))({
+              threadId: handoffThreadId,
+              providerThreadId: beforeRelease.thread.activeProviderThreadId!,
+              driver: CLAUDE_DRIVER,
+              detail: null,
+              messageId: wakeMessageId,
+              notification: {
+                source: { kind: "background_task" },
+                outcome: "completed",
+                summary: "Background task completed",
+              },
+              onRunEndedWithoutStarting: () => Deferred.succeed(wakeEnded, undefined),
+            });
+            const wakeCommandId = CommandId.make(`provider-continuation:${wakeMessageId}`);
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(({ commandId }) => commandId === wakeCommandId),
+              Stream.runHead,
+            );
+          }
           yield* Deferred.succeed(releaseFirst, undefined);
           yield* orchestrator.streamStoredEvents.pipe(
             Stream.filter(
@@ -5322,12 +5361,21 @@ describe("orchestration v2 provider switching", () => {
           assert.deepEqual(yield* Ref.get(closedSessions), []);
           assert.equal(firstSession?.status, "ready");
           if (!sharedHistory) {
+            yield* worker.drain();
+            // The wake never queued: no run of it starts on either provider.
             assert.deepEqual(
-              afterQueue.runs.map((run) => [run.providerInstanceId, run.status]),
+              (yield* orchestrator.getThreadProjection(handoffThreadId)).runs.map((run) => [
+                run.providerInstanceId,
+                run.status,
+              ]),
               [
                 [CLAUDE_MODEL_SELECTION.instanceId, "completed"],
                 [secondSelection.instanceId, "completed"],
               ],
+            );
+            yield* Deferred.await(wakeEnded);
+            assert.isFalse(
+              (yield* Ref.get(capturedTurns)).some((turn) => turn.creationSource === "provider"),
             );
             return;
           }
@@ -5340,6 +5388,53 @@ describe("orchestration v2 provider switching", () => {
             ],
           );
           assert.lengthOf(yield* Ref.get(capturedTurns), 1);
+          // Nothing runs while the switch is held, so a wake from the old session starts there.
+          const heldWakeMessageId = MessageId.make("message:handoff-releases-session:held-wake");
+          yield* (yield* Deferred.await(offerContinuation))({
+            threadId: handoffThreadId,
+            providerThreadId: afterQueue.thread.activeProviderThreadId!,
+            driver: CLAUDE_DRIVER,
+            detail: null,
+            messageId: heldWakeMessageId,
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "Background task completed",
+            },
+          });
+          const heldWakeCommandId = CommandId.make(`provider-continuation:${heldWakeMessageId}`);
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(({ commandId }) => commandId === heldWakeCommandId),
+            Stream.runHead,
+          );
+          assert.isTrue(
+            (yield* orchestrator.getThreadProjection(handoffThreadId)).runs.some(
+              (run) => run.userMessageId === heldWakeMessageId,
+            ),
+          );
+          const wakeCompleted = (projection: OrchestrationV2ThreadProjection) =>
+            projection.runs.some(
+              (run) => run.userMessageId === heldWakeMessageId && run.status === "completed",
+            );
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.mapEffect(() => orchestrator.getThreadProjection(handoffThreadId)),
+            Stream.filter(wakeCompleted),
+            Stream.runHead,
+          );
+          yield* worker.drain();
+          const afterWake = yield* orchestrator.getThreadProjection(handoffThreadId);
+          assert.deepEqual(
+            afterWake.runs.map((run) => [run.providerInstanceId, run.status]),
+            [
+              [CLAUDE_MODEL_SELECTION.instanceId, "completed"],
+              [secondSelection.instanceId, "queued"],
+              [CLAUDE_MODEL_SELECTION.instanceId, "completed"],
+            ],
+          );
+          assert.deepEqual(
+            (yield* Ref.get(capturedTurns)).map((turn) => turn.creationSource),
+            ["web", "provider"],
+          );
           yield* Ref.set(backgroundWork, false);
           yield* orchestrator.dispatch({
             type: "queue.resume",
@@ -5351,6 +5446,7 @@ describe("orchestration v2 provider switching", () => {
           assert.deepEqual(
             resumed.runs.map((run) => [run.providerInstanceId, run.status]),
             [
+              [CLAUDE_MODEL_SELECTION.instanceId, "completed"],
               [CLAUDE_MODEL_SELECTION.instanceId, "completed"],
               [secondSelection.instanceId, "completed"],
             ],
@@ -5373,6 +5469,7 @@ describe("orchestration v2 provider switching", () => {
           yield* send(2, secondSelection);
           yield* worker.drain();
           const afterHandoff = yield* waitForIdle(handoffThreadId);
+          yield* worker.drain();
           assert.deepEqual(
             afterHandoff.runs.map((run) => [run.providerInstanceId, run.status]),
             [
@@ -5387,6 +5484,40 @@ describe("orchestration v2 provider switching", () => {
               ?.status,
             "ready",
           );
+
+          // Its work ends and it wakes: only that session can drain the wake, so the new
+          // provider must not run it.
+          const turnsBeforeWake = (yield* Ref.get(capturedTurns)).length;
+          const clears = yield* Ref.make(0);
+          const cleared = yield* Deferred.make<void>();
+          const wakeMessageId = MessageId.make("message:handoff-releases-session:stale-wake");
+          yield* (yield* Deferred.await(offerContinuation))({
+            threadId: handoffThreadId,
+            providerThreadId: afterFirst.thread.activeProviderThreadId!,
+            driver: CLAUDE_DRIVER,
+            detail: null,
+            messageId: wakeMessageId,
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "Background task completed",
+            },
+            onRunEndedWithoutStarting: () =>
+              Ref.update(clears, (count) => count + 1).pipe(
+                Effect.andThen(Deferred.succeed(cleared, undefined)),
+                Effect.asVoid,
+              ),
+          });
+          const wakeCommandId = CommandId.make(`provider-continuation:${wakeMessageId}`);
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(({ commandId }) => commandId === wakeCommandId),
+            Stream.runHead,
+          );
+          assert.lengthOf((yield* orchestrator.getThreadProjection(handoffThreadId)).runs, 2);
+          yield* Deferred.await(cleared);
+          yield* worker.drain();
+          assert.equal(yield* Ref.get(clears), 1);
+          assert.lengthOf(yield* Ref.get(capturedTurns), turnsBeforeWake);
           return;
         }
 
@@ -5404,7 +5535,7 @@ describe("orchestration v2 provider switching", () => {
             unchanged.providerSessions.map((session) => [session.id, session.status]),
             [[firstSession!.id, "ready"]],
           );
-          return;
+          yield* Ref.set(backgroundWork, false);
         }
 
         yield* send(2, secondSelection);
@@ -5420,7 +5551,8 @@ describe("orchestration v2 provider switching", () => {
             [secondSelection.instanceId, "completed"],
           ],
         );
-        assert.lengthOf(afterSecond.contextHandoffs, 1);
+        // An account switch resumes the shared native thread, so it hands nothing off.
+        assert.lengthOf(afterSecond.contextHandoffs, sharedHistory ? 0 : 1);
         assert.deepEqual(
           projection.providerSessions.map((session) => session.providerInstanceId),
           [secondSelection.instanceId],
@@ -5443,6 +5575,7 @@ describe("orchestration v2 provider switching", () => {
               },
             },
             layerRegistry,
+            { runContinuationWorker: true },
           ),
         ),
       );

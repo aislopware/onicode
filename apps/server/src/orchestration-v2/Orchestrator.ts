@@ -1319,6 +1319,63 @@ function isStalePullRequestWatchWake(
 }
 
 /**
+ * Whether a wake from `providerThreadId` comes from a provider instance the thread has since
+ * handed off to another; only that instance's session can drain it.
+ */
+function isHandedOffWakeSource(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+  providerThreadId: ProviderThreadId | null | undefined,
+): boolean {
+  if (providerThreadId == null || providerThreadId === projection.thread.activeProviderThreadId) {
+    return false;
+  }
+  const source = projection.providerThreads.find((candidate) => candidate.id === providerThreadId);
+  const active = projection.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  return (
+    source !== undefined &&
+    source.providerInstanceId !==
+      (active?.providerInstanceId ?? projection.thread.modelSelection.instanceId)
+  );
+}
+
+/**
+ * Whether a wake from `providerThreadId` would queue behind a hand-off to another instance.
+ * With nothing running it starts at once, on the selection it came from.
+ */
+function queuesBehindHandOff(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerThreads">,
+  providerThreadId: ProviderThreadId | undefined,
+): boolean {
+  const source = projection.providerThreads.find((candidate) => candidate.id === providerThreadId);
+  return (
+    source !== undefined &&
+    projection.runs.some(isActiveRun) &&
+    projection.runs.some(
+      (run) => run.status === "queued" && run.providerInstanceId !== source.providerInstanceId,
+    )
+  );
+}
+
+/** A buffered wake queued behind a hand-off away from the instance that sent it. */
+function isHandedOffProviderWake(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "messages" | "subagents" | "providerThreads"
+  >,
+  run: OrchestrationV2Run,
+): boolean {
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return (
+    message !== undefined &&
+    isBufferedProviderNotification(message) &&
+    wakeParentRunId(projection, message) === undefined &&
+    isHandedOffWakeSource(projection, run.providerThreadId)
+  );
+}
+
+/**
  * A queued wake covering several pull requests, rebuilt from the ones still current, or
  * undefined when it needs no change.
  */
@@ -3069,7 +3126,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       while (
         storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
+        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          isHandedOffProviderWake(projection, storedQueuedRun))
       ) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
@@ -8331,6 +8389,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.idleCompaction === "onReturn" &&
         conversationProviderThread(projection, contextBoundaryOrdinal(projection))?.id !==
           projection.thread.activeProviderThreadId)
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: projection.thread,
+      });
+      return;
+    }
+
+    // Only the session a wake came from can drain it; after a handoff it would prompt the new
+    // provider. The old session closes through its idle release once its wake is retired.
+    if (
+      isHandedOffWakeSource(projection, command.continuationProviderThreadId) ||
+      queuesBehindHandOff(projection, command.continuationProviderThreadId)
     ) {
       yield* emit(
         events,

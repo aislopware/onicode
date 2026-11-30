@@ -97,6 +97,7 @@ function layerTest(input: {
   readonly dispatched: Queue.Queue<unknown>;
   readonly getThreadRecords: () => Effect.Effect<OrchestrationV2ThreadProjection>;
   readonly beforeDispatch?: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly dropsWakes?: boolean;
 }) {
   const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadRecords: input.getThreadRecords,
@@ -104,7 +105,20 @@ function layerTest(input: {
       (
         ("threadId" in command ? input.beforeDispatch?.(command.threadId) : undefined) ??
         Effect.void
-      ).pipe(Effect.andThen(Queue.offer(input.dispatched, command)), Effect.as({} as never)),
+      ).pipe(
+        Effect.andThen(Queue.offer(input.dispatched, command)),
+        Effect.as({
+          sequence: 0,
+          storedEvents:
+            input.dropsWakes === true || !("messageId" in command)
+              ? []
+              : [
+                  {
+                    event: { type: "message.updated", payload: { id: command.messageId } },
+                  } as unknown as Orchestrator.OrchestratorV2DispatchResult["storedEvents"][number],
+                ],
+        }),
+      ),
   });
   const layerWorker = ProviderContinuationService.layer.pipe(
     Layer.provide(
@@ -535,6 +549,39 @@ describe("ProviderContinuationService", () => {
       );
     });
   });
+
+  it.effect.each([
+    { dropsWakes: true, endedWithoutStarting: 1 },
+    { dropsWakes: false, endedWithoutStarting: 0 },
+  ])(
+    "ends a wake the orchestrator drops as never started (dropped: $dropsWakes)",
+    ({ dropsWakes, endedWithoutStarting }) =>
+      Effect.gen(function* () {
+        const dispatched = yield* Queue.unbounded<unknown>();
+        const ended = yield* Ref.make(0);
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            ...request((dispatch) => Effect.asSome(dispatch)),
+            onRunEndedWithoutStarting: () => Ref.update(ended, (count) => count + 1),
+          });
+          yield* Queue.take(dispatched);
+          // A thread's requests run one at a time, so the next dispatch means the first one finished.
+          yield* requests.offer(request());
+          yield* Queue.take(dispatched);
+          assert.equal(yield* Ref.get(ended), endedWithoutStarting);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              dispatched,
+              dropsWakes,
+              getThreadRecords: () => Effect.succeed(projection),
+            }),
+          ),
+          Effect.scoped,
+        );
+      }),
+  );
 
   it.effect("dispatches a current request exactly once", () => {
     return Effect.gen(function* () {

@@ -2354,6 +2354,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       ),
                     ),
                   clearIfCurrent: () => sessionEventPermit.withPermits(1)(stopPendingWake(wake)),
+                  onRunEndedWithoutStarting: () =>
+                    sessionEventPermit.withPermits(1)(stopPendingWake(wake)),
                 })
                 .pipe(Effect.tapError(() => stopPendingWake(wake)));
               return;
