@@ -248,8 +248,10 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
   "gid",
 );
 const HTML_TAG_END = String.raw`${HTML_TAG_ATTRIBUTES}(?:>|$)`;
+// A self-closed one, such as an SVG `<title/>`, opens no raw text, or the rest of the page would hide
+// in it and keep its comments. The slash of `data-base=/assets/>` belongs to the value.
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}(?<!(?:<\1|[\s"'])\/>)[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
 
