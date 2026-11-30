@@ -441,8 +441,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               }).selection
             : null;
         const modelSelection =
-          validatedModelSelection ??
           launchedModel ??
+          validatedModelSelection ??
           caller?.modelSelection ??
           // A default a full-access user saved may set the agent's own mode, which only a
           // full-access caller may start a thread in.

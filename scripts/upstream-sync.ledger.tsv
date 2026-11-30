@@ -5274,3 +5274,4 @@ acf63121cf	take	adapted: kept Onicode's envCommand (-- , argv0, basename handlin
 533019332e	take	taken as is
 fe10f4b995	take	taken; test merges Onicode's server/oniFile mocks with upstream's session, repo and thread-shell mocks
 aaa69f0bad	take	taken as is
+ce39d46114	take	taken; only the operand order changed in Onicode's modelSelection (projectDefault computed separately, defaultedProviders condition left alone)
