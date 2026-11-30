@@ -180,6 +180,8 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  /** False when labels were asked for and could not be added; the pull request is open anyway. */
+  readonly labelsAdded?: boolean;
 }
 
 export class GitManager extends Context.Service<
@@ -249,6 +251,7 @@ export class GitManager extends Context.Service<
        * without private pull requests.
        */
       readonly private?: boolean | undefined;
+      readonly labels?: ReadonlyArray<string> | undefined;
       /**
        * For a caller whose own commands wait for a person: the push runs the repository's hooks
        * only when `approvedDigest` is the digest of what it would run, and otherwise fails with
@@ -3348,23 +3351,42 @@ export const make = Effect.gen(function* () {
               : { _tag: "approved-push", digest: input.pushHooks.approvedDigest },
           ),
         );
-    if (input.draft !== true) return result;
-    // The PR exists either way; without the provider, the draft check below decides.
-    const openedAsDraft =
-      result.status === "created" &&
-      (yield* sourceControlProvider(input.cwd).pipe(
-        Effect.map((provider) => provider.createsDraftChangeRequests === true),
-        Effect.orElseSucceed(() => false),
-      ));
-    if (!openedAsDraft && !(yield* draftOpened(input, result))) {
-      // A retry finds the open PR and drafts it then.
-      return yield* new GitManagerError({
-        operation: "createPullRequest",
-        cwd: input.cwd,
-        detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
-      });
+    if (input.draft === true) {
+      // The PR exists either way; without the provider, the draft check below decides.
+      const openedAsDraft =
+        result.status === "created" &&
+        (yield* sourceControlProvider(input.cwd).pipe(
+          Effect.map((provider) => provider.createsDraftChangeRequests === true),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!openedAsDraft && !(yield* draftOpened(input, result))) {
+        // A retry finds the open PR and drafts it then.
+        return yield* new GitManagerError({
+          operation: "createPullRequest",
+          cwd: input.cwd,
+          detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
+        });
+      }
     }
-    return result;
+    if (input.labels === undefined) return result;
+    const project = yield* projects.getShell(input.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
+    const labelsAdded =
+      key !== null &&
+      (yield* pullRequests
+        .setLabels({ projectId: input.projectId, ...key, labels: input.labels, applied: true })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("GitManager.createPullRequest labels failed", {
+              errorTag: cause._tag,
+            }).pipe(Effect.as(false)),
+          ),
+        ));
+    return { ...result, labelsAdded };
   });
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */
