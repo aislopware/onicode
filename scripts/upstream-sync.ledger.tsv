@@ -5502,3 +5502,4 @@ c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompa
 f58dcc2f9f	take	taken as is
 32158b76a3	take	taken as is
 61b410af08	take	taken as is
+a8f897e644	take	CONFLICT: kept Onicode's executedModel beside inactivityOutcomeCheck; test keeps Onicode's harness options and wrapped runtime, adds steerDispatchGate to its prompt override and threadId; kept the on-steer test, added upstream's two
