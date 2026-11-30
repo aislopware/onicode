@@ -5358,3 +5358,4 @@ a6c4d64014	take	taken; doc keeps 'desktop one' wording
 41e6cae2ca	skip	only gates the empty state against T3 Connect cloud rows; Onicode's environments screen has no CloudEnvironmentRows
 69f053811e	take	adapted: provider-update pill takes the row inset; host-pressure warning kept Onicode's icon-row item (not a full-width pill), so no inset there
 40e9bb30ef	take	taken as is
+9aa935930e	take	translations resolved against Onicode's renamed busy-host key
