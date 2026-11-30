@@ -73,6 +73,7 @@ import {
   installFakeEnvironment,
   projectionOf,
   rejectPendingCommand,
+  threadFamily,
   threadWithHistory,
   threadWithQuestion,
   type FakeDriver,
@@ -990,6 +991,11 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   await page.viewport(1400, 900);
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };
   using _environment = installFakeEnvironment([thread]);
+  // The thread's detail can arrive before its family read lists it.
+  using family = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+    Effect.sync(() => threadFamily(thread.id)),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1003,10 +1009,14 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByText("older-settled: question 0")).toBeVisible();
+  // Both waits are bounded, so a failure prints the page rather than a bare test timeout.
+  await expect
+    .element(page.getByText("older-settled: question 0"), { timeout: 5_000 })
+    .toBeVisible();
 
   await page.getByRole("button", { name: `Thread actions for ${thread.title}` }).click();
-  // Without a bound the poll runs to the test deadline and reports a bare timeout.
+  await family.called;
+  family.release();
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread" }), { timeout: 5_000 })
     .toBeVisible();

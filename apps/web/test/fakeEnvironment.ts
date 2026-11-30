@@ -557,16 +557,8 @@ const handlers: Record<string, RpcHandler> = {
       },
     );
   },
-  [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
-    const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
-    const requested = threads.find((candidate) => candidate.id === input.threadId);
-    return Effect.succeed({
-      snapshotSequence: sequence,
-      threads: requested
-        ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
-        : [],
-    });
-  },
+  [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) =>
+    Effect.sync(() => threadFamily(input.threadId)),
   [WS_METHODS.subscribeVcsStatus]: () =>
     subscribe<VcsStatusStreamEvent>([], (queue) => {
       vcsStatusSubscriber = queue;
@@ -801,6 +793,18 @@ export function answerRpc(
     if (remaining.length > 0) answers.set(method, remaining);
     else answers.delete(method);
   });
+}
+
+/** The family read's answer for `threadId`, for a test that holds the read and answers it later. */
+export function threadFamily(threadId: ThreadId) {
+  const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
+  const requested = threads.find((candidate) => candidate.id === threadId);
+  return {
+    snapshotSequence: sequence,
+    threads: requested
+      ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+      : [],
+  };
 }
 
 /** Lists an installed thread on a shell subscribed in an earlier test, whose snapshot lacks it. */
