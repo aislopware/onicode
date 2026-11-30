@@ -5428,3 +5428,4 @@ d69bf932d3	take	kept Onicode's ESCAPE-constant scanner: same escape rule, also s
 993a5de56f	take	taken as is
 c10b6cee1b	take	taken as is
 bf53e68538	take	taken as is
+5cf31f265c	take	adopted upstream's draw:layer hiding and ODF_OFF_SCREEN_DISPLAY over Onicode's inline printer regex; kept Onicode's xml() parameters (odfHiddenLayers added as 5th)
