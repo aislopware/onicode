@@ -376,6 +376,10 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let wake:
         | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
         | undefined;
+      const releaseWake = (held: NonNullable<typeof wake>) =>
+        Effect.sync(() => {
+          if (wake === held) wake = undefined;
+        });
       const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
       const decode = <A, I>(schema: Schema.Codec<A, I>, data: unknown) =>
@@ -1473,10 +1477,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 ...(notification ? { notification } : {}),
                 dispatchIfCurrent: (dispatch) =>
                   wake === held ? Effect.asSome(dispatch) : Effect.succeedNone,
-                clearIfCurrent: () =>
-                  Effect.sync(() => {
-                    if (wake === held) wake = undefined;
-                  }),
+                clearIfCurrent: () => releaseWake(held),
+                onRunEndedWithoutStarting: () => releaseWake(held),
               });
           }
         }

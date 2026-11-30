@@ -3837,6 +3837,8 @@ export const OrchestrationV2Command = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** The session an idle compaction measured; it is dropped once another one is active. */
     idleCompactionProviderThreadId: Schema.optional(ProviderThreadId),
+    /** The provider thread a wake came from; dropped once the thread hands off to another instance. */
+    continuationProviderThreadId: Schema.optional(ProviderThreadId),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
