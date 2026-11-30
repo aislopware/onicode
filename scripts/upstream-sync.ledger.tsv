@@ -5641,3 +5641,4 @@ efe2e14b83	take	taken as is
 fa2a49fe94	take	taken as is
 179a2c6bcc	take	taken (dropped upstream's unused grapheme segmenter; Onicode cuts snippets with graphemeFloor)
 218db096c6	take	taken as is
+e703353f11	take	test moved to settingsScopeNavigation.browser.test.ts
