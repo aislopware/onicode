@@ -5356,3 +5356,4 @@ c16ad0ce17	skip	Onicode already resets the audience after a customer reply (web 
 05bd8e5cc0	take	taken as is
 a6c4d64014	take	taken; doc keeps 'desktop one' wording
 41e6cae2ca	skip	only gates the empty state against T3 Connect cloud rows; Onicode's environments screen has no CloudEnvironmentRows
+69f053811e	take	adapted: provider-update pill takes the row inset; host-pressure warning kept Onicode's icon-row item (not a full-width pill), so no inset there
