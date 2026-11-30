@@ -276,7 +276,7 @@ patchedDependencies:
   # https://github.com/vitest-dev/vitest/issues/10166
   "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
-  "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
+  "@zip.js/zip.js@2.25.1": patches/@zip.js__zip.js@2.25.1.patch
   # Every translated string reparsed its message and re-resolved its locale on each render, which
   # crosses JNI on Android and stalled taps for seconds; cache both per locale.
   "@generaltranslation/icu@0.1.2": patches/@generaltranslation__icu@0.1.2.patch
