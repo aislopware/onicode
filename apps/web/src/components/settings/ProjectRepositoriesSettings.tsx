@@ -15,7 +15,7 @@ import {
   type ProjectTrackedFolder,
   type WorkspaceFolderState,
 } from "@onicode/contracts";
-import { FolderIcon, PlusIcon } from "lucide-react";
+import { FolderIcon, PlusIcon } from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useId, useState } from "react";
 

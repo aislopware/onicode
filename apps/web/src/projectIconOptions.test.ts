@@ -1,3 +1,4 @@
+// oxlint-disable-next-line eslint/no-restricted-imports -- saved project icons resolve to Lucide.
 import { AlarmClockCheck, ArrowDown01, Layers3 } from "lucide-react";
 import { describe, expect, it } from "vite-plus/test";
 import { lucideIconByName } from "./lib/lucideIconByName";

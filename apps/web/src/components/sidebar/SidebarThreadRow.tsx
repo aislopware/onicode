@@ -57,7 +57,7 @@ import {
   Undo2Icon,
   UnplugIcon,
   XIcon,
-} from "lucide-react";
+} from "~/icons";
 import {
   memo,
   Fragment,

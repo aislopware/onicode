@@ -3,7 +3,7 @@ import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/e
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import type { OfficePreviewKind } from "@onicode/shared/filePreview";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";

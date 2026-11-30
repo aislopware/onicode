@@ -5,7 +5,12 @@ import {
   type PreviewViewportSetting,
 } from "@onicode/contracts";
 import { PREVIEW_VIEWPORT_PRESETS, resolvePreviewViewport } from "@onicode/shared/previewViewport";
-import { Link2, Unlink2, X } from "lucide-react";
+import {
+  Link2Icon as Link2,
+  ScreenRotationIcon,
+  Unlink2Icon as Unlink2,
+  XIcon as X,
+} from "~/icons";
 import { useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -24,7 +29,6 @@ import { cn } from "~/lib/utils";
 
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT, resizeFreeformViewport } from "./browserViewportLayout";
 import { commitViewportAndAspectRatio } from "./browserDeviceToolbarState";
-import { ScreenRotationIcon } from "./ScreenRotationIcon";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 const RESPONSIVE_VALUE = "responsive";

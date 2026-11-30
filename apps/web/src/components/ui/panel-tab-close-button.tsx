@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { XIcon as X } from "~/icons";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface PanelTabCloseButtonProps {

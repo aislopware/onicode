@@ -38,7 +38,7 @@ import {
   MinusIcon,
   ShieldCheckIcon,
   SmartphoneIcon,
-} from "lucide-react";
+} from "~/icons";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { T, useGT, useMessages, Var } from "gt-react";

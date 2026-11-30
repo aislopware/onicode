@@ -1,5 +1,5 @@
 import type { ProviderOptionDescriptor } from "@onicode/contracts";
-import { ZapIcon } from "lucide-react";
+import { ZapIcon } from "~/icons";
 
 import type { ComposerControlSize } from "./ComposerControl";
 

@@ -15,7 +15,7 @@ import {
 } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
-import { Trash2Icon } from "lucide-react";
+import { Trash2Icon } from "~/icons";
 
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";

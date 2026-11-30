@@ -1,6 +1,6 @@
 import type { IssueListEntry, ScopedThreadRef } from "@onicode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon } from "~/icons";
 
 import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";

@@ -17,7 +17,7 @@ import {
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
+import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "~/icons";
 import { memo, useState } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";

@@ -1,45 +1,27 @@
 import type { EnvironmentMachineKind } from "@onicode/contracts";
 import { msg } from "gt-react";
-import { CloudIcon, LaptopIcon, MonitorIcon, ServerIcon, type LucideProps } from "lucide-react";
-import type { FunctionComponent, SVGProps } from "react";
+import {
+  CloudIcon,
+  LaptopIcon,
+  MonitorIcon,
+  ServerIcon,
+  createIcon,
+  type IconProps,
+} from "~/icons";
+import type { FunctionComponent } from "react";
 import { LinuxIcon } from "./Icons";
 
-function LucideLike(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    />
-  );
-}
+const MacMiniIcon = createIcon([
+  ["rect", { width: "18", height: "12", x: "3", y: "6", rx: "2.5", stroke: "currentColor" }],
+  ["circle", { cx: "7.5", cy: "12", r: "1", fill: "currentColor" }],
+]);
 
-function MacMiniIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <LucideLike {...props}>
-      <rect width="18" height="12" x="3" y="6" rx="2.5" />
-      <circle cx="7.5" cy="12" r="1" fill="currentColor" stroke="none" />
-    </LucideLike>
-  );
-}
+const MacStudioIcon = createIcon([
+  ["rect", { width: "18", height: "14", x: "3", y: "5", rx: "2", stroke: "currentColor" }],
+  ["path", { d: "M7 15h.01M11 15h.01M15 15h.01", stroke: "currentColor" }],
+]);
 
-function MacStudioIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <LucideLike {...props}>
-      <rect width="18" height="14" x="3" y="5" rx="2" />
-      <path d="M7 15h.01M11 15h.01M15 15h.01" />
-    </LucideLike>
-  );
-}
-
-const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<LucideProps>> = {
+const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<IconProps>> = {
   server: ServerIcon,
   cloud: CloudIcon,
   linux: LinuxIcon,
@@ -59,16 +41,14 @@ export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, str
   "mac-studio": msg("Workstation"),
 };
 
-export function environmentMachineIcon(
-  kind: EnvironmentMachineKind,
-): FunctionComponent<LucideProps> {
+export function environmentMachineIcon(kind: EnvironmentMachineKind): FunctionComponent<IconProps> {
   return ICON_BY_KIND[kind];
 }
 
 export function EnvironmentMachineIcon({
   kind,
   ...props
-}: LucideProps & { readonly kind: EnvironmentMachineKind }) {
+}: IconProps & { readonly kind: EnvironmentMachineKind }) {
   const Icon = ICON_BY_KIND[kind];
   return <Icon {...props} />;
 }

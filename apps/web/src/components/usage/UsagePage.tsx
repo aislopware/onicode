@@ -10,7 +10,7 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@onicode/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "~/icons";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEffect, useEffectEvent, useRef, useState } from "react";

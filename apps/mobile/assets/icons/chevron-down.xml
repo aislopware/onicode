@@ -1,4 +1,7 @@
+<!-- Hugeicons ArrowDown01 (MIT). Strokes expanded to fills: Expo UI's vector parser does not support strokes. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6z" />
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M18.604,9.445Q13.96,15.75 12,15.75Q10.04,15.75 5.396,9.445Q5.308,9.325 5.272,9.18Q5.236,9.035 5.258,8.887Q5.281,8.74 5.358,8.612Q5.435,8.485 5.555,8.396Q5.675,8.308 5.82,8.272Q5.965,8.236 6.113,8.258Q6.26,8.281 6.388,8.358Q6.515,8.435 6.604,8.555Q7.691,10.031 8.973,11.508Q11.354,14.25 12,14.25Q12.646,14.25 15.027,11.508Q16.309,10.031 17.396,8.555Q17.485,8.435 17.612,8.358Q17.74,8.281 17.887,8.259Q18.035,8.236 18.18,8.272Q18.325,8.308 18.445,8.396Q18.565,8.485 18.642,8.612Q18.719,8.74 18.742,8.888Q18.764,9.035 18.728,9.18Q18.692,9.325 18.604,9.445Z" />
 </vector>

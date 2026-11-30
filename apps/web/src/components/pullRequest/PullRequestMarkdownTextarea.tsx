@@ -16,7 +16,7 @@ import {
   type PullRequestComposerTrigger,
 } from "@onicode/shared/pullRequestComposerTrigger";
 import { msg, useMessages } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
+import { CircleCheckIcon, CircleDotIcon } from "~/icons";
 import { useId, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
 

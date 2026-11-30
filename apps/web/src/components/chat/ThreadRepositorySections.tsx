@@ -21,13 +21,7 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  FolderGitIcon,
-  PinOffIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FolderGitIcon, PinOffIcon, PlusIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { memo, useState } from "react";

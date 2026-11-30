@@ -85,7 +85,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   WorkflowIcon,
-} from "lucide-react";
+} from "~/icons";
 import { openBugReport } from "../bugReportStore";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { bugReportsSupported } from "../observability/crashReportingStartup";

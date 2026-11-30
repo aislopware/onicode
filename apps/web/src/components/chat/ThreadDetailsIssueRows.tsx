@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@onicode/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, MessageSquareIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, MessageSquareIcon } from "~/icons";
 import { memo, useState, type MouseEvent } from "react";
 
 import { useSeenOnce } from "~/hooks/useSeenOnce";

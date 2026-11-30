@@ -55,11 +55,11 @@ import {
   CornerLeftUpIcon,
   GitForkIcon,
   MessagesSquareIcon,
-  MoreHorizontalIcon,
+  EllipsisIcon as MoreHorizontalIcon,
   PlusIcon,
   SquareIcon,
   UnplugIcon,
-} from "lucide-react";
+} from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";

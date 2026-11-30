@@ -3,7 +3,7 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@onicode/shared/projectFavicon";
-import { FolderCodeIcon } from "lucide-react";
+import { FolderCodeIcon } from "~/icons";
 import type { ComponentType } from "react";
 import { createElement, lazy, Suspense, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -19,6 +19,7 @@ const LucideProjectIcon = lazy(() =>
     default: function LucideProjectIcon(props: { name: string; className: string }) {
       return createElement(lucideIconByName(props.name) ?? FolderCodeIcon, {
         className: props.className,
+        strokeWidth: 1.5,
       });
     },
   })),

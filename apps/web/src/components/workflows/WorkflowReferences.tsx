@@ -6,7 +6,7 @@ import {
 import type { EnvironmentId, WorkflowRunReference, WorkflowRunSubject } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
+import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "~/icons";
 
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";

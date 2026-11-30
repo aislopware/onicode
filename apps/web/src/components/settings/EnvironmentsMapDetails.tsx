@@ -4,7 +4,7 @@ import type { PeerLinkHealth } from "@onicode/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess, resolveEnvironmentMachineKind } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { useGT, useMessages } from "gt-react";
-import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "~/icons";
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 

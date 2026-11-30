@@ -1,6 +1,6 @@
 import type { DesktopBridge, DesktopUpdateState } from "@onicode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon } from "~/icons";
 
 import {
   getDesktopUpdateReleaseHistoryUrl,

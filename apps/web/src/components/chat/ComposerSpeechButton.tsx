@@ -1,7 +1,7 @@
 import type { VoiceInputState } from "@onicode/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@onicode/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, MicIcon, XIcon } from "lucide-react";
+import { CheckIcon, MicIcon, XIcon } from "~/icons";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";

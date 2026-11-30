@@ -5,7 +5,7 @@ import {
 } from "@onicode/client-runtime/hostHardware";
 import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
-import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
+import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "~/icons";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";

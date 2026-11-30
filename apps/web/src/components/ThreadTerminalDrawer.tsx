@@ -18,13 +18,13 @@ import {
   type TerminalSessionState,
 } from "@onicode/client-runtime/state/terminal";
 import {
-  Plus,
-  Square,
-  SquareSplitHorizontal,
-  SquareSplitVertical,
-  TerminalSquare,
-  Trash2,
-} from "lucide-react";
+  PlusIcon as Plus,
+  SquareIcon as Square,
+  SquareSplitHorizontalIcon as SquareSplitHorizontal,
+  SquareSplitVerticalIcon as SquareSplitVertical,
+  TerminalSquareIcon as TerminalSquare,
+  Trash2Icon as Trash2,
+} from "~/icons";
 import {
   AuthPreviewOperateScope,
   AuthFilesystemReadScope,

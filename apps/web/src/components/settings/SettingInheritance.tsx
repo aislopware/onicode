@@ -6,7 +6,7 @@ import {
   type ServerSettings,
   type WorktreeSubmodules,
 } from "@onicode/contracts";
-import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, LayersIcon } from "~/icons";
 import * as Equal from "effect/Equal";
 import { msg, T, useGT, useMessages } from "gt-react";
 

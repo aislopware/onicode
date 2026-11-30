@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@onicode/contracts";
-import { SendIcon } from "lucide-react";
+import { SendIcon } from "~/icons";
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useState, type RefObject } from "react";
 

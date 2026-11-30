@@ -5,7 +5,7 @@ import {
 import { toServerClock } from "@onicode/client-runtime/clock";
 import { isOrchestrationV2WorkActive, type EnvironmentId } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowUpLeftIcon } from "lucide-react";
+import { ArrowUpLeftIcon } from "~/icons";
 import type { ReactNode } from "react";
 
 import { tickTextContent } from "~/lib/tickTextContent";

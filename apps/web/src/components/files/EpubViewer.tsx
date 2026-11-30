@@ -1,11 +1,5 @@
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  MinusIcon,
-  PlusIcon,
-  RotateCcwIcon,
-} from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "~/icons";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import {

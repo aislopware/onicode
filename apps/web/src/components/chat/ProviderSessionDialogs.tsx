@@ -19,7 +19,7 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon } from "~/icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";

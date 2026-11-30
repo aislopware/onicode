@@ -714,7 +714,7 @@ describe("MessagesTimeline work rows", () => {
       expect(text).toContain("Offline prompt title");
       expect(text).not.toContain("Wrong Model");
       const iconSlot = popup?.querySelector(".grid > div")?.firstElementChild;
-      expect(iconSlot?.matches("svg.lucide-bot")).toBe(true);
+      expect(iconSlot?.matches("svg.lucide")).toBe(true);
       expect(iconSlot?.textContent).toBe("");
     });
   });

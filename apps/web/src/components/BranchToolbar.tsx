@@ -14,7 +14,7 @@ import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environ
 import type { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "~/icons";
 import {
   type Ref,
   type MouseEvent as ReactMouseEvent,

@@ -5,7 +5,7 @@ import type {
   IssueListState,
   ProjectId,
 } from "@onicode/contracts";
-import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
+import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "~/icons";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 

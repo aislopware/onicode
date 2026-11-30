@@ -34,7 +34,7 @@ import {
   Plug2Icon,
   UserCheckIcon,
   UsersIcon,
-} from "lucide-react";
+} from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 

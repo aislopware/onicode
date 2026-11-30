@@ -25,7 +25,7 @@ import {
   TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/icons";
 import { Fragment } from "react";
 import { toServerClock } from "@onicode/client-runtime/clock";
 import { m, type MessageResolver } from "~/i18n/messages";

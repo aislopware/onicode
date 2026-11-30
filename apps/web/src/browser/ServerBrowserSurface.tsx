@@ -35,7 +35,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { BotIcon, EyeIcon, MousePointer2Icon, UsersIcon } from "lucide-react";
+import { BotIcon, EyeIcon, MousePointer2Icon, UsersIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";

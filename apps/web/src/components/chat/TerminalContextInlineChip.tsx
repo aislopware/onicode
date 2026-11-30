@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import { TerminalIcon } from "lucide-react";
+import { TerminalIcon } from "~/icons";
 
 import type { ContextPresentationCapability } from "../contextPresentationRegistry";
 import { ContextChipPopover, ContextChipShell } from "../contextChipParts";

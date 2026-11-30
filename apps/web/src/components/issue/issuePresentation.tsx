@@ -1,6 +1,6 @@
 import type { IssueState, IssueTrackerKind } from "@onicode/contracts";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
-import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "~/icons";
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";

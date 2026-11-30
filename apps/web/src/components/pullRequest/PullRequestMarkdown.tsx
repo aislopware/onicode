@@ -1,5 +1,5 @@
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
+import { ExternalLinkIcon, PaperclipIcon } from "~/icons";
 import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@onicode/client-runtime/markdown-images";
 import { makePullRequestMediaKindAtom } from "@onicode/client-runtime/pull-request-markdown";

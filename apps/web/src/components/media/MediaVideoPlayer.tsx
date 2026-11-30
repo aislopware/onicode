@@ -1,6 +1,6 @@
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "~/icons";
 import { useGT } from "gt-react";
 import { useState, type CSSProperties } from "react";
 

@@ -1,6 +1,6 @@
 import type { DesktopBridge } from "@onicode/contracts";
 import { msg, T } from "gt-react";
-import { ArrowDownToLineIcon, ArrowRightIcon } from "lucide-react";
+import { ArrowDownToLineIcon, ArrowRightIcon } from "~/icons";
 
 import { getDesktopUpdateReleaseUrl } from "./desktopUpdate.logic";
 import { m } from "../i18n/messages";

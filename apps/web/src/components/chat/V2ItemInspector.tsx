@@ -17,7 +17,7 @@ import {
 } from "@onicode/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import { isJavaScriptReplTool } from "@onicode/shared/toolActivity";
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon } from "~/icons";
 import { memo, type ReactNode, Suspense, use } from "react";
 
 import { anchorOpenHandlers, useOpenLink } from "../../browser/useOpenLink";

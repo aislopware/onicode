@@ -1,7 +1,7 @@
 import { T } from "gt-react";
 import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
 import { parseUrl } from "@onicode/shared/url";
-import { Globe, History, RadioTower } from "lucide-react";
+import { GlobeIcon as Globe, HistoryIcon as History, RadioTowerIcon as RadioTower } from "~/icons";
 
 import type { BrowserHistoryEntry } from "~/browserHistoryStore";
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "~/components/ui/empty";

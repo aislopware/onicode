@@ -6,7 +6,7 @@ import {
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "lucide-react";
+import { CableIcon, ClipboardCopyIcon, ExternalLinkIcon, SquareIcon } from "~/icons";
 
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";

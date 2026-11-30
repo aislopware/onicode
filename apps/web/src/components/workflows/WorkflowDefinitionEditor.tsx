@@ -9,7 +9,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { FileCode2Icon, PlusIcon } from "lucide-react";
+import { FileCode2Icon, PlusIcon } from "~/icons";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 

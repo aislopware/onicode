@@ -15,7 +15,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@onicode/contracts";
-import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
+import { ChevronRightIcon, WorkflowIcon } from "~/icons";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";

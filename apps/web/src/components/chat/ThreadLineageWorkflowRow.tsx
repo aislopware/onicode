@@ -12,7 +12,7 @@ import type {
   ServerProvider,
 } from "@onicode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, SquareIcon } from "lucide-react";
+import { ChevronDownIcon, SquareIcon } from "~/icons";
 import { useState, type ReactNode } from "react";
 
 import { AgentElapsed } from "./AgentElapsed";

@@ -1,7 +1,7 @@
 import { msg, useGT, useMessages } from "gt-react";
 import type { VoiceInputErrorCode } from "@onicode/client-runtime/voice-input";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleAlertIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, XIcon } from "~/icons";
 
 import { Button } from "../ui/button";
 import { VoiceInputPill } from "./VoiceInputPill";

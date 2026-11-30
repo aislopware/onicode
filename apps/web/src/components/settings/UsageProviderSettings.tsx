@@ -1,6 +1,6 @@
 import type { EnvironmentId, UnifiedSettings } from "@onicode/contracts";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon } from "~/icons";
 import { useState } from "react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";

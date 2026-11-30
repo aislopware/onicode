@@ -16,7 +16,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { GitBranchIcon } from "lucide-react";
+import { GitBranchIcon } from "~/icons";
 import {
   useEffect,
   useEffectEvent,

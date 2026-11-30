@@ -21,11 +21,11 @@ import {
   HammerIcon,
   LinkIcon,
   MessageCircleQuestionIcon,
-  MoreHorizontalIcon,
+  EllipsisIcon as MoreHorizontalIcon,
   RotateCcwIcon,
   ScrollTextIcon,
   Trash2Icon,
-} from "lucide-react";
+} from "~/icons";
 import { Branch, msg, T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 

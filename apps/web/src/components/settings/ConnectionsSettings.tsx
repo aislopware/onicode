@@ -2,7 +2,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@onicode/client-runtime
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon } from "~/icons";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

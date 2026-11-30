@@ -1,6 +1,6 @@
 import type { ProviderDriverKind } from "@onicode/contracts";
 import { T } from "gt-react";
-import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
+import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "~/icons";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";

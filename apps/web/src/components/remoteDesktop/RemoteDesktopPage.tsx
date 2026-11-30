@@ -6,7 +6,7 @@ import type {
 } from "@onicode/client-runtime/remote-desktop/viewer";
 import type { EnvironmentId } from "@onicode/contracts";
 import { useMessages } from "gt-react";
-import { KeyboardIcon, MaximizeIcon, MonitorIcon } from "lucide-react";
+import { KeyboardIcon, MaximizeIcon, MonitorIcon } from "~/icons";
 import { useRef, useState } from "react";
 
 import { useEnvironment } from "~/state/environments";

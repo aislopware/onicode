@@ -1,6 +1,6 @@
 import type { EnvironmentId, PullRequestContextMetadata } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
+import { CircleDashedIcon, FilmIcon, ImageIcon } from "~/icons";
 import {
   useEffect,
   useState,

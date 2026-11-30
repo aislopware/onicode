@@ -15,7 +15,7 @@ import {
 import { T, Var, useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@onicode/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import { TriangleAlertIcon as AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "~/icons";
 import {
   createContext,
   Fragment,

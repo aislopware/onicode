@@ -1,10 +1,7 @@
-<!-- Tabler Icons search (MIT), matching AppSymbol's magnifyingglass.
-     Strokes expanded to fills: Expo UI's vector parser does not support strokes. -->
+<!-- Hugeicons Search01 (MIT). Strokes expanded to fills: Expo UI's vector parser does not support strokes. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#000000"
-        android:pathData="M2,10 A8,8 0 1,1 18,10 A8,8 0 1,1 2,10 Z M4,10 A6,6 0 1,0 16,10 A6,6 0 1,0 4,10 Z" />
-    <path android:fillColor="#000000"
-        android:pathData="M14.2929,15.7071 A1,1 0 0,1 15.7071,14.2929 L21.7071,20.2929 A1,1 0 0,1 20.2929,21.7071 Z" />
+    <path android:fillColor="#000000" android:fillType="evenOdd"
+        android:pathData="M17.698,16.637Q19.75,14.244 19.75,11Q19.75,7.376 17.187,4.813Q14.624,2.25 11,2.25Q7.376,2.25 4.813,4.813Q2.25,7.376 2.25,11Q2.25,14.624 4.813,17.187Q7.376,19.75 11,19.75Q14.244,19.75 16.637,17.698L20.47,21.53Q20.575,21.636 20.713,21.693Q20.851,21.75 21,21.75Q21.149,21.75 21.287,21.693Q21.425,21.636 21.53,21.53Q21.636,21.425 21.693,21.287Q21.75,21.149 21.75,21Q21.75,20.851 21.693,20.713Q21.636,20.575 21.53,20.47L17.698,16.637ZM16.127,5.873Q18.25,7.997 18.25,11Q18.25,14.003 16.127,16.127Q14.003,18.25 11,18.25Q7.997,18.25 5.873,16.127Q3.75,14.003 3.75,11Q3.75,7.997 5.873,5.873Q7.997,3.75 11,3.75Q14.003,3.75 16.127,5.873Z" />
 </vector>

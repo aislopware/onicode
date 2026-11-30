@@ -1,6 +1,6 @@
 import type { PullRequestReviewGuideStop } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon } from "~/icons";
 
 import { cn } from "~/lib/utils";
 

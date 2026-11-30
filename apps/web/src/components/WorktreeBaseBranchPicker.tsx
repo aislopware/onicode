@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
+import { ChevronDownIcon, GitBranchIcon } from "~/icons";
 import { useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";

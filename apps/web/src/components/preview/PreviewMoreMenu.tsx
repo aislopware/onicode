@@ -1,6 +1,11 @@
 import type { DesktopPreviewColorScheme } from "@onicode/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
+import {
+  MinusIcon as Minus,
+  MoreVerticalIcon as MoreVertical,
+  PlusIcon,
+  RotateCcwIcon as RotateCcw,
+} from "~/icons";
 
 import { Button } from "~/components/ui/button";
 import {

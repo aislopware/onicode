@@ -6,7 +6,7 @@ import {
   hostPressureRanking,
 } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/icons";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { environmentPresentations } from "../../state/presentation";

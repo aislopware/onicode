@@ -32,7 +32,7 @@ const DEFAULT_ICON = "folder-code";
 
 function PickerIcon({ name }: { name: string }) {
   const icon = lucideIconByName(name);
-  return icon ? createElement(icon, { className: "size-5" }) : null;
+  return icon ? createElement(icon, { className: "size-5", strokeWidth: 1.5 }) : null;
 }
 
 function iconLabel(name: string): string {

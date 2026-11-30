@@ -5,7 +5,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveXIcon as ArchiveX, Trash2Icon } from "~/icons";
 import { scopeThreadRef, scopedThreadKey } from "@onicode/client-runtime/environment";
 import { presentThreadShell } from "@onicode/client-runtime/state/shell";
 import {

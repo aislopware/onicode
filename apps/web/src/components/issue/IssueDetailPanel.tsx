@@ -39,7 +39,7 @@ import {
   TagIcon,
   UserPlusIcon,
   UsersIcon,
-} from "lucide-react";
+} from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";

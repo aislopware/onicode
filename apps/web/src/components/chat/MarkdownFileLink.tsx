@@ -19,7 +19,7 @@ import {
 } from "@onicode/contracts";
 import { memo, useContext, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
-import { FolderIcon } from "lucide-react";
+import { FolderIcon } from "~/icons";
 
 import { contextMenuSourceOf, requestContextMenuOnMenuKey } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";

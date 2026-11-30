@@ -16,7 +16,7 @@ import type {
   ServerProvider,
 } from "@onicode/contracts";
 import { isLoopbackHost } from "@onicode/shared/preview";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon } from "~/icons";
 import {
   Children,
   useEffect,

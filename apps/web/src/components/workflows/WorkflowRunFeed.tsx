@@ -28,7 +28,7 @@ import {
   HourglassIcon,
   MoonIcon,
   SquareIcon,
-} from "lucide-react";
+} from "~/icons";
 import { secondTick } from "@onicode/client-runtime/clock";
 import {
   createContext,

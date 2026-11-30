@@ -6,7 +6,7 @@ import {
 } from "@onicode/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { PencilIcon, QuoteIcon } from "lucide-react";
+import { PencilIcon, QuoteIcon } from "~/icons";
 import {
   useEffect,
   useEffectEvent,

@@ -1,6 +1,6 @@
 import type { PullRequestInvolvement, PullRequestListState } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { Plug2Icon, SearchIcon } from "lucide-react";
+import { Plug2Icon, SearchIcon } from "~/icons";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { cn } from "~/lib/utils";

@@ -4,7 +4,7 @@ import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@onicode/c
 import { scopedProjectKey, scopeProjectRef } from "@onicode/client-runtime/environment";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon } from "lucide-react";
+import { FolderPlusIcon } from "~/icons";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 

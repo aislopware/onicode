@@ -64,6 +64,8 @@ const REPO_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bpingdotgg\b/g, "aislopware"],
   [/([A-Za-z0-9._-]+)@t3\.codes/g, "$1@onicode.dev"],
   [/https:\/\/t3\.codes(?![A-Za-z0-9./-])/g, "https://github.com/aislopware/onicode"],
+  // Onicode draws Lucide-named icons with Hugeicons; a name ~/icons lacks fails typecheck.
+  [/(import\s+(?:type\s+)?\{[^}]*\}\s*from\s*)"lucide-react"/g, '$1"~/icons"'],
 ];
 
 const applyRules = (text: string, rules: ReadonlyArray<readonly [RegExp, string]>) =>

@@ -30,6 +30,11 @@ const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
 const RESTRICTED_IMPORT_PATHS = [
   {
+    name: "lucide-react",
+    message:
+      "Import icons from ~/icons, which draws them with Hugeicons. Add a missing icon there under its Lucide name.",
+  },
+  {
     name: "react-native",
     importNames: ["FlatList"],
     message:
@@ -69,7 +74,7 @@ const RESTRICTED_UI_VARIANT_PATTERNS = [
 ];
 
 const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
-  name: "lucide-react",
+  name: "~/icons",
   importNames: [
     "GitMerge",
     "GitMergeIcon",
@@ -526,7 +531,8 @@ export default defineConfig({
       },
       {
         files: ["apps/web/src/**"],
-        rules: { "shadcn/no-unknown-classes": "error" },
+        // `lucide` marks every app icon for theme CSS (THEME_GUIDE); no utility backs it.
+        rules: { "shadcn/no-unknown-classes": ["error", { allow: ["lucide"] }] },
       },
       {
         files: ["apps/web/src/**"],

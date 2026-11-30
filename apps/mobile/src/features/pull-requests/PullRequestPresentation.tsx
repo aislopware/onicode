@@ -1,17 +1,20 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@onicode/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@onicode/contracts";
-import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
+import hugeiconsAlert02 from "@hugeicons/core-free-icons/Alert02Icon";
 import { Image } from "expo-image";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { createIcon } from "../../components/ui/createIcon";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { EmptyState } from "../../components/ui/EmptyState";
+
+const IconAlertTriangle = createIcon(hugeiconsAlert02);
 
 export function PullRequestReadStatus(props: {
   readonly pending: boolean;

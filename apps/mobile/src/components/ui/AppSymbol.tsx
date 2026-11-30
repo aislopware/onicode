@@ -1,31 +1,36 @@
-import IconGitBranch from "@tabler/icons-react-native/IconGitBranch";
-import IconGitMerge from "@tabler/icons-react-native/IconGitMerge";
-import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
-import IconGitPullRequestClosed from "@tabler/icons-react-native/IconGitPullRequestClosed";
-import IconGitPullRequestDraft from "@tabler/icons-react-native/IconGitPullRequestDraft";
+import hugeiconsCircleDot from "@hugeicons/core-free-icons/CircleDotIcon";
+import hugeiconsFileDiff from "@hugeicons/core-free-icons/FileDiffIcon";
+import hugeiconsGitBranch from "@hugeicons/core-free-icons/GitBranchIcon";
+import hugeiconsGitCommit from "@hugeicons/core-free-icons/GitCommitIcon";
+import hugeiconsGitMerge from "@hugeicons/core-free-icons/GitMergeIcon";
+import hugeiconsGitPullRequest from "@hugeicons/core-free-icons/GitPullRequestIcon";
+import hugeiconsGitPullRequestClosed from "@hugeicons/core-free-icons/GitPullRequestClosedIcon";
+import hugeiconsGitPullRequestDraft from "@hugeicons/core-free-icons/GitPullRequestDraftIcon";
+import hugeiconsRobot01 from "@hugeicons/core-free-icons/Robot01Icon";
 import type { SFSymbol } from "expo-symbols";
-import IconCircleDot from "@tabler/icons-react-native/IconCircleDot";
-import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
-import IconFileDiff from "@tabler/icons-react-native/IconFileDiff";
-import IconRobot from "@tabler/icons-react-native/IconRobot";
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
 import { withUniwind } from "uniwind";
 import type { AppSymbolViewProps } from "./AppSymbol.android";
+import { createIcon } from "./createIcon";
 
 export type { SFSymbol } from "expo-symbols";
 export type { AppSymbolName, AppSymbolViewProps } from "./AppSymbol.android";
 
+const GitBranchIcon = createIcon(hugeiconsGitBranch);
+const GitMergeIcon = createIcon(hugeiconsGitMerge);
+const GitPullRequestIcon = createIcon(hugeiconsGitPullRequest);
+
 const CUSTOM_ICONS = {
-  "file.diff": IconFileDiff,
-  "arrow.triangle.pull": IconGitPullRequest,
-  "arrow.triangle.merge": IconGitMerge,
-  "arrow.triangle.branch": IconGitBranch,
-  "arrow.branch": IconGitBranch,
-  "git.pull-request.closed": IconGitPullRequestClosed,
-  "git.pull-request.draft": IconGitPullRequestDraft,
-  "git.commit": IconGitCommit,
-  "git.issue": IconCircleDot,
-  robot: IconRobot,
+  "file.diff": createIcon(hugeiconsFileDiff),
+  "arrow.triangle.pull": GitPullRequestIcon,
+  "arrow.triangle.merge": GitMergeIcon,
+  "arrow.triangle.branch": GitBranchIcon,
+  "arrow.branch": GitBranchIcon,
+  "git.pull-request.closed": createIcon(hugeiconsGitPullRequestClosed),
+  "git.pull-request.draft": createIcon(hugeiconsGitPullRequestDraft),
+  "git.commit": createIcon(hugeiconsGitCommit),
+  "git.issue": createIcon(hugeiconsCircleDot),
+  robot: createIcon(hugeiconsRobot01),
 };
 
 function AppSymbolView(props: AppSymbolViewProps) {
@@ -37,7 +42,6 @@ function AppSymbolView(props: AppSymbolViewProps) {
         accessibilityLabel={props.accessibilityLabel}
         color={props.tintColor}
         size={props.size}
-        strokeWidth={2}
         style={props.style}
         testID={props.testID}
       />

@@ -45,11 +45,11 @@ import {
   PilcrowIcon,
   Rows3Icon,
   Settings2Icon,
-  TextWrapIcon,
+  WrapTextIcon as TextWrapIcon,
   TriangleAlertIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
-} from "lucide-react";
+} from "~/icons";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
