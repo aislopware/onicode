@@ -16410,6 +16410,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is deleted.`,
         });
       }
+      // A rewind would change the checkout and history a move is packing or already sent.
+      const move = projection.thread.handoff;
+      if (move?.state === "departing" || move?.state === "departed") {
+        return yield* new OrchestratorThreadMovedError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+          label: move.label,
+          state: move.state,
+        });
+      }
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );

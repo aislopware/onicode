@@ -1,6 +1,6 @@
 import {
   type EnvironmentId,
-  isMovedThreadId,
+  isMovedThread,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
@@ -238,10 +238,7 @@ export const threadAwaitsAdoption = (thread: {
   readonly lineage: { readonly rootThreadId: string };
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
 }): boolean =>
-  // A fork or side chat of a moved thread carries its fence, so it is adopted the same way.
-  (isMovedThreadId(thread.id) || isMovedThreadId(thread.lineage.rootThreadId)) &&
-  thread.linkOrigin != null &&
-  linkOriginIsFenced(thread.linkOrigin);
+  isMovedThread(thread) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>

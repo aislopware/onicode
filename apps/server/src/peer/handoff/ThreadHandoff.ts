@@ -1,7 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
-  isMovedThreadId,
+  isMovedThread,
   linkOriginIsFenced,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
@@ -882,8 +882,7 @@ const make = Effect.gen(function* () {
       const { thread } = yield* threads
         .getThreadRecords(threadId, [])
         .pipe(Effect.mapError(notFound));
-      const movedHere = isMovedThreadId(thread.id) || isMovedThreadId(thread.lineage.rootThreadId);
-      if (!movedHere || thread.linkOrigin === undefined) {
+      if (!isMovedThread(thread) || thread.linkOrigin === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This thread was not moved here from a linked environment.",

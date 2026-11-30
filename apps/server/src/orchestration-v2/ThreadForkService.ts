@@ -97,7 +97,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
           targetThreadId: input.targetThreadId,
-          cause: `This thread is moving to ${move.label}. Fork it once the move ends.`,
+          cause: `This thread is moving to ${move.label}. ${
+            input.sideChat ? "Start the side chat" : "Fork it"
+          } once the move ends.`,
         });
       }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
