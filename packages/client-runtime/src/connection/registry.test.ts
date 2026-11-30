@@ -1795,6 +1795,101 @@ describe("EnvironmentRegistry routes", () => {
   const lanRegistration = (target = LAN_TARGET, profile = LAN_PROFILE) =>
     new BearerConnectionRegistration({ target, profile, credential: BEARER_CREDENTIAL });
 
+  it.effect("keeps durable streams on the same supervisor across in-place catalog updates", () =>
+    Effect.gen(function* () {
+      const environmentId = LAN_TARGET.environmentId;
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [LAN_PROFILE],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+        {
+          configEvents: Stream.fromEffect(
+            Effect.sleep("1 second").pipe(
+              Effect.as({
+                version: 1,
+                type: "snapshot",
+                config: {
+                  directEndpoints: [
+                    { kind: "tailnet", httpBaseUrl: "https://devbox.tail1234.ts.net/" },
+                  ],
+                } as unknown as ServerConfig,
+              } satisfies ServerConfigStreamEvent),
+            ),
+          ),
+        },
+      );
+      // `TestClock.adjust` returns once all work woken by the sleep is idle,
+      // including the follower reacting to the catalog change.
+      const afterClockTick = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(Effect.andThen(Effect.sleep("1 second"), effect));
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.join(fiber);
+        });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const firstStarted = yield* Deferred.make<void>();
+        const replaced = yield* Deferred.make<void>();
+        const started = yield* Ref.make<
+          ReadonlyArray<EnvironmentSupervisor.EnvironmentSupervisor["Service"]>
+        >([]);
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+
+        yield* registry
+          .followStream(
+            environmentId,
+            Stream.unwrap(
+              EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+                Effect.tap((supervisor) =>
+                  Ref.updateAndGet(started, (current) => [...current, supervisor]).pipe(
+                    Effect.flatMap((current) =>
+                      Deferred.succeed(
+                        current[0] === supervisor ? firstStarted : replaced,
+                        undefined,
+                      ),
+                    ),
+                  ),
+                ),
+                Effect.as(Stream.never),
+              ),
+            ),
+          )
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(firstStarted);
+
+        yield* TestClock.adjust("1 second");
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.alternateRoutes,
+        ).toHaveLength(1);
+        yield* afterClockTick(registry.setEnabled(environmentId, false));
+        yield* afterClockTick(
+          registry.setCompatibility(
+            environmentId,
+            new ConnectionBlockedError({ reason: "unsupported", detail: "Server is too new." }),
+          ),
+        );
+        expect(yield* Ref.get(started)).toHaveLength(1);
+
+        yield* registry.register(
+          lanRegistration(
+            new BearerConnectionTarget({ ...LAN_TARGET, label: "Replacement" }),
+            new BearerConnectionProfile({ ...LAN_PROFILE, label: "Replacement" }),
+          ),
+        );
+        yield* Deferred.await(replaced);
+        const supervisors = yield* Ref.get(started);
+        expect(supervisors).toHaveLength(2);
+        expect(supervisors[1]).not.toBe(supervisors[0]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("adds a paired LAN route ahead of an SSH route instead of replacing it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([REMOTE_TARGET]);
