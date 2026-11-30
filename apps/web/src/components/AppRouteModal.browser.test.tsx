@@ -236,6 +236,33 @@ describe("AppRouteModal", () => {
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
   });
 
+  it("closes a menu the page left open when a shortcut opens it", async () => {
+    const pageMenu = (
+      <Menu>
+        <MenuTrigger>Branch</MenuTrigger>
+        <MenuPopup>
+          <MenuItem>main</MenuItem>
+        </MenuPopup>
+      </Menu>
+    );
+    await using screen = await render(pageMenu, { router: "/" });
+    await userEvent.click(page.getByRole("button", { name: "Branch" }));
+    await expect.element(page.getByRole("menu")).toBeVisible();
+
+    await screen.rerender(
+      <>
+        {pageMenu}
+        <AppRouteModal label="Usage">
+          <p>Usage</p>
+        </AppRouteModal>
+      </>,
+    );
+
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).toHaveFocus();
+    // The modal hides the page from role queries, so look for the menu in the DOM.
+    await expect.poll(() => document.querySelector('[data-slot="menu-popup"]')).toBeNull();
+  });
+
   it("returns focus to the opener when Esc closes it", async () => {
     const opener = <button type="button">Open usage</button>;
     await using screen = await render(opener, { router: "/" });

@@ -27,6 +27,7 @@ import {
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
+import { closeOpenPopups } from "./ui/open-popups";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 // Settings and Usage are sibling routes, so a modal that mounts while another is mounted
@@ -145,6 +146,8 @@ export function AppRouteModal({
   // buttons). Below sm the modal fills the window and leaves that strip empty; up to lg its
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened the modal would stay drawn above it
+  useEffect(closeOpenPopups, []);
   // Leaving the page, or a search its content is keyed by (a settings scope or provider instance),
   // without closing (Navigation: Back) unmounts a focused field during a commit, when React no
   // longer delivers its blur, so commit-on-blur rows would drop what was typed. Blur text fields
