@@ -1,10 +1,11 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { managedUpdatesDenial } from "@onicode/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@onicode/contracts";
+import { type DesktopBridge, type DesktopUpdateState, EnvironmentId } from "@onicode/contracts";
 import { TriangleAlertIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { type ComponentProps, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
@@ -19,22 +20,26 @@ import {
   useDesktopUpdateState,
 } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { environmentThreadShells } from "../../state/threads";
 import { primaryServerSettingsAtom } from "../../state/server";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   canCheckForUpdate,
-  DESKTOP_UPDATE_PROMPT_SNOOZE_MS,
   getArm64IntelBuildWarningDescription,
   getDesktopUpdateActionError,
+  getDesktopUpdateAwayInstallVersion,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdatePromptSnoozeMs,
   getDesktopUpdatePromptVersion,
   getDesktopUpdateRestartNote,
   getRequiredDesktopUpdateView,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  isThreadBusyForRestart,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
@@ -155,6 +160,18 @@ const toastUpdateError: ReportLocalUpdateError = (title, description) => {
 
 // Long enough to read the dialog, short enough that an unattended machine updates the same minute.
 const REQUIRED_UPDATE_RESTART_DELAY_MS = 60_000;
+// Rides out a screen saver or a quick lock; coming back before it ends cancels the restart.
+const AWAY_INSTALL_DELAY_MS = 2 * 60_000;
+
+// This app's restart only stops the threads of the server it runs.
+const localThreadsBusyAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  return environmentId === null
+    ? false
+    : get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(environmentId))).some(
+        isThreadBusyForRestart,
+      );
+}).pipe(Atom.withLabel("desktop-update-local-threads-busy"));
 const PROMPT_SNOOZE_KEY = "onicode:desktop-update-prompt:snooze";
 const PromptSnooze = Schema.NullOr(Schema.Struct({ version: Schema.String, until: Schema.Number }));
 
@@ -242,6 +259,7 @@ function SidebarUpdateControl() {
   // The desktop updates this machine, whose policy the primary environment reports.
   const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
   const continuesThreads = useAtomValue(primaryServerSettingsAtom).continueThreadsAfterServerUpdate;
+  const localThreadsBusy = useAtomValue(localThreadsBusyAtom);
   const restartNote = getDesktopUpdateRestartNote(continuesThreads, messages);
   const [promptSnooze, setPromptSnooze] = useLocalStorage(PROMPT_SNOOZE_KEY, null, PromptSnooze);
   const restartingVersion = useAtomValue(desktopUpdateRestartingVersionAtom);
@@ -451,10 +469,12 @@ function SidebarUpdateControl() {
   const promptActionLabel = runsEverything
     ? gt("Update", { $context: "verb, confirms the update" })
     : gt("Restart to update");
+  const promptNote = `${gt("If you leave it, Onicode restarts to update while you are away.")} ${restartNote}`;
   const runPromptAction = useEffectEvent(() => void handleAction({ skipConfirm: true }));
-  const snoozePrompt = useEffectEvent((version: string) =>
-    setPromptSnooze({ version, until: Date.now() + DESKTOP_UPDATE_PROMPT_SNOOZE_MS }),
-  );
+  const snoozePrompt = useEffectEvent((version: string) => {
+    const now = Date.now();
+    setPromptSnooze({ version, until: now + getDesktopUpdatePromptSnoozeMs(state, now) });
+  });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- toasts live in a manager outside React; the prompt stays up while a downloaded update waits
   useEffect(() => {
     if (promptVersion === null) return;
@@ -462,12 +482,12 @@ function SidebarUpdateControl() {
       shell: window.desktopBridge,
       version: promptVersion,
       title: promptTitle,
-      note: restartNote,
+      note: promptNote,
       actionLabel: promptActionLabel,
       onAction: runPromptAction,
       onDismiss: () => snoozePrompt(promptVersion),
     });
-  }, [promptVersion, promptTitle, restartNote, promptActionLabel]);
+  }, [promptVersion, promptTitle, promptNote, promptActionLabel]);
   const snoozedUntil = promptSnooze?.until ?? null;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- only a timer knows when the snooze runs out and the prompt is due again
   useEffect(() => {
@@ -478,6 +498,25 @@ function SidebarUpdateControl() {
     );
     return () => window.clearTimeout(timer);
   }, [snoozedUntil]);
+
+  const awayInstallVersion =
+    run === null && !isActionPending && !isConfirmingEverything
+      ? getDesktopUpdateAwayInstallVersion(state, localThreadsBusy)
+      : null;
+  const installWhileAway = useEffectEvent(() => {
+    const bridge = window.desktopBridge;
+    if (!bridge || awayInstallVersion === null) return;
+    setIsActionPending(true);
+    void installLocalUpdateWithNotice(bridge, awayInstallVersion).finally(() =>
+      setIsActionPending(false),
+    );
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- only a timer can restart while nobody is at the machine; their return or a busy thread clears it
+  useEffect(() => {
+    if (awayInstallVersion === null) return;
+    const timer = window.setTimeout(installWhileAway, AWAY_INSTALL_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [awayInstallVersion]);
 
   const requiredUpdate = getRequiredDesktopUpdateView(state);
   const handleRequiredAction = async () => {

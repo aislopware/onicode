@@ -30,6 +30,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
@@ -38,8 +39,8 @@ import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import {
   createInitialDesktopUpdateState,
-  isUpdateRequired,
   reduceDesktopUpdateStateOnCheckFailure,
+  reduceDesktopUpdateStateOnClock,
   reduceDesktopUpdateStateOnCheckStart,
   reduceDesktopUpdateStateOnDownloadComplete,
   reduceDesktopUpdateStateOnDownloadFailure,
@@ -49,13 +50,20 @@ import {
   reduceDesktopUpdateStateOnInstallFailure,
   reduceDesktopUpdateStateOnNoUpdate,
   reduceDesktopUpdateStateOnUpdateAvailable,
+  reduceDesktopUpdateStateOnUserAway,
   resolveNotAppliedInstallVersion,
+  resolveRequiredReason,
 } from "./updateMachine.ts";
 
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
-const AUTO_UPDATE_POLL_INTERVAL_MS = Duration.toMillis(Duration.hours(4));
+const AUTO_UPDATE_POLL_INTERVAL_MS = Duration.toMillis(Duration.hours(1));
+// A failed check is usually a network that is not back yet, so it retries well before the next poll.
+const AUTO_UPDATE_RETRY_INTERVAL_MS = Duration.toMillis(Duration.minutes(15));
+// Waking or unlocking fires before Wi-Fi reconnects.
+const AUTO_UPDATE_WAKE_DELAY_MS = Duration.toMillis(Duration.seconds(30));
 // Timers stand still while the machine sleeps, so the poller wakes often and reads the wall clock.
-const AUTO_UPDATE_POLL_TICK = "10 minutes";
+const AUTO_UPDATE_POLL_TICK = "1 minute";
+const USER_AWAY_IDLE_SECONDS = 15 * 60;
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery";
@@ -179,15 +187,28 @@ export class DesktopUpdates extends Context.Service<
   }
 >()("@onicode/desktop/updates/DesktopUpdates") {}
 
-const {
-  logInfo: logUpdaterInfo,
-  logWarning: logUpdaterWarning,
-  logError: logUpdaterError,
-} = DesktopObservability.makeComponentLogger("desktop-updater");
+const updaterLogger = DesktopObservability.makeComponentLogger("desktop-updater");
+const { logInfo: logUpdaterInfo, logWarning: logUpdaterWarning } = updaterLogger;
+
+// Sentry reads a log's text and the Errors in its cause, never its annotations; the redacted cause
+// rides along as an Error so a failed update says why there too.
+const logUpdaterError = (
+  message: string,
+  annotations?: { readonly errorTag?: string; readonly cause?: string } & Record<string, unknown>,
+) => {
+  if (annotations?.cause === undefined) return updaterLogger.logError(message, annotations);
+  const reported = new Error(annotations.cause);
+  reported.name = annotations.errorTag ?? "DesktopUpdaterError";
+  // The logger's own frames would merge every updater failure into one issue.
+  reported.stack = `${reported.name}: ${reported.message}`;
+  return updaterLogger.annotate(Effect.logError(message, Cause.fail(reported)), annotations);
+};
 
 function redactMessage(message: string): string {
   return (message.split(/[\r\n]/, 1)[0] ?? "")
     .replace(/\b(?:https?|file):\/\/[^\s"'<>]+/gi, "[redacted URL]")
+    .replace(/(?:\/Users|\/home)\/[^/\s"'<>]+/g, "~")
+    .replace(/\b[A-Z]:\\Users\\[^\\\s"'<>]+/gi, "~")
     .replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi, "[redacted credential]")
     .replace(
       /\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=].*$/gi,
@@ -340,6 +361,7 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const scope = yield* Effect.scope;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
@@ -354,6 +376,8 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
+  const lastCheckFailedRef = yield* Ref.make(false);
+  const nextPollAtRef = yield* Ref.make(Number.POSITIVE_INFINITY);
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo),
   );
@@ -485,11 +509,13 @@ export const make = Effect.gen(function* () {
       yield* logUpdaterInfo("checking for updates", { reason });
 
       return yield* electronUpdater.checkForUpdates.pipe(
+        Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         Effect.catchTags({
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
           )(function* (error) {
+            yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
               reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
@@ -989,44 +1015,70 @@ export const make = Effect.gen(function* () {
   // the update-available event: installs and remote updates check too, then run their own download.
   const downloadFoundUpdate = downloadAvailableUpdate(false).pipe(Effect.asVoid);
 
+  const nowMs = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
+
+  const pollForUpdates = Effect.fn("desktop.updates.poll")(function* (poller: "startup" | "poll") {
+    yield* Ref.set(lastCheckFailedRef, false);
+    yield* checkForUpdates(poller);
+    const failed = yield* Ref.get(lastCheckFailedRef);
+    yield* Ref.set(
+      nextPollAtRef,
+      (yield* nowMs) + (failed ? AUTO_UPDATE_RETRY_INTERVAL_MS : AUTO_UPDATE_POLL_INTERVAL_MS),
+    );
+    yield* downloadFoundUpdate;
+  });
+
+  const reportPollerFailure = (poller: "startup" | "poll") => (cause: Cause.Cause<unknown>) => {
+    if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+    const error = new DesktopUpdatePollerError({ poller, cause });
+    return logUpdaterError(error.message, {
+      errorTag: error._tag,
+      cause: describeUpdateErrorCause(error.cause),
+      poller: error.poller,
+    });
+  };
+
+  const setUserAway = (userAway: boolean) =>
+    Ref.get(updateStateRef).pipe(
+      Effect.flatMap((state) => {
+        const next = reduceDesktopUpdateStateOnUserAway(state, userAway);
+        return next === state ? Effect.void : setState(next);
+      }),
+    );
+
+  // Each tick reads presence and the wall clock: away and overdue drive the renderer's restarts.
+  const tick = Effect.gen(function* () {
+    const now = yield* nowMs;
+    const idleState = yield* powerMonitor.getSystemIdleState(USER_AWAY_IDLE_SECONDS);
+    const state = yield* Ref.get(updateStateRef);
+    const next = reduceDesktopUpdateStateOnClock(
+      reduceDesktopUpdateStateOnUserAway(state, idleState === "idle" || idleState === "locked"),
+      now,
+    );
+    if (next !== state) yield* setState(next);
+    if (next.required === true && state.required !== true) {
+      yield* logUpdaterInfo("a waiting update is overdue", {
+        version: next.downloadedVersion ?? next.availableVersion,
+      });
+    }
+    if (now >= (yield* Ref.get(nextPollAtRef))) yield* pollForUpdates("poll");
+  });
+
+  const requestWakeCheck = Effect.gen(function* () {
+    const dueAt = (yield* nowMs) + AUTO_UPDATE_WAKE_DELAY_MS;
+    yield* Ref.update(nextPollAtRef, (next) => Math.min(next, dueAt));
+  });
+
   const startUpdatePollers: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
-      Effect.andThen(checkForUpdates("startup")),
-      Effect.andThen(downloadFoundUpdate),
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.void;
-        }
-        const error = new DesktopUpdatePollerError({ poller: "startup", cause });
-        return logUpdaterError(error.message, {
-          errorTag: error._tag,
-          cause: describeUpdateErrorCause(error.cause),
-          poller: error.poller,
-        });
-      }),
+      Effect.andThen(pollForUpdates("startup")),
+      Effect.catchCause(reportPollerFailure("startup")),
       Effect.forkScoped,
     );
-    let lastPollAt = DateTime.toEpochMillis(yield* DateTime.now);
     yield* Effect.sleep(AUTO_UPDATE_POLL_TICK).pipe(
-      Effect.andThen(DateTime.now),
-      Effect.flatMap((now) => {
-        const at = DateTime.toEpochMillis(now);
-        if (at - lastPollAt < AUTO_UPDATE_POLL_INTERVAL_MS) return Effect.void;
-        lastPollAt = at;
-        return checkForUpdates("poll").pipe(Effect.andThen(downloadFoundUpdate));
-      }),
+      Effect.andThen(tick),
       Effect.forever,
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.void;
-        }
-        const error = new DesktopUpdatePollerError({ poller: "poll", cause });
-        return logUpdaterError(error.message, {
-          errorTag: error._tag,
-          cause: describeUpdateErrorCause(error.cause),
-          poller: error.poller,
-        });
-      }),
+      Effect.catchCause(reportPollerFailure("poll")),
       Effect.forkScoped,
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
@@ -1038,11 +1090,16 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
-          const required = isUpdateRequired(environment.appVersion, info.minimumSupportedVersion);
+          const requiredReason = resolveRequiredReason(
+            environment.appVersion,
+            info.minimumSupportedVersion,
+            state.pendingSince,
+            yield* nowMs,
+          );
           if (
             isOffered(state) &&
             state.availableVersion === info.version &&
-            (state.required === true) === required
+            (state.requiredReason ?? null) === requiredReason
           ) {
             return;
           }
@@ -1060,13 +1117,13 @@ export const make = Effect.gen(function* () {
               checkedAt,
               releaseNotes,
               omittedReleaseCount,
-              required,
+              requiredReason,
             ),
           );
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
           yield* logUpdaterInfo("update available", {
             version: info.version,
-            required,
+            requiredReason,
             releaseNoteGroups: releaseNotes.length,
             omittedReleaseCount,
           });
@@ -1267,7 +1324,9 @@ export const make = Effect.gen(function* () {
       yield* Ref.set(updaterConfiguredRef, true);
 
       yield* electronUpdater.setAutoDownload(false);
-      yield* electronUpdater.setAutoInstallOnAppQuit(false);
+      // macOS hands each download to Squirrel at once, so any quit installs it and a restart is quick.
+      // Elsewhere the installer would run on quit, even during OS shutdown or behind a pkexec prompt.
+      yield* electronUpdater.setAutoInstallOnAppQuit(environment.platform === "darwin");
       // An older build can lack migrations this one ran.
       yield* electronUpdater.setAllowDowngrade(false);
       yield* electronUpdater.setDisableDifferentialDownload(
@@ -1302,6 +1361,12 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.on("update-downloaded", (info: unknown) => {
         runEffect(handleUpdateDownloaded(info));
       });
+
+      yield* powerMonitor.onSimpleEvent("resume", () => runEffect(requestWakeCheck));
+      yield* powerMonitor.onSimpleEvent("unlock-screen", () =>
+        runEffect(Effect.andThen(setUserAway(false), requestWakeCheck)),
+      );
+      yield* powerMonitor.onSimpleEvent("lock-screen", () => runEffect(setUserAway(true)));
 
       yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),

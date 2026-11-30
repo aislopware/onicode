@@ -1,6 +1,7 @@
 import type {
   DesktopRuntimeInfo,
   DesktopUpdateReleaseNote,
+  DesktopUpdateRequiredReason,
   DesktopUpdateState,
 } from "@onicode/contracts";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
@@ -93,20 +94,61 @@ export function isUpdateRequired(currentVersion: string, minimumSupportedVersion
   );
 }
 
+/** An update this run has offered for this long blocks the app as if the feed required it. */
+export const DESKTOP_UPDATE_OVERDUE_AFTER_MS = 48 * 60 * 60 * 1000;
+
+function isUpdateOverdue(pendingSince: string | undefined, nowMs: number): boolean {
+  const since = pendingSince === undefined ? Number.NaN : Date.parse(pendingSince);
+  return Number.isFinite(since) && nowMs - since >= DESKTOP_UPDATE_OVERDUE_AFTER_MS;
+}
+
+export function resolveRequiredReason(
+  currentVersion: string,
+  minimumSupportedVersion: unknown,
+  pendingSince: string | undefined,
+  nowMs: number,
+): DesktopUpdateRequiredReason | null {
+  if (isUpdateRequired(currentVersion, minimumSupportedVersion)) return "unsupported";
+  return isUpdateOverdue(pendingSince, nowMs) ? "overdue" : null;
+}
+
+/** Makes a waiting update required once it is overdue; anything else is returned unchanged. */
+export function reduceDesktopUpdateStateOnClock(
+  state: DesktopUpdateState,
+  nowMs: number,
+): DesktopUpdateState {
+  if (
+    state.required === true ||
+    (state.availableVersion === null && state.downloadedVersion === null) ||
+    !isUpdateOverdue(state.pendingSince, nowMs)
+  ) {
+    return state;
+  }
+  return { ...state, required: true, requiredReason: "overdue" };
+}
+
+export function reduceDesktopUpdateStateOnUserAway(
+  state: DesktopUpdateState,
+  userAway: boolean,
+): DesktopUpdateState {
+  return (state.userAway ?? false) === userAway ? state : { ...state, userAway };
+}
+
 export function reduceDesktopUpdateStateOnUpdateAvailable(
   state: DesktopUpdateState,
   version: string,
   checkedAt: string,
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote> = [],
   omittedReleaseCount = 0,
-  required = false,
+  requiredReason: DesktopUpdateRequiredReason | null = null,
 ): DesktopUpdateState {
   const isDownloadedVersion = state.downloadedVersion === version;
   const preserveReleaseNotes = isDownloadedVersion && releaseNotes.length === 0;
-  const { required: _required, ...offer } = state;
+  const { required: _required, requiredReason: _requiredReason, ...offer } = state;
   return {
     ...offer,
-    ...(required ? { required } : {}),
+    ...(requiredReason === null ? {} : { required: true, requiredReason }),
+    pendingSince: state.pendingSince ?? checkedAt,
     status: isDownloadedVersion ? "downloaded" : "available",
     availableVersion: version,
     downloadedVersion: isDownloadedVersion ? version : null,
@@ -137,7 +179,12 @@ export function reduceDesktopUpdateStateOnNoUpdate(
     };
   }
 
-  const { required: _required, ...current } = state;
+  const {
+    required: _required,
+    requiredReason: _requiredReason,
+    pendingSince: _pendingSince,
+    ...current
+  } = state;
   return {
     ...current,
     status: "up-to-date",

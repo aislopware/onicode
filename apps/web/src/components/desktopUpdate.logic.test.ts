@@ -8,9 +8,12 @@ import {
   getDesktopUpdatePromptVersion,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateActionError,
+  getDesktopUpdateAwayInstallVersion,
+  getDesktopUpdatePromptSnoozeMs,
   getDesktopUpdateReleaseUrl,
   getRequiredDesktopUpdateView,
   installDesktopUpdate,
+  isThreadBusyForRestart,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -324,6 +327,82 @@ describe("required desktop update", () => {
       expected: { phase: "failed", version: "1.1.0", retry: "check" },
     },
   ] as const)("shows $name", ({ state, expected }) => {
-    expect(getRequiredDesktopUpdateView(state)).toEqual(expected);
+    expect(getRequiredDesktopUpdateView(state)).toEqual(
+      expected && { reason: "unsupported", ...expected },
+    );
+  });
+
+  it("says when an update is required because it waited too long", () => {
+    expect(
+      getRequiredDesktopUpdateView({
+        ...required,
+        status: "downloaded",
+        downloadedVersion: "1.1.0",
+        requiredReason: "overdue",
+      }),
+    ).toEqual({ reason: "overdue", phase: "ready", version: "1.1.0" });
+  });
+});
+
+describe("desktop update while the user is away", () => {
+  const away: DesktopUpdateState = {
+    ...baseState,
+    status: "downloaded",
+    availableVersion: "1.1.0",
+    downloadedVersion: "1.1.0",
+    downloadPercent: 100,
+    userAway: true,
+  };
+
+  it.each([
+    { name: "a downloaded update", state: away, busy: false, expected: "1.1.0" },
+    {
+      name: "a user at the machine",
+      state: { ...away, userAway: false },
+      busy: false,
+      expected: null,
+    },
+    { name: "a busy local thread", state: away, busy: true, expected: null },
+    {
+      name: "an update still downloading",
+      state: { ...away, status: "downloading", downloadedVersion: null },
+      busy: false,
+      expected: null,
+    },
+    {
+      name: "a failed install",
+      state: { ...away, errorContext: "install", message: "denied" },
+      busy: false,
+      expected: null,
+    },
+    {
+      name: "a version that did not apply",
+      state: { ...away, notAppliedVersion: "1.1.0" },
+      busy: false,
+      expected: null,
+    },
+    // The required dialog restarts it on its own countdown.
+    { name: "a required update", state: { ...away, required: true }, busy: false, expected: null },
+  ] as const)("installs $expected for $name", ({ state, busy, expected }) => {
+    expect(getDesktopUpdateAwayInstallVersion(state, busy)).toBe(expected);
+  });
+
+  it.each([
+    { status: "idle", pendingRuntimeRequest: null, busy: false },
+    { status: "completed", pendingRuntimeRequest: null, busy: false },
+    { status: "running", pendingRuntimeRequest: null, busy: true },
+    { status: "queued", pendingRuntimeRequest: null, busy: true },
+    { status: "waiting", pendingRuntimeRequest: null, busy: true },
+    { status: "idle", pendingRuntimeRequest: { id: "request" }, busy: true },
+  ])("treats a $status thread as busy: $busy", ({ busy, ...thread }) => {
+    expect(isThreadBusyForRestart(thread)).toBe(busy);
+  });
+
+  it("snoozes the prompt for less time once the update has waited a day", () => {
+    const since = Date.parse("2026-03-04T00:00:00Z");
+    const state = { pendingSince: "2026-03-04T00:00:00Z" };
+    expect(getDesktopUpdatePromptSnoozeMs(state, since + 60_000)).toBe(4 * 60 * 60 * 1000);
+    expect(getDesktopUpdatePromptSnoozeMs(state, since + 24 * 60 * 60 * 1000)).toBe(60 * 60 * 1000);
+    expect(getDesktopUpdatePromptSnoozeMs({}, since)).toBe(4 * 60 * 60 * 1000);
   });
 });

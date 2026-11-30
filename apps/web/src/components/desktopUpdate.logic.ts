@@ -1,6 +1,7 @@
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
+  DesktopUpdateRequiredReason,
   DesktopUpdateState,
 } from "@onicode/contracts";
 import { msg } from "gt-react";
@@ -200,7 +201,46 @@ export function getDesktopUpdateInstallConfirmationMessage(
   return `${question}\n\n${getDesktopUpdateRestartNote(continuesThreads, resolve)}`;
 }
 
-export const DESKTOP_UPDATE_PROMPT_SNOOZE_MS = 4 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+// "Later" holds the prompt back for less time once the update has waited a day.
+const DESKTOP_UPDATE_PROMPT_SNOOZE_MS = 4 * HOUR_MS;
+const DESKTOP_UPDATE_STALE_PROMPT_SNOOZE_MS = HOUR_MS;
+const DESKTOP_UPDATE_STALE_AFTER_MS = 24 * HOUR_MS;
+
+export function getDesktopUpdatePromptSnoozeMs(
+  state: Pick<DesktopUpdateState, "pendingSince"> | null,
+  now: number,
+): number {
+  const since = state?.pendingSince === undefined ? Number.NaN : Date.parse(state.pendingSince);
+  return Number.isFinite(since) && now - since >= DESKTOP_UPDATE_STALE_AFTER_MS
+    ? DESKTOP_UPDATE_STALE_PROMPT_SNOOZE_MS
+    : DESKTOP_UPDATE_PROMPT_SNOOZE_MS;
+}
+
+/** A restart would stop this thread's work or drop a question it waits on. */
+export function isThreadBusyForRestart(thread: {
+  readonly status: string;
+  readonly pendingRuntimeRequest: unknown;
+}): boolean {
+  return (
+    thread.pendingRuntimeRequest !== null ||
+    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status)
+  );
+}
+
+/**
+ * The downloaded version to install while the user is away, or null. Never while a local thread is
+ * busy: an agent mid-turn or a question waiting on the user would stop for a restart nobody chose.
+ */
+export function getDesktopUpdateAwayInstallVersion(
+  state: DesktopUpdateState | null,
+  localThreadsBusy: boolean,
+): string | null {
+  if (!state || state.userAway !== true || state.required === true || localThreadsBusy) return null;
+  const version = state.downloadedVersion;
+  if (state.status !== "downloaded" || version === null || state.errorContext !== null) return null;
+  return state.notAppliedVersion === version ? null : version;
+}
 
 export interface DesktopUpdatePromptSnooze {
   readonly version: string;
@@ -222,7 +262,7 @@ export function getDesktopUpdatePromptVersion(
   return version;
 }
 
-export type RequiredDesktopUpdateView =
+export type RequiredDesktopUpdateView = { readonly reason: DesktopUpdateRequiredReason } & (
   | {
       readonly phase: "downloading";
       readonly version: string | null;
@@ -233,31 +273,33 @@ export type RequiredDesktopUpdateView =
       readonly phase: "failed";
       readonly version: string | null;
       readonly retry: "check" | "download" | "install";
-    };
+    }
+);
 
 /** What the blocking dialog shows for a required update, or null when none is required. */
 export function getRequiredDesktopUpdateView(
   state: DesktopUpdateState | null,
 ): RequiredDesktopUpdateView | null {
   if (!state || state.required !== true) return null;
+  const reason = state.requiredReason ?? "unsupported";
   const version = getDesktopUpdateDownloadedVersion(state);
   const action = resolveDesktopUpdateButtonAction(state);
   if (action === "install") {
     return state.errorContext === "install" || state.notAppliedVersion === version
-      ? { phase: "failed", version, retry: "install" }
-      : { phase: "ready", version };
+      ? { reason, phase: "failed", version, retry: "install" }
+      : { reason, phase: "ready", version };
   }
   if (state.status === "downloading") {
-    return { phase: "downloading", version, percent: state.downloadPercent };
+    return { reason, phase: "downloading", version, percent: state.downloadPercent };
   }
   // A found update starts downloading on its own, and a check leads to one.
   if (
     state.status === "checking" ||
     (state.status === "available" && state.errorContext === null)
   ) {
-    return { phase: "downloading", version, percent: null };
+    return { reason, phase: "downloading", version, percent: null };
   }
-  return { phase: "failed", version, retry: action === "download" ? "download" : "check" };
+  return { reason, phase: "failed", version, retry: action === "download" ? "download" : "check" };
 }
 
 export function getDesktopUpdateActionError(

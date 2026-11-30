@@ -129,8 +129,8 @@ feed. Machines keep the hostname in their sources, so it has to keep answering.
 required** until it restarts into the newest release. better-update writes the newest critical
 release's version into the channel file as `minimumSupportedVersion`, so the requirement outlives
 later releases that are not critical. `release critical <releaseId>` marks a release that is
-already out, and `--off`, halting or deleting it lifts the requirement. Apps learn
-of it at their next check, up to four hours later, and an app that cannot download or install the
+already out, and `--off`, halting or deleting it lifts the requirement. Desktop apps learn
+of it at their next check, within the hour, and an app that cannot download or install the
 update lets its user dismiss the dialog.
 
 The mobile app reads the same key from the macOS channel file, since every surface shares one

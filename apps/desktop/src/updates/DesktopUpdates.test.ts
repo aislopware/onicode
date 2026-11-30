@@ -21,8 +21,9 @@ import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 describe("DesktopUpdates", () => {
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
-      const linuxState = (packageType: string | undefined) =>
-        Effect.scoped(
+      const linuxState = (packageType: string | undefined) => {
+        const harness = makeHarness({ platform: "linux", packageType });
+        return Effect.scoped(
           Effect.gen(function* () {
             const updates = yield* DesktopUpdates.DesktopUpdates;
             const desktopState = yield* DesktopState.DesktopState;
@@ -30,13 +31,17 @@ describe("DesktopUpdates", () => {
             return {
               state: yield* updates.getState,
               canInstallUpdates: yield* Ref.get(desktopState.canInstallUpdates),
+              autoInstallOnAppQuit: harness.autoInstallOnAppQuit(),
             };
           }),
-        ).pipe(Effect.provide(makeHarness({ platform: "linux", packageType }).layer));
+        ).pipe(Effect.provide(harness.layer));
+      };
 
       const deb = yield* linuxState("deb\n");
       assert.equal(deb.state.status, "idle");
       assert.isTrue(deb.canInstallUpdates);
+      // pkexec would ask for a password while the app quits.
+      assert.isFalse(deb.autoInstallOnAppQuit);
 
       const unmarked = yield* linuxState(undefined);
       assert.equal(unmarked.state.status, "disabled");
@@ -150,22 +155,144 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("checks shortly after startup and then every four hours", () => {
+  it.effect("checks after startup and hourly, retrying a failed check after 15 minutes", () => {
+    let offline = false;
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        offline
+          ? Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: null,
+                cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+              }),
+            )
+          : Effect.void,
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        // Squirrel stages each macOS download, so quitting installs it.
+        assert.isTrue(harness.autoInstallOnAppQuit());
+
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 1);
+
+        // The poller ticks each minute, so an hour after the 15-second check falls on the 61st.
+        yield* TestClock.adjust("60 minutes");
+        assert.equal(harness.checkCount(), 1);
+
+        offline = true;
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.checkCount(), 2);
+
+        offline = false;
+        yield* TestClock.adjust("14 minutes");
+        assert.equal(harness.checkCount(), 2);
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.checkCount(), 3);
+
+        yield* TestClock.adjust("59 minutes");
+        assert.equal(harness.checkCount(), 3);
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.checkCount(), 4);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("checks soon after the machine wakes or unlocks", () => {
     const harness = makeHarness();
 
     return Effect.scoped(
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-
         yield* TestClock.adjust("15 seconds");
         assert.equal(harness.checkCount(), 1);
 
-        yield* TestClock.adjust("3 hours");
-        assert.equal(harness.checkCount(), 1);
-
-        yield* TestClock.adjust("1 hour");
+        yield* TestClock.adjust("10 minutes");
+        harness.emitPower("resume");
+        yield* flushCallbacks;
+        // The network reconnects after the wake; the next tick checks.
+        yield* TestClock.adjust("1 minute");
         assert.equal(harness.checkCount(), 2);
+
+        yield* TestClock.adjust("10 minutes");
+        harness.emitPower("unlock-screen");
+        yield* flushCallbacks;
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.checkCount(), 3);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("reports when the user is away, from idle time and the lock screen", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse((yield* updates.getState).userAway ?? false);
+
+        harness.setIdleState("idle");
+        yield* TestClock.adjust("1 minute");
+        assert.isTrue((yield* updates.getState).userAway);
+
+        harness.setIdleState("active");
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse((yield* updates.getState).userAway);
+
+        // Locking and unlocking apply at once, so a restart waiting on the user's absence stops.
+        harness.setIdleState("locked");
+        harness.emitPower("lock-screen");
+        yield* flushCallbacks;
+        assert.isTrue((yield* updates.getState).userAway);
+        harness.setIdleState("active");
+        harness.emitPower("unlock-screen");
+        yield* flushCallbacks;
+        assert.isFalse((yield* updates.getState).userAway);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("requires an update that has waited 48 hours, across newer releases", () => {
+    let latest = "1.2.4";
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: latest })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: latest })),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("15 seconds");
+        const offered = yield* updates.getState;
+        assert.equal(offered.status, "downloaded");
+        assert.isDefined(offered.pendingSince);
+        assert.isUndefined(offered.required);
+
+        yield* TestClock.adjust("24 hours");
+        latest = "1.2.5";
+        yield* TestClock.adjust("1 hour");
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+        assert.equal((yield* updates.getState).pendingSince, offered.pendingSince);
+        assert.isUndefined((yield* updates.getState).required);
+
+        yield* TestClock.adjust("23 hours");
+        assert.isUndefined((yield* updates.getState).required);
+        yield* TestClock.adjust("1 minute");
+        const overdue = yield* updates.getState;
+        assert.isTrue(overdue.required);
+        assert.equal(overdue.requiredReason, "overdue");
+
+        // A later check of the same offer keeps it required.
+        yield* TestClock.adjust("1 hour");
+        assert.equal((yield* updates.getState).requiredReason, "overdue");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -198,7 +325,7 @@ describe("DesktopUpdates", () => {
         assert.equal(failed.errorContext, "download");
 
         offline = false;
-        yield* TestClock.adjust("4 hours");
+        yield* TestClock.adjust("61 minutes");
         assert.equal(harness.downloadCount(), 2);
         assert.equal((yield* updates.getState).status, "downloading");
       }),
@@ -246,6 +373,7 @@ describe("DesktopUpdates", () => {
         harness.emit("update-available", { version: "1.2.5", minimumSupportedVersion: "1.2.4" });
         yield* flushCallbacks;
         assert.isTrue((yield* updates.getState).required);
+        assert.equal((yield* updates.getState).requiredReason, "unsupported");
 
         harness.emit("update-available", { version: "1.2.5", minimumSupportedVersion: "1.2.3" });
         yield* flushCallbacks;
@@ -361,7 +489,9 @@ describe("DesktopUpdates", () => {
 
   it.effect("logs the redacted cause of a rejected update check", () => {
     const cause = Object.assign(
-      new Error("request failed for https://user:secret@example.com/update?token=secret"),
+      new Error(
+        "request failed for https://user:secret@example.com/update?token=secret in /Users/someone/Library/Caches",
+      ),
       { code: "ERR_UPDATER_LATEST_VERSION_NOT_FOUND" },
     );
     const updaterError = new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
@@ -370,10 +500,12 @@ describe("DesktopUpdates", () => {
     });
     const harness = makeHarness({ checkForUpdates: Effect.fail(updaterError) });
     const loggedAnnotations: Array<Record<string, unknown>> = [];
-    const logger = Logger.make(({ fiber }) => {
+    const loggedCauses: Array<Cause.Cause<unknown>> = [];
+    const logger = Logger.make(({ fiber, cause: logCause }) => {
       const annotations = fiber.getRef(References.CurrentLogAnnotations);
       if (annotations.errorTag === "ElectronUpdaterCheckForUpdatesError") {
         loggedAnnotations.push(annotations);
+        loggedCauses.push(logCause);
       }
     });
 
@@ -389,10 +521,14 @@ describe("DesktopUpdates", () => {
         assert.isDefined(loggedAnnotation);
         assert.equal(loggedAnnotation.errorTag, "ElectronUpdaterCheckForUpdatesError");
         assert.isNull(loggedAnnotation.channel);
-        assert.equal(
-          loggedAnnotation.cause,
-          "Error [ERR_UPDATER_LATEST_VERSION_NOT_FOUND]: request failed for [redacted URL]",
-        );
+        const redacted =
+          "Error [ERR_UPDATER_LATEST_VERSION_NOT_FOUND]: request failed for [redacted URL] in ~/Library/Caches";
+        assert.equal(loggedAnnotation.cause, redacted);
+        // Error reporting reads only the log's cause, so the redacted reason travels there too.
+        const reported = Cause.squash(loggedCauses.at(-1) ?? Cause.empty);
+        assert.instanceOf(reported, Error);
+        assert.equal(reported.name, "ElectronUpdaterCheckForUpdatesError");
+        assert.equal(reported.message, redacted);
         assert.notProperty(loggedAnnotation, "error");
         assert.notInclude(Object.values(loggedAnnotation).map(String).join(" "), "secret");
         assert.equal(
