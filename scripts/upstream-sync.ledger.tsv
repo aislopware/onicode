@@ -5528,3 +5528,4 @@ bdb0068977	take	taken as is
 765cb86dc1	take	kept Onicode's Claude context-limit block and compaction table test; took the [1m] reported-window lookup and added its rows to the table
 64576c0a80	take	taken as is
 5dc6f2eafd	take	taken; kept Onicode's moved ChatView test, added only the +2 assertion
+12350a407b	take	kept Onicode's supportsTextGeneration=true (upstream's profile check is a separate change); took remembered version/commands
