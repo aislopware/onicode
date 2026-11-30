@@ -147,5 +147,16 @@ it.effect("reserves a run's unplaced items in order, and none before the run is 
       { turn_item_id: "item:earlier", ordinal: 2_000_002 },
       { turn_item_id: "item:later", ordinal: 2_000_003 },
     ]);
+
+    // A kept position skips the run lookup, but a move to the end still needs the run's range.
+    const moveToEnd = positions.allocate({
+      threadId,
+      turnItemId: TurnItemId.make("item:placed"),
+      runId,
+      keepExisting: true,
+      moveToEnd: true,
+    });
+    assert.equal(yield* moveToEnd, 2_000_004);
+    assert.equal(yield* moveToEnd, 2_000_004);
   }).pipe(Effect.provide(layerTest)),
 );
