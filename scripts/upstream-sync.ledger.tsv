@@ -5455,3 +5455,4 @@ a911b267a2	take	taken as is
 ea37398753	take	taken as is
 10d04d5d4a	take	test CONFLICT: took upstream's ["user","subagent"], kept Onicode's nativeSubagents assertion
 58b6980454	take	taken as is
+b6d7358c05	take	scenario chord ControlOrMeta+p
