@@ -9,8 +9,11 @@ on:
 permissions:
   contents: read
 
+# A pull request cancels its older run. Pushes to main share one group that never cancels: while
+# a run is in progress, the newest push waits and replaces any push already waiting, so a burst of
+# merges is tested as one run of its last commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -25,6 +28,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
+      runners: ${{ steps.route.outputs.runners }}
       typecheck: ${{ steps.detect.outputs.typecheck }}
       build: ${{ steps.detect.outputs.build }}
       test: ${{ steps.detect.outputs.test }}
@@ -43,6 +47,7 @@ jobs:
           sparse-checkout: |
             /pnpm-workspace.yaml
             /.github/scripts/ci-changes.cjs
+            /.github/scripts/route-runners.cjs
             /.github/actions/ci-changes/
             /*/package.json
             /*/*/package.json
@@ -52,6 +57,19 @@ jobs:
       - name: Detect affected jobs
         id: detect
         uses: ./.github/actions/ci-changes
+
+      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache. Jobs
+      # that read node_modules hard ran slower on office-1's disk than on hosted runners.
+      - name: Route jobs to runners
+        id: route
+        env:
+          OFFICE_RUNNERS_TOKEN: ${{ secrets.OFFICE_RUNNERS_TOKEN }}
+          OUTPUTS: ${{ toJSON(steps.detect.outputs) }}
+        run: |
+          gate() { [[ "$(jq -r --arg k "$1" '.[$k]' <<< "$OUTPUTS")" != false ]]; }
+          jobs=()
+          gate test_server && jobs+=(test_server-{1..6})
+          node .github/scripts/route-runners.cjs "${jobs[@]}"
 
   # Lint and the desktop build each get a runner so they run side by side.
   # Typecheck shares the build's install. Lint always runs: it formats every
@@ -400,30 +418,27 @@ jobs:
   # ~15s for `changes`: a shard the change cannot affect stops after checkout.
   test_server:
     name: Test Server ${{ matrix.shard }}
-    runs-on: ubuntu-26.04
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runners)[format('test_server-{0}', matrix.shard)] || 'ubuntu-26.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      # Depth 2 brings the base commit the change is diffed against.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          # A self-hosted runner keeps node_modules; its job-started hook cleans the rest.
+          clean: ${{ runner.environment == 'github-hosted' }}
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      - name: Detect affected jobs
-        id: changes
-        uses: ./.github/actions/ci-changes
-
       - name: Setup Vite+
-        if: steps.changes.outputs.test_server != 'false'
         uses: ./.github/actions/setup-ci-deps
 
       # No Electron setup here: `onicode` (apps/server) has no Electron dependency
@@ -432,23 +447,21 @@ jobs:
       # Cache the pinned browser and skip apt unless shared libraries are missing.
       - name: Resolve Playwright version
         id: playwright_version
-        if: steps.changes.outputs.test_server != 'false'
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
         id: chromium_cache
-        if: steps.changes.outputs.test_server != 'false'
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
 
       - name: Install Chromium for server browser integration tests
-        if: steps.changes.outputs.test_server != 'false' && steps.chromium_cache.outputs.cache-hit != 'true'
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
 
       - name: Install missing Chromium system dependencies
-        if: steps.changes.outputs.test_server != 'false'
         run: |
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
           test -n "$browser"
@@ -461,16 +474,16 @@ jobs:
       # again. Vitest's content-keyed module cache saves re-transforming imports in the
       # files that do run, each in its own process.
       # Only pushes to main save them, so pull requests never evict each other's entries, and
-      # only the first push of a day does: a key per commit filled the repository's 10 GB of
-      # cache within a day, which evicted the caches Scenarios and Release rebuild slowly.
+      # only the first push of an hour does; cache-prune.yml deletes all but the newest. A
+      # self-hosted runner keeps one copy of its own instead.
       - name: Date the server test caches
         id: vitest_cache_day
-        if: steps.changes.outputs.test_server != 'false'
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        if: runner.environment == 'github-hosted'
+        run: echo "day=$(date -u +%FT%H00Z)" >> "$GITHUB_OUTPUT"
 
       - name: Restore server test caches
         id: vitest_cache
-        if: steps.changes.outputs.test_server != 'false'
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -479,8 +492,17 @@ jobs:
           key: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.vitest_cache_day.outputs.day }}
           restore-keys: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
+      # Entries are keyed by their inputs, so every shard shares one copy. It starts over past 4 GB.
+      - name: Use this runner's server test caches
+        if: runner.environment == 'self-hosted'
+        run: |
+          cache="$HOME/.cache/onicode-server-tests"
+          if [[ -d "$cache" ]] && (( $(du -sk "$cache" | cut -f1) > 4 * 1024 * 1024 )); then rm -rf "$cache"; fi
+          mkdir -p "$cache/vitest" "$cache/task" node_modules/.vite
+          ln -sfn "$cache/vitest" node_modules/.vitest-cache
+          ln -sfn "$cache/task" node_modules/.vite/task-cache
+
       - name: Test
-        if: steps.changes.outputs.test_server != 'false'
         env:
           ONICODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/onicode-transfer-budget.md
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
@@ -493,7 +515,7 @@ jobs:
             --verify-hits 1 apps/server
 
       - name: Save server test caches
-        if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false' && steps.vitest_cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && runner.environment == 'github-hosted' && steps.vitest_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -503,7 +525,7 @@ jobs:
 
       # integration/transferBudgetV2.integration.test.ts writes the report; exactly one shard runs it.
       - name: Publish transfer budget report
-        if: always() && steps.changes.outputs.test_server != 'false'
+        if: always()
         run: |
           report="${{ runner.temp }}/onicode-transfer-budget.md"
           if test -f "$report"; then tee -a "$GITHUB_STEP_SUMMARY" < "$report"; fi

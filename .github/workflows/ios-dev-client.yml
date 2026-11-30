@@ -4,7 +4,8 @@ name: iOS Dev Client
 # iOS scenarios of later pull requests restore it instead of building it. A pull request cannot
 # read another pull request's cache, only main's, and Scenarios runs on main for few paths: a
 # native change that merged without touching them left every later pull request to spend 20 to
-# 27 minutes on the same build. A push that leaves the fingerprint alone ends after the lookup.
+# 27 minutes on the same build. A push that leaves the fingerprint alone ends after the lookup,
+# which runs on Linux (the fingerprint is the same on every machine) so it never wakes the Mac.
 #
 # On main it runs on the self-hosted runner on the maintainers' Mac Studio, so the iOS scenarios
 # that run there find the client in its own cache. The client still goes to the Actions cache for
@@ -38,8 +39,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lookup:
+    name: Look up the iOS dev client
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@onicode/mobile... --filter=@onicode/scripts...
+
+      - name: Fingerprint the iOS client
+        id: fingerprint
+        run: echo "fingerprint=$(node scripts/mobile-native-client.ts fingerprint ios | jq -er .fingerprint)" >> "$GITHUB_OUTPUT"
+
+      - name: Look up the saved client
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/onicode/native-clients/artifacts/ios
+          key: ios-dev-client-${{ steps.fingerprint.outputs.fingerprint }}
+          lookup-only: true
+
   build:
     name: Build the iOS dev client
+    needs: lookup
+    if: needs.lookup.outputs.hit != 'true'
     runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
     timeout-minutes: 60
     env:
@@ -81,8 +117,9 @@ jobs:
           echo "source=$(jq -er .source <<< "$prepared")" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$(jq -er .fingerprint <<< "$prepared")" >> "$GITHUB_OUTPUT"
 
+      # Also when the client came from the runner's own store: the lookup missed it, and saving
+      # it lets the next push stop there.
       - name: Save the dev client
-        if: steps.client.outputs.source == 'build'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/onicode/native-clients/artifacts/ios

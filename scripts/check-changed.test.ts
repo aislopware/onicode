@@ -37,9 +37,13 @@ describe("check:changed", () => {
     assert.strictEqual(defaultConcurrency(1, 64 * GiB), 1);
   });
 
-  it("leaves docs inert", () => {
+  it("leaves docs and runner host setup inert", () => {
     const packages = readWorkspace();
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
+    assert.deepStrictEqual(
+      decide(["infra/ci-runners/office-1/runners.sh"], packages, false).affected,
+      [],
+    );
   });
 
   it.effect(

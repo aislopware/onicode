@@ -7,8 +7,27 @@ inputs:
 runs:
   using: composite
   steps:
+    # The self-hosted runner's image has them already.
+    - name: Check installed apt packages
+      id: installed
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      # Unquoted so each package is its own argument.
+      run: |
+        for package in $PACKAGES; do
+          if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        done
+        echo "APT_DEB_CACHE_HIT=true" >> "$GITHUB_ENV"
+        echo 0 > "$RUNNER_TEMP/apt-status"
+        : > "$RUNNER_TEMP/apt.log"
+
     # The .debs only fit the image they were resolved against, so the image version is in the key.
     - name: Resolve apt package cache
+      if: steps.installed.outputs.missing == 'true'
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
@@ -18,12 +37,14 @@ runs:
 
     - name: Restore apt packages
       id: cache
+      if: steps.installed.outputs.missing == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.APT_DEB_CACHE_DIR }}
         key: ${{ env.APT_DEB_CACHE_KEY }}
 
     - name: Start installing apt packages
+      if: steps.installed.outputs.missing == 'true'
       shell: bash
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}

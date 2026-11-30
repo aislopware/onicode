@@ -1,0 +1,15 @@
+# CI containers reach the internet only: no LAN, tailnet, other docker networks, or this host.
+table inet onicode_ci_guard
+delete table inet onicode_ci_guard
+table inet onicode_ci_guard {
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname "br-onicode-ci" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } counter drop
+    iifname "br-onicode-ci" meta nfproto ipv6 counter drop
+  }
+  chain input {
+    type filter hook input priority -10; policy accept;
+    iifname "br-onicode-ci" ct state established,related accept
+    iifname "br-onicode-ci" counter drop
+  }
+}

@@ -42,9 +42,11 @@ on:
 permissions:
   contents: read
 
+# A pull request cancels its older run. Pushes to main wait for the run in progress, and the
+# newest replaces any push already waiting.
 concurrency:
-  group: scenarios-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: scenarios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # One stack serves a run's scenarios one after another, so the suite is split across runners
