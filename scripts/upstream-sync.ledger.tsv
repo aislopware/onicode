@@ -5389,3 +5389,4 @@ d9515395e2	take	kept Onicode's test-harness client override (spread after upstre
 9c5dea3b06	take	taken as is
 b081051209	take	adopted upstream over Onicode's ff63d7f589: also keeps the toggle above the composer overlay
 0f85bc4fd2	take	taken as is
+aaad3eb474	take	test only; kept Onicode's promptedRunIds/stoppedNoteToldAt: equally linear and also honours a steered attempt's message id against compaction
