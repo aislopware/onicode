@@ -5648,3 +5648,4 @@ d04a016b11	take	adopted upstream's draft rule over Onicode's available/unsupport
 08ea385f08	take	rounded-lg added to Onicode's CommandItem classes (kept Onicode's row colours)
 ca59ea2629	take	lockfile hash regenerated
 e0864cf1d1	take	left out unused directWebSocketHeaders; relay check and relay test case dropped; kept Onicode's live-session guard, extended to the opening session
+d0f29f9f6e	take	guest-share permission stripped (removed surface)
