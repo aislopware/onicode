@@ -1,11 +1,14 @@
 diff --git a/android/src/main/java/com/reactnativemenu/MenuView.kt b/android/src/main/java/com/reactnativemenu/MenuView.kt
-index cdbe544..2dfd39f 100644
+index 66f2bf8..7299982 100644
 --- a/android/src/main/java/com/reactnativemenu/MenuView.kt
 +++ b/android/src/main/java/com/reactnativemenu/MenuView.kt
-@@ -53,13 +53,17 @@ class MenuView(private val mContext: ReactContext) : ReactViewGroup(mContext) {
+@@ -53,16 +53,18 @@ class MenuView(private val mContext: ReactContext) : ReactViewGroup(mContext) {
  
    override fun addView(child: View?, index: Int, params: ViewGroup.LayoutParams?) {
      super.addView(child, index, params)
+-    if (isFocusable || mIsOnLongPress) {
+-      return
+-    }
 -    // Make child views trigger menu when clicked via TalkBack
 -    child?.let {
 -      it.isClickable = true
@@ -13,12 +16,13 @@ index cdbe544..2dfd39f 100644
 -      it.setOnClickListener {
 -        performClick()
 -      }
-+    // A mount can set shouldOpenOnLongPress after inserting its child, so decide once it applied.
-+    child?.let { post { if (it.parent === this && !mIsOnLongPress) attachTalkBackClick(it) } }
++    // A mount can set focusable or shouldOpenOnLongPress after inserting its child, so decide once they applied.
++    child?.let { post { if (it.parent === this && !isFocusable && !mIsOnLongPress) attachTalkBackClick(it) } }
 +  }
 +
 +  // Make child views trigger menu when clicked via TalkBack. A long-press menu's child keeps its
-+  // own click: replacing the listener leaves TalkBack's double tap doing nothing.
++  // own click: replacing the listener leaves TalkBack's double tap doing nothing. A focusable menu
++  // is the click target itself (updateClickable).
 +  private fun attachTalkBackClick(child: View) {
 +    child.isClickable = true
 +    child.isFocusable = true
@@ -27,7 +31,7 @@ index cdbe544..2dfd39f 100644
      }
    }
  
-@@ -109,7 +113,14 @@ class MenuView(private val mContext: ReactContext) : ReactViewGroup(mContext) {
+@@ -116,7 +118,14 @@ class MenuView(private val mContext: ReactContext) : ReactViewGroup(mContext) {
    }
  
    fun setIsOpenOnLongPress(isLongPress: Boolean) {
@@ -36,7 +40,7 @@ index cdbe544..2dfd39f 100644
 +    }
      mIsOnLongPress = isLongPress
 +    // A child's own click cannot be restored once replaced, so only a switch to tap re-syncs.
-+    if (!isLongPress) {
++    if (!isLongPress && !isFocusable) {
 +      for (index in 0 until childCount) attachTalkBackClick(getChildAt(index))
 +    }
    }
