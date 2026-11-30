@@ -1195,6 +1195,7 @@ const make = Effect.gen(function* () {
           git
             .createPullRequest({
               cwd,
+              headBranch: input.head,
               projectId: project.id,
               title: input.title,
               body: input.body,
@@ -1285,6 +1286,7 @@ const make = Effect.gen(function* () {
         ];
         return {
           ...identityOf(target),
+          headBranch: created.headBranch,
           created: created.status === "created",
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
           ...(thread.lineage.relationshipToParent === "subagent"
