@@ -19,7 +19,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
-import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
+import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
@@ -135,14 +135,14 @@ function SubagentMetadata(props: {
       acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
     };
   });
-  const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
+  const parent = useQuietThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
   const childRef =
     subagent.childThreadId !== null
       ? scopeThreadRef(environmentId, subagent.childThreadId)
       : subagent.remoteChild
         ? scopeThreadRef(subagent.remoteChild.environmentId, subagent.remoteChild.threadId)
         : null;
-  const child = useThreadShell(childRef)?.source;
+  const child = useQuietThreadShell(childRef)?.source;
   const current = currentSubagentModel(subagent, child);
   const provider = providers.find(
     (candidate) => candidate.instanceId === current.providerInstanceId,

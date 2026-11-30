@@ -8,7 +8,10 @@ import {
   type RuntimeSubagent,
 } from "@onicode/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@onicode/contracts";
-import type { EnvironmentThread } from "@onicode/client-runtime/state/shell";
+import type {
+  EnvironmentThread,
+  EnvironmentThreadStructure,
+} from "@onicode/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -26,10 +29,13 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 const FOLDED_SCRIPT_LINES = 10;
 
 const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
+const NO_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null);
 
 export function useWorkflowOpening(ref: ScopedThreadRef | null) {
   const messages = useMessages();
-  const threadAtom = ref === null ? NO_THREAD_ATOM : environmentThreadDetails.threadAtom(ref);
+  // Quiet: a streamed reply would otherwise rescan the messages and re-render the feed.
+  const threadAtom =
+    ref === null ? NO_THREAD_STRUCTURE_ATOM : environmentThreadDetails.quietThreadAtom(ref);
   // Selected as a primitive so an ordinary thread's updates never change the result.
   const parentId = useAtomValue(threadAtom, (thread) =>
     thread === null

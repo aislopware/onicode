@@ -224,6 +224,16 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
   );
 }
 
+const shellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
+
+/** Null without a shell; re-renders only when the title changes, not on each streaming tick. */
+export function useThreadShellTitle(ref: ScopedThreadRef | null): string | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
+    shellTitle,
+  );
+}
+
 /** Streaming timestamps, item counts, and the latest message can be stale during a run. */
 export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
