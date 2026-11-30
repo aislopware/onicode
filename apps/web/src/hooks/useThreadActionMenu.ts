@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { scopeProjectRef } from "@onicode/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@onicode/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import {
   type AtomCommandResult,
@@ -15,6 +15,7 @@ import {
   type ContextMenuSource,
 } from "@onicode/contracts";
 import { useRouter } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
@@ -38,6 +39,7 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
+  waitForThreadShell,
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -76,6 +78,16 @@ export function useThreadActionMenu(input: {
 }) {
   const { threadRef, projectCwd, onStartRename, onFind } = input;
   const router = useRouter();
+  // An open waiting for its thread's row, dropped once another thread or no view takes over.
+  const waitingOpen = useRef<{ readonly key: string; readonly open: symbol } | null>(null);
+  const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- abandons an open still waiting for a row once its thread or view is gone
+  useEffect(
+    () => () => {
+      if (waitingOpen.current?.key === threadKey) waitingOpen.current = null;
+    },
+    [threadKey],
+  );
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -376,7 +388,17 @@ export function useThreadActionMenu(input: {
     void (async () => {
       const api = readLocalApi();
       if (!api || threadRef === null) return;
-      const menu = readMenu();
+      let menu = readMenu();
+      if (!menu) {
+        // A thread opened off the shell shows its detail before its family read lists it.
+        if (waitingOpen.current !== null) return;
+        const open = Symbol("open");
+        waitingOpen.current = { key: scopedThreadKey(threadRef), open };
+        const listed = await waitForThreadShell(threadRef);
+        if (waitingOpen.current?.open !== open) return;
+        waitingOpen.current = null;
+        if (listed) menu = readMenu();
+      }
       if (!menu) {
         failureToast(
           m(msg("Thread actions unavailable")),

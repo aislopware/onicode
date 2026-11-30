@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
+  listed: true,
+  landed: deferred<boolean>(),
+  cleanups: [] as Array<() => void>,
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -39,6 +42,11 @@ vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn(
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
+  useRef: <T>(current: T) => ({ current }),
+  useEffect: (effect: () => (() => void) | void) => {
+    const cleanup = effect();
+    if (cleanup) state.cleanups.push(cleanup);
+  },
 }));
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
@@ -51,16 +59,18 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
-  readThreadShell: () => ({
-    id: "thread",
-    environmentId: "secondary",
-    projectId: "project",
-    title: "Thread",
-    branch: "main",
-    worktreePath: null,
-    runtime: null,
-    latestRun: state.latestRun,
-  }),
+  waitForThreadShell: () => state.landed.promise,
+  readThreadShell: () =>
+    state.listed && {
+      id: "thread",
+      environmentId: "secondary",
+      projectId: "project",
+      title: "Thread",
+      branch: "main",
+      worktreePath: null,
+      runtime: null,
+      latestRun: state.latestRun,
+    },
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/threadHandoff", () => ({
@@ -168,6 +178,9 @@ beforeEach(() => {
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
+  state.listed = true;
+  state.landed = deferred<boolean>();
+  state.cleanups = [];
   state.show.mockReset().mockResolvedValue(null);
 });
 
@@ -212,5 +225,24 @@ describe("thread menu mark unread", () => {
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
+  });
+});
+
+describe("thread menu before its row lands", () => {
+  it("opens once when the row lands, dropping a repeat open and one whose view went away", async () => {
+    state.granted.add("secondary");
+    state.listed = false;
+    state.show.mockResolvedValue("rename");
+    const abandoned = createMenu();
+    abandoned.openMenu(position);
+    for (const cleanup of state.cleanups) cleanup();
+    const menu = createMenu();
+    menu.openMenu(position);
+    menu.openMenu(position);
+    state.listed = true;
+    state.landed.resolve(true);
+    await state.completed.promise;
+    expect(state.show).toHaveBeenCalledOnce();
+    expect(state.effects).toEqual(["rename"]);
   });
 });
