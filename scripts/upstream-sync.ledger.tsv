@@ -5342,3 +5342,4 @@ df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable ide
 3709ef490c	take	adapted: XLSX column style inheritance merged beside Onicode's Word namespace checks (docx gate kept, col attributes keep full keys); worksheet root found via children(); DocumentText VERSION already 41 in this batch
 697639bc29	take	taken as is
 bf0a0cebda	take	adapted: hook-failure cleanup put on Onicode's makingBranch; it also marks the branch made so the rollback deletes it (Onicode's claim hook never fires on a failed hook); prunes gated as upstream
+e33bf3ed90	skip	only touches infra/relay (T3 Connect), removed in Onicode
