@@ -5329,3 +5329,4 @@ dfb903f501	take	taken as is
 2c50ff440c	take	taken as is
 58a4e59962	take	taken as is
 feda7d48f3	take	taken as is
+aa5f34132c	take	adapted: retryStrategy added beside Onicode's accepted-message read in the retry block; ws launch handler resolves the strategy first
