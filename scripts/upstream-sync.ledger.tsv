@@ -5346,3 +5346,4 @@ e33bf3ed90	skip	only touches infra/relay (T3 Connect), removed in Onicode
 50a1a6366b	take	adapted: Android collator/date cache appended after Onicode's .js polyfill imports; overrides and patches added by hand, lock regenerated with vp i; Locale test passes Locale objects in a list (Onicode's intl-locale 5.5.2 replaces Node's Locale, which native Intl reads only from a list)
 0c0b96545a	take	adapted: Onicode's draft-only early return restructured so labels apply to every created PR (GitManager case added; a clean merge labelled drafts only); agent context budget remeasured
 4d01919e67	take	adapted: only the input inset added to Onicode's popover variant (no ring-0 there); captures in the integrated pass
+36ca39c516	take	adapted: threadImport capability beside Onicode's link capabilities; withWorkspaceModels exported; ThreadImportService mocks added to Onicode's layer stacks; budget filter adopted (hidden and linked-only tools cost agents nothing) and remeasured

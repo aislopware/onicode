@@ -438,7 +438,7 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
 }
 
 /** A folder's own provider config can add models that only its workspace snapshot lists. */
-const withWorkspaceModels = (
+export const withWorkspaceModels = (
   providers: ReadonlyArray<ServerProvider>,
   cwd: string | undefined,
 ): ReadonlyArray<ServerProvider> =>

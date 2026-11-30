@@ -434,6 +434,10 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   oni_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   oni_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   oni_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  oni_thread_import: tool(
+    ["Import", "Importing", "Imported", "a thread from another environment"],
+    "thread-create",
+  ),
   oni_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   oni_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
   oni_project_create: tool(
