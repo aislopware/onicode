@@ -167,7 +167,7 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
   };
 }
 
-it("ignores a continuation that settles before React renders the published refresh", async () => {
+it("reads again under a refresh published while a continuation settles", async () => {
   using setupState = setup();
   const { registry } = setupState;
   registry.set(answers, [[environmentId, issuePage("1", "Old first page", "old-2")]]);
