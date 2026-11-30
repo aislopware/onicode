@@ -5292,3 +5292,4 @@ d44762945a	take	taken as is
 6ea2ee8917	take	adapted: both catchDefect hunks taken (cover editor and file-manager launches); test rewritten against launchEditor since Onicode removed launchBrowser; fails without the fix
 2c9b6062ec	take	adapted: moreFailed added beside Onicode's goal/depth reader; mobile gates auto Load more on moreFailed; scenario ported
 579b5f4ae9	take	taken as is
+521056e3a5	take	adapted: textPageStart taken; Onicode text kept (no webhook token redaction, see follow-ups)
