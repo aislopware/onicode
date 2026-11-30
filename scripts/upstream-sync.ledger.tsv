@@ -5264,3 +5264,4 @@ e31be39eaa	take	taken; kept Onicode's longer navigation-blur comment and focus t
 29ce13240f	skip	kept Onicode's held reveal in LargeFilePreview.tsx (largeFileRevealReady/holdReveal): same fix (waits for the requested line) plus abandon-on-scroll and the plain viewer; clampFileLine already stops early
 dc8b340008	take	taken as is
 9789e3a85f	take	adapted: stopBlocksPromotion on Onicode's queued runs (with nativeGoals/awaitsCompaction); resolveQueuedRunSendNow refuses the steer branch while Stop settles, so web rows, queued edit and mobile follow it; steerNext keeps the chord; adopted upstream's quiet-structure Stop trigger in threadDetail
+c15bce5193	take	tests only: kept Onicode's column-aware fence indent (already covers tab-indented examples without a second remark parse; upstream's rows pass unchanged)
