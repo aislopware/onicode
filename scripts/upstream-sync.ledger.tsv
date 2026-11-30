@@ -5643,3 +5643,4 @@ fa2a49fe94	take	taken as is
 218db096c6	take	taken as is
 e703353f11	take	test moved to settingsScopeNavigation.browser.test.ts
 3085f80ccb	take	taken as is
+d04a016b11	take	adopted upstream's draft rule over Onicode's available/unsupported guard; kept Onicode's deleted-thread message on the new layout
