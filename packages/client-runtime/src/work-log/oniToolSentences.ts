@@ -877,6 +877,22 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
+    "Ask\nAsking\nAsked\nto move this thread to another environment",
+    {
+      detail: msg(
+        "{status, select, inProgress {Asking to move this thread to another environment} completed {Asked to move this thread to another environment} failed {Failed to ask to move this thread to another environment} declined {Declined to ask to move this thread to another environment} stopped {Stopped asking to move this thread to another environment} other {Asking to move this thread to another environment}}",
+      ),
+    },
+  ],
+  [
+    "Import\nImporting\nImported\na thread from another environment",
+    {
+      detail: msg(
+        "{status, select, inProgress {Importing a thread from another environment} completed {Imported a thread from another environment} failed {Failed to import a thread from another environment} declined {Declined to import a thread from another environment} stopped {Stopped importing a thread from another environment} other {Importing a thread from another environment}}",
+      ),
+    },
+  ],
+  [
     "Launch\nLaunching\nLaunched\na project thread",
     {
       detail: msg(

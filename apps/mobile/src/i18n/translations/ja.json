@@ -1040,6 +1040,8 @@
   "515eca5405e4609b": "{status, select, inProgress {MCP サーバーを更新しています} completed {MCP サーバーを更新しました} failed {MCP サーバーを更新できませんでした} declined {MCP サーバーの更新は拒否されました} stopped {MCP サーバーの更新を中止しました} other {MCP サーバーを更新しています}}",
   "ac03ef3d24daa518": "{status, select, inProgress {テーマを読み取っています} completed {テーマを読み取りました} failed {テーマを読み取れませんでした} declined {テーマの読み取りは拒否されました} stopped {テーマの読み取りを中止しました} other {テーマを読み取っています}}",
   "6aba5ebcdb9df13d": "{status, select, inProgress {テーマを設定しています} completed {テーマを設定しました} failed {テーマを設定できませんでした} declined {テーマの設定は拒否されました} stopped {テーマの設定を中止しました} other {テーマを設定しています}}",
+  "0e9c4d9b5e0ea813": "{status, select, inProgress {このスレッドを別の環境に移すよう求めています} completed {このスレッドを別の環境に移すよう求めました} failed {このスレッドを別の環境に移すよう求められませんでした} declined {このスレッドを別の環境に移す要求は拒否されました} stopped {このスレッドを別の環境に移す要求を中止しました} other {このスレッドを別の環境に移すよう求めています}}",
+  "52db5ec9f4206ef1": "{status, select, inProgress {別の環境からスレッドをインポートしています} completed {別の環境からスレッドをインポートしました} failed {別の環境からスレッドをインポートできませんでした} declined {別の環境からのスレッドのインポートは拒否されました} stopped {別の環境からのスレッドのインポートを中止しました} other {別の環境からスレッドをインポートしています}}",
   "6a1fa31a97a17df5": "{status, select, inProgress {プロジェクトのスレッドを起動しています} completed {プロジェクトのスレッドを起動しました} failed {プロジェクトのスレッドを起動できませんでした} declined {プロジェクトのスレッドの起動は拒否されました} stopped {プロジェクトのスレッドの起動を中止しました} other {プロジェクトのスレッドを起動しています}}",
   "7fd419ee58f9f121": "{status, select, inProgress {プロジェクトを一覧表示しています} completed {プロジェクトを一覧表示しました} failed {プロジェクトを一覧表示できませんでした} declined {プロジェクトの一覧表示は拒否されました} stopped {プロジェクトの一覧表示を中止しました} other {プロジェクトを一覧表示しています}}",
   "76e6c1c02f63be8b": "{status, select, inProgress {プロジェクトを読み取っています} completed {プロジェクトを読み取りました} failed {プロジェクトを読み取れませんでした} declined {プロジェクトの読み取りは拒否されました} stopped {プロジェクトの読み取りを中止しました} other {プロジェクトを読み取っています}}",

@@ -1040,6 +1040,8 @@
   "515eca5405e4609b": "{status, select, inProgress {正在更新 MCP 服务器} completed {已更新 MCP 服务器} failed {更新 MCP 服务器失败} declined {已拒绝更新 MCP 服务器} stopped {已停止更新 MCP 服务器} other {正在更新 MCP 服务器}}",
   "ac03ef3d24daa518": "{status, select, inProgress {正在读取主题} completed {已读取主题} failed {读取主题失败} declined {已拒绝读取主题} stopped {已停止读取主题} other {正在读取主题}}",
   "6aba5ebcdb9df13d": "{status, select, inProgress {正在设置主题} completed {已设置主题} failed {设置主题失败} declined {已拒绝设置主题} stopped {已停止设置主题} other {正在设置主题}}",
+  "0e9c4d9b5e0ea813": "{status, select, inProgress {正在请求将此会话移到另一个环境} completed {已请求将此会话移到另一个环境} failed {请求将此会话移到另一个环境失败} declined {已拒绝请求将此会话移到另一个环境} stopped {已停止请求将此会话移到另一个环境} other {正在请求将此会话移到另一个环境}}",
+  "52db5ec9f4206ef1": "{status, select, inProgress {正在从另一个环境导入会话} completed {已从另一个环境导入会话} failed {从另一个环境导入会话失败} declined {已拒绝从另一个环境导入会话} stopped {已停止从另一个环境导入会话} other {正在从另一个环境导入会话}}",
   "6a1fa31a97a17df5": "{status, select, inProgress {正在启动项目会话} completed {已启动项目会话} failed {启动项目会话失败} declined {已拒绝启动项目会话} stopped {已停止启动项目会话} other {正在启动项目会话}}",
   "7fd419ee58f9f121": "{status, select, inProgress {正在列出项目} completed {已列出项目} failed {列出项目失败} declined {已拒绝列出项目} stopped {已停止列出项目} other {正在列出项目}}",
   "76e6c1c02f63be8b": "{status, select, inProgress {正在读取项目} completed {已读取项目} failed {读取项目失败} declined {已拒绝读取项目} stopped {已停止读取项目} other {正在读取项目}}",
