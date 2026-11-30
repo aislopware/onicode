@@ -35,7 +35,7 @@ import {
 } from "@onicode/contracts";
 import { toServerClock } from "@onicode/client-runtime/clock";
 import type { SnoozePresetSetting } from "@onicode/contracts/settings";
-import { canSnooze } from "@onicode/client-runtime/state/thread-settled";
+import { canSnooze, type SnoozePreset } from "@onicode/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@onicode/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -874,7 +874,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
-  readonly snoozePresetMinute: string;
+  readonly snoozePresetMinute: string | undefined;
+  readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
   /** Grouped members to borrow an icon from; one stable array per project. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
@@ -1101,16 +1102,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
-  const snoozePresets = resolveThreadListV2SnoozePresets(
-    {
-      secondary: swipeActions.secondary,
-      now: props.snoozePresetMinute || snoozeGateNow,
-      presets: props.snoozePresets,
-      locale: formattingLocale,
-      is24Hour,
-    },
-    m,
-  );
+  const snoozePresets =
+    swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
+      ? props.resolvedSnoozePresets
+      : resolveThreadListV2SnoozePresets(
+          {
+            secondary: swipeActions.secondary,
+            now: props.snoozePresetMinute ?? snoozeGateNow,
+            presets: props.snoozePresets,
+            locale: formattingLocale,
+            is24Hour,
+          },
+          m,
+        );
   const snoozePresetActions = useMemo<MenuAction[]>(
     () => [
       ...snoozePresets.map((preset) => ({

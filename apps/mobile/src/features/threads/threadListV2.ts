@@ -100,6 +100,34 @@ export function resolveThreadListV2SnoozePresets(
     : [];
 }
 
+export function resolveThreadListV2SnoozePresetsByEnvironment(
+  presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
+  now: string,
+  resolve: MessageResolver,
+  locale: string,
+  is24Hour?: boolean | undefined,
+): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
+  const bySettings = new Map<
+    ReadonlyArray<SnoozePresetSetting> | undefined,
+    ReadonlyArray<SnoozePreset>
+  >();
+  const date = new Date(now);
+  return new Map(
+    Array.from(presetsByEnvironment, ([environmentId, settings]) => {
+      let presets = bySettings.get(settings);
+      if (!presets) {
+        presets = resolveSnoozePresets(
+          date,
+          presetOptions(settings, { locale, is24Hour }),
+          resolve,
+        );
+        bySettings.set(settings, presets);
+      }
+      return [environmentId, presets];
+    }),
+  );
+}
+
 /** The app's formatting locale names the weekday and time; the hour follows the device clock. */
 interface SnoozeLabelFormat {
   readonly locale?: string;
