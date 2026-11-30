@@ -5491,3 +5491,4 @@ f405c9ff00	take	taken as is
 c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompaction return)
 4dc5eac33b	take	test CONFLICT: added upstream's input/textarea case as a top-level it with using disposals, in the file's style
 399e8087a0	take	CONFLICT: added the two auto-settle fields to Onicode's fallback object (no decodeSettingsFile); assertions extend the existing broken-settings table instead of a new it
+333aa7b9dd	take	taken as is
