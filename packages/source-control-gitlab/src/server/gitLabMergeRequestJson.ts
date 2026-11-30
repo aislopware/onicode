@@ -25,7 +25,10 @@ import type {
 import { TrimmedNonEmptyString } from "@onicode/contracts";
 import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
-import type { ProviderChangeRequestWatchFingerprint } from "@onicode/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderCheck,
+  ProviderChangeRequestWatchFingerprint,
+} from "@onicode/source-control-core/server/PullRequestProvider";
 
 /** Unknown pipeline or merge status values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
@@ -242,7 +245,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly mergedBy?: PullRequestActor;
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
   readonly viewerCanMerge: boolean;
   /** Read only for a closed or merged merge request; absent on an open one. */
   readonly viewerCanDeleteBranch?: boolean;
@@ -366,6 +369,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
       headPipeline {
         id
         path
+        project { id }
         stages(first: 100) {
           nodes {
             name
@@ -373,7 +377,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
             detailedStatus { label detailsPath }
             jobs(first: 100) {
               nodes {
-                name status allowFailure retried webPath detailedStatus { label }
+                id name status allowFailure retried webPath detailedStatus { label }
                 downstreamPipeline { status path }
               }
               pageInfo { hasNextPage }
@@ -389,6 +393,7 @@ export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String
 const OptionalString = Schema.optional(Schema.NullOr(Schema.String));
 
 const RawStageJobSchema = Schema.Struct({
+  id: OptionalString,
   name: OptionalString,
   status: OptionalString,
   allowFailure: Schema.optional(Schema.NullOr(Schema.Boolean)),
@@ -433,6 +438,7 @@ const RawPipelineStagesSchema = Schema.Struct({
                   Schema.Struct({
                     id: OptionalString,
                     path: OptionalString,
+                    project: Schema.optional(Schema.NullOr(Schema.Struct({ id: OptionalString }))),
                     stages: Schema.optional(
                       Schema.NullOr(
                         Schema.Struct({
@@ -468,7 +474,7 @@ const decodePipelineStages = decodeJsonResult(RawPipelineStagesSchema);
 export interface GitLabPipelineStageChecks {
   /** The REST id of the pipeline these stages are of, where GitLab named it. */
   readonly pipelineId: number | null;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
   /** A stage's own status can pass while a trigger job's downstream pipeline in it failed. */
   readonly unlistedStages: ReadonlyArray<string>;
 }
@@ -491,7 +497,8 @@ export function decodePipelineStageChecksJson(
     return Result.succeed(null);
   }
   const link = (path: string | null) => (path?.startsWith("/") ? `${origin}${path}` : null);
-  const checks: Array<PullRequestCheck> = [];
+  const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
+  const checks: Array<ProviderCheck> = [];
   const unlistedStages: Array<string> = [];
   for (const stage of pipeline?.stages?.nodes ?? []) {
     const name = trimmed(stage?.name);
@@ -516,11 +523,17 @@ export function decodePipelineStageChecksJson(
       // A trigger job reads as its downstream pipeline, as `decodeTriggerJobChecksJson` explains.
       const downstream = job.downstreamPipeline;
       const status = toPipelineStatus(downstream ? downstream.status : job.status);
+      // Stage jobs also include external commit statuses and bridges with job-shaped URLs.
+      // Only a native build has a trace and retry endpoint on the pipeline's project (possibly a fork).
+      const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];
       checks.push({
         name: `${name} / ${trimmed(job.name)}`,
         status: allowedFailureStatus(status, job.allowFailure),
         description: downstream ? "Downstream pipeline" : trimmed(job.detailedStatus?.label),
         url: link(trimmed(downstream ? downstream.path : job.webPath)),
+        ...(downstream || projectId === undefined || jobId === undefined
+          ? {}
+          : { nativeId: `${projectId}/${jobId}` }),
       });
     }
   }
