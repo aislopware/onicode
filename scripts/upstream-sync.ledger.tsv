@@ -5453,3 +5453,4 @@ a911b267a2	take	taken as is
 5d43ad33bd	take	taken as is: pages every local ref for auto feature branch names
 19c8ea773c	take	test CONFLICT: kept Onicode's DOMAIN\\user row beside upstream's rows; scenario chord ControlOrMeta+k
 ea37398753	take	taken as is
+10d04d5d4a	take	test CONFLICT: took upstream's ["user","subagent"], kept Onicode's nativeSubagents assertion
