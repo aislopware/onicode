@@ -5662,3 +5662,4 @@ d66e0a1e52	take	kept Onicode's envCommand (already handles -a/--argv0); took the
 ae0e6bd5db	take	taken as is
 e13aaa1037	take	taken as is
 a42d8487d0	take	taken as is; scenario ported to the desktop target
+390b7ee49d	take	taken; import conflict kept Onicode's previewError import
