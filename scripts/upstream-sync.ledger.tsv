@@ -5343,3 +5343,4 @@ df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable ide
 697639bc29	take	taken as is
 bf0a0cebda	take	adapted: hook-failure cleanup put on Onicode's makingBranch; it also marks the branch made so the rollback deletes it (Onicode's claim hook never fires on a failed hook); prunes gated as upstream
 e33bf3ed90	skip	only touches infra/relay (T3 Connect), removed in Onicode
+50a1a6366b	take	adapted: Android collator/date cache appended after Onicode's .js polyfill imports; overrides and patches added by hand, lock regenerated with vp i; Locale test passes Locale objects in a list (Onicode's intl-locale 5.5.2 replaces Node's Locale, which native Intl reads only from a list)
