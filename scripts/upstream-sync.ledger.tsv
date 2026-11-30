@@ -5231,3 +5231,4 @@ d9098b2eca	take	taken as is
 21d6dcb686	take	taken as is
 20c2b7bd84	take	taken as is
 e8fccd331c	take	taken as is
+63867d1ec8	take	adapted: dropped upstream's CLOUD_ONLY_LINK_PATH (T3 Connect) and its tests; kept one-argument shouldHandleAppLink
