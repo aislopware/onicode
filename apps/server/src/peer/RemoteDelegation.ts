@@ -715,6 +715,45 @@ const make = Effect.gen(function* () {
       .pipe(Effect.asVoid);
 
   /**
+   * Stops the task there. A follow-up whose run there is still queued shares the thread with
+   * other runs, so only that run is cancelled; anything else is stopped as `stopThere` does.
+   */
+  const stopTaskThere = (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    key: string,
+    reason?: string,
+    cancelQueued = false,
+  ) => {
+    const runId = remote.runId;
+    if (runId === undefined) return stopThere(scope, remote, key, reason, cancelQueued);
+    return forwarding
+      .readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        limit: 1,
+        runLimit: 50,
+      })
+      .pipe(
+        Effect.map((read) =>
+          read.recentRuns.some((run) => run.runId === runId && run.status === "queued"),
+        ),
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((queued) =>
+          queued
+            ? forwarding
+                .interruptThread(scope, remote.environmentId, {
+                  threadId: remote.threadId,
+                  runId,
+                  ...(reason === undefined ? {} : { reason }),
+                  clientRequestId: `${key}:${remote.threadId}`,
+                })
+                .pipe(Effect.asVoid)
+            : stopThere(scope, remote, key, reason, cancelQueued),
+        ),
+      );
+  };
+
+  /**
    * The last reply `runId` gave on the task's thread there, which is its
    * result, read whole however long it is. A failed run prefers its error
    * from the activity view over an earlier reply, without taking another run's.
@@ -935,7 +974,7 @@ const make = Effect.gen(function* () {
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
         const cancelQueued =
           task.status === "cancelled" && (yield* dropsQueuedThere(parentThreadId, task));
-        yield* stopThere(scope, remote, key, undefined, cancelQueued).pipe(
+        yield* stopTaskThere(scope, remote, key, undefined, cancelQueued).pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>
@@ -1135,7 +1174,7 @@ const make = Effect.gen(function* () {
       }
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopThere(there, remote, key, reason, cancelQueued).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason, cancelQueued).pipe(
         Effect.as(undefined),
         Effect.catch((error) => Effect.succeed(error.message)),
       );
