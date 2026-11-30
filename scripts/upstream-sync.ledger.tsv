@@ -5337,3 +5337,4 @@ dc04f35af7	take	taken as is
 df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable identity); rows get the environment's providers for the earlier-provider stack
 92ef2e3774	take	taken as is
 531c977e54	skip	kept Onicode's icon-row warning (desktop) and own mobile pill; popover already dismisses; machine named only when >1 environment
+087ea16bc8	skip	kept Onicode's ranked-mirror apt script: per-call timeout 90 + 3 attempts already bound the wait; upstream's Blacksmith mirror action not in Onicode
