@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import { type OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -75,6 +76,41 @@ it.effect("places a run-start item ahead of the run's items, then appends once t
     assert.isAbove(recovery, 1_999_999);
     assert.equal(yield* allocate("item:retry-recovery", "run_start"), message + 1);
     assert.equal(yield* allocate("item:reply"), message + 2);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("moves a requeued notice into the run that delivers it", () =>
+  Effect.gen(function* () {
+    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadId = ThreadId.make("thread:requeued-notice");
+    const at = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
+    const notice = {
+      id: TurnItemId.make("item:notice"),
+      threadId,
+      runId: RunId.make("run:1"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "pending",
+      title: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: "Command finished",
+    } satisfies OrchestrationV2TurnItem;
+    const steered = yield* positions.normalize(notice, 1);
+    assert.equal(steered.ordinal, 1_000_001);
+    // The unread steer is cancelled in run 1, then starts run 2 under the same item id.
+    const cancelled = { ...notice, status: "cancelled" as const };
+    assert.equal((yield* positions.normalize(cancelled, 1)).ordinal, 1_000_001);
+    const requeued = { ...notice, runId: RunId.make("run:2"), status: "completed" as const };
+    assert.equal((yield* positions.normalize(requeued, 2)).ordinal, 2_000_001);
   }).pipe(Effect.provide(layerTest)),
 );
 

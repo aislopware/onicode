@@ -203,8 +203,11 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
-          // Only a user message can change runs, so other items keep their position without a lookup.
-          keepExisting: item.status === "pending" || item.type !== "user_message",
+          // Only a user message or a requeued notice can change runs, so other items keep their
+          // position without a lookup.
+          keepExisting:
+            item.status === "pending" ||
+            (item.type !== "user_message" && item.type !== "notification"),
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),
