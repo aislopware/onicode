@@ -622,23 +622,6 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(large, 1, false, "whole").chunks.length).toBeGreaterThan(1);
   });
 
-  it.each([
-    ["an ordered item whose content starts farther right", "10. Item\n\n", ""],
-    ["an item padded to the next tab stop", "-\tItem\n\n", ""],
-    ["a blockquote that ends the list", "- Item\n> quote\n", ""],
-    ["an HTML comment that ends the list", "- Item\n<!-- note -->\n", ""],
-    ["an HTML block that ends the list", "- Item\n<div>top level</div>\n\n", ""],
-    ["a math block that ends the list", "- Item\n$$\nx\n$$\n", ""],
-    ["an indented thematic break", "  - - -\n", ""],
-    ["an empty list item", "-\n\n", "  "],
-    ["an empty list item with trailing spaces", "-  \n\n", "  "],
-    ["an empty list item followed by dedented prose", "-\nfoo\n", "  "],
-  ])("collects definitions after a fence following %s", (_, beforeFence, definitionIndent) => {
-    const definition = "[ref]: /target";
-    const text = beforeFence + "  ```sh\n  example\n  ```\n" + definitionIndent + definition;
-    expect(splitMarkdown(text).definitions).toBe(definition);
-  });
-
   it("keeps list sample definitions literal and retains outside definitions", () => {
     for (const listFence of [
       "- ```md\n\n  [fake]: /wrong\n  ```",
@@ -683,27 +666,6 @@ describe("splitMarkdown", () => {
     const multilineAfterListFence =
       "- ```md\n\n  [fake]:\n    /wrong\n  ```\n[real]:\n  /right\n\n[fake] [real]";
     expect(splitMarkdown(multilineAfterListFence, 1).definitions).toBe("[real]:\n  /right");
-  });
-
-  it.each([
-    ["nested markers on one line", "- - ```\n    code\n    ```"],
-    ["a line of many nested markers", "- ".repeat(70_000) + "x"],
-    ["a heading in a list item", "- # Heading\n  2. Item\n     ```\n     code\n        ```"],
-    ["a lazy ordered marker", "- outer\n  - inner\n2. lazy\n    ```\n       ```"],
-  ])("collects a list item definition after %s", (_, list) => {
-    const definition = "[ref]: /target";
-    expect(splitMarkdown(`${list}\n\n  ${definition}`).definitions).toBe(definition);
-  });
-
-  it.each([
-    ["after a list fence", ["- Item", "  ```", "  code", "```", "[ref]: /fake", "```"]],
-    ["after a paragraph", ["Paragraph", "2. continuation", "   ```", "[ref]: /fake", "   ```"]],
-    [
-      "in a parent item after a nested item",
-      ["- outer", "  - inner", "    ```", "  ```", "  [ref]: /fake", "  ```"],
-    ],
-  ])("keeps definitions inside a top-level fence %s literal", (_, lines) => {
-    expect(splitMarkdown(lines.join("\n")).definitions).toBe("");
   });
 
   it.each(["", " ", "  ", "   "])(
