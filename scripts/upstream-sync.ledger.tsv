@@ -5495,3 +5495,4 @@ c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompa
 28b572c589	take	CONFLICT: took raceAllFirst loop without relayRefused (T3 Connect); tests use a third BearerConnectionTarget in place of the relay; publish-only relay describe not ported (relay only)
 2c2eb09928	take	taken as is
 452355aa87	take	CONFLICT: adopted upstream's remote-first status read and skip ladder (working-tree scan only when behind); kept Onicode's pullCurrentBranchWhenIdle through GitWorkflowService (serializes with agents and scheduled tasks)
+8c359ea727	take	taken as is
