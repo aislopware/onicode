@@ -45,7 +45,7 @@ export function useThreadListV2SnoozePresets(
       resolveThreadListV2SnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
     [settings, minute, resolve, locale, is24Hour],
   );
-  return { locale, presetsByEnvironment };
+  return { locale, is24Hour, presetsByEnvironment };
 }
 
 function threadListMinute(now: string) {
