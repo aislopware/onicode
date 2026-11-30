@@ -21,7 +21,10 @@ import { ChevronDownIcon, MoreVerticalIcon as MoreVertical, PlusIcon } from "~/i
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
-import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";

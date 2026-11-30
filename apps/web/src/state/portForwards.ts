@@ -20,7 +20,7 @@ import type { ConnectionTarget } from "@onicode/client-runtime/connection";
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentAtomList } from "./environmentAtomList";
+import { environmentAtomList } from "@onicode/client-runtime/state/environment-atom-list";
 import { environmentSession } from "./session";
 
 const EMPTY_FORWARDS: ReadonlyArray<DesktopPortForward> = [];

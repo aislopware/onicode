@@ -7,6 +7,7 @@ import {
   canPromoteQueuedRun,
   deriveThreadQueueWorkflowState,
   resolveQueuedRunSendNow,
+  resolveQueuedRunSteerTarget,
 } from "@onicode/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
@@ -132,21 +133,7 @@ export function QueuedRunsControl({
   );
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
-  const steersIntoTurn =
-    workflow !== null && !workflow.canSendNow && !workflow.promoteSkipsCompaction;
-  // A row waiting on compaction is already headed into the turn, and Send now never steers a
-  // command, /goal included, so the steer key takes the next row or the waiting steer.
-  const steerTarget = queued.find(
-    (queuedRun) =>
-      !queuedRun.awaitsCompaction &&
-      !(
-        steersIntoTurn &&
-        isSlashCommand({
-          text: queuedRun.message?.text ?? queuedRun.text,
-          attachments: queuedRun.attachments,
-        })
-      ),
-  );
+  const steerTarget = workflow === null ? undefined : resolveQueuedRunSteerTarget(workflow);
   const sendNowFor = (runId: RunId) =>
     workflow === null ? null : resolveQueuedRunSendNow(workflow, runId);
   const queuedImageUrlById = new Map(

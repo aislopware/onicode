@@ -367,6 +367,10 @@
       "types": "./src/state/tailnet.ts",
       "default": "./src/state/tailnet.ts"
     },
+    "./state/environment-atom-list": {
+      "types": "./src/state/environmentAtomList.ts",
+      "default": "./src/state/environmentAtomList.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

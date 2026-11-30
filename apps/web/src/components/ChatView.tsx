@@ -120,6 +120,7 @@ import {
 } from "@onicode/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
+  oldestWaitingSteer,
   threadCanSteer,
   threadNativeGoals,
   threadSupportsProviderHandoff,
@@ -321,7 +322,6 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { oldestWaitingSteer } from "./chat/TimelineUserMessageRow.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
   BranchRestoreConfirmHost,

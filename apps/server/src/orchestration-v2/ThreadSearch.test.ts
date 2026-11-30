@@ -516,6 +516,12 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [
           thread(parent, project),
           message(parent, "parent", "user", "Rename ThreadSearchService before shipping"),
+          message(
+            parent,
+            "webhook",
+            "assistant",
+            "Point the sender at https://box.example.ts.net/api/hooks/scheduled-task%3Agrebe/wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY123 from src/api/hooks/users/useUsers.ts, or the workflow at /api/hooks/workflow%3Agrebe/0f8fad5b-d9cb-469f-a165-70867728950e.",
+          ),
           thread(subagent, project, { subagentOf: parent }),
           message(subagent, "subagent", "assistant", "ThreadSearchService renamed"),
           thread(sideChat, project, { sideChatOf: parent, title: "ThreadSearchService question" }),
@@ -532,6 +538,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         result.matches.map((match) => [match.threadId, match.snippet]),
         [[parent, "Rename ThreadSearchService before shipping"]],
       );
+      // A webhook URL's token is withheld from the snippet, and the token is not searchable.
+      const webhook = (yield* search.search({ query: "grebe" })).matches[0]?.snippet ?? "";
+      assert.include(webhook, "scheduled-task%3Agrebe/[withheld]");
+      assert.notInclude(webhook, "wJalrXUtnFEMI");
+      assert.include(webhook, "workflow%3Agrebe/[withheld].");
+      assert.deepEqual((yield* search.search({ query: "wJalrXUtnFEMI" })).matches, []);
+      // A source path under api/hooks is not a webhook URL.
+      assert.lengthOf((yield* search.search({ query: "useUsers" })).matches, 1);
       // "ab" alone cannot use the index; with a longer token it narrows the hits.
       assert.deepEqual((yield* search.search({ query: "ab" })).matches, []);
       assert.lengthOf((yield* search.search({ query: "renam be" })).matches, 1);

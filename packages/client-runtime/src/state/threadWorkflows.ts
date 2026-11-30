@@ -18,6 +18,7 @@ type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
+type TurnItem = Projection["turnItems"][number];
 
 const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
@@ -371,6 +372,42 @@ export function resolveQueuedRunSendNow(
   )
     ? { type: "steer", targetRunId: workflow.activeRun.id }
     : null;
+}
+
+/**
+ * The queued message the steer shortcut sends now. A row waiting on compaction is already headed
+ * into the turn, and Send now never steers a command, /goal included, so it takes the next row.
+ */
+export function resolveQueuedRunSteerTarget(
+  workflow: Pick<ThreadQueueWorkflowState, "queuedRuns" | "canSendNow" | "promoteSkipsCompaction">,
+): QueuedThreadRun | undefined {
+  const steersIntoTurn = !workflow.canSendNow && !workflow.promoteSkipsCompaction;
+  return workflow.queuedRuns.find(
+    (queuedRun) =>
+      !queuedRun.awaitsCompaction &&
+      !(
+        steersIntoTurn &&
+        isSlashCommand({
+          text: queuedRun.message?.text ?? queuedRun.text,
+          attachments: queuedRun.attachments,
+        })
+      ),
+  );
+}
+
+type UserMessageTurnItem = Extract<TurnItem, { type: "user_message" }>;
+
+/** The steer the steer shortcut sends now when no queued message can take it. */
+export function oldestWaitingSteer(
+  turnItems: ReadonlyArray<TurnItem>,
+): UserMessageTurnItem | undefined {
+  return turnItems.find(
+    (item): item is UserMessageTurnItem =>
+      item.type === "user_message" &&
+      item.status === "pending" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+      item.sentNow !== true,
+  );
 }
 
 export function canForkProjectedAssistantItem(input: {

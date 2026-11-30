@@ -12,7 +12,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { MessageResolver } from "~/i18n/messages";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
-import { environmentIdsKey } from "~/state/environmentAtomList";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { useEnvironmentMachines } from "~/state/environments";
 import { environmentUpdateStatesAtom } from "~/state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";

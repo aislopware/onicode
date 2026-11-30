@@ -12,6 +12,8 @@ const timeZone = process.env.TZ;
 
 describe("Android Date locale formatter cache", () => {
   beforeAll(async () => {
+    // Node's own Intl.Locale would keep the polyfill out; Android Hermes has none.
+    await import("@formatjs/intl-locale/polyfill-force.js");
     await import("./intl-polyfills");
   });
   afterAll(() => {
@@ -26,8 +28,8 @@ describe("Android Date locale formatter cache", () => {
   it("keeps different Intl.Locale objects apart", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     const options = { month: "long", timeZone: "UTC" } as const;
-    // The polyfilled Intl.Locale is not native, so Intl reads it only from inside a list.
-    expect(date.toLocaleDateString([new Intl.Locale("en-US")], options)).toBe("January");
+    expect(date.toLocaleDateString(new Intl.Locale("en-US"), options)).toBe("January");
+    expect(date.toLocaleDateString(new Intl.Locale("de-DE"), options)).toBe("Januar");
     expect(date.toLocaleDateString([new Intl.Locale("de-DE")], options)).toBe("Januar");
   });
 

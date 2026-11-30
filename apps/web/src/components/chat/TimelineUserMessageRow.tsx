@@ -19,7 +19,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { deriveThreadQueueWorkflowState } from "@onicode/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  oldestWaitingSteer,
+} from "@onicode/client-runtime/state/thread-workflows";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
@@ -112,7 +115,6 @@ import {
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
-  oldestWaitingSteer,
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";

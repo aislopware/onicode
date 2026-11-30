@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
+/** Keeps the ids' order, so lists keyed by it line up by index; sort first to share selections. */
 export const environmentIdsKey = (environmentIds: ReadonlyArray<EnvironmentId>) =>
   environmentIds.join("\n");
 

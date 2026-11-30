@@ -12,7 +12,7 @@ import { ChevronDownIcon, PlusIcon } from "~/icons";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useOniProjectFileState } from "../../hooks/useOniProjectFileScripts";
-import { environmentIdsKey } from "../../state/environmentAtomList";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { useEnvironments } from "../../state/environments";
 import { projectScriptsPermissionsAtom } from "../../state/server";
 import {

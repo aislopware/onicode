@@ -54,7 +54,7 @@ import {
   readEnvironmentScope,
   useEnvironmentScope,
 } from "~/state/session";
-import { environmentIdsKey } from "~/state/environmentAtomList";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";

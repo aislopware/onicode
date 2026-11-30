@@ -17,7 +17,8 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@onicode/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@onicode/client-runtime/state/usage";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { refreshUsageLimits } from "@onicode/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -358,7 +359,8 @@ export function UsagePage() {
           presentation.serverConfig !== null &&
           (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
       )
-      .map(([environmentId]) => environmentId),
+      .map(([environmentId]) => environmentId)
+      .sort(),
   );
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);

@@ -21,7 +21,7 @@ import {
   stopPortForward,
   usePortForwards,
 } from "../state/portForwards";
-import { environmentIdsKey } from "../state/environmentAtomList";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { useEnvironmentsWithScope } from "../state/session";
 import {
   ADDON_ICON_CLASS,

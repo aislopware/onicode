@@ -10,7 +10,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { resolveQueuedRunSendNow } from "@onicode/client-runtime/state/thread-workflows";
+import {
+  type QueuedRunSendNow,
+  resolveQueuedRunSendNow,
+} from "@onicode/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@onicode/shared/composerTrigger";
 import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@onicode/contracts";
@@ -130,6 +133,38 @@ function QueuedRunSender(props: {
   );
 }
 
+/** Runs a queued message's Send now, telling the user when it fails. */
+export function useSendQueuedRunNow() {
+  const m = useMessages();
+  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
+  const moveFirst = useAtomCommand(
+    threadEnvironment.moveQueuedRunFirst,
+    "move queued command first",
+  );
+  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
+  return async (target: QueueTarget, runId: RunId, sendNow: QueuedRunSendNow) => {
+    const { threadId } = target;
+    const result =
+      sendNow.type === "start"
+        ? await resume({ ...target, input: { threadId, runId } })
+        : sendNow.type === "move-first"
+          ? await moveFirst({
+              ...target,
+              input: { threadId, runId, beforeRunId: sendNow.beforeRunId },
+            })
+          : await promote({
+              ...target,
+              input: { threadId, queuedRunId: runId, targetRunId: sendNow.targetRunId },
+            });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        m(msg("Could not send queued message")),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+      );
+    }
+  };
+}
+
 export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const theme = useUniwindTheme();
   const target = route.params;
@@ -147,13 +182,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     },
     m,
   );
-  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
-  const moveFirst = useAtomCommand(
-    threadEnvironment.moveQueuedRunFirst,
-    "move queued command first",
-  );
+  const sendQueuedRunNow = useSendQueuedRunNow();
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
-  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
@@ -214,32 +244,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
-    const { threadId } = target;
-    const result =
-      action === "remove"
-        ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-        : sendNow?.type === "start"
-          ? await resume({ ...target, input: { threadId, runId } })
-          : sendNow?.type === "move-first"
-            ? await moveFirst({
-                ...target,
-                input: { threadId, runId, beforeRunId: sendNow.beforeRunId },
-              })
-            : sendNow?.type === "steer"
-              ? await promote({
-                  ...target,
-                  input: { threadId, queuedRunId: runId, targetRunId: sendNow.targetRunId },
-                })
-              : null;
+    if (action === "remove") {
+      await cancel(buildCancelQueuedRunCommand({ ...target, runId }));
+    } else if (sendNow !== null) {
+      await sendQueuedRunNow(target, runId, sendNow);
+    }
     busyRef.current = false;
     setBusyRunId(null);
-    if (action === "steer" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        m(msg("Could not send queued message")),
-        errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-      );
-    }
   };
 
   const content = (

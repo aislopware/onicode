@@ -344,6 +344,8 @@ it("readThread preserves caller access errors and prefers activity-run status ov
 it("readThread pages cut-off text without splitting an emoji across pages", async () => {
   const text = "a😀bc";
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
+  const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
+  const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY123";
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -382,6 +384,28 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
       sourceItemId: TurnItemId.make(`turn-item-mcp-${index}`),
       item: { ...row.item, text: "x".repeat(600) },
     })),
+    {
+      ...row,
+      position: 12,
+      sourceItemId: webhookToolItemId,
+      item: {
+        ...row.item,
+        type: "dynamic_tool",
+        toolName: "schedule_task",
+        title: `Scheduled /api/hooks/task-1/${webhookToken} from src/api/hooks/users/useUsers.ts`,
+        input: {
+          prompt: "Triage {{body.action}}",
+          schedule: {
+            type: "webhook",
+            signature: { header: "x-hub-signature-256", encoding: "hex", prefix: "", secret: "s3" },
+          },
+        },
+        output: {
+          webhookUrl: `https://box.example.ts.net/api/hooks/task-1/${webhookToken}`,
+          path: `/api/hooks/task-1/${webhookToken}`,
+        },
+      },
+    },
   ];
 
   const layer = layerOrchestratorService.pipe(
@@ -475,6 +499,21 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     });
     expect(first.items).toHaveLength(10);
     expect(first).toMatchObject({ nextPosition: 9, hasMore: true });
+
+    const webhookTool = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      itemId: webhookToolItemId,
+      maxCharsPerItem: 2_000,
+    });
+    const webhookToolText = webhookTool.items[0]?.text ?? "";
+    expect(webhookToolText).toContain("https://box.example.ts.net/api/hooks/task-1/[withheld]");
+    expect(webhookToolText).toContain('"path": "/api/hooks/task-1/[withheld]"');
+    expect(webhookToolText).not.toContain(webhookToken);
+    expect(webhookToolText).not.toContain('"s3"');
+    expect(webhookTool.items[0]?.title).toBe(
+      "Scheduled /api/hooks/task-1/[withheld] from src/api/hooks/users/useUsers.ts",
+    );
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
@@ -931,6 +970,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     subagents: [],
     updatedAt: now,
   } as unknown as OrchestrationV2ThreadProjection;
+  const oversizedToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY123";
   const rows = Array.from({ length: 60 }, (_, position) => ({
     position,
     visibility: "visible",
@@ -941,7 +981,8 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
       runId: activeRunId,
       status: "completed",
       // Command titles can carry a whole command.
-      title: position === 1 ? "標".repeat(60_000) : null,
+      title:
+        position === 1 ? `curl /api/hooks/task-1/${oversizedToken} ${"標".repeat(60_000)}` : null,
       text: position === 0 ? "😀a".repeat(30_000) : `${position} `.padEnd(3_000, "x"),
       updatedAt: now,
     },
@@ -1004,6 +1045,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
       });
       // Claude Code rejects MCP results over 25k tokens; CJK text is about a token per char.
       expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(50_000);
+      expect(JSON.stringify(result)).not.toContain(oversizedToken);
       if (page === 0) expect(result.hasMore).toBe(true);
       positions.push(...result.items.map((item) => item.position));
       if (!result.hasMore) break;

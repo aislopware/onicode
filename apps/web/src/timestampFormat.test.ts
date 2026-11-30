@@ -36,10 +36,14 @@ it("localizes the day period while honoring the system clock and explicit 24-hou
   vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "en-US" } });
   vi.resetModules();
   try {
-    const { formatShortTimestamp } = await import("./timestampFormat");
+    const { formatShortTimestamp, formatDateTimeTimestamp: formatDateTime } =
+      await import("./timestampFormat");
     const date = "2026-11-19T18:05:00.000Z";
     expect(formatShortTimestamp(date, "locale", "zh")).toBe("下午6:05");
     expect(formatShortTimestamp(date, "24-hour", "zh")).toBe("18:05");
+    expect(formatDateTime(date, "locale", "de")).toContain("6:05");
+    expect(formatDateTime(date, "locale", "de")).not.toContain("18:05");
+    expect(formatDateTime(date, "24-hour", "de")).toContain("18:05");
   } finally {
     vi.unstubAllGlobals();
   }

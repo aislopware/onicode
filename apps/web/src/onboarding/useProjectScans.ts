@@ -5,7 +5,10 @@ import { useMessages } from "gt-react";
 import { useContext } from "react";
 
 import { agentSessionScan } from "../state/agentSessions";
-import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 import { formatEnvironmentQueryError } from "../state/query";
 
 const scanAtom = (environmentId: EnvironmentId) => agentSessionScan({ environmentId, input: {} });

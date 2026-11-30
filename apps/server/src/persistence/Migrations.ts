@@ -143,6 +143,7 @@ import Migration0129 from "./Migrations/129_EscapedLinkLabelsAsText.ts";
 import Migration0130 from "./Migrations/130_PeerLinkReachabilityErrors.ts";
 import Migration0131 from "./Migrations/131_ScheduledSessionRuns.ts";
 import Migration0132 from "./Migrations/132_ActiveShellIndexDelegatedFrom.ts";
+import Migration0133 from "./Migrations/133_ReadableLinkAddresses.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -278,6 +279,7 @@ const migrationEntries = [
   [130, "PeerLinkReachabilityErrors", Migration0130],
   [131, "ScheduledSessionRuns", Migration0131],
   [132, "ActiveShellIndexDelegatedFrom", Migration0132],
+  [133, "ReadableLinkAddresses", Migration0133],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
