@@ -1181,7 +1181,8 @@ private class DiffCanvasView(context: Context) : View(context) {
     val top = 0
     val bottom = rowHeight(row)
     val iconRect = drawing.fileHeaderIconRect(top, bottom, style)
-    val countsX = drawing.fileHeaderCountsRight(top, bottom, width, style) - fileHeaderCounts(row).width
+    val countsX =
+      drawing.fileHeaderCountsRight(top, bottom, width, style) - fileHeaderCounts(row).width
     return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
   }
 
