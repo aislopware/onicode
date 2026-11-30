@@ -166,6 +166,8 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/older
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
+import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -2810,6 +2812,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               isRegeneratingTitle,
               isRunning: !threadRuntimeCanArchive(thread.runtime),
               hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+              canContinueElsewhere:
+                threadCanStartHandoff(thread.handoff) &&
+                readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               supports: {
@@ -2938,6 +2943,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "rename":
             startThreadRename(threadRef, thread.title);
+            return;
+          case "continue-elsewhere":
+            openThreadHandoffDialog(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;

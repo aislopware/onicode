@@ -70,6 +70,41 @@ export function isShownUnderParent(
   return !isListedThreadLineage(lineage) || delegatedUnderParent.has(threadKey(ref));
 }
 
+/**
+ * Keys of the copies that moved threads left behind, where this client also lists the thread
+ * they continue as. The two are one conversation, so lists show only where it continues. A copy
+ * whose continuation the client cannot list stays, and opening it follows the move.
+ */
+export function movedThreadCopyKeys(
+  threads: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
+      readonly handoff?: EnvironmentThreadShell["handoff"];
+    }
+  >,
+): ReadonlySet<string> {
+  if (!threads.some((thread) => thread.handoff?.state === "departed")) return new Set();
+  const listed = new Set(
+    threads.map((thread) =>
+      threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    ),
+  );
+  const copies = new Set<string>();
+  for (const thread of threads) {
+    if (
+      thread.handoff?.state === "departed" &&
+      listed.has(
+        threadKey({
+          environmentId: thread.handoff.environmentId,
+          threadId: thread.handoff.threadId,
+        }),
+      )
+    ) {
+      copies.add(threadKey({ environmentId: thread.environmentId, threadId: thread.id }));
+    }
+  }
+  return copies;
+}
+
 // Subagents, side chats and tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.
@@ -813,6 +848,15 @@ export function createEnvironmentThreadShellAtoms(input: {
         }
         next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase));
       }
+    }
+    const movedCopies = movedThreadCopyKeys(next);
+    if (movedCopies.size > 0) {
+      const listed = next.filter(
+        (thread) =>
+          !movedCopies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
+      );
+      next.length = 0;
+      next.push(...listed);
     }
     if (arrayElementsEqual(previousNavigationShells, next)) return previousNavigationShells;
     previousNavigationShells = next;

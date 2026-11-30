@@ -660,6 +660,25 @@ it.effect("requires access management to answer a link request", () =>
   }),
 );
 
+it.effect.each([
+  WS_METHODS.threadHandoffStart,
+  WS_METHODS.threadHandoffCancel,
+  WS_METHODS.threadHandoffAdopt,
+] as const)("requires thread operation for %s", (tag) =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    registry.set(sessions(env), AsyncResult.success(grant(false)));
+    const answer = createCommandPermissions(runtime, tag);
+    expect(registry.get(answer.permissionAtom(env))).toBe(false);
+    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    registry.set(sessions(env), AsyncResult.success(grant(true)));
+    expect(registry.get(answer.permissionAtom(env))).toBe(true);
+    yield* answer.authorize(registry, env);
+  }),
+);
+
 it.effect("honors exact empty permissions and preserves legacy parent grants", () =>
   Effect.gen(function* () {
     const registry = yield* setup;
