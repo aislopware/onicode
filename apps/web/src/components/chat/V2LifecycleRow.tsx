@@ -3,7 +3,7 @@ import { runStopReasonLabel } from "@onicode/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { use, type ReactNode } from "react";
-import { useThreadShell, useProject } from "../../state/entities";
+import { useProject, useQuietThreadShell } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -626,13 +626,13 @@ function SubagentTimelineTooltip(
     useAtomValue(
       serverEnvironment.providersValueAtom(props.remote?.environmentId ?? environmentId),
     ) ?? EMPTY_SERVER_PROVIDERS;
-  const parent = useThreadShell(props.parentRef)?.source;
+  const parent = useQuietThreadShell(props.parentRef)?.source;
   const childRef = props.threadId
     ? scopeThreadRef(environmentId, props.threadId)
     : props.remote
       ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
       : null;
-  const child = useThreadShell(childRef)?.source;
+  const child = useQuietThreadShell(childRef)?.source;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );

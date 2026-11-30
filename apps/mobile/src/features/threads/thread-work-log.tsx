@@ -25,6 +25,8 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  createContext,
+  use,
   useEffect,
   useId,
   useLayoutEffect,
@@ -55,9 +57,9 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
-import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@onicode/client-runtime/state/turn-item-presentation";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { threadEnvironment } from "../../state/threads";
+import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toolActivityFaviconUrl } from "@onicode/shared/favicon";
 import { highlightedCodeNodes } from "./highlightedCodeNodes";
@@ -121,7 +123,7 @@ import Animated, {
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
-import { useThreadShell } from "../../state/entities";
+import { useThreadShellTitle } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -783,28 +785,31 @@ function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
 
+const NO_RETRYABLE_RUNS: ReadonlySet<RunId> = new Set();
+/** The feed's runs whose workspace preparation can be retried, found once per thread update. */
+export const WorkspacePreparationRetryRunsContext = createContext(NO_RETRYABLE_RUNS);
+
+export function useWorkspacePreparationRetryRunIds(ref: ScopedThreadRef | null) {
+  const projection = useQuietThreadStructure(ref)?.projection;
+  const key = projection
+    ? [...workspacePreparationRetryRunIds(projection.runs, projection.turnItems)].join("\n")
+    : "";
+  return useMemo(
+    (): ReadonlySet<RunId> =>
+      key === "" ? NO_RETRYABLE_RUNS : new Set(key.split("\n") as RunId[]),
+    [key],
+  );
+}
+
 function WorkspacePreparationRetryButton(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly inline?: boolean;
 }) {
-  const retryable = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => {
-      const projection = thread?.projection;
-      const run = projection?.runs.find((candidate) => candidate.id === props.runId);
-      return (
-        projection !== undefined &&
-        run !== undefined &&
-        workspacePreparationRetryRunIds([run], projection.turnItems).has(run.id)
-      );
-    },
-  );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
-  if (!retryable) return null;
   return (
     <View className={props.inline ? "shrink-0" : "ml-7 mt-2"}>
       <Button
@@ -947,9 +952,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (environment) => environment?.connection.phase ?? null,
   );
   const targetConnected = targetConnectionPhase === "connected";
-  const readShell = useThreadShell(readRef);
+  const readShellTitle = useThreadShellTitle(readRef);
+  const retryableRuns = use(WorkspacePreparationRetryRunsContext);
   const readTitleLookup = useEnvironmentQuery(
-    readRef && readShell === null && (!remoteRead || targetConnected)
+    readRef && readShellTitle === null && (!remoteRead || targetConnected)
       ? orchestrationEnvironment.threadTitles({
           environmentId: readRef.environmentId,
           input: { threadIds: [readRef.threadId] },
@@ -958,7 +964,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   );
   const lookedUpTitle = readRef ? readTitleLookup.data?.[readRef.threadId] : undefined;
   const readTitle =
-    readShell?.title.trim() ||
+    readShellTitle?.trim() ||
     (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
     readTarget?.title;
 
@@ -1059,7 +1065,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             </Text>
           ) : null}
           {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
-          failureItem.runId !== null ? (
+          failureItem.runId !== null &&
+          retryableRuns.has(failureItem.runId) ? (
             <WorkspacePreparationRetryButton
               environmentId={props.environmentId}
               threadId={failureItem.threadId}
@@ -1206,7 +1213,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             />
           ) : row.projectedItem.visibility === "local" &&
             notice.type === "run_interrupt_result" &&
-            notice.runId !== null ? (
+            notice.runId !== null &&
+            retryableRuns.has(notice.runId) ? (
             <WorkspacePreparationRetryButton
               inline
               environmentId={props.environmentId}
