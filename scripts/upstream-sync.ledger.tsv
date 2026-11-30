@@ -5270,3 +5270,4 @@ f9583b1d2e	take	adapted: filePreviewKind joins the existing @onicode/shared/file
 d46deae471	take	taken; kept Onicode's takeConnectionCatalogReset (preload, storage, ipc contract) beside the SSH tunnel claim; desktop IPC only, new fields optional
 44fd41b474	take	taken; tests adapted off the removed relay target onto Onicode's paired LAN/box routes (learned ids carry @<connection>)
 acf63121cf	take	adapted: kept Onicode's envCommand (-- , argv0, basename handling upstream lacks) and adopted upstream's quote-aware -S/--split-string= splitting; upstream's scripts added as rows in Onicode's table
+84ac0eb2d2	take	taken; selection anchoring added to Onicode's buildDiffReviewComment, keeping its splitView deletions handling
