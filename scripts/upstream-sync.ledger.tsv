@@ -5302,3 +5302,4 @@ acd9812dca	take	adapted: metadata queue taken; listMetadata kept internal to the
 dfaeb82a29	take	adapted: upstream commandMode loop rewritten on Onicode's shellOptionValues (Onicode dropped the option-set constants)
 cf1f69c289	take	taken as is
 f891a3cb8c	take	adapted: kept Onicode's batched per-prefix for-each-ref (never enumerates live refs, bounded argv); upstream test taken with 65 threads to cross the 128-pattern batch
+c6186cf0dd	take	taken as is
