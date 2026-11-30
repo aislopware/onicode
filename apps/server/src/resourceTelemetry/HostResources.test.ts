@@ -561,6 +561,13 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
   });
 
+  it("does not call the CPU overloaded while only a job outside Onicode waits on its own cpu.max", () => {
+    // Host CPU PSI counts tasks held back by one cgroup's quota while most cores sit idle.
+    const capped = { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 };
+    expect(HostResources.nextPressureLevels(levels({}), capped).cpu).toBe("none");
+    expect(HostResources.nextPressureLevels(levels({ cpu: "severe" }), capped).cpu).toBe("none");
+  });
+
   it("stops blaming memory once the agents recover while a job outside Onicode keeps stalling", () => {
     const outside = { ...quiet, memorySome: 35, memoryFull: 33, memoryAvailableShare: 0.18 };
     let current = HostResources.nextPressureLevels(levels({}), {
@@ -598,15 +605,22 @@ describe("HostResources pressure on Linux", () => {
       ),
     );
 
+  // A level CPU PSI would raise is checked against CPU time, read twice 200 ms apart at first.
+  const readPressure = Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild((yield* HostResources.HostResources).readPressure);
+    yield* TestClock.adjust("200 millis");
+    return yield* Fiber.join(fiber);
+  });
+
   it.effect("names the agents using the most CPU while work waits for one", () =>
     Effect.gen(function* () {
-      setup();
+      setup(0.98);
       const hostResources = yield* HostResources.HostResources;
       const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
         Effect.forkScoped,
       );
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("6 seconds");
       const [first, second] = yield* Fiber.join(samples);
       expect(first).toMatchObject({ cpu: "severe", memory: "none", disk: "none" });
       // One reading cannot tell CPU use; the next one, 15 s of CPU in 5 s, can.
@@ -619,14 +633,13 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("stamps when each severe episode began, so a new one is told apart", () =>
     Effect.gen(function* () {
-      setup();
-      const hostResources = yield* HostResources.HostResources;
+      setup(0.98);
       const starts: Array<number | undefined> = [];
       for (let sample = 0; sample < 4; sample++) {
         yield* TestClock.adjust("5 seconds");
-        starts.push((yield* hostResources.readPressure).severeSince?.cpu);
+        starts.push((yield* readPressure).severeSince?.cpu);
       }
-      expect(starts).toEqual([5_000, 5_000, undefined, 20_000]);
+      expect(starts).toEqual([5_000, 5_000, undefined, 20_600]);
     }).pipe(
       Effect.provide(
         pressured({
@@ -643,18 +656,17 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("starts a new episode after a gap nobody sampled, without the last watch's level", () =>
     Effect.gen(function* () {
-      setup();
-      const hostResources = yield* HostResources.HostResources;
+      setup(0.98);
       const episodes: Array<readonly [string, number | undefined]> = [];
       for (let sample = 0; sample < 3; sample++) {
         yield* TestClock.adjust(sample === 0 ? "5 seconds" : "1 minute");
-        const pressure = yield* hostResources.readPressure;
+        const pressure = yield* readPressure;
         episodes.push([pressure.cpu, pressure.severeSince?.cpu]);
       }
       // 30% of the last minute waiting is elevated afresh, though it would hold a watched severe.
       expect(episodes).toEqual([
         ["severe", 5_000],
-        ["severe", 65_000],
+        ["severe", 65_200],
         ["elevated", undefined],
       ]);
     }).pipe(
@@ -665,6 +677,52 @@ describe("HostResources pressure on Linux", () => {
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=30.00 avg60=30.00\nfull avg10=0.00 avg60=0.00\n",
           ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "ignores CPU pressure from a cgroup outside Onicode while the CPUs sit mostly idle",
+    () =>
+      Effect.gen(function* () {
+        setup(0.25);
+        expect((yield* readPressure).cpu).toBe("none");
+        yield* TestClock.adjust("5 seconds");
+        expect((yield* readPressure).cpu).toBe("none");
+      }).pipe(Effect.provide(pressured(unlimitedCgroup))),
+  );
+
+  it.effect("keeps a CPU warning through one idler window after a minute of saturated CPUs", () =>
+    Effect.gen(function* () {
+      setup(0.98);
+      for (let sample = 0; sample < 12; sample++) {
+        yield* TestClock.adjust("5 seconds");
+        expect((yield* readPressure).cpu).toBe("severe");
+      }
+      host.busy = 0.6;
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* readPressure).cpu).toBe("severe");
+    }).pipe(Effect.provide(pressured(unlimitedCgroup))),
+  );
+
+  // A 2-CPU limit on an 8-CPU host: /proc/stat is the host's and stays mostly idle.
+  it.effect.each([
+    { capped: "the server's own cgroup", at: cgroup },
+    { capped: "a cgroup above the server's unlimited one", at: "/sys/fs/cgroup/onicode.slice" },
+  ])("keeps the CPU warning while $capped is the one at its cpu.max", ({ at }) =>
+    Effect.gen(function* () {
+      setup(0.25);
+      expect((yield* readPressure).cpu).toBe("severe");
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* readPressure).cpu).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          ...unlimitedCgroup,
+          [`${at}/cpu.max`]: ["200000 100000\n"],
+          // Both CPUs of quota used: 0.4 s in the first 200 ms, 10 s in the next 5 s.
+          [`${at}/cpu.stat`]: ["usage_usec 0\n", "usage_usec 400000\n", "usage_usec 10400000\n"],
         }),
       ),
     ),
