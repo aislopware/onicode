@@ -5490,3 +5490,4 @@ f405c9ff00	take	taken as is
 1fb3b52090	take	CONFLICT: kept Onicode's column-aware indented-code check (no parse); adopted upstream's chunked markdownFlowLineLookup for the ordered-prose check (Onicode's whole-document 16 KiB budget failed long descriptions); knownLines hooks hand-ported into scanMarkdown behind an optional argument, paragraph kind only
 c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompaction return)
 4dc5eac33b	take	test CONFLICT: added upstream's input/textarea case as a top-level it with using disposals, in the file's style
+399e8087a0	take	CONFLICT: added the two auto-settle fields to Onicode's fallback object (no decodeSettingsFile); assertions extend the existing broken-settings table instead of a new it

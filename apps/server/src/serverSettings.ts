@@ -1075,6 +1075,8 @@ const make = Effect.gen(function* () {
           enableAgentBrowserAccess: false,
           enableAgentBrowserUse: false,
           defaultRuntimeMode: "approval-required",
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
           observability: { ...managed.defaults.observability, errorReporting: false },
         };
         if (failure._tag === "Failure") {
