@@ -5514,3 +5514,4 @@ b825054e88	take	applied cleanly; Sidebar.motion only
 5b7cf0aaa2	take	applied cleanly
 661a9ed1a3	take	applied cleanly
 1e2b50fcae	take	applied cleanly
+6636f3482b	take	adopted upstream's in-transaction openGeneration check (EventSink onlyIf) over Onicode's replaced flag; kept sessionClosed and closeRemovedEntry
