@@ -17,7 +17,6 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -159,7 +158,7 @@ class OniReviewDiffView(context: Context, appContext: AppContext) : ExpoView(con
   }
 
   fun setFormattingLocale(value: String) {
-    canvasView.formattingLocale = value
+    canvasView.setFormattingLocale(value)
   }
 
   fun setRowHeight(value: Float) {
@@ -879,13 +878,9 @@ private class DiffCanvasView(context: Context) : View(context) {
       field = value
       invalidate()
     }
-  var formattingLocale = ""
-    set(value) {
-      if (value == field) return
-      field = value
-      headerCounts.setLocale(Locale.forLanguageTag(value))
-      rebuildOffsets()
-    }
+  fun setFormattingLocale(tag: String) {
+    if (headerCounts.setLocaleTag(tag)) rebuildOffsets()
+  }
   var theme: DiffTheme = DiffTheme.fallback("light")
     set(value) {
       field = value
@@ -1137,7 +1132,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     }
 
     val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
-    val maxPathOffset = maxHeaderPathOffset(pathLayout)
+    val maxPathOffset = maxHeaderPathOffset(pathLayout, boldTextPaint)
     val pathOffset = (headerPathOffsetsByFileId[row.resolvedFileId] ?: 0)
       .coerceIn(0, maxPathOffset)
     canvas.save()
@@ -1195,7 +1190,8 @@ private class DiffCanvasView(context: Context) : View(context) {
     val iconRect = drawing.fileHeaderIconRect(top, bottom, style)
     val countsX =
       drawing.fileHeaderCountsRight(top, bottom, width, style) - fileHeaderCounts(row).width
-    return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
+    val layout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
+    return maxHeaderPathOffset(layout, boldTextPaint)
   }
 
   /** Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start. */
@@ -1208,11 +1204,6 @@ private class DiffCanvasView(context: Context) : View(context) {
     )
     return headerCounts.get(row, boldTextPaint)
   }
-
-  private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
-    0,
-    ceil(boldTextPaint.measureText(layout.displayPath) - layout.rect.width()).toInt(),
-  )
 
   private fun setHeaderPathOffset(fileId: String, value: Int) {
     val nextOffset = value.coerceIn(0, maxHeaderPathOffset(fileId))
@@ -1479,11 +1470,6 @@ private class DiffCanvasView(context: Context) : View(context) {
     val top: Int,
     val bottom: Int
   )
-
-  private data class FileHeaderPathLayout(
-    val displayPath: String,
-    val rect: RectF
-  )
 }
 
 /** Translated from JS; English where JS sends none. */
@@ -1496,6 +1482,14 @@ private class DiffLabels(private val values: Map<String, String>) {
   fun commentBody(row: DiffRow): String =
     row.commentText.ifEmpty { values["commentBody"] ?: "Comment" }
 }
+
+private data class FileHeaderPathLayout(
+  val displayPath: String,
+  val rect: RectF
+)
+
+private fun maxHeaderPathOffset(layout: FileHeaderPathLayout, paint: Paint): Int =
+  max(0, ceil(paint.measureText(layout.displayPath) - layout.rect.width()).toInt())
 
 private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
   val metrics = paint.fontMetrics

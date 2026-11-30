@@ -601,6 +601,9 @@ jobs:
 
       # Each compiles a module's real Kotlin and runs it under Robolectric, no Android SDK.
       - name: Test mobile native modules
+        env:
+          # Maven Central answers shared runners with 429s; back off instead of failing.
+          GRADLE_OPTS: -Dorg.gradle.internal.repository.max.retries=6 -Dorg.gradle.internal.repository.initial.backoff=2000
         run: for test in apps/mobile/modules/*/tests/run-android.sh; do bash "$test"; done
 
   # Branch protection requires this job by its name, `Check`. It fails when any
