@@ -5462,3 +5462,4 @@ b6d7358c05	take	scenario chord ControlOrMeta+p
 13bd35c7cc	take	taken as is; scenario unchanged
 213cf2ae3c	take	taken as is
 37a319e8af	take	CONFLICT: adopted upstream's pendingSelection/selectionApplyLock; kept Onicode's reuseLive + ClaudeInstalledBuild restart (a09738fb43), so no program/startedWithApiModelId; awaitSelectionApply runs at the top of reuseLive so both of its calls wait
+0e64357dbc	take	taken as is
