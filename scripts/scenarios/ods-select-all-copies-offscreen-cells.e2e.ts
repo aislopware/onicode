@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
-import JSZip from "jszip";
+import { strToU8, zipSync } from "fflate";
 
 import { test, WEB } from "./onicode.ts";
 
@@ -8,8 +8,6 @@ test(
   "Select All and Copy in an ODS preview includes the last row",
   WEB,
   async ({ onicode, app, browser, screen }) => {
-    const zip = new JSZip();
-    zip.file("mimetype", "application/vnd.oasis.opendocument.spreadsheet");
     const rows = Array.from({ length: 150 }, (_, index) => {
       if (index === 147)
         return '<table:table-row><table:table-cell office:value-type="float" office:value="-12.50"><text:p>-12.50</text:p></table:table-cell></table:table-row>';
@@ -18,18 +16,23 @@ test(
       const value = index === 149 ? "Final shipment" : `Shipment ${index + 1}`;
       return `<table:table-row><table:table-cell office:value-type="string"><text:p>${value}</text:p></table:table-cell></table:table-row>`;
     });
-    zip.file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    const ods = zipSync(
+      {
+        mimetype: strToU8("application/vnd.oasis.opendocument.spreadsheet"),
+        "content.xml": strToU8(
+          `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
         xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
         xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">
         <office:body><office:spreadsheet><table:table table:name="Shipments">
           ${rows.join("")}
         </table:table></office:spreadsheet></office:body>
       </office:document-content>`,
+        ),
+      },
+      { level: 0 },
     );
     await onicode.project("demo", {
-      "shipments.ods": await zip.generateAsync({ type: "nodebuffer" }),
+      "shipments.ods": ods,
     });
     await onicode.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
