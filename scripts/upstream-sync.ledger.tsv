@@ -5376,3 +5376,4 @@ d535c8c8f6	take	adapted: upstream's cloud/serviceLauncherClient(.test).ts is Oni
 40b3223f97	take	taken as is
 46f558a487	take	adapted: maintainer-theme card hunk dropped (Onicode ships one built-in theme); test uses Onicode's testLocale + I18nProvider instead of GTProvider snapshots
 d43f7db428	take	taken; mobile translation conflicts were only the file tail (new key appended after Onicode's last key)
+3d2fde2de1	take	adapted (conflicts): adopted upstream's nonzero additions-first header counts on iOS/Android over Onicode's always-shown -N +N; positioned from Onicode's countsMaxX/fileHeaderCountsRight (same x, also bounds the Viewed hit target); kept Onicode's localized formatDiffCount(locale) and comment labels beside upstream's readiness state; minus is U+2212 as upstream

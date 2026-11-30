@@ -137,13 +137,13 @@ function formatHeaderDiffSummary(
     const deletions = files.reduce((total, file) => total + file.deletions, 0);
     return {
       additions: `+${formatDiffCount(additions, locale)}`,
-      deletions: `-${formatDiffCount(deletions, locale)}`,
+      deletions: `−${formatDiffCount(deletions, locale)}`,
     };
   }
   if (parsedDiff.kind !== "files") return { additions: null, deletions: null };
   return {
     additions: `+${formatDiffCount(parsedDiff.additions, locale)}`,
-    deletions: `-${formatDiffCount(parsedDiff.deletions, locale)}`,
+    deletions: `−${formatDiffCount(parsedDiff.deletions, locale)}`,
   };
 }
 
