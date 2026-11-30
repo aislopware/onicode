@@ -123,6 +123,7 @@ describe("chooseSetupSpeechModel", () => {
     id,
     languages,
     supportsLanguageDetection,
+    supportsStreaming: false,
     recommended,
     benchmark: {
       accuracy: Object.fromEntries(
@@ -259,6 +260,7 @@ describe("recommendSpeechModels", () => {
   ) => ({
     id,
     languages: Object.keys(errors),
+    supportsStreaming: false,
     benchmark: {
       accuracy: Object.fromEntries(
         Object.entries(errors).map(([language, errorPercent]) => [language, { errorPercent }]),
@@ -289,6 +291,51 @@ describe("recommendSpeechModels", () => {
     ]);
     expect([...recommendSpeechModels(models, ["en", "de"], "cpu")]).toEqual([
       ["fast", "recommended"],
+    ]);
+  });
+
+  it("picks by proportional speed trade, discounting streaming models' errors", () => {
+    expect([
+      ...recommendSpeechModels(
+        [model("accurate", { en: 2 }, 4.5, 20), model("instant", { en: 3 }, 1.5, 20)],
+        ["en"],
+        "accelerated",
+      ),
+    ]).toEqual([
+      ["instant", "recommended"],
+      ["accurate", "accurate"],
+    ]);
+    expect([
+      ...recommendSpeechModels(
+        [
+          { ...model("streaming", { en: 4 }, 2, 20), supportsStreaming: true },
+          model("batch", { en: 3.85 }, 2, 20),
+        ],
+        ["en"],
+        "accelerated",
+      ),
+    ]).toEqual([
+      ["streaming", "recommended"],
+      ["batch", "accurate"],
+    ]);
+    // Waits up to instantWaitSeconds count as the same, so nothing is faster than an instant pick.
+    expect([
+      ...recommendSpeechModels(
+        [model("instant", { en: 4.58 }, 1.3, 20), model("quicker", { en: 5.24 }, 1.2, 20)],
+        ["en"],
+        "accelerated",
+      ),
+    ]).toEqual([["instant", "recommended"]]);
+    // Past the overall budget, the score still decides among models within the accurate budget.
+    expect([
+      ...recommendSpeechModels(
+        [model("slow", { en: 2 }, 9, 20), model("slower", { en: 2.1 }, 6, 20)],
+        ["en"],
+        "accelerated",
+      ),
+    ]).toEqual([
+      ["slower", "recommended"],
+      ["slow", "accurate"],
     ]);
   });
 
