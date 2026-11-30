@@ -602,6 +602,18 @@ describe("thread links", () => {
       `[Review][thread]\n\n[thread]: ${link}\n\nSee [Demo](${link})`,
     );
 
+    for (const markdown of [
+      `[<${link}>][site]\n\n[site]: https://example.com`,
+      `![<${link}>][site]\n\n[site]: https://example.com`,
+    ]) {
+      expect(relabelThreadLinks(markdown, local, () => "Demo")).toBe(markdown);
+      expect(threadLinkRefs(markdown, local)).toEqual([]);
+    }
+    const labelWithLiveAfter = `[<${link}>][site]\n\n[site]: https://example.com\n\nSee <${link}>`;
+    expect(relabelThreadLinks(labelWithLiveAfter, local, () => "Demo")).toBe(
+      `[<${link}>][site]\n\n[site]: https://example.com\n\nSee [Demo](${link})`,
+    );
+
     const paragraphContinuation = `Intro\n[thread]: <${link}>`;
     expect(relabelThreadLinks(paragraphContinuation, local, () => "Demo")).toBe(
       `Intro\n[thread]: [Demo](${link})`,

@@ -389,7 +389,13 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
       const link = parseThreadLinkHref(node.url);
       if (link !== null) definitions.push(link);
     }
-    if (node.type === "code" || node.type === "inlineCode" || node.type === "definition") {
+    if (
+      node.type === "code" ||
+      node.type === "inlineCode" ||
+      node.type === "definition" ||
+      node.type === "linkReference" ||
+      node.type === "imageReference"
+    ) {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
       continue;
     }
