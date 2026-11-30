@@ -40,7 +40,7 @@ import { cn } from "~/lib/utils";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
 import { previewError } from "./previewFailureMessages";
-import { AudioPreview } from "./AudioPreview";
+import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
@@ -382,7 +382,7 @@ export function AttachmentFilePreview(props: {
               : undefined
       }
     />
-  ) : kind === "audio" ? (
+  ) : kind === "audio" && browserCanPlayAudio(props) ? (
     <AudioPreview
       src={url}
       name={props.name}
