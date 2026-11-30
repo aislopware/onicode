@@ -1,5 +1,5 @@
 /**
- * The splash scene: the app icon's dusk landscape at 1 px, with the oni and the wordmark on a
+ * The splash scene: the app icon's sunset landscape at 1 px, with the oni and the wordmark on a
  * coarser grid. Pure pixel functions, so the desktop boot splash draws them on a canvas and the
  * asset export writes the mobile layers from the same code. Colours are packed for a little-endian
  * `Uint32Array` over RGBA bytes; 0 is transparent.
@@ -60,14 +60,14 @@ const triangle = (value: number) => Math.abs((((value % 2) + 2) % 2) - 1);
 
 // Hues keep rising past 360 so a blend between two keys never crosses green or blue.
 const SKY_KEYS: ReadonlyArray<Oklch> = [
-  [0.13, 0.05, 310],
-  [0.2, 0.09, 330],
-  [0.3, 0.13, 352],
-  [0.42, 0.16, 372],
-  [0.62, 0.16, 402],
+  [0.5, 0.2, 368],
+  [0.6, 0.23, 378],
+  [0.68, 0.21, 392],
+  [0.75, 0.18, 410],
+  [0.82, 0.16, 428],
 ];
 
-function oniSkyBands(count: number): Rgb[] {
+export function oniSkyBands(count: number): Rgb[] {
   return Array.from({ length: count }, (_, index) => {
     const position = (index / (count - 1)) * 4;
     const key = Math.min(3, Math.floor(position));
@@ -86,13 +86,12 @@ export const ONI_SCENE_COLORS = {
   red: [255, 45, 85],
   white: [255, 255, 255],
   ink: oklchToRgb([0.2, 0.06, 340]),
-  ridge: oklchToRgb([0.3, 0.12, 358]),
-  ridgeFar: oklchToRgb([0.2, 0.08, 335]),
-  hill: oklchToRgb([0.12, 0.04, 316]),
-  rim: oklchToRgb([0.21, 0.06, 322]),
-  mountain: [oklchToRgb([0.27, 0.1, 330]), oklchToRgb([0.18, 0.07, 302])],
-  snow: [oklchToRgb([0.74, 0.07, 36]), oklchToRgb([0.56, 0.08, 10])],
-  star: oklchToRgb([0.9, 0.04, 85]),
+  ridge: oklchToRgb([0.47, 0.19, 372]),
+  ridgeFar: oklchToRgb([0.36, 0.15, 358]),
+  hill: oklchToRgb([0.25, 0.1, 345]),
+  rim: oklchToRgb([0.36, 0.13, 350]),
+  mountain: [oklchToRgb([0.44, 0.15, 345]), oklchToRgb([0.31, 0.12, 318])],
+  snow: [oklchToRgb([0.96, 0.03, 80]), oklchToRgb([0.8, 0.08, 40])],
 } as const satisfies Record<string, Rgb | ReadonlyArray<Rgb>>;
 
 const C = ONI_SCENE_COLORS;
@@ -105,12 +104,11 @@ const HILL = packRgb(C.hill);
 const RIM = packRgb(C.rim);
 const MOUNTAIN = C.mountain.map(packRgb);
 const SNOW = C.snow.map(packRgb);
-const STAR = packRgb(C.star);
-const FOREGROUND = [0.025, 0.05, 0.075].map((drop) => color([0.12 - drop, 0.035, 316]));
-const FAR_PEAK = color([0.25, 0.1, 340]);
-const SUN = color([0.82, 0.15, 62]);
-const HALO = color([0.6, 0.17, 38]);
-const MIST = [color([0.42, 0.14, 16]), color([0.33, 0.13, 0])];
+const FOREGROUND = [0.025, 0.05, 0.075].map((drop) => color([0.25 - drop * 1.6, 0.09, 345]));
+const FAR_PEAK = color([0.52, 0.18, 358]);
+const SUN = color([0.97, 0.07, 95]);
+const HALO = color([0.88, 0.15, 75]);
+const MIST = [color([0.8, 0.15, 45]), color([0.7, 0.19, 25])];
 const FIREFLY = color([0.92, 0.13, 98]);
 const FIREFLY_DIM = color([0.5, 0.1, 80]);
 const CREAM_RGB = oklchToRgb([0.96, 0.03, 70]);
@@ -119,9 +117,9 @@ const MUTED = packRgb(mixRgb(CREAM_RGB, C.hill, 0.46));
 
 const hex = (rgb: Rgb) => `#${rgb.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
 
-// What the scene blooms out of, and so the first frame every surface paints before it: a plum a
-// step lighter than the night sky, which reads as a colour where black reads as a blank screen.
-const HIDDEN_RGB: Rgb = [0x17, 0x0a, 0x22];
+// What the scene blooms out of, and so the first frame every surface paints before it: the hill's
+// wine. A dark colour of the scene's own reads as a held breath, where brand red read as loud.
+const HIDDEN_RGB = C.hill;
 const HIDDEN = packRgb(HIDDEN_RGB);
 
 /** The splash's colours for surfaces that draw the first frame, the oni, or the wordmark themselves. */
@@ -357,7 +355,7 @@ export function createOniSplashScene(input: {
     return 0;
   }
 
-  function skyAt(x: number, y: number, s: OniSplashFrame) {
+  function skyAt(x: number, y: number) {
     const position = Math.max(0, Math.min(0.999, y / horizon)) * bandCount;
     const index = Math.floor(position);
     const blend = position - index;
@@ -365,9 +363,7 @@ export function createOniSplashScene(input: {
       bandCount - 1,
       index + (blend > 0.6 && oniBayer(x, y) < (blend - 0.6) / 0.4 ? 1 : 0),
     );
-    const star =
-      band < bandCount * 0.36 && oniHash(x, y) > 0.989 && (s.twinkle + x * 3 + y) % 7 !== 0;
-    return star ? STAR : sky[band]!;
+    return sky[band]!;
   }
 
   function oniAt(x: number, y: number, s: OniSplashFrame) {
@@ -403,7 +399,7 @@ export function createOniSplashScene(input: {
     layer(name: OniSplashLayer, x: number, y: number, s: OniSplashFrame) {
       if (name === "front") return front(x, y, s);
       if (name === "mid") return mid(x, y, s);
-      return name === "back" ? back(x, y, s) : skyAt(x, y, s);
+      return name === "back" ? back(x, y, s) : skyAt(x, y);
     },
     /** The finished splash pixel: mark, reveal, wordmark, landscape, then the dissolve. */
     pixel(x: number, y: number, s: OniSplashFrame) {
@@ -412,7 +408,7 @@ export function createOniSplashScene(input: {
         oniAt(x, y, s) ||
         (hidden(x, y, s)
           ? HIDDEN
-          : wordAt(x, y, s) || front(x, y, s) || mid(x, y, s) || back(x, y, s) || skyAt(x, y, s))
+          : wordAt(x, y, s) || front(x, y, s) || mid(x, y, s) || back(x, y, s) || skyAt(x, y))
       );
     },
   };

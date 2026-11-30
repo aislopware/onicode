@@ -34,7 +34,7 @@ const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 const androidAdaptiveBackgroundImage = "./assets/android-icon-background.png";
 const ICON_SKY = "#B7014D";
 // `ONI_SPLASH_COLORS.hidden`, which the in-app splash blooms out of.
-const SPLASH_BACKDROP = "#170A22";
+const SPLASH_BACKDROP = "#3F032C";
 
 if (
   isIosPersonalTeamBuild &&
@@ -451,7 +451,7 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        // The oni on the splash's dark plum in both appearances, which is the first frame of the in-app splash
+        // The oni on the splash's wine backdrop in both appearances, which is the first frame of the in-app splash
         // (LaunchSplash). 288 matches Android 12+'s splash icon canvas; the oni fills a third of it.
         image: "./assets/splash-icon.png",
         resizeMode: "contain",

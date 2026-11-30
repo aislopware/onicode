@@ -1,7 +1,12 @@
 // The app icon's pixel art and the raster helpers the brand export shares. Colours are packed for a
 // little-endian `Uint32Array` over RGBA bytes, as in `@onicode/shared/oniSplashScene`; 0 is clear.
 import { ONI_MARK_ROWS } from "@onicode/shared/oniMark";
-import { ONI_SCENE_COLORS as C, oniBayer, packRgb } from "@onicode/shared/oniSplashScene";
+import {
+  ONI_SCENE_COLORS as C,
+  oniBayer,
+  oniSkyBands,
+  packRgb,
+} from "@onicode/shared/oniSplashScene";
 
 export interface Raster {
   readonly width: number;
@@ -51,26 +56,34 @@ const hex = (value: string) =>
   ]);
 
 const triangle = (value: number) => Math.abs((((value % 2) + 2) % 2) - 1);
+type Rgb = readonly [number, number, number];
+const mix = (from: Rgb, to: Rgb, amount: number) =>
+  packRgb([
+    Math.round(from[0] + (to[0] - from[0]) * amount),
+    Math.round(from[1] + (to[1] - from[1]) * amount),
+    Math.round(from[2] + (to[2] - from[2]) * amount),
+  ]);
 
 export const ICON_GRID = 64;
 /** Where the oni sits in the 64-px icon, and its cell size there. */
 export const ICON_ONI = { x: 18, y: 28, unit: 2 } as const;
 
-// A bright sunset, crimson down to orange, so the icon holds its own beside other apps' icons. The
-// splash is the same landscape after dark.
-const SKY = ["#b7014d", "#d9124c", "#f13343", "#ff563a", "#ff762e", "#ff932e", "#ffae3b"].map(hex);
-const BANDS = SKY.length;
+// The splash's sunset at icon size: a bright sky, so the icon holds its own beside other apps'.
+const BANDS = 7;
 const HORIZON = 46;
+const SKY_RGB = oniSkyBands(BANDS);
+const SKY = SKY_RGB.map(packRgb);
 const WHITE = packRgb(C.white);
 const INK = packRgb(C.ink);
+// A silhouette: the splash's red gate would be lost against the orange horizon at this size.
 const GATE = hex("#550436");
-const RIDGE = hex("#aa003d");
-const HAZE = hex("#cc463c");
-const RIDGE_FAR = hex("#74003d");
-const HILL = hex("#3f032c");
-const RIM = hex("#6b1346");
-const MOUNTAIN = ["#872465", "#481456"].map(hex);
-const SNOW = ["#fdf0dc", "#ebad97"].map(hex);
+const RIDGE = packRgb(C.ridge);
+const HAZE = mix(C.ridge, SKY_RGB[BANDS - 1]!, 0.4);
+const RIDGE_FAR = packRgb(C.ridgeFar);
+const HILL = packRgb(C.hill);
+const RIM = packRgb(C.rim);
+const MOUNTAIN = C.mountain.map(packRgb);
+const SNOW = C.snow.map(packRgb);
 const PEAK = { x: 47, y: 11, slope: 36 / 30 ** 0.85 } as const;
 const SNOW_TONGUES = [0, 1, 3, 2, 0, 2, 4, 1];
 const TORII = [
