@@ -8,14 +8,13 @@ test(
   async ({ onicode, app, browser, screen }) => {
     await onicode.open("/settings/appearance");
 
-    await screen.getByRole("textbox", "Interface font family").fill("  monospace  ");
-    await screen.getByRole("button", "Reset interface font to default").waitFor();
-    // The desktop app can read local fonts, so the focused field turns into the font picker,
-    // which opens; its Escape closes only the picker. TypographySettings.browser.test covers
-    // the plain field.
+    // The desktop app reads local fonts, so the font field is a font picker: at once when an
+    // earlier scenario read them, otherwise once the field is focused. The padded name typed
+    // into the plain field is covered by TypographySettings.browser.test.
+    await browser.locator('[aria-label="Interface font family"]').first().click();
     const fontSearch = screen.getByPlaceholder("Search fonts…");
     await fontSearch.waitFor();
-    await browser.keyboard.press("Escape");
+    await browser.keyboard.press("Enter");
     await fontSearch.waitFor({ state: "hidden" });
     await browser.keyboard.press("Escape");
 
