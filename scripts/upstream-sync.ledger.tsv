@@ -5415,3 +5415,4 @@ bfe2f0aa59	take	taken as is
 0302477fde	take	taken as is
 9cf544cd87	take	taken as is
 429af775f2	take	taken as is
+d69bf932d3	take	kept Onicode's ESCAPE-constant scanner: same escape rule, also shared by the destination/title scanners and block-aware; took upstream's test rows and scenario
