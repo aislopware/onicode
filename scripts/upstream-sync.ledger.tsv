@@ -5333,3 +5333,4 @@ aa5f34132c	take	adapted: retryStrategy added beside Onicode's accepted-message r
 7235d1b449	skip	upstream reverted in 8190a7f309; pair skipped, net zero
 dc04f35af7	take	taken as is
 8190a7f309	skip	revert of 7235d1b449; pair skipped, net zero
+8b82698456	skip	single channel via better-update; no preview/draft releases; GH_TOKEN auth already in cli/update.ts
