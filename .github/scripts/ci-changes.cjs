@@ -23,9 +23,15 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@onicode/desktop", "@onicode/mobile", "@onicode/web", "onicode"]],
+  [
+    /^scripts\/lib\//,
+    ["@onicode/desktop", "@onicode/mobile", "@onicode/web", "onicode", "@onicode/push-gateway"],
+  ],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
   [/^apps\/desktop\/gnome-extension\//, ["@onicode/scripts"]],
+  // The apps' builds read the server's and desktop's versions from their manifests.
+  [/^apps\/server\/package\.json$/, ["@onicode/desktop", "@onicode/mobile", "@onicode/web"]],
+  [/^apps\/desktop\/package\.json$/, ["@onicode/web"]],
   [/^native\/browser-secret\//, ["@onicode/desktop"]],
   [/^native\/kde-snap-shot\//, ["@onicode/desktop"]],
   [/^native\/libghostty-vt\//, ["@onicode/web"]],
@@ -34,8 +40,11 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
-  // Evals import the server's source to test its real model-facing text.
-  "@onicode/evals": ["onicode"],
+  // Evals import the server's source to test its real model-facing text, and the client's
+  // file link lookup to grade file links.
+  "@onicode/evals": ["onicode", "@onicode/client-runtime"],
+  // ThreadLiveEventCoalescer.test.ts checks against the client's own projection.
+  onicode: ["@onicode/client-runtime"],
   "@onicode/provider-pi": ["@onicode/client-runtime"],
   "@onicode/scripts": [
     "@onicode/desktop",
@@ -96,8 +105,10 @@ function readWorkspace() {
 function ownersOf(file, packages) {
   const extra = EXTRA_OWNERS.flatMap(([pattern, names]) => (pattern.test(file) ? names : []));
   if (INERT.some((pattern) => pattern.test(file))) return extra;
-  // A manifest can change dependencies or versions other packages read.
-  if (path.posix.basename(file) === "package.json") return null;
+  // The root manifest sets the toolchain and workspace scripts. A package's own manifest can only
+  // change what pnpm-lock.yaml (which runs everything) does not: its scripts, exports and version,
+  // which its dependents see through the dependency graph.
+  if (file === "package.json") return null;
   if (RUNS_EVERYTHING.some((pattern) => pattern.test(file))) return null;
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
   if (RUST.test(file)) return ["@onicode/scripts", ...extra];
@@ -160,6 +171,8 @@ function decide(files, packages, full) {
       test_web: has("@onicode/web"),
       test_server: has("onicode"),
       rust: everything || rust,
+      // Pull requests may run only the web and mobile tests their change reaches (changed-tests.cjs).
+      select_tests: !everything,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),
     },
   };

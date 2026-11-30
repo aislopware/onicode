@@ -17,6 +17,8 @@ outputs:
     value: ${{ steps.detect.outputs.rust }}
   mobile_native:
     value: ${{ steps.detect.outputs.mobile_native }}
+  select_tests:
+    value: ${{ steps.detect.outputs.select_tests }}
 runs:
   using: composite
   steps:
@@ -45,6 +47,9 @@ runs:
           # so its first parent is the base branch and the diff is the PR's change.
           base=HEAD^1
           mode=()
+        elif [[ "$EVENT_NAME" != push ]]; then
+          # Nightly and manual runs test everything.
+          decide
         else
           base=$BEFORE_SHA
           git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$base" \

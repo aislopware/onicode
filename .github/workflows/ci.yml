@@ -5,6 +5,11 @@ on:
   push:
     branches:
       - main
+  # Nightly, every job on main with no test cache: the backstop for what selection and caching
+  # could miss. A failure opens an issue.
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ permissions:
 # a run is in progress, the newest push waits and replaces any push already waiting, so a burst of
 # merges is tested as one run of its last commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || 'main' }}
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -37,6 +42,7 @@ jobs:
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
+      select_tests: ${{ steps.detect.outputs.select_tests }}
     steps:
       # Only the package manifests the script reads to build the dependency graph.
       # Depth 2 brings the base commit the change is diffed against.
@@ -299,6 +305,8 @@ jobs:
         if: steps.select.outputs.filters != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge commit and its base, for changed-tests.cjs.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
@@ -336,15 +344,24 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/apt-install-finish
 
+      # A pull request runs only the mobile tests its change reaches; main runs them all.
       - name: Test
         if: steps.select.outputs.filters != ''
         env:
           FILTERS: ${{ steps.select.outputs.filters }}
+          SELECT_MOBILE: ${{ github.event_name == 'pull_request' && needs.changes.outputs.select_tests == 'true' && matrix.group == 'mobile' }}
         run: |
           set -o pipefail
           read -ra filters <<< "$FILTERS"
+          run_tests() {
+            if [[ "$SELECT_MOBILE" == true ]]; then
+              (cd apps/mobile && node ../../.github/scripts/changed-tests.cjs HEAD^1 -- --project unit --project react)
+            else
+              vp run --parallel --concurrency-limit 4 "${filters[@]}" test
+            fi
+          }
           # The runner's trace writer can crash on surrogate pairs in test output.
-          vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
+          run_tests 2>&1 | python3 -u -c '
           import sys
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
@@ -369,6 +386,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge commit and its base, for changed-tests.cjs.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
@@ -403,8 +422,17 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      # A pull request runs only the web tests its change reaches; main runs them all.
       - name: Test
-        run: vp run --filter @onicode/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          if [[ "${{ github.event_name == 'pull_request' && needs.changes.outputs.select_tests == 'true' }}" == true ]]; then
+            cd apps/web
+            node ../../.github/scripts/changed-tests.cjs HEAD^1 -- --project unit --project browser --shard "$SHARD"
+          else
+            vp run --filter @onicode/web test --shard "$SHARD"
+          fi
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
@@ -479,7 +507,9 @@ jobs:
       - name: Date the server test caches
         id: vitest_cache_day
         if: runner.environment == 'github-hosted'
-        run: echo "day=$(date -u +%FT%H00Z)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "day=$(date -u +%FT%H00Z)" >> "$GITHUB_OUTPUT"
+          echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
       - name: Restore server test caches
         id: vitest_cache
@@ -489,8 +519,9 @@ jobs:
           path: |
             node_modules/.vitest-cache
             node_modules/.vite/task-cache
-          key: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.vitest_cache_day.outputs.day }}
-          restore-keys: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          # Node.js sits outside the repository, so the task cache cannot see it change.
+          key: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ steps.vitest_cache_day.outputs.node }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.vitest_cache_day.outputs.day }}
+          restore-keys: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ steps.vitest_cache_day.outputs.node }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       # Entries are keyed by their inputs, so every shard shares one copy. It starts over past 4 GB.
       - name: Use this runner's server test caches
@@ -498,6 +529,9 @@ jobs:
         run: |
           cache="$HOME/.cache/onicode-server-tests"
           if [[ -d "$cache" ]] && (( $(du -sk "$cache" | cut -f1) > 4 * 1024 * 1024 )); then rm -rf "$cache"; fi
+          # Node.js sits outside the repository, so the task cache cannot see it change.
+          if [[ "$(cat "$cache/node-version" 2>/dev/null)" != "$(node --version)" ]]; then rm -rf "$cache"; fi
+          mkdir -p "$cache" && node --version > "$cache/node-version"
           mkdir -p "$cache/vitest" "$cache/task" node_modules/.vite
           ln -sfn "$cache/vitest" node_modules/.vitest-cache
           ln -sfn "$cache/task" node_modules/.vite/task-cache
@@ -512,7 +546,8 @@ jobs:
           mkdir -p apps/server/tmp
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
             --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
-            --verify-hits 1 apps/server
+            --verify-hits ${{ github.event_name == 'pull_request' && 1 || 3 }} \
+            ${{ github.event_name == 'schedule' && '--no-cache' || '' }} apps/server
 
       - name: Save server test caches
         if: github.event_name == 'push' && runner.environment == 'github-hosted' && steps.vitest_cache.outputs.cache-hit != 'true'
@@ -665,3 +700,27 @@ jobs:
                 .value.result == "success"
                 or (.value.result == "skipped"
                   and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
+
+  report_nightly:
+    name: Report nightly failure
+    needs: check
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the nightly failure issue
+        run: |
+          title="Nightly full CI failed"
+          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          body="The uncached nightly run on main failed: $RUN_URL. A change that pull request test selection or the server test cache let through may be broken on main."
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

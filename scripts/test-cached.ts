@@ -17,13 +17,14 @@ const { values, positionals } = NodeUtil.parseArgs({
     concurrency: { type: "string", default: "1" },
     shard: { type: "string" },
     "verify-hits": { type: "string", default: "0" },
+    "no-cache": { type: "boolean", default: false },
     uncached: { type: "string", multiple: true, default: [] },
     help: { type: "boolean", short: "h" },
   },
 });
 if (values.help) {
   console.log(
-    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--uncached file] [test files or directories]",
+    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--uncached file] [--no-cache] [test files or directories]",
   );
   process.exit(0);
 }
@@ -79,7 +80,13 @@ const env = {
 const started = performance.now();
 const result = NodeChildProcess.spawnSync(
   NodePath.join(root, "node_modules/.bin/vp"),
-  ["run", "--concurrency-limit", String(concurrency), "test-cache"],
+  [
+    "run",
+    "--concurrency-limit",
+    String(concurrency),
+    ...(values["no-cache"] ? ["--no-cache", "--remote-cache", "off"] : []),
+    "test-cache",
+  ],
   {
     cwd: root,
     env,
