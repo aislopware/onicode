@@ -5427,3 +5427,4 @@ d69bf932d3	take	kept Onicode's ESCAPE-constant scanner: same escape rule, also s
 3655b8f9a5	take	kept Onicode's Intl.Segmenter truncate: one grapheme rule covers every case upstream's EXTENDER/ZWJ loop adds; took upstream's test rows and scenario
 993a5de56f	take	taken as is
 c10b6cee1b	take	taken as is
+bf53e68538	take	taken as is
