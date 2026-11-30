@@ -92,6 +92,14 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             : "A subagent cannot start a side chat.",
         });
       }
+      const move = input.sourceProjection.thread.handoff;
+      if (move?.state === "pending" || move?.state === "departing") {
+        return yield* new ThreadForkPlanError({
+          sourceThreadId: input.sourceProjection.thread.id,
+          targetThreadId: input.targetThreadId,
+          cause: `This thread is moving to ${move.label}. Fork it once the move ends.`,
+        });
+      }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,

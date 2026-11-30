@@ -5827,7 +5827,7 @@
   "9df5ffc1581d2291": "Etwas anderes…",
   "73e140507fcd3678": "Anders einrichten",
   "2dfc5df71f396e67": "Dieses Gerät erreicht die Umgebung über unverschlüsseltes http, wo Agenten die Anmeldung nicht abschließen können. Verwende Tailscale HTTPS unter Einstellungen → Freigabe & Zugriff, führe den Agenten auf dem Computer aus, auf dem Onicode läuft, oder aktiviere öffentliche Agenten.",
-  "b16224a0c84a2a4a": "Cloud-Apps erreichen Onicode über das Internet. „Öffentliche Agenten“ veröffentlicht nur /mcp und die zugehörige Anmeldung über Tailscale Funnel; jede App braucht weiterhin deine Genehmigung. Das Tailnet braucht HTTPS-Zertifikate und das Node-Attribut funnel.",
+  "58049e6b78d98876": "Cloud-Apps erreichen Onicode über das Internet. „Öffentliche Agenten“ veröffentlicht nur /mcp, die zugehörige Anmeldung und Datei-Uploads über Tailscale Funnel; jede App braucht weiterhin deine Genehmigung. Das Tailnet braucht HTTPS-Zertifikate und das Node-Attribut funnel.",
   "76cedead766483ba": "Öffentliche Agenten aktivieren",
   "ef124701a4e16fa3": "Dieses Gerät kann die Einstellungen dieser Umgebung nicht ändern.",
   "626417fc17a6402a": "Kein Onicode-Gerät zur Hand? Mit einem Code genehmigen",

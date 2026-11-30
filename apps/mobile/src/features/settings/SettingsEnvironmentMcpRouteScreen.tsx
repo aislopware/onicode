@@ -287,8 +287,9 @@ function CloudApps({
         <Text className="text-sm leading-5 text-foreground-muted">
           <T>
             Cloud apps, such as Claude and ChatGPT, reach Onicode from the internet. Public agents
-            publishes only /mcp and its sign-in through Tailscale Funnel; every app still needs your
-            approval. The tailnet needs HTTPS certificates and the funnel node attribute.
+            publishes only /mcp, its sign-in and file uploads through Tailscale Funnel; every app
+            still needs your approval. The tailnet needs HTTPS certificates and the funnel node
+            attribute.
           </T>
         </Text>
         {agents ? null : denial !== undefined ? (

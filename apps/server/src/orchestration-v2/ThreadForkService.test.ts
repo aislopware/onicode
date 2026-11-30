@@ -137,10 +137,11 @@ const planFork = (
 
 it.effect.each([
   {
-    state: "pending",
+    state: "failed",
     handoffId: "handoff-fork-source",
     environmentId: EnvironmentId.make("environment-box"),
     label: "Box",
+    lastError: "The linked environment stopped answering.",
   },
   {
     state: "departed",
@@ -207,6 +208,28 @@ it.effect.each([
         threadId: sourceThreadId,
         runId: sourceRunId,
       });
+    }),
+);
+
+it.effect.each(["pending", "departing"] as const)(
+  "refuses to fork a thread whose move is %s, which would share the checkout being packed",
+  (state) =>
+    Effect.gen(function* () {
+      const sourceRun = makeSourceRun("completed");
+      const source = makeSourceProjection(sourceRun);
+      const error = yield* planFork(sourceRun, {
+        ...source,
+        thread: {
+          ...source.thread,
+          handoff: {
+            state,
+            handoffId: "handoff-fork-source",
+            environmentId: EnvironmentId.make("environment-box"),
+            label: "Box",
+          },
+        },
+      }).pipe(Effect.flip);
+      assert.equal(error.cause, "This thread is moving to Box. Fork it once the move ends.");
     }),
 );
 

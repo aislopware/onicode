@@ -353,9 +353,9 @@ function PublicAgentsGate({
           </T>
         ) : (
           <T>
-            Cloud apps reach Onicode from the internet. Public agents publishes only /mcp and its
-            sign-in through Tailscale Funnel; every app still needs your approval. The tailnet needs
-            HTTPS certificates and the funnel node attribute.
+            Cloud apps reach Onicode from the internet. Public agents publishes only /mcp, its
+            sign-in and file uploads through Tailscale Funnel; every app still needs your approval.
+            The tailnet needs HTTPS certificates and the funnel node attribute.
           </T>
         )}
       </p>

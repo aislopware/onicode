@@ -3665,7 +3665,7 @@
   "cf7e2f5f1a427445": "다른 앱에서 사용하려면 이 환경의 Onicode를 업데이트하세요.",
   "254c52cdab30c88f": "Claude Code, Codex, Claude, ChatGPT 같은 앱은 MCP로 Onicode를 사용합니다. 앱이 로그인하면 내 기기 중 하나의 Onicode에서 승인하고, 양쪽에 같은 코드가 표시되는지 확인하세요.",
   "e23dba7815539383": "에이전트는 https를 통하거나 Onicode가 실행 중인 컴퓨터에서만 로그인을 완료할 수 있습니다. 해당 컴퓨터의 설정 → 공유 및 액세스에서 Tailscale HTTPS를 켜거나 공개 에이전트를 켜세요.",
-  "5322c27c26b0e613": "Claude, ChatGPT 같은 클라우드 앱은 인터넷에서 Onicode에 접근합니다. 공개 에이전트는 Tailscale Funnel로 /mcp와 로그인만 게시하며, 각 앱은 여전히 내 승인이 필요합니다. tailnet에 HTTPS 인증서와 funnel 노드 속성이 필요합니다.",
+  "9f22628da190a33f": "Claude, ChatGPT 같은 클라우드 앱은 인터넷에서 Onicode에 접근합니다. 공개 에이전트는 Tailscale Funnel로 /mcp, 로그인, 파일 업로드만 게시하며, 각 앱은 여전히 내 승인이 필요합니다. tailnet에 HTTPS 인증서와 funnel 노드 속성이 필요합니다.",
   "ef124701a4e16fa3": "이 기기는 이 환경의 설정을 변경할 수 없습니다.",
   "a76020f46d881eee": "대기열",
   "00b1b3b0bf010b1d": "메시지가 대기했다가 현재 턴이 끝난 뒤 실행됩니다.",

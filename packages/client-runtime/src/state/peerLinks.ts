@@ -235,9 +235,13 @@ type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
  */
 export const threadAwaitsAdoption = (thread: {
   readonly id: string;
+  readonly lineage: { readonly rootThreadId: string };
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
 }): boolean =>
-  isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
+  // A fork or side chat of a moved thread carries its fence, so it is adopted the same way.
+  (isMovedThreadId(thread.id) || isMovedThreadId(thread.lineage.rootThreadId)) &&
+  thread.linkOrigin != null &&
+  linkOriginIsFenced(thread.linkOrigin);
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>

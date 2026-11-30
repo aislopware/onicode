@@ -5828,7 +5828,7 @@
   "9df5ffc1581d2291": "Coś innego…",
   "73e140507fcd3678": "Skonfiguruj w inny sposób",
   "2dfc5df71f396e67": "To urządzenie łączy się ze środowiskiem przez zwykłe http, przez które agenci nie mogą dokończyć logowania. Użyj Tailscale HTTPS w Ustawienia → Udostępnianie i dostęp, uruchom agenta na komputerze z Onicode lub włącz publicznych agentów.",
-  "b16224a0c84a2a4a": "Aplikacje chmurowe łączą się z Onicode z internetu. Publiczni agenci publikują tylko /mcp i jego logowanie przez Tailscale Funnel; każda aplikacja nadal wymaga twojego zatwierdzenia. Tailnet potrzebuje certyfikatów HTTPS i atrybutu węzła funnel.",
+  "58049e6b78d98876": "Aplikacje chmurowe łączą się z Onicode z internetu. Publiczni agenci publikują tylko /mcp, jego logowanie i przesyłanie plików przez Tailscale Funnel; każda aplikacja nadal wymaga twojego zatwierdzenia. Tailnet potrzebuje certyfikatów HTTPS i atrybutu węzła funnel.",
   "76cedead766483ba": "Włącz publicznych agentów",
   "ef124701a4e16fa3": "To urządzenie nie może zmieniać ustawień tego środowiska.",
   "626417fc17a6402a": "Nie masz pod ręką urządzenia z Onicode? Zatwierdź kodem",

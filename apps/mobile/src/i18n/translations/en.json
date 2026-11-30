@@ -3674,7 +3674,7 @@
   "cf7e2f5f1a427445": "Update Onicode on this environment to use it from other apps.",
   "254c52cdab30c88f": "Apps such as Claude Code, Codex, Claude and ChatGPT use Onicode over MCP. When one signs in, approve it in Onicode on any of your devices, and check that both show the same code.",
   "e23dba7815539383": "Agents finish signing in only over https or on the computer running Onicode. Turn on Tailscale HTTPS in Settings → Sharing & access on that computer, or turn on public agents.",
-  "5322c27c26b0e613": "Cloud apps, such as Claude and ChatGPT, reach Onicode from the internet. Public agents publishes only /mcp and its sign-in through Tailscale Funnel; every app still needs your approval. The tailnet needs HTTPS certificates and the funnel node attribute.",
+  "9f22628da190a33f": "Cloud apps, such as Claude and ChatGPT, reach Onicode from the internet. Public agents publishes only /mcp, its sign-in and file uploads through Tailscale Funnel; every app still needs your approval. The tailnet needs HTTPS certificates and the funnel node attribute.",
   "ef124701a4e16fa3": "This device cannot change this environment's settings.",
   "a76020f46d881eee": "Queue",
   "00b1b3b0bf010b1d": "Your message waits and runs after the current turn finishes.",

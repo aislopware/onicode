@@ -380,7 +380,14 @@ const make = Effect.gen(function* () {
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
+    // A machine without thread moves never imported an earlier attempt either.
+    const unsupported = yield* importsThreads(handoff.environmentId).pipe(
+      Effect.as(undefined),
+      Effect.catch((error) => Effect.succeed(error.reason === "refused" ? error : undefined)),
+    );
+    if (unsupported !== undefined) uncertain = false;
     const result = yield* Effect.gen(function* () {
+      if (unsupported !== undefined) return yield* unsupported;
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -875,7 +882,8 @@ const make = Effect.gen(function* () {
       const { thread } = yield* threads
         .getThreadRecords(threadId, [])
         .pipe(Effect.mapError(notFound));
-      if (!isMovedThreadId(thread.id) || thread.linkOrigin === undefined) {
+      const movedHere = isMovedThreadId(thread.id) || isMovedThreadId(thread.lineage.rootThreadId);
+      if (!movedHere || thread.linkOrigin === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This thread was not moved here from a linked environment.",
