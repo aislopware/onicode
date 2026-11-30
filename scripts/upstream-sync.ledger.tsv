@@ -5477,3 +5477,4 @@ b60cbfc74d	take	taken as is
 649ada3275	take	taken as is
 0dfb523c70	take	taken as is
 746bf1b753	take	taken as is
+2a875b20dc	take	test only: kept Onicode's identical isFocused guard (01ae87572c) and its comments; adopted upstream's regression test (isFocused reset in renderScreen)
