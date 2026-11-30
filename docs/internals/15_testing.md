@@ -12,6 +12,11 @@ Rules for writing tests, and for asking for them in review. AGENTS.md carries th
 - Backend behavior changes ship with focused tests for that behavior.
 - Proof for a bug fix depends on the bug. Logic, data, state, and protocol bugs get a failing test first (the fewest that fail on `main` for that reason, in an existing case of the module's test file where one fits), then the fix. Purely visual bugs (spacing, colour, alignment, a layout shift) get before/after captures as their proof and no test: do not add UI tests for nitpicks, and do not ask for one in review when a capture already shows it. A server-only fix with no visible surface ships the test plus a short runtime transcript. For a bug a user can reproduce in the desktop app, `vp run scenarios:prove` shows it failing on base and passing on the fix in the real app; see [Scenarios](../operations/scenarios.md).
 
+## Which tests CI runs
+
+- A pull request runs only the web and mobile tests its change reaches through imports ([`changed-tests.cjs`](../../.github/scripts/changed-tests.cjs)), and only the packages its change reaches ([`ci-changes.cjs`](../../.github/scripts/ci-changes.cjs)). Main runs everything, and a nightly run on main runs every job with no test cache and opens an issue when it fails.
+- A test that depends on a file it does not import must read it through `node:fs`, `import.meta.url`, `import.meta.glob` or a `?raw` or `?url` import, which marks it to run on every pull request. A package that imports another package's file by relative path must reach it through a declared dependency or `ci-changes.cjs`; `scripts/check-changed.test.ts` fails otherwise.
+
 ## Waiting for work
 
 - The server is event-sourced, and side effects run after the command commits. In tests, drain the effect worker (`OrchestrationEffectWorkerV2.drain`) or await the specific persisted event or `Deferred` that marks the milestone. Never wait on sleeps or polling. A test that needs a timeout to pass is wrong. Concretely:

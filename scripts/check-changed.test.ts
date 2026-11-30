@@ -196,6 +196,59 @@ describe("check:changed", () => {
     });
   });
 
+  it("tests a manifest's own package and its dependents, and everything for the root one", () => {
+    const packages = readWorkspace();
+    const web = decide(["apps/web/package.json"], packages, false);
+    assert.include(web.affected, "@onicode/web");
+    assert.notInclude(web.affected, "onicode");
+    assert.isTrue(web.outputs.select_tests);
+    assert.include(
+      decide(["apps/server/package.json"], packages, false).affected,
+      "@onicode/desktop",
+    );
+    const root = decide(["package.json"], packages, false);
+    assert.strictEqual(root.outputs.test_packages, "");
+    assert.isFalse(root.outputs.select_tests);
+    assert.isFalse(decide(["apps/web/src/main.tsx"], packages, true).outputs.select_tests);
+  });
+
+  // A test that imports another package's file by relative path depends on it without declaring
+  // it, so a change there must still test the importer: through the dependency graph,
+  // TEST_ONLY_DEPS or EXTRA_OWNERS in ci-changes.cjs.
+  it("tests every package that imports another package's files by relative path", () => {
+    const packages = readWorkspace().filter((pkg) => pkg.dir !== ".");
+    const root = NodePath.resolve(import.meta.dirname, "..");
+    const ownerOf = (file: string) =>
+      packages
+        .filter((pkg) => file.startsWith(`${pkg.dir}/`))
+        .sort((a, b) => b.dir.length - a.dir.length)[0];
+    const files = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    })
+      .split("\0")
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.startsWith(".repos/"));
+    const specifier =
+      /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
+    const missed = new Set<string>();
+    for (const file of files) {
+      const importer = ownerOf(file);
+      if (!importer || !NodeFS.existsSync(NodePath.join(root, file))) continue;
+      const source = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+      for (const [, relative] of source.matchAll(specifier)) {
+        const target = NodePath.posix.normalize(
+          NodePath.posix.join(NodePath.posix.dirname(file), relative!),
+        );
+        if (target.startsWith("../") || ownerOf(target) === importer) continue;
+        if (!decide([target], packages, false).affected.includes(importer.name)) {
+          missed.add(`${file} -> ${target}`);
+        }
+      }
+    }
+    assert.deepStrictEqual([...missed], []);
+  });
+
   it.each([
     "packages/shared/src/testing/longTempDir.ts",
     "packages/shared/src/testing/providerEnv.ts",

@@ -22,5 +22,6 @@ export function decide(
     test_server: boolean;
     rust: boolean;
     mobile_native: boolean;
+    select_tests: boolean;
   };
 };
