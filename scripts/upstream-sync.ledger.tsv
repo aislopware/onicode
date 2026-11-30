@@ -5313,3 +5313,4 @@ e643c67c55	take	taken as is
 c63dd2fc73	take	taken as is
 7fe33cc483	take	adapted: web taken (test uses Onicode's renderWarning); upstream's HostPressurePill absent, dedupe applied in Onicode's HostPressureBanner/hostPressureTitles
 213cd2e025	take	adapted: kept Onicode's sticky-regex RTF destination checks (same fix landed earlier); only the web footnote test added, server row already covered
+c2d5c2d1c1	take	taken as is
