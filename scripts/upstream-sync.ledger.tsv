@@ -5299,3 +5299,4 @@ fe42d5d59a	take	taken as is
 acd9812dca	take	adapted: metadata queue taken; listMetadata kept internal to the manager since Onicode already exposes list; storage cleanup reads terminals.list
 7a00a2bc73	take	taken as is
 219c7bed33	take	taken as is
+dfaeb82a29	take	adapted: upstream commandMode loop rewritten on Onicode's shellOptionValues (Onicode dropped the option-set constants)
