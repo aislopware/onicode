@@ -197,6 +197,41 @@ it.effect.skipIf(windowsHost)("reports a Finder reveal that open -R rejects", ()
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+// Node throws ENOTDIR synchronously when the command is missing and PATH ends in a file.
+it.effect.skipIf(windowsHost)(
+  "reports an editor that cannot spawn because PATH ends in a file as a launch error",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
+      const codePath = path.join(binDir, "code");
+      yield* fileSystem.writeFileString(codePath, "#!/bin/sh\n");
+      yield* fileSystem.chmod(codePath, 0o755);
+
+      const error = yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        return yield* launcher.launchEditor({ editor: "vscode", cwd: "/workspace" });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env: { PATH: binDir, DISPLAY: ":0" },
+            onSpawn: () => {
+              throw Object.assign(new Error("spawn ENOTDIR"), {
+                code: "ENOTDIR",
+                syscall: "spawn",
+              });
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, { PATH: binDir, DISPLAY: ":0" }),
+        Effect.flip,
+      );
+      assert.instanceOf(error, ExternalLauncher.ExternalLauncherEditorSpawnError);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect.skipIf(windowsHost)("launched editors do not inherit ELECTRON_RUN_AS_NODE", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
