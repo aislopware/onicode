@@ -5365,3 +5365,4 @@ d7e01c3c70	take	taken as is
 ee52667c69	take	adapted: kept Onicode's summary read and deferred row (useLinkedIssueSummary carries assignees); test assignees moved onto Onicode's shared liveDetail fixture, cleared on completedDetail
 c6ff584e92	take	taken as is
 35eb8eaa20	take	taken as is
+4b0853e52d	take	taken as is
