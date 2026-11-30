@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@onicode/contracts";
 import { useSyncExternalStore } from "react";
 
 import { appearanceFontStack } from "../appearanceFonts";
-import { useServerConfigs } from "../state/entities";
+import { useServerConfig } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import {
   getStandardThemeColors,
@@ -55,11 +55,9 @@ export function useHtmlRenderTheme() {
 
 export function useThreadHtmlPreviewTheme(threadRef: ScopedThreadRef) {
   const theme = useHtmlRenderTheme();
-  const config = useServerConfigs().get(threadRef.environmentId);
-  useAtomMount(
-    previewEnvironment.htmlPreviewTheme(
-      config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
-      theme,
-    ),
+  const supported = useServerConfig(
+    threadRef.environmentId,
+    (config) => config?.environment.capabilities.htmlPreviewTheme === true,
   );
+  useAtomMount(previewEnvironment.htmlPreviewTheme(supported ? threadRef : null, theme));
 }
