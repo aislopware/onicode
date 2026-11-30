@@ -5308,3 +5308,4 @@ d17aa43c82	take	taken as is
 42a56fca46	take	adapted: browser tests build the ODF with fflate (Onicode dropped JSZip); DocumentText VERSION already 41 in this batch
 1bda434b6e	take	taken as is
 6d7c454498	take	taken as is
+7c4f88239e	take	adapted: resolveWorkspaceStrategy wraps Onicode's requestedWorkspace; fire path covers webhook/workflow tasks; tests kept side by side
