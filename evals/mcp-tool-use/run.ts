@@ -387,8 +387,8 @@ export const McpToolUseCase = Schema.Struct({
     /**
      * Canned tool results by bare name, Onicode or native; `"default"` uses the runner's result.
      * An Onicode `DeviceError` or `PreviewAutomationError` fails the call. `{"$peerFailure":
-     * "unreachable" | "sessionNotStarted" | "replyLost"}` fails it as a linked environment's lost
-     * transport does. `$sequence` and `$byArgs`: see `nextMock`.
+     * "unreachable" | "certificateRejected" | "sessionNotStarted" | "replyLost"}` fails it as a
+     * linked environment's lost transport does. `$sequence` and `$byArgs`: see `nextMock`.
      */
     mocks: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
@@ -2285,6 +2285,10 @@ const peerFailure = (kind: string) => {
   switch (kind) {
     case "unreachable":
       return transportFailure.unreachable("Hetzner VPS did not answer at https://vps.example.");
+    case "certificateRejected":
+      return transportFailure.certificateRejected(
+        "Hetzner VPS could not be reached. https://vps.example presented a certificate this machine rejected (CERT_HAS_EXPIRED).",
+      );
     case "sessionNotStarted":
       return transportFailure.sessionNotStarted;
     case "replyLost":
