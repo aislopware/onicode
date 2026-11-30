@@ -38,6 +38,7 @@ import { threadSearchPullRequests } from "@onicode/shared/threadPullRequests";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
+  MARKDOWN_LINK,
   messageSearchText,
   nonPlaceholderMessageCondition,
 } from "./messageSearchIndex.ts";
@@ -193,12 +194,10 @@ function buildMessageSearch(
   };
 }
 
-// A thread shows a link as its text, so in-thread find cannot reach a match
-// in the address; messages are matched as they read. A label may hold balanced
-// brackets and an address balanced or backslash-escaped parentheses, as CommonMark allows.
-const MARKDOWN_LINK =
-  /!?\[((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\)/g;
-const linkText = (_link: string, label: string) => label.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+// A thread shows a link as its text, so in-thread find cannot reach a match in the address;
+// messages are matched as they read.
+const linkText = (_link: string, _open: string, label: string) =>
+  label.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
