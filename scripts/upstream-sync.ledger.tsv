@@ -5446,3 +5446,4 @@ c37f5a0cff	take	taken as is
 79eae1a751	take	taken as is
 2055ac5962	take	taken as is
 dc5aebb717	take	taken as is
+2c2748ac78	take	Sidebar.tsx value change only (hook order kept); test mocks taken through DisposableStack beside Onicode's mockSidebarThreads
