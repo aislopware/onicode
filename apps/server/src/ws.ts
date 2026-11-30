@@ -3467,6 +3467,8 @@ export const layerWsRpc = (
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
         [WS_METHODS.computerStatus]: (_input) => computerService.status,
         [WS_METHODS.browserUseStatus]: (_input) => browserUseService.status,
+        [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
+          threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),

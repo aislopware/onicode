@@ -80,6 +80,7 @@ export type OniMcpToolSummaryAction =
   | "list-thread-issues"
   | "read-pr"
   | "list-repo-prs"
+  | "search-repo-prs"
   | "create-pr"
   | "update-pr"
   | "respond-pr"
@@ -117,6 +118,12 @@ const ONICODE_MCP_SERVER_ALIASES = new Set([
   "onicode_direct",
   "oni_code_direct",
 ]);
+
+const PULL_REQUEST_SEARCH = tool(
+  ["Search", "Searching", "Searched", "pull requests"],
+  "search-repo-prs",
+  "pull-request",
+);
 
 const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   link_pull_request: tool(
@@ -575,7 +582,12 @@ export function resolveOniMcpToolDefinition(
 ): OniMcpToolDefinition | null {
   const name = toolName == null ? null : resolveOniMcpToolName(toolName);
   if (name === null || !Object.hasOwn(ONICODE_MCP_TOOLS, name)) return null;
-  const action = asSummaryInput(input)?.action;
+  const fields = asSummaryInput(input);
+  if (name === "pull_request_list") {
+    const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
+    if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
+  }
+  const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(ONICODE_MCP_TOOLS, actionTool)
     ? ONICODE_MCP_TOOLS[actionTool]!

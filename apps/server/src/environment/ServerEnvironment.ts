@@ -310,6 +310,7 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       hostHardware: true,
+      htmlPreviewTheme: true,
     },
   };
 
