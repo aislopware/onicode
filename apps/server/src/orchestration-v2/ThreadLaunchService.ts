@@ -65,7 +65,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
-import type * as Orchestrator from "./Orchestrator.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -1473,7 +1473,7 @@ const make = Effect.gen(function* () {
   ) {
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const releaseWorkspace =
-      input.workspaceStrategy.type === "worktree"
+      input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined
         ? yield* setupTracker.holdWorkspace(threadId)
         : Effect.void;
     const preparation = Effect.gen(function* () {
@@ -1918,21 +1918,32 @@ const make = Effect.gen(function* () {
 
   const retryPreparation: ThreadLaunchService["Service"]["retryPreparation"] = Effect.fn(
     "ThreadLaunchService.retryPreparation",
-  )(
-    function* (input) {
-      const dispatched = yield* threads.dispatch({
-        type: "prepared-run.retry",
-        commandId: input.commandId,
-        threadId: input.threadId,
-        runId: input.runId,
-      });
+  )(function* (input) {
+    const retry = yield* setupTracker.trackWorkspaceRetry(input.threadId);
+    const { runs } = yield* threads
+      .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
+        ),
+      );
+    // The interrupted preparation can still be removing its checkout.
+    if (runs[0]?.status === "interrupted")
+      yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
+    return yield* Effect.gen(function* () {
+      const dispatched = yield* threads
+        .dispatch({
+          type: "prepared-run.retry",
+          commandId: input.commandId,
+          threadId: input.threadId,
+          runId: input.runId,
+        })
+        .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
       yield* prepareRun(input);
       return dispatched;
-    },
-    // The retry commits a preparing run that only this call schedules, and only a failed run
-    // can be retried, so a caller that goes away must not stop it between the two.
-    Effect.uninterruptible,
-  );
+    }).pipe(Effect.uninterruptible);
+  }, Effect.scoped);
 
   const scheduleRunPreparation = Effect.fn("ThreadLaunchService.scheduleRunPreparation")(function* (
     input: ThreadLaunchPreparationInput,

@@ -265,6 +265,7 @@ export const layer: Layer.Layer<
             ? []
             : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                 turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+                turnItemStatuses: ["completed", "interrupted"],
                 turnItemRunIds: [currentRun.id],
               })).turnItems;
           // A Stop that reached a completed turn with no provider turn to interrupt came after the
