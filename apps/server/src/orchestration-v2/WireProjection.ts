@@ -1,5 +1,6 @@
 import type {
   CheckpointId,
+  OrchestrationV2ConversationMessage,
   MessageId,
   NodeId,
   OrchestrationV2Checkpoint,
@@ -329,6 +330,20 @@ function projectRunForWire(run: OrchestrationV2Run): OrchestrationV2Run {
   };
 }
 
+// A wake's text and detail are for the agent; clients show its notification turn item instead.
+function projectMessageForWire(
+  message: OrchestrationV2ConversationMessage,
+): OrchestrationV2ConversationMessage {
+  if (message.notification === undefined && message.delegatedCompletion === undefined) {
+    return message;
+  }
+  const text = truncateDetail(message.text) ?? message.text;
+  if (text === message.text && message.notification?.detail === undefined) return message;
+  if (message.notification?.detail === undefined) return { ...message, text };
+  const { detail: _detail, ...notification } = message.notification;
+  return { ...message, text, notification };
+}
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
@@ -344,6 +359,7 @@ export function projectThreadProjectionForWire(
   return {
     ...projection,
     runs: projection.runs.map(projectRunForWire),
+    messages: projection.messages.map(projectMessageForWire),
     checkpoints: projection.checkpoints.map(capCheckpointFiles),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     turnItems: projection.turnItems.map(project),
@@ -358,6 +374,10 @@ export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
   switch (event.type) {
+    case "message.updated": {
+      const payload = projectMessageForWire(event.payload);
+      return payload === event.payload ? event : { ...event, payload };
+    }
     case "turn-item.updated":
       return { ...event, payload: projectTurnItemForWire(event.payload) };
     case "context-handoff.updated":

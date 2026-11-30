@@ -15,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
   OrchestrationV2DomainEvent as OrchestrationV2DomainEventSchema,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
@@ -232,6 +233,61 @@ describe("orchestration V2 wire projection", () => {
     expect(projectTurnItemForDetail(item)).toEqual(item);
     const short = { ...item, detail: "printf ok" };
     expect(projectTurnItemForWire(short)).toBe(short);
+  });
+
+  it("sends a wake message bounded, without the command its notification item carries", () => {
+    const command = `cat > notes.md <<'EOF'\n${"line\n".repeat(10_000)}EOF`;
+    const message = {
+      id: MessageId.make("wake-message"),
+      threadId: base.threadId,
+      runId: null,
+      nodeId: null,
+      role: "user",
+      text: "Background command completed: cat > notes.md <<'EOF'...",
+      attachments: [],
+      streaming: false,
+      createdAt: base.updatedAt,
+      updatedAt: base.updatedAt,
+      notification: {
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Background command finished",
+        detail: command,
+      },
+    } as unknown as OrchestrationV2ConversationMessage;
+    const event: OrchestrationV2DomainEvent = {
+      id: EventId.make("wake-message-event"),
+      type: "message.updated",
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: message,
+    };
+    const projection = {
+      runs: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      turnItems: [],
+      visibleTurnItems: [],
+      messages: [message],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const { detail: _detail, ...notification } = message.notification!;
+
+    expect(projectDomainEventForWire(event)).toEqual({
+      ...event,
+      payload: { ...message, notification },
+    });
+    expect(projectThreadProjectionForWire(projection).messages).toEqual([
+      { ...message, notification },
+    ]);
+    expect(message.notification?.detail).toBe(command);
+    const result = { ...message, text: `Subagent finished:\n${"result ".repeat(10_000)}` };
+    const projected = projectDomainEventForWire({ ...event, payload: result });
+    expect(projected.type === "message.updated" && projected.payload.text).toContain(
+      "… output truncated for transport",
+    );
+    expect(projectDomainEventForWire(projected)).toBe(projected);
+    const reply = { ...message, notification: undefined, text: result.text };
+    expect(projectDomainEventForWire({ ...event, payload: reply }).payload).toBe(reply);
   });
 
   it("truncates detail at a UTF-8 boundary without changing the source", () => {
@@ -480,6 +536,7 @@ describe("orchestration V2 wire projection", () => {
     }
     const projection = {
       runs: [run],
+      messages: [],
       checkpoints: [],
       contextHandoffs: [],
       turnItems: [],

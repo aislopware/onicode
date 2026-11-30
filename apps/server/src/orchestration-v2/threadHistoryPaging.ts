@@ -226,8 +226,8 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(items: ReadonlyArra
   const blocked = new Set(
     items.flatMap(({ item }) =>
       item.runId != null &&
-      (item.type === "run_interrupt_request" ||
-        item.type === "run_interrupt_result" ||
+      (((item.type === "run_interrupt_request" || item.type === "run_interrupt_result") &&
+        item.status !== "cancelled") ||
         (item.type === "error" && item.status === "failed" && item.parentItemId == null))
         ? [item.runId]
         : [],
@@ -517,16 +517,17 @@ export function missingInterruptRequests<Row extends HistoryRow>(
       runs.add(row.item.runId);
   }
   for (const row of page) {
-    if (row.item.type === "run_interrupt_request" && row.item.runId != null)
-      runs.delete(row.item.runId);
+    if (isStopRequest(row.item) && row.item.runId != null) runs.delete(row.item.runId);
   }
   if (runs.size === 0) return [];
   return items.filter(
-    (row) =>
-      row.item.type === "run_interrupt_request" &&
-      row.item.runId != null &&
-      runs.has(row.item.runId),
+    (row) => isStopRequest(row.item) && row.item.runId != null && runs.has(row.item.runId),
   );
+}
+
+// A retried workspace setup cancels its stop request; clients pair results only with live ones.
+function isStopRequest(item: HistoryRow["item"]): boolean {
+  return item.type === "run_interrupt_request" && item.status !== "cancelled";
 }
 
 function isLocalProjectedRow(

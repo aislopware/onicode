@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import {
   buildBoundedThreadProjection,
   deferWorkHistoryRows,
+  missingInterruptRequests,
   boundedTimelineEncodedBytes,
   computeLatestLocalTurnOrdinal,
   decodeThreadHistoryCursor,
@@ -236,6 +237,14 @@ describe("threadHistoryPaging", () => {
       item: { ...compaction.item, type: "run_interrupt_result" as const },
     };
     expect(deferWorkHistoryRows([...work, interrupted])).toHaveLength(152);
+    // A retried workspace setup cancels its stop; the SQL window folds that run too.
+    for (const type of ["run_interrupt_request", "run_interrupt_result"] as const) {
+      const cancelled = {
+        ...compaction,
+        item: { ...compaction.item, type, status: "cancelled" as const },
+      };
+      expect(deferWorkHistoryRows([...work, cancelled])).toHaveLength(2);
+    }
     const failed = {
       ...compaction,
       item: {
@@ -707,6 +716,19 @@ describe("threadHistoryPaging", () => {
       "interrupt-res",
     ]);
     expect(bounded.hasMoreHistory).toBe(true);
+  });
+
+  it("pairs a page's interrupt result only with a stop request that was not cancelled", () => {
+    const result = interruptRow(2, "run_interrupt_result");
+    const request = interruptRow(0, "run_interrupt_request");
+    const cancelled = {
+      ...interruptRow(1, "run_interrupt_request"),
+      sourceItemId: TurnItemId.make("interrupt-req-cancelled"),
+    };
+    cancelled.item = { ...cancelled.item, id: cancelled.sourceItemId, status: "cancelled" };
+
+    expect(missingInterruptRequests([request], [cancelled, result])).toEqual([request]);
+    expect(missingInterruptRequests([request], [request, result])).toEqual([]);
   });
 
   it("charges local row.item duplication when measuring bounded timeline bytes", () => {
