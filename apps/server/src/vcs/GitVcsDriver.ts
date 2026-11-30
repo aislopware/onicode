@@ -602,6 +602,8 @@ export class GitVcsDriver extends Context.Service<
 >()("onicode/vcs/GitVcsDriver") {}
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+/** A gitlink's `ls-files --stage -z` record; the scan's first chunk follows a virtual NUL. */
+const GITLINK_RECORD_START = Buffer.from("\x00160000 ");
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
@@ -2795,17 +2797,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           { discard: true },
         );
         // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
-        const hasGitlinks = yield* execute({
-          operation: "GitVcsDriver.checkpoints.hasGitlinks",
-          cwd: input.cwd,
-          args: ["ls-files", "--format=%(objectmode)", "-z"],
-          outputMode: "truncate",
-        }).pipe(
-          Effect.match({
-            onFailure: () => true,
-            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
-          }),
-        );
+        // Every Git prints stage records; scanned as they stream, a large index is read whole.
+        let hasGitlinks = false;
+        let tail: Uint8Array = Buffer.from([0]);
+        yield* vcsProcess
+          .run({
+            operation: "GitVcsDriver.checkpoints.hasGitlinks",
+            command: "git",
+            cwd: input.cwd,
+            args: ["ls-files", "--stage", "-z"],
+            maxOutputBytes: 1,
+            outputMode: "truncate",
+            onStdoutChunk: (chunk) => {
+              if (hasGitlinks) return;
+              const carry = GITLINK_RECORD_START.length - 1;
+              // Only the seam is copied: the carried bytes and the start of this chunk.
+              const seam = Buffer.concat([tail, chunk.subarray(0, carry)]);
+              hasGitlinks =
+                seam.includes(GITLINK_RECORD_START) ||
+                Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).includes(
+                  GITLINK_RECORD_START,
+                );
+              tail =
+                chunk.length >= carry
+                  ? chunk.subarray(chunk.length - carry)
+                  : seam.subarray(Math.max(0, seam.length - carry));
+            },
+          })
+          .pipe(Effect.catch(() => Effect.sync(() => (hasGitlinks = true))));
         if (!hasGitlinks) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {

@@ -3003,30 +3003,35 @@ it.effect("restores edits to skip-worktree files whose checkpoint content matche
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+/** A driver whose streamed git output arrives one byte per chunk, splitting every record. */
+const byteChunkedDriver = Effect.gen(function* () {
+  const liveProcess = yield* VcsProcess.VcsProcess;
+  return yield* GitVcsDriver.makeVcsDriverShape().pipe(
+    Effect.provideService(VcsProcess.VcsProcess, {
+      run: (input) => {
+        const onStdoutChunk = input.onStdoutChunk;
+        return liveProcess.run(
+          onStdoutChunk === undefined
+            ? input
+            : {
+                ...input,
+                onStdoutChunk: (chunk) => {
+                  for (let index = 0; index < chunk.length; index++)
+                    onStdoutChunk(chunk.subarray(index, index + 1));
+                },
+              },
+        );
+      },
+    }),
+  );
+});
+
 it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusions absent", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const liveProcess = yield* VcsProcess.VcsProcess;
     // One byte per chunk, so the index listing splits inside every record.
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          const onStdoutChunk = input.onStdoutChunk;
-          return liveProcess.run(
-            onStdoutChunk === undefined
-              ? input
-              : {
-                  ...input,
-                  onStdoutChunk: (chunk) => {
-                    for (let index = 0; index < chunk.length; index++)
-                      onStdoutChunk(chunk.subarray(index, index + 1));
-                  },
-                },
-          );
-        },
-      }),
-    );
+    const driver = yield* byteChunkedDriver;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-sparse-restore-" });
     const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     for (const name of ["in/normal", "in/skipped", "in/s space", "out/deep/absent", "out/stray"]) {
@@ -3133,7 +3138,10 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
     yield* git(root, ["rm", "--", ".gitmodules"]);
-    yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
+    // The root's gitlink is then its listing's first record, and every record splits across chunks.
+    yield* git(root, ["rm", "--cached", "--", "file.txt"]);
+    const chunked = yield* byteChunkedDriver;
+    yield* chunked.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
     for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
       const ref = yield* git(cwd, ["for-each-ref", "refs/onicode"]);
       assert.strictEqual(ref.stdout, "");
@@ -3142,32 +3150,45 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
 );
 
 // A rewind deletes refs in every repository of a project; most hold no submodules.
-it.effect("deletes checkpoint refs without walking submodules in a repository that has none", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const commands: Array<ReadonlyArray<string>> = [];
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          commands.push(input.args);
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-checkpoint-delete-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-    commands.length = 0;
+it.effect.each([
+  { git: "current", olderGit: false },
+  // Git before 2.38 has no `ls-files --format`, so a check built on it walks every submodule there.
+  { git: "before 2.38", olderGit: true },
+])(
+  "deletes checkpoint refs without walking submodules in a repository that has none ($git git)",
+  ({ olderGit }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      let commands: Array<ReadonlyArray<string>> | null = null;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (commands === null) return liveProcess.run(input);
+            commands.push(input.args);
+            // Only `ls-files` lost an option: older Git still has `log --format`.
+            const args =
+              olderGit && input.args[0] === "ls-files"
+                ? input.args.map((arg) => (arg.startsWith("--format=") ? "--no-such-option" : arg))
+                : input.args;
+            return liveProcess.run({ ...input, args });
+          },
+        }),
+      );
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-checkpoint-delete-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.notStrictEqual((yield* git(["for-each-ref", "refs/onicode"])).stdout, "");
+      commands = [];
 
-    yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [checkpointRef] });
+      yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [checkpointRef] });
 
-    assert.strictEqual((yield* git(["for-each-ref", "refs/onicode"])).stdout, "");
-    assert.deepStrictEqual(
-      commands.filter((args) => args.includes("submodule")),
-      [],
-    );
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+      assert.strictEqual((yield* git(["for-each-ref", "refs/onicode"])).stdout, "");
+      assert.deepStrictEqual(
+        commands.filter((args) => args.includes("submodule")),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("copies a checkpoint under another name without making a commit", () =>
