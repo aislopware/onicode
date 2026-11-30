@@ -5272,3 +5272,4 @@ d46deae471	take	taken; kept Onicode's takeConnectionCatalogReset (preload, stora
 acf63121cf	take	adapted: kept Onicode's envCommand (-- , argv0, basename handling upstream lacks) and adopted upstream's quote-aware -S/--split-string= splitting; upstream's scripts added as rows in Onicode's table
 84ac0eb2d2	take	taken; selection anchoring added to Onicode's buildDiffReviewComment, keeping its splitView deletions handling
 533019332e	take	taken as is
+fe10f4b995	take	taken; test merges Onicode's server/oniFile mocks with upstream's session, repo and thread-shell mocks
