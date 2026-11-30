@@ -81,6 +81,7 @@ export function persistGTLocale(locale: string): void {
 export function startI18n(): void {
   initializeI18n(persistGTLocale);
   subscribeClientSettings(applyLanguageSetting);
+  window.addEventListener("languagechange", applyLanguageSetting);
   applyLanguageSetting();
 }
 
