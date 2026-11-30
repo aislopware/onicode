@@ -3,7 +3,7 @@
 # registration token on stdin: `gh api -X POST orgs/aislopware/actions/runners/registration-token --jq .token`.
 # Usage: runners.sh up <first> <last>   (reads a token from stdin when a runner is new)
 set -euo pipefail
-cmd=$1 first=${2:-1} last=${3:-4}
+cmd=$1 first=${2:-1} last=${3:-2}
 token=""
 for n in $(seq "$first" "$last"); do
   name=onicode-ci-$n
@@ -16,7 +16,7 @@ for n in $(seq "$first" "$last"); do
           -e REGISTER_ONLY=1 --network onicode-ci onicode-ci-runner:latest
       fi
       docker rm -f "$name" >/dev/null 2>&1 || true
-      # 4 CPUs and 10 GB each; onicode-ci.slice caps all of them together at 12 CPUs and 20 GB.
+      # 4 CPUs and 10 GB each; onicode-ci.slice caps them together at 8 CPUs and 12 GB.
       docker run -d --name "$name" --hostname "office-ci-$n" --restart unless-stopped \
         --cgroup-parent onicode-ci.slice --network onicode-ci \
         --cpus 4 --memory 10g --memory-swap 10g --pids-limit 8192 --shm-size 2g \

@@ -23,8 +23,6 @@ jobs:
   # .github/scripts/ci-changes.cjs maps changed files to workspace packages and
   # their dependents. Pushes to main still run every Linux job. Detection fails
   # open: if the diff cannot be resolved, everything runs.
-  # It also picks each job's runner (.github/scripts/route-runners.cjs): office-1's idle
-  # self-hosted runners take the longest jobs, hosted runners the rest.
   changes:
     name: Changes
     runs-on: ubuntu-26.04
@@ -60,7 +58,8 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
-      # Longest first: those gain most from a runner with warm caches and no setup.
+      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache. Jobs
+      # that read node_modules hard ran slower on office-1's disk than on hosted runners.
       - name: Route jobs to runners
         id: route
         env:
@@ -70,11 +69,6 @@ jobs:
           gate() { [[ "$(jq -r --arg k "$1" '.[$k]' <<< "$OUTPUTS")" != false ]]; }
           jobs=()
           gate test_server && jobs+=(test_server-{1..6})
-          gate test_web && jobs+=(test_web-1 test_web-2)
-          gate test && jobs+=(test-mobile test-apps test-packages)
-          { gate build || gate typecheck; } && jobs+=(build)
-          jobs+=(lint)
-          gate rust && jobs+=(rust)
           node .github/scripts/route-runners.cjs "${jobs[@]}"
 
   # Lint and the desktop build each get a runner so they run side by side.
@@ -83,15 +77,12 @@ jobs:
   # when every other job passes or was skipped by `changes`.
   lint:
     name: Lint
-    needs: changes
-    runs-on: ${{ fromJSON(needs.changes.outputs.runners).lint || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A self-hosted runner keeps node_modules; its job-started hook cleans the rest.
-          clean: ${{ runner.environment == 'github-hosted' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -112,7 +103,6 @@ jobs:
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
-        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
@@ -144,14 +134,12 @@ jobs:
     name: Build and Typecheck
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runners).build || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A self-hosted runner keeps node_modules; its job-started hook cleans the rest.
-          clean: ${{ runner.environment == 'github-hosted' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -171,7 +159,6 @@ jobs:
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
-        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
@@ -226,7 +213,7 @@ jobs:
 
       - name: Cache Chromium
         id: chromium_cache
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' && runner.environment == 'github-hosted' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
@@ -270,7 +257,7 @@ jobs:
     name: Test ${{ matrix.group }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runners)[format('test-{0}', matrix.group)] || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -312,8 +299,6 @@ jobs:
         if: steps.select.outputs.filters != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A self-hosted runner keeps node_modules; its job-started hook cleans the rest.
-          clean: ${{ runner.environment == 'github-hosted' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -336,7 +321,7 @@ jobs:
       # downloads from GitHub. The key changes only with the Electron version.
       # Only @onicode/desktop's tests touch the runtime.
       - name: Cache Electron download
-        if: steps.select.outputs.filters != '' && matrix.group == 'apps' && runner.environment == 'github-hosted'
+        if: steps.select.outputs.filters != '' && matrix.group == 'apps'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
@@ -374,7 +359,7 @@ jobs:
     name: Test Web ${{ matrix.shard }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runners)[format('test_web-{0}', matrix.shard)] || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -384,8 +369,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A self-hosted runner keeps node_modules; its job-started hook cleans the rest.
-          clean: ${{ runner.environment == 'github-hosted' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -403,7 +386,6 @@ jobs:
 
       - name: Cache Chromium
         id: chromium_cache
-        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
@@ -430,8 +412,10 @@ jobs:
   # isolation that flag buys is preserved exactly. One file at a time keeps
   # about 1.5 cores busy, so 4 vCPU runners lose nothing against 8. The shards
   # split files by recorded duration (apps/server/src/testUtils/weightedShardSequencer.ts).
-  # Six, not more: the account runs 20 hosted jobs at once across every workflow and pull
-  # request, most runs overlap another, and each extra hosted runner spends a minute on setup.
+  # Six, not more: the account runs 20 jobs at once across every workflow and pull
+  # request, most runs overlap another, and each extra runner spends a minute on setup.
+  # The shards are the longest jobs, so they gate themselves instead of waiting
+  # ~15s for `changes`: a shard the change cannot affect stops after checkout.
   test_server:
     name: Test Server ${{ matrix.shard }}
     needs: changes
@@ -552,14 +536,12 @@ jobs:
     name: Rust
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runners).rust || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A self-hosted runner keeps node_modules; its job-started hook cleans the rest.
-          clean: ${{ runner.environment == 'github-hosted' }}
           sparse-checkout: |
             /*
             !/.repos/
