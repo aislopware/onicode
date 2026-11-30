@@ -692,6 +692,8 @@ it("types into the code block right after a language is picked", async () => {
   );
   const editor = editorIn(screen.container);
   await userEvent.click(screen.getByRole("combobox", { name: /^Code language/ }));
+  // The popup focuses its search after mounting; keys typed before that land in the editor.
+  await expect.element(page.getByLabelText("Search languages")).toHaveFocus();
   await userEvent.keyboard("python");
   // A deferred focus waits a frame, and keys typed meanwhile are lost; hold frames to see the gap.
   // Held ids are negative so they never cancel a real frame, and a frame cancelled while held
