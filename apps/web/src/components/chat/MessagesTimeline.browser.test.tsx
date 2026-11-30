@@ -1812,18 +1812,20 @@ describe("MessagesTimeline messages", () => {
       await act(() => viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })));
     }
     if (mode.startsWith("grouped-")) {
-      await act(() => {
-        void props.listRef.current!.scrollToIndex({ index: 6, animated: false });
-      });
-      await vi.waitFor(() =>
-        expect(
-          screen.container.querySelector('[data-timeline-row-kind="work-toggle"] button'),
-        ).not.toBeNull(),
-      );
       const group = () =>
         screen.container.querySelector<HTMLElement>(
           '[data-timeline-row-kind="work-toggle"] button',
         )!;
+      // The first scroll lands on estimated heights; rows the group opens past the drawn window never mount.
+      await vi.waitFor(async () => {
+        await act(() => {
+          void props.listRef.current!.scrollToIndex({ index: 6, animated: false });
+        });
+        const bounds = viewport.getBoundingClientRect();
+        const toggle = group()?.getBoundingClientRect();
+        expect(toggle?.top).toBeGreaterThanOrEqual(bounds.top);
+        expect(toggle?.bottom).toBeLessThanOrEqual(bounds.bottom);
+      });
       await click(group());
       await vi.waitFor(() =>
         expect(
