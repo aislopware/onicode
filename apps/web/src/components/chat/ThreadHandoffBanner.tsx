@@ -11,7 +11,7 @@ import {
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { msg, useGT } from "gt-react";
-import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "~/icons";
 import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";

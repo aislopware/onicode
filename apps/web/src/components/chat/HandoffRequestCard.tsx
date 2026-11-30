@@ -20,7 +20,7 @@ import {
 } from "@onicode/contracts";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";
+import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "~/icons";
 import { useRef, useState } from "react";
 
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
