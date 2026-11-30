@@ -55,7 +55,7 @@ const readableText = (row: string) =>
 // ThreadSearch matches it. Per CommonMark a label may hold balanced brackets and escapes, and an
 // address balanced or escaped parentheses, spaces inside <...>, and a "title".
 export const MARKDOWN_LINK =
-  /(!?\[)((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))/g;
+  /(!?\[)((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
 // Sent file mentions write a label's brackets as &#91; and &#93;; older ones escaped them.
 // Re-index migrations pre-filter rows on these forms (see 133); add a new form there too.
 const MARKDOWN_ESCAPE = /\\([!-/:-@[-`{-~])|&#9(1|3);/g;
