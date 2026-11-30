@@ -1817,6 +1817,11 @@ it.effect("gives a driver world obu's own tools and answers them as the panel do
       machine?.text,
       "/home/user/app/deck/out/slide-2.png (PNG image data, 3840 x 2160)",
     );
+    const jpeg = yield* vision("c", { path: "deck/out/slide-3.jpg", format: "jpeg" });
+    assert.include(String(jpeg.content), "screenshot saved to /home/user/app/deck/out/slide-3.jpg");
+    const mismatch = yield* vision("d", { path: "deck/out/slide-4.png", format: "webp" });
+    assert.isTrue(mismatch.is_error);
+    assert.include(String(mismatch.content), "vision path must end in .webp for format webp");
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

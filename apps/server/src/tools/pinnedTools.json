@@ -25,19 +25,19 @@
     }
   },
   "obu": {
-    "version": "4.12.0",
+    "version": "4.13.0",
     "assets": {
       "darwin-arm64": {
-        "bytes": 7753920,
-        "sha256": "6f7b46454f0f625e77a2c88be24fae7f34d196cd2cc2c9d7beea9434d0f327bc"
+        "bytes": 7986416,
+        "sha256": "8fa54417e9e640f76a48563c1f37e29156a98cf9b854cc54fa1bbfde008178c7"
       },
       "linux-x64": {
-        "bytes": 9142048,
-        "sha256": "98ee8267dac74f93eb376f21eaa9676a856bf0078d55b129be4c1e72405caecf"
+        "bytes": 9429616,
+        "sha256": "4cd03f0b8da20e9f1d2ea578dbe83055ab69b48a7117f8001ab555f0d43f1b05"
       },
       "windows-x64": {
-        "bytes": 10905600,
-        "sha256": "a9c10480c0adc72dcadb5bfc6f0e09f36ed22ab4786697984c05a94e11710855"
+        "bytes": 11258368,
+        "sha256": "cdb8552e96ad1c13c6c6c5322c96d880c842bc3dce56db7090a368b5814b25d9"
       }
     }
   }

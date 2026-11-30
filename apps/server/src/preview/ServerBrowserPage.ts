@@ -658,8 +658,9 @@ export const captureDesktopPage = async (
   const page = await measuredForCapture(cdp);
   const plan = tileClip(clip, page.ratio / page.zoom, await painted());
   if (plan.tiles.length === 1) return send();
-  if (params.format !== undefined && params.format !== "png") {
-    throw new Error("The Browser panel captures a region this large as PNG only.");
+  const format = params.format ?? "png";
+  if (format !== "png" && format !== "jpeg" && format !== "webp") {
+    throw new Error(`The Browser panel cannot capture a region this large as ${String(format)}.`);
   }
   const tiles: Array<{ left: number; top: number; png: Buffer }> = [];
   // As large as its tiles came back: how Chromium rounds a clip's last part pixel is its own.
@@ -672,7 +673,22 @@ export const captureDesktopPage = async (
     height = Math.max(height, tile.top + size.height);
     tiles.push({ left: tile.left, top: tile.top, png: Buffer.from(data, "base64") });
   }
-  return { data: (await joinTiles(width, height, tiles)).toString("base64") };
+  const joined = (await joinTiles(width, height, tiles)).toString("base64");
+  if (format === "png") return { data: joined };
+  const quality = finite(params.quality);
+  return {
+    data: await redrawInPage(
+      cdp,
+      joined,
+      {
+        width,
+        height,
+        type: `image/${format}`,
+        ...(quality === null ? {} : { quality: quality / 100 }),
+      },
+      `The page could not encode a region this large as ${format}. Capture it as PNG.`,
+    ),
+  };
 };
 
 // obu closes its connection on a CDP message above 224 MiB, and a capture travels in base64.
@@ -708,7 +724,7 @@ export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
   );
 
 /** Runs in the page's own isolated world, as the server has no image library. */
-const SHRINK_PNG = `async function (png, width, height) {
+const REDRAW_PNG = `async function (png, width, height, type, quality) {
   const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
   // Namespaced, as an XML document's createElement makes a plain element with no getContext.
@@ -719,29 +735,57 @@ const SHRINK_PNG = `async function (png, width, height) {
   context.imageSmoothingQuality = "high";
   context.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
-  return canvas.toDataURL("image/png").slice("data:image/png;base64,".length);
+  const url = canvas.toDataURL(type, quality);
+  // A canvas too large to encode, or a type it cannot write, gives an empty or PNG URL instead.
+  if (!url.startsWith("data:" + type + ";base64,")) throw new Error("not encoded");
+  return url.slice(url.indexOf(",") + 1);
 }`;
 
-const shrinkPng = async (cdp: CDPSession, png: string, scale: number) => {
-  const size = pngSize(png);
+const redrawInPage = async (
+  cdp: CDPSession,
+  png: string,
+  target: {
+    readonly width: number;
+    readonly height: number;
+    readonly type: string;
+    readonly quality?: number;
+  },
+  failure: string,
+) => {
   const { frameTree } = await cdp.send("Page.getFrameTree");
   const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
     worldName: "oni-preview-screenshot",
   });
   const { result, exceptionDetails } = await cdp.send("Runtime.callFunctionOn", {
-    functionDeclaration: SHRINK_PNG,
+    functionDeclaration: REDRAW_PNG,
     executionContextId,
     arguments: [
       { value: png },
-      { value: Math.round(size.width * scale) },
-      { value: Math.round(size.height * scale) },
+      { value: target.width },
+      { value: target.height },
+      { value: target.type },
+      { value: target.quality },
     ],
     awaitPromise: true,
     returnByValue: true,
   });
-  if (exceptionDetails) throw new Error("The snapshot could not shrink its screenshot.");
+  if (exceptionDetails) throw new Error(failure);
   return result.value as string;
+};
+
+const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
+  const size = pngSize(png);
+  return redrawInPage(
+    cdp,
+    png,
+    {
+      width: Math.round(size.width * scale),
+      height: Math.round(size.height * scale),
+      type: "image/png",
+    },
+    "The snapshot could not shrink its screenshot.",
+  );
 };
 
 type SnapshotInput = {

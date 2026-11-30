@@ -758,6 +758,25 @@ describe("server browser snapshot screenshot", () => {
     expect(tiles).toHaveLength(9);
     expect(rgb(joined.data).size).toEqual([1280, 800]);
     expect(rgb(joined.data).pixels.equals(rgb(whole.data).pixels)).toBe(true);
+    // A JPEG or WebP region is joined as PNG, then encoded as asked.
+    for (const [format, mimeType, magic] of [
+      ["jpeg", "image/jpeg", (bytes: Buffer) => bytes.subarray(0, 3).toString("hex") === "ffd8ff"],
+      ["webp", "image/webp", (bytes: Buffer) => bytes.subarray(8, 12).toString() === "WEBP"],
+    ] as const) {
+      const shot = await ServerBrowserPage.captureDesktopPage(
+        cdp,
+        { ...params, format, quality: 80 },
+        painted,
+        () => {},
+      );
+      expect(magic(Buffer.from(shot.data, "base64"))).toBe(true);
+      const size = await page.evaluate(`(async () => {
+        const bytes = Uint8Array.from(atob(${JSON.stringify(shot.data)}), (char) => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: ${JSON.stringify(mimeType)} }));
+        return [bitmap.width, bitmap.height];
+      })()`);
+      expect(size).toEqual([1280, 800]);
+    }
     // A region whose pixels the server cannot hold whole is refused before any tile is taken.
     await expect(
       ServerBrowserPage.captureDesktopPage(

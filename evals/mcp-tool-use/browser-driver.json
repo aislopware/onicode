@@ -1,10 +1,10 @@
 {
-  "version": "4.12.0",
-  "instructions": "Stealth Chromium driver with 5 tools: act (interact), see (read/extract), state (tabs/cookies/storage/sessions/block), run (branching/looping plans), vision (screenshots, last resort; path= saves the PNG, size= sets the viewport, full= the whole page).\nFAST PATTERNS (collapse round-trips): (1) Read or scrape a URL in ONE call with see(url=..., mode=\"content\" | extract=\"auto\", format=\"json\", block=\"images,fonts\"). (2) Interactive task: act(navigate) returns refs + content preview; act by ref/text/label/selector directly; every action returns a verified verdict + delta so a follow-up see is rarely needed. (3) Multi-field forms: act(fill, fields=[...], submit=...) in one call; type+press=\"Enter\" submits search bars. (4) Straight sequences: act(batch, slim=true); branching/loops/JSON receipts: run(steps=[...]). (5) Arm act(dialog, expect=...) BEFORE clicking triggers that open confirm()/prompt(). (6) Inspect APIs with see(logs=\"xhr\", format=\"json\"); check HTTP/console errors with see(logs=\"network\"|\"console\", format=\"json\").\nCONTRACTS: Refs self-heal within a page; refresh after navigation or tab switch. Pick ONE read kind per see call (never mix extract= with mode/logs/find/scope). Large payloads offload to {artifact,bytes,next_offset:0} — page via see(artifact=..., items=true for JSON arrays). Navigation errors include exact HTTP status (e.g. HTTP 429 + Retry-After) and current page state; non-empty 4xx/5xx pages attach an http: notice. Never blind-retry a submit or mutation with degraded:true — inspect destination first.\nHOST: {{HOST_NOTE}}",
+  "version": "4.13.0",
+  "instructions": "Stealth Chromium driver with 5 tools: act (interact), see (read/extract), state (tabs/cookies/storage/sessions/block), run (branching/looping plans), vision (screenshots, last resort; path= saves the image, size= sets the viewport, full= the whole page).\nFAST PATTERNS (collapse round-trips): (1) Read or scrape a URL in ONE call with see(url=..., mode=\"content\" | extract=\"auto\", format=\"json\", block=\"images,fonts\"). (2) Interactive task: act(navigate) returns refs + content preview; act by ref/text/label/selector directly; every action returns a verified verdict + delta so a follow-up see is rarely needed. (3) Multi-field forms: act(fill, fields=[...], submit=...) in one call; type+press=\"Enter\" submits search bars. (4) Straight sequences: act(batch, slim=true); branching/loops/JSON receipts: run(steps=[...]). (5) Arm act(dialog, expect=...) BEFORE clicking triggers that open confirm()/prompt(). (6) Inspect APIs with see(logs=\"xhr\", format=\"json\"); check HTTP/console errors with see(logs=\"network\"|\"console\", format=\"json\").\nCONTRACTS: Refs self-heal within a page; refresh after navigation or tab switch. Pick ONE read kind per see call (never mix extract= with mode/logs/find/scope). Large payloads offload to {artifact,bytes,next_offset:0} — page via see(artifact=..., items=true for JSON arrays). Navigation errors include exact HTTP status (e.g. HTTP 429 + Retry-After) and current page state; non-empty 4xx/5xx pages attach an http: notice. Never blind-retry a submit or mutation with degraded:true — inspect destination first.\nHOST: {{HOST_NOTE}}",
   "tools": [
     {
       "name": "act",
-      "description": "Interact; returns verified verdict + delta (navigate adds refs + content preview). Prefer ref > text/label > selector; click x,y overrides targets. Refs self-heal on-page; refresh after nav/tab switch. Ambiguity returns candidate refs (pick ref/selector/nth). Popups keep opener active; switch-tab by returned ID.\nActions — Nav: navigate(url,block?), back, forward, reload. Input: click, type(replaces+verifies; press=Enter submits once), clear, select(option), press(key/chord; targeted focuses first), fill(multi-field + opt submit), hover, scroll(dx/dy), upload(ref|selector + text=path). Wait/Inspect: wait(condition + text|selector|js), read(live value/toggle/select options; format=json), dialog(arm expect= before trigger), eval(js; ref|selector binds el; format=json). Data/Files: extract, paginate(next,max,extract), collect(url,max), download(url; body:true for <=32MiB HTTP body), pdf. Compose: batch(sequential steps, incl. see/extract/state; optional:true continues runtime failure; slim inherits).\nurl= navigates first (except download/collect/state). Plans validate before effects (<=1000 steps, depth <=32); runtime failures keep prior effects. Errors include page state + HTTP status (e.g. 429 + Retry-After). trusted:false = untrusted fallback; degraded:true = unknown outcome — inspect before retrying mutations. Quiet clicks never replay.",
+      "description": "Interact; returns verified verdict + delta (navigate adds refs + content preview). Prefer ref > text/label > selector; click x,y overrides targets. Refs self-heal on-page; refresh after nav/tab switch. Ambiguity returns candidate refs (pick ref/selector/nth). Popups keep opener active; switch-tab by returned ID.\nActions — Nav: navigate(url,block?), back, forward, reload. Input: click(button/double/modifiers?), drag(to_ref|to_selector|to_x+to_y), check/uncheck, type(replaces+verifies, append?; press=Enter submits once), clear, select(option), press(key/chord; targeted focuses first), fill(multi-field + submit?), hover, scroll(dx/dy/direction/target?), upload(ref|selector|label + text|paths). Wait/Inspect: wait(condition + text|selector|js), read(format=json?), dialog(arm expect=), eval(js, top-level await ok; ref|selector binds el). Data/Files: extract, paginate, collect, download(body:true for <=32MiB HTTP), pdf. Compose: batch(steps incl. see/extract/state; optional:true continues; slim inherits).\nurl= (+block?) navigates first (except download/collect/state). Plans validate before effects (<=1000 steps, depth <=32); runtime failures keep prior effects. trusted:false = untrusted fallback; degraded:true = unknown outcome — inspect before retrying mutations. Quiet clicks never replay.",
       "input_schema": {
         "properties": {
           "accept": {
@@ -14,6 +14,9 @@
           "action": {
             "enum": [
               "click",
+              "drag",
+              "check",
+              "uncheck",
               "type",
               "clear",
               "select",
@@ -44,28 +47,56 @@
             ],
             "type": "string"
           },
+          "append": {
+            "description": "type: append instead of replacing field value.",
+            "type": "boolean"
+          },
           "block": {
-            "description": "navigate: comma-separated images,fonts,media,trackers (remembered per domain).",
+            "description": "images,fonts,media,trackers,all,none (remembered per domain).",
             "type": "string"
           },
           "body": {
-            "description": "download: raw HTTP body (<=32MiB/30s, no cookies; HTTP(S) OBU_PROXY) vs browser attachment.",
+            "description": "download: raw HTTP body (<=32MiB, no cookies).",
             "type": "boolean"
           },
+          "button": {
+            "description": "click: mouse button.",
+            "enum": ["left", "right", "middle"],
+            "type": "string"
+          },
+          "click_count": {
+            "description": "click: 1-3 clicks.",
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
           "condition": {
-            "description": "wait: element/text/title/url use text=; selector uses selector=; js uses js=; settle=DOM quiet; network=300ms idle.",
+            "description": "wait: *-gone waits for disappearance; url-change waits for navigation; settle=DOM quiet; network=300ms idle.",
             "enum": [
               "element",
+              "element-gone",
               "selector",
+              "selector-gone",
               "title",
               "settle",
               "network",
               "network-idle",
               "url",
+              "url-change",
               "text",
+              "text-gone",
               "js"
             ],
             "type": "string"
+          },
+          "direction": {
+            "description": "scroll direction.",
+            "enum": ["up", "down", "left", "right", "top", "bottom", "into-view"],
+            "type": "string"
+          },
+          "double": {
+            "description": "click: double-click.",
+            "type": "boolean"
           },
           "dx": {
             "type": "integer"
@@ -74,20 +105,18 @@
             "type": "integer"
           },
           "expect": {
-            "description": "dialog: alert|confirm|prompt|beforeunload|any|clear (arm first). Other: navigation|dom-change|none|any.",
+            "description": "dialog: alert|confirm|prompt|beforeunload|any|clear. Other: navigation|dom-change|none|any.",
             "type": "string"
           },
           "extract": {
-            "description": "extract/paginate read kind (default auto).",
             "enum": ["auto", "json", "links", "forms"],
             "type": "string"
           },
           "fields": {
-            "description": "fill: [{ref|label|selector, role?, nth?, text|option|check}]. Toggles use check=true/false (omit to toggle).",
+            "description": "fill: [{ref|label|selector, role?, nth?, text|option|check}].",
             "items": {
               "properties": {
                 "check": {
-                  "description": "true=check, false=uncheck, omit=toggle.",
                   "type": "boolean"
                 },
                 "label": {
@@ -118,36 +147,42 @@
             "type": "array"
           },
           "format": {
-            "description": "read/eval/extract: json returns payload, {data,note}, or {artifact,bytes,next_offset:0}.",
+            "description": "read/eval/extract/collect: json payload or artifact envelope.",
             "enum": ["text", "json"],
             "type": "string"
           },
           "js": {
-            "description": "eval: JS (ref/selector binds el). wait/if/while condition=js: expression.",
+            "description": "eval: JS (top-level await ok; ref/selector binds el). wait/if/while: expression.",
             "type": "string"
           },
           "key": {
-            "description": "Key/chord: Enter, Tab, Escape, Backspace, ArrowDown, Control+a, Meta+Enter, Shift+Tab.",
+            "description": "Key/chord: Enter, Tab, Escape, F1-F12, Control+a, Meta+Enter, Shift+Tab.",
             "type": "string"
           },
           "label": {
-            "description": "Control label for click/type/fill/select/clear/read/hover/press (not upload).",
+            "description": "Control label for click/type/fill/select/clear/read/hover/press/check/upload.",
             "type": "string"
           },
           "landscape": {
             "type": "boolean"
           },
           "limit": {
-            "description": "Per-page extraction item cap.",
             "type": "integer"
           },
           "max": {
-            "description": "collect: max items (default 100); paginate: max pages (default 5, max 100).",
+            "description": "collect: max items (100); paginate: max pages (5, max 100).",
             "type": "integer"
           },
           "message": {
-            "description": "dialog: case-insensitive message substring filter.",
+            "description": "dialog: message substring filter.",
             "type": "string"
+          },
+          "modifiers": {
+            "description": "click: Alt/Control/Meta/Shift.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "description": "save/load: session name.",
@@ -158,7 +193,7 @@
             "type": "string"
           },
           "nth": {
-            "description": "1-based match index; out of range refuses with count.",
+            "description": "1-based match index.",
             "minimum": 1,
             "type": "integer"
           },
@@ -170,19 +205,26 @@
             "description": "pdf: output path.",
             "type": "string"
           },
+          "paths": {
+            "description": "upload: multiple file paths.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "press": {
-            "description": "type: key/chord sent once after verified typing (e.g. Enter).",
+            "description": "type: key/chord sent once after verified typing.",
             "type": "string"
           },
           "printBackground": {
             "type": "boolean"
           },
           "prompt_text": {
-            "description": "dialog: text for prompt() when accepting.",
+            "description": "dialog: prompt() text.",
             "type": "string"
           },
           "ref": {
-            "description": "Element ID (e.g. e5); self-heals on-page, refresh after nav/tab switch.",
+            "description": "Element ID (e.g. e5).",
             "type": "string"
           },
           "role": {
@@ -193,25 +235,27 @@
             "type": "number"
           },
           "selector": {
-            "description": "CSS selector (open shadows; wait also checks same-origin frames). Hidden targets refuse.",
+            "description": "CSS selector (open shadows + same-origin frames).",
             "type": "string"
           },
           "slim": {
-            "description": "Verdict-only on success (batch/run inherit); reads/errors keep detail.",
+            "description": "Verdict-only on success (batch/run inherit).",
             "type": "boolean"
           },
           "sort": {
-            "description": "Reddit post extract sort.",
             "enum": ["confidence", "top", "new", "controversial", "old", "qa"],
             "type": "string"
           },
           "steps": {
-            "description": "batch: act/see/extract/state steps (no nested batch). optional:true continues runtime failure.",
+            "description": "batch: act/see/extract/state steps (no nested batch).",
             "items": {
               "properties": {
                 "action": {
                   "enum": [
                     "click",
+                    "drag",
+                    "check",
+                    "uncheck",
                     "type",
                     "clear",
                     "select",
@@ -253,7 +297,7 @@
             "type": "array"
           },
           "submit": {
-            "description": "fill: submit ref, text, or selector=/ref=/text= prefix (dispatched once).",
+            "description": "fill: submit ref, text, or selector=/ref=/text= prefix.",
             "type": "string"
           },
           "target_id": {
@@ -261,11 +305,10 @@
             "type": "string"
           },
           "template": {
-            "description": "extract=json template (see `see`).",
             "type": "object"
           },
           "text": {
-            "description": "click/hover: visible text; type: replacement value; upload: file path; wait: match text.",
+            "description": "click/hover: visible text; type: value; upload: file path; wait: match text.",
             "type": "string"
           },
           "timeout": {
@@ -274,12 +317,36 @@
             "minimum": 0,
             "type": "integer"
           },
+          "to_label": {
+            "description": "drag destination label.",
+            "type": "string"
+          },
+          "to_ref": {
+            "description": "drag destination ref.",
+            "type": "string"
+          },
+          "to_selector": {
+            "description": "drag destination selector.",
+            "type": "string"
+          },
+          "to_text": {
+            "description": "drag destination text.",
+            "type": "string"
+          },
+          "to_x": {
+            "description": "drag destination x.",
+            "type": "number"
+          },
+          "to_y": {
+            "description": "drag destination y.",
+            "type": "number"
+          },
           "url": {
-            "description": "Target URL for navigate/download/collect; on other non-state actions, navigates first.",
+            "description": "Target URL (navigates first on non-state actions).",
             "type": "string"
           },
           "x": {
-            "description": "click: viewport CSS px (supply x and y; overrides targets).",
+            "description": "Viewport CSS px (supply x and y).",
             "type": "number"
           },
           "y": {
@@ -472,25 +539,28 @@
     },
     {
       "name": "run",
-      "description": "Execute multi-step browser plans in ONE call with if/while branching, inline see/extract/state reads, and optional structured JSON receipts. Use `act batch` for simple linear steps; use `run` for conditions, loops, or format=json step receipts.\nSteps reuse act/see/state fields (fill/eval/url/block included) plus optional:true (continues runtime failure locally, incl. nested steps). Control flow: {action:\"if\",condition,text|selector|js,then:[...],else:[...]}, {action:\"while\",condition,text|selector|js,steps:[...],max:10} (exit test required; max 0-100), or wait+else (runs else on timeout). Validated statically before any effect (<=1000 steps, depth <=32). Runtime errors halt and keep prior effects/observations (failed batch halts enclosing run). slim inherits; reads and errors stay full.",
+      "description": "Multi-step browser plans in ONE call with if/while, wait+else, save_as/{{var}} interpolation, inline see/extract/state, and JSON receipts. Steps reuse act/see/state fields (fill/eval/url/block included) + optional:true. Control flow: {action:\"if\",condition,text|selector|js,then:[...],else:[...]}, {action:\"while\",condition,text|selector|js,steps:[...],max:10} (exit test required; max 0-100), or wait+else (runs else on timeout). Validated statically (<=1000 steps, depth <=32); runtime errors halt keeping prior effects. slim inherits; reads/errors stay full.",
       "input_schema": {
         "properties": {
           "format": {
-            "description": "json: {status:completed|stopped,results:[{step,status:ok|optional_failed|failed,output,error?}],stopped_at?,error?,page?,note?}. Set each read step's format explicitly.",
+            "description": "json: {status,results:[{step,status,output,error?}],stopped_at?,error?,page?,note?}.",
             "enum": ["text", "json"],
             "type": "string"
           },
           "slim": {
-            "description": "Inherit verdict-only actions; keep reads and errors.",
+            "description": "Inherit verdict-only actions; keep reads/errors.",
             "type": "boolean"
           },
           "steps": {
-            "description": "Steps reuse act/see/state fields plus optional:true, if/while, and wait+else.",
+            "description": "act/see/state/if/while/wait+else steps; save_as stores output for {{name}} in later steps.",
             "items": {
               "properties": {
                 "action": {
                   "enum": [
                     "click",
+                    "drag",
+                    "check",
+                    "uncheck",
                     "type",
                     "clear",
                     "select",
@@ -532,31 +602,30 @@
                   "type": "string"
                 },
                 "else": {
-                  "description": "Sub-steps on condition false/timeout.",
                   "items": {
                     "type": "object"
                   },
                   "type": "array"
                 },
                 "max": {
-                  "description": "while max iterations 0-100 (default 10).",
                   "maximum": 100,
                   "minimum": 0,
                   "type": "integer"
                 },
                 "optional": {
-                  "description": "Record runtime failure and continue.",
                   "type": "boolean"
                 },
+                "save_as": {
+                  "description": "Save step output as {{var}} for later steps.",
+                  "type": "string"
+                },
                 "steps": {
-                  "description": "Body steps for while/batch.",
                   "items": {
                     "type": "object"
                   },
                   "type": "array"
                 },
                 "then": {
-                  "description": "Sub-steps when condition matches.",
                   "items": {
                     "type": "object"
                   },
@@ -575,9 +644,14 @@
     },
     {
       "name": "vision",
-      "description": "PNG screenshot for visual checks, canvas/image UIs, or layout debugging when act/see cannot answer. marks=true paints numbered ref badges on visible main-frame controls without mutating page DOM. Inline unless path= names a file; oversized PNGs offload to an artifact path. Also a run step. Prefer act/see for normal browsing.",
+      "description": "Screenshot (png/jpeg/webp) for visual checks, canvas/image UIs, or layout debugging when act/see cannot answer. marks=true paints numbered ref badges on visible main-frame controls without mutating page DOM; ref/selector crops to one element. Inline unless path= names a file; oversized images offload to an artifact path. Also a run step. Prefer act/see for normal browsing.",
       "input_schema": {
         "properties": {
+          "format": {
+            "description": "Image format (default png, or path's; jpeg/webp smaller).",
+            "enum": ["png", "jpeg", "webp"],
+            "type": "string"
+          },
           "full": {
             "description": "Whole page.",
             "type": "boolean"
@@ -587,7 +661,21 @@
             "type": "boolean"
           },
           "path": {
-            "description": "Write the .png here; no inline image.",
+            "description": "Write the image here (.png/.jpg/.webp); no inline image.",
+            "type": "string"
+          },
+          "quality": {
+            "description": "JPEG/WebP quality 1-100.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ref": {
+            "description": "Crop to element ref.",
+            "type": "string"
+          },
+          "selector": {
+            "description": "Crop to CSS selector.",
             "type": "string"
           },
           "size": {
