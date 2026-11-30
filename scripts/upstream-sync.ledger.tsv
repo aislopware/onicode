@@ -5635,3 +5635,4 @@ ed1decaa86	take	taken as is
 2a82bd3ec8	take	taken as is
 8216d720c9	take	taken as is
 21e33000a2	take	taken as is
+479c0424b3	take	taken; Onicode wraps the flavor's outcome check (rejected MCP tool schemas), so the adapter keeps a wrapped→flavor check map and passes the flavor's own check as turnStart, else Antigravity's baseline lookup misses and the fix does nothing (the AcpAdapterV2 test asserts it)
