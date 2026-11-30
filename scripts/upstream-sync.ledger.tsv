@@ -5487,3 +5487,4 @@ e4c64c2a35	take	CONFLICT: adopted upstream's per-attempt deletion recheck over O
 eb37934065	take	taken as is
 f405c9ff00	take	taken as is
 53bc5b5d17	take	CONFLICT on import context in apps/web/vite.config.ts: added cliTestFiles import only (no DEV_PROXIED_PATH_PREFIXES), filtered projects, kept Onicode's FrozenBrowserWatchdog reporter
+1fb3b52090	take	CONFLICT: kept Onicode's column-aware indented-code check (no parse); adopted upstream's chunked markdownFlowLineLookup for the ordered-prose check (Onicode's whole-document 16 KiB budget failed long descriptions); knownLines hooks hand-ported into scanMarkdown behind an optional argument, paragraph kind only

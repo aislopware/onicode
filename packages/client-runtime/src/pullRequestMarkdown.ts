@@ -1,4 +1,4 @@
-import { markdownParagraphLines } from "@onicode/shared/markdownChunks";
+import { markdownFlowLineLookup } from "@onicode/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@onicode/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -510,7 +510,7 @@ function splitBodyAt(
   };
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
-  let prose: ReadonlySet<number> | undefined;
+  let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -530,7 +530,11 @@ function splitBodyAt(
     const fenceMatch = FENCE_PATTERN.exec(line);
     // Only a list starting at 1 can interrupt a paragraph, so `2. ~~~` there is prose.
     const ordered = openFence === null ? /^\d+/u.exec(fenceMatch?.[1] ?? "")?.[0] : undefined;
-    if (ordered && ordered !== "1" && (prose ??= markdownParagraphLines(body)).has(index + 1)) {
+    if (
+      ordered &&
+      ordered !== "1" &&
+      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "paragraph"
+    ) {
       markdown.push(line);
       continue;
     }
