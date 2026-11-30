@@ -6,6 +6,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type PullRequestDetail,
+  PullRequestDiffInput,
+  PullRequestDiffResult,
   PullRequestListResult,
   resolvePullRequestAuthorFilter,
 } from "./pullRequest.ts";
@@ -82,6 +84,36 @@ describe("PullRequestListResult", () => {
     const decoded = Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(LIST_RESULT));
 
     expect(decoded).toStrictEqual(LIST_RESULT);
+  });
+});
+
+const decodePullRequestDiffInput = Schema.decodeSync(PullRequestDiffInput);
+
+describe("PullRequestDiffResult", () => {
+  it("keeps omitted file names that differ only by a trailing space", () => {
+    const codec = Schema.toCodecJson(PullRequestDiffResult);
+    const result = {
+      patch: "",
+      truncated: true,
+      nextCursor: null,
+      omittedFileStats: [
+        { path: "report.txt", additions: 1, deletions: 0 },
+        { path: "report.txt ", additions: 2, deletions: 0 },
+      ],
+    };
+
+    expect(Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(result))).toStrictEqual(result);
+  });
+
+  it("reads back a withheld file whose name ends in a space", () => {
+    const input = decodePullRequestDiffInput({
+      projectId: "project-1",
+      repository: "owner/repo",
+      number: 1,
+      path: "report.txt ",
+    });
+
+    expect(input.path).toBe("report.txt ");
   });
 });
 
