@@ -5658,3 +5658,4 @@ fa51871bc0	take	guide paths use NonBlankString instead of NonEmptyString: older 
 0f7ae4e8ae	take	taken; test conflicts only (kept both sides)
 97f10b9e56	skip	relay only (T3 Connect account emails); Onicode has no relay
 d66e0a1e52	take	kept Onicode's envCommand (already handles -a/--argv0); took the two test rows
+70d6d9af3b	take	test moved to settingsScopeNavigation.browser.test.ts
