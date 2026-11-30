@@ -1072,6 +1072,19 @@ it.effect("names an untrusted certificate instead of calling the peer something 
       `;
       expect((yield* a.links.resolve(box.environmentId)).url).toBe(b.url);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+
+      // With no other address, a call names the certificate rather than a silent peer.
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET urls_json = ${JSON.stringify([untrusted])}
+        WHERE environment_id = ${box.environmentId}
+      `;
+      const rejected = yield* a.links.resolve(box.environmentId).pipe(Effect.flip);
+      expect(rejected.reason).toBe("unreachable");
+      expect(rejected.certificate).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
+      expect(rejected.message).toBe(
+        `Box could not be reached. ${untrusted} presented a certificate this machine rejected (DEPTH_ZERO_SELF_SIGNED_CERT).`,
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
