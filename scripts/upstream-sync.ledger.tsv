@@ -5382,3 +5382,4 @@ d43f7db428	take	taken; mobile translation conflicts were only the file tail (new
 62adefa2c3	take	adapted: ported into Onicode's app-builder-lib@26.18.1 patch (upstream patches 26.16.1); resulting templates are byte-identical to upstream's; installer.nsh hunk n/a (Onicode's installer.nsh has no PowerShell check). ARM64 guards kept: runtime-only, they protect the x64 installer on Windows-on-ARM hosts
 b65185cfb0	take	taken as is
 d9515395e2	take	kept Onicode's test-harness client override (spread after upstream's getThreadFamily stub): tests still override RPCs
+3ab57d0b99	take	taken as is
