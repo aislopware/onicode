@@ -5300,3 +5300,4 @@ acd9812dca	take	adapted: metadata queue taken; listMetadata kept internal to the
 7a00a2bc73	take	taken as is
 219c7bed33	take	taken as is
 dfaeb82a29	take	adapted: upstream commandMode loop rewritten on Onicode's shellOptionValues (Onicode dropped the option-set constants)
+cf1f69c289	take	taken as is
