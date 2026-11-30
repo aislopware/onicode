@@ -5536,3 +5536,4 @@ bd58a94a34	take	taken as is
 d69db0f65a	take	taken with manual port into Onicode's resumable scan (setext/table/quote state); kept Onicode's frontmatter test
 e4c315a896	take	taken; keepScroll ported into Onicode's focusTarget/returnTo API instead of upstream's focus() signature; scenario ported as is
 b56987d2f7	take	taken as is
+752b9f39cf	take	taken as is
