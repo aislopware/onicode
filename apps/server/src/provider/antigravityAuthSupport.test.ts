@@ -52,7 +52,6 @@ describe("Antigravity process environment", () => {
     geminiHome: "/onicode/userdata/providers/antigravity/profile",
     acpDirectory: "/onicode/userdata/providers/antigravity/profile/antigravity-acp",
     tokenPath: "/onicode/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
-    tempDirectory: "/onicode/userdata/providers/antigravity/profile/antigravity-acp/tmp",
     browserCommand: "managed-browser-helper",
   };
 
@@ -60,6 +59,7 @@ describe("Antigravity process environment", () => {
     const baseEnv = {
       HOME: "/home/developer",
       PATH: "/usr/bin",
+      TMPDIR: "/var/folders/xy/T/",
       GEMINI_API_KEY: "do-not-use-api-billing",
       google_api_key: "case-insensitive-api-key",
       GOOGLE_CLOUD_PROJECT: "do-not-use-project",
@@ -102,6 +102,7 @@ describe("Antigravity process environment", () => {
       env: {
         HOME: "/home/developer",
         PATH: "/usr/bin",
+        TMPDIR: "/var/folders/xy/T/",
         CUSTOM_SETTING: "keep-this",
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
@@ -109,7 +110,6 @@ describe("Antigravity process environment", () => {
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
-        TMPDIR: profile.tempDirectory,
       },
     });
     expect(
@@ -186,31 +186,27 @@ describe("Antigravity process environment", () => {
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
 
-  it("isolates TEMP and TMP to the profile directory on Windows", () => {
+  it("keeps the host TEMP and TMP on Windows, with Electron apps run as Node", () => {
     const windowsProfile: AntigravityProfile = {
       platform: "win32",
       geminiHome: "C:\\state\\providers\\antigravity\\profile",
       acpDirectory: "C:\\state\\providers\\antigravity\\profile\\antigravity-acp",
       tokenPath: "C:\\state\\providers\\antigravity\\profile\\antigravity-acp\\acp_token.json",
-      tempDirectory: "C:\\state\\providers\\antigravity\\profile\\antigravity-acp\\tmp",
       browserCommand: "managed-browser-helper",
     };
-    const input = {
+    const spawn = buildAntigravityAcpSpawnInput({
       installation: { executablePath: "C:\\release\\agy.exe" },
       profile: windowsProfile,
       cwd: "C:\\project",
-      baseEnv: { PATH: "C:\\Windows\\system32", TEMP: "C:\\Users\\user\\AppData\\Local\\Temp" },
-    };
-    const shared = buildAntigravityAcpSpawnInput(input);
-    expect(shared.env?.TEMP).toBe(windowsProfile.tempDirectory);
-    expect(shared.env?.TMP).toBe(windowsProfile.tempDirectory);
-    expect(shared.env?.ELECTRON_RUN_AS_NODE).toBe("1");
-    const perRun = buildAntigravityAcpSpawnInput({
-      ...input,
-      runtimeTempDirectory: `${windowsProfile.tempDirectory}\\run-1`,
+      baseEnv: {
+        PATH: "C:\\Windows\\system32",
+        TEMP: "C:\\Users\\user\\AppData\\Local\\Temp",
+        TMP: "C:\\Users\\user\\AppData\\Local\\Temp",
+      },
     });
-    expect(perRun.env?.TEMP).toBe(`${windowsProfile.tempDirectory}\\run-1`);
-    expect(perRun.env?.TMP).toBe(`${windowsProfile.tempDirectory}\\run-1`);
+    expect(spawn.env?.TEMP).toBe("C:\\Users\\user\\AppData\\Local\\Temp");
+    expect(spawn.env?.TMP).toBe("C:\\Users\\user\\AppData\\Local\\Temp");
+    expect(spawn.env?.ELECTRON_RUN_AS_NODE).toBe("1");
   });
 
   it.effect("keeps accounts separate even when instance IDs differ only by case", () =>
@@ -229,26 +225,6 @@ describe("Antigravity process environment", () => {
       expect(first.profile.toLowerCase()).not.toBe(second.profile.toLowerCase());
       expect(first.runtimeTemp.toLowerCase()).not.toBe(second.runtimeTemp.toLowerCase());
     }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, NodePath.layerPosix))),
-  );
-
-  it.effect("keeps the unpacked Windows runtime under MAX_PATH for long user names", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      // Deepest member of the official agy_acp_server_1.1.1 windows-x86_64 bundle.
-      const deepestMember =
-        "google3\\cloud\\developer_experience\\antigravity_extensions\\acp_server\\_private__agy_acp_server_bin.lazy_imports_info.json";
-      const directories = yield* resolveAntigravityInstanceDirectories(
-        "C:\\Users\\a-twenty-char-person\\.onicode\\userdata",
-        ProviderInstanceId.make("antigravity"),
-      );
-      const extracted = (tempDirectory: string) =>
-        path.join(tempDirectory, "run-AbC123", "_MEI000012ab2", deepestMember);
-      // MAX_PATH is 260 including the terminating NUL.
-      expect(extracted(directories.runtimeTemp).length).toBeLessThan(260);
-      expect(
-        extracted(path.join(directories.profile, "antigravity-acp", "tmp")).length,
-      ).toBeGreaterThanOrEqual(260);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, NodePath.layerWin32))),
   );
 });
 

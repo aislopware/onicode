@@ -856,8 +856,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           profileDirectory,
           platform,
           baseEnv: environment,
-          // A shallow scoped profile cleans up unpacked files within Windows' path limit.
-          tempDirectory: profileDirectory,
           isolated: true,
         });
         const runtime = yield* makeAntigravityAcpRuntime({

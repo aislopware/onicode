@@ -5468,3 +5468,4 @@ b7635d253c	take	test only: kept Onicode's ProcessLauncher over upstream's patche
 1891b4ecf5	take	CONFLICT: dispatchOnce plans Onicode's decided command (steer to send-now rewrite) with upstream's cascadeIds
 c3277861fd	take	taken as is
 935445ce31	take	taken as is
+253ea79a16	take	CONFLICT x4: dropped per-run/profile temp dirs; kept Onicode's win32-only ELECTRON_RUN_AS_NODE (POSIX helpers set it via env), isolated, onProfilePrepared, includeDefaultCustomizations; Windows test now asserts host TEMP/TMP; MAX_PATH test dropped

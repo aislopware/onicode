@@ -169,7 +169,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
     geminiApiKey: string | undefined;
-    tempDirectory: string | undefined;
+    agent: boolean;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
@@ -243,7 +243,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        tempDirectory: agentExecutables.has(command.command) ? env("TMPDIR") : undefined,
+        agent: agentExecutables.has(command.command),
         handle,
       });
       return handle;
@@ -284,7 +284,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
-      if (launch.tempDirectory) expect(yield* fs.exists(launch.tempDirectory)).toBe(false);
     }
   });
   return {
@@ -377,7 +376,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           { binaryPath: "", path: h.instancePath },
           { binaryPath: "", path: h.instancePath },
         ]);
-        const agentLaunches = h.launches.filter((launch) => launch.tempDirectory !== undefined);
+        const agentLaunches = h.launches.filter((launch) => launch.agent);
         expect(agentLaunches.map((launch) => launch.command)).toEqual([
           h.first.executablePath,
           h.second.executablePath,
@@ -427,7 +426,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
           })
           .pipe(Effect.ignore);
-        const textLaunch = h.launches.filter((launch) => launch.tempDirectory !== undefined).at(2);
+        const textLaunch = h.launches.filter((launch) => launch.agent).at(2);
         expect(textLaunch?.profileDirectory).toBeDefined();
         expect(textLaunch?.profileDirectory).not.toBe(h.profileDirectory);
         expect(textLaunch?.args).toEqual([
@@ -498,9 +497,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          expect(
-            h.launches.filter((launch) => launch.tempDirectory !== undefined).at(-1)?.args,
-          ).toEqual([
+          expect(h.launches.filter((launch) => launch.agent).at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
@@ -992,8 +989,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
             yield* runTurn(1);
             yield* runTurn(2);
-            const agentLaunches = () =>
-              h.launches.filter((launch) => launch.tempDirectory !== undefined);
+            const agentLaunches = () => h.launches.filter((launch) => launch.agent);
             expect(agentLaunches().map((launch) => launch.command)).toEqual([
               h.first.executablePath,
             ]);
