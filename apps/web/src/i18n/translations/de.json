@@ -155,6 +155,7 @@
   "cd63d78559603b12": "Dieser Thread ist nicht mehr auf {label}",
   "bd29efc163476e72": "Möglicherweise wurde er dort gelöscht.",
   "f7870ef3a4828ab1": "{label} braucht ein Update",
+  "6d7dc783b5337eae": "{via} vertraut dem Zertifikat von {label} nicht",
   "eabbf064657519ee": "{label} antwortet {via} nicht",
   "f71597ae3afaef44": "{first} und {second}",
   "4047174839a16714": "{first} und {last}",

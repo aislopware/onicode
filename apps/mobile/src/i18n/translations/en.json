@@ -155,6 +155,7 @@
   "cd63d78559603b12": "This thread is no longer on {label}",
   "bd29efc163476e72": "It may have been deleted there.",
   "f7870ef3a4828ab1": "{label} needs an update",
+  "6d7dc783b5337eae": "{via} does not trust {label}'s certificate",
   "eabbf064657519ee": "{label} is not answering {via}",
   "f71597ae3afaef44": "{first} and {second}",
   "4047174839a16714": "{first}, and {last}",

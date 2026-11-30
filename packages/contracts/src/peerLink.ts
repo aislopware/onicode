@@ -154,6 +154,8 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
       /** The linked environment runs a version that does not serve its threads to a link. */
       "incompatible",
     ]),
+    /** As on `PeerLinkError`: an address's certificate was rejected, so waiting will not help. */
+    certificate: Schema.optionalKey(Schema.String),
     /** What this environment calls the linked one, when it still has the link. */
     label: Schema.NullOr(Schema.String),
     message: Schema.String,

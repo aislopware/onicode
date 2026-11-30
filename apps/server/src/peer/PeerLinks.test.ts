@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { Tool, Toolkit } from "effect/ai";
 import {
   FetchHttpClient,
@@ -1085,6 +1087,43 @@ it.effect("names an untrusted certificate instead of calling the peer something 
       expect(rejected.message).toBe(
         `Box could not be reached. ${untrusted} presented a certificate this machine rejected (DEPTH_ZERO_SELF_SIGNED_CERT).`,
       );
+      // Settings names it too, rather than a peer that is only not answering, even while
+      // another address is still silent when the listing stops waiting.
+      const listed = () =>
+        a.links.list.pipe(
+          Effect.map((links) => links.map(({ status, lastError }) => ({ status, lastError }))),
+        );
+      expect(yield* listed()).toEqual([{ status: "unreachable", lastError: rejected.message }]);
+      // Off loopback, a silent address gets a longer probe budget than the listing waits.
+      const remote = b.url.replace("127.0.0.1", "0.0.0.0");
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET urls_json = ${JSON.stringify([untrusted, remote])}
+        WHERE environment_id = ${box.environmentId}
+      `;
+      yield* Ref.set(b.asleep, true);
+      // The listing's clock moves only once the untrusted address's probe has failed.
+      const failedProbes = yield* Queue.unbounded<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            if (options.name === "PeerLinks.answersAs" && Exit.isFailure(exit)) {
+              Queue.offerUnsafe(failedProbes, undefined);
+            }
+          };
+          return span;
+        },
+      });
+      const listing = yield* listed().pipe(Effect.withTracer(tracer), Effect.forkScoped);
+      yield* Queue.take(b.unanswered);
+      yield* Queue.take(failedProbes);
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(yield* Fiber.join(listing)).toEqual([
+        { status: "unreachable", lastError: rejected.message },
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

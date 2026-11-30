@@ -155,6 +155,7 @@
   "cd63d78559603b12": "此会话已不在 {label} 上",
   "bd29efc163476e72": "它可能已在那里被删除。",
   "f7870ef3a4828ab1": "{label} 需要更新",
+  "6d7dc783b5337eae": "{via} 不信任 {label} 的证书",
   "eabbf064657519ee": "{label} 没有响应 {via}",
   "f71597ae3afaef44": "{first} 和 {second}",
   "4047174839a16714": "{first} 和 {last}",

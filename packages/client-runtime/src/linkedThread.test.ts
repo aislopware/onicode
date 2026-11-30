@@ -57,7 +57,11 @@ const retitled = (sequence: number, title: string): OrchestrationV2ThreadStreamI
   },
 });
 
-const failure = (reason: string) => ({ _tag: "PeerLinkThreadReadError", reason });
+const failure = (reason: string, certificate?: string) => ({
+  _tag: "PeerLinkThreadReadError",
+  reason,
+  ...(certificate === undefined ? {} : { certificate }),
+});
 const titleOf = (view: LinkedThreadView) => view.thread.projection?.thread.title ?? null;
 
 it.effect("keeps what it read while a linked environment is out of reach, and asks it again", () =>
@@ -66,7 +70,9 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
       Stream.make(snapshot(1), retitled(2, "Renamed")).pipe(
         Stream.concat(Stream.fail(failure("unreachable"))),
       ),
-      Stream.make(snapshot(5)).pipe(Stream.concat(Stream.fail(failure("expired")))),
+      Stream.make(snapshot(5)).pipe(
+        Stream.concat(Stream.fail(failure("unreachable", "DEPTH_ZERO_SELF_SIGNED_CERT"))),
+      ),
     ];
     let opened = 0;
     const views = yield* Queue.unbounded<LinkedThreadView>();
@@ -94,8 +100,10 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
       null,
       5,
     ]);
-    // A link that expired cannot come back by waiting, so the stream ends with it.
-    expect(yield* Fiber.join(following)).toEqual(failure("expired"));
+    // A certificate this machine rejected stays rejected, so the stream ends with it.
+    expect(yield* Fiber.join(following)).toEqual(
+      failure("unreachable", "DEPTH_ZERO_SELF_SIGNED_CERT"),
+    );
     expect(opened).toBe(2);
   }),
 );

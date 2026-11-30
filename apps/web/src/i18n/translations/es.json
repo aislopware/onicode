@@ -155,6 +155,7 @@
   "cd63d78559603b12": "Este hilo ya no está en {label}",
   "bd29efc163476e72": "Puede que se haya eliminado allí.",
   "f7870ef3a4828ab1": "{label} necesita una actualización",
+  "6d7dc783b5337eae": "{via} no confía en el certificado de {label}",
   "eabbf064657519ee": "{label} no responde a {via}",
   "f71597ae3afaef44": "{first} y {second}",
   "4047174839a16714": "{first} y {last}",
