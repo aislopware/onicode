@@ -36,13 +36,17 @@ class OniPixelSceneModule : Module() {
     View(OniPixelSceneView::class) {
       Events("onRevealEnd", "onDissolveEnd")
       Prop("pixelSize") { view: OniPixelSceneView, value: Float -> view.pixelSize = value }
-      Prop("layers") { view: OniPixelSceneView, value: List<OniPixelSceneLayer> -> view.setLayers(value) }
+      Prop("layers") { view: OniPixelSceneView, value: List<OniPixelSceneLayer> ->
+        view.setLayers(value)
+      }
       Prop("reveal") { view: OniPixelSceneView, value: List<Double> -> view.reveal = value }
       Prop("revealEdge") { view: OniPixelSceneView, value: Double -> view.revealEdge = value }
       Prop("stepMs") { view: OniPixelSceneView, value: Double -> view.stepMs = value }
       Prop("hiddenColor") { view: OniPixelSceneView, value: Int -> view.setHiddenColor(value) }
       Prop("dissolveSteps") { view: OniPixelSceneView, value: Int -> view.dissolveSteps = value }
-      Prop("dissolveStepMs") { view: OniPixelSceneView, value: Double -> view.dissolveStepMs = value }
+      Prop("dissolveStepMs") { view: OniPixelSceneView, value: Double ->
+        view.dissolveStepMs = value
+      }
       Prop("dissolving") { view: OniPixelSceneView, value: Boolean -> view.setDissolving(value) }
     }
   }
@@ -69,7 +73,10 @@ class OniPixelSceneView(context: Context, appContext: AppContext) : ExpoView(con
 
   private class Layer(val pixels: IntArray, val width: Int, val height: Int, val drops: List<Int>)
 
-  private val paint = Paint().apply { isFilterBitmap = false; isAntiAlias = false }
+  private val paint = Paint().apply {
+    isFilterBitmap = false
+    isAntiAlias = false
+  }
   private val target = RectF()
   private var layers: List<Layer> = emptyList()
   private var hiddenColor = 0
@@ -131,7 +138,7 @@ class OniPixelSceneView(context: Context, appContext: AppContext) : ExpoView(con
   }
 
   private fun start() {
-    if (!isAttachedToWindow || layers.isEmpty() || width == 0 || height == 0) return
+    if (!isAttachedToWindow || layers.isEmpty() || !hasSize()) return
     if (startedAt == null) startedAt = SystemClock.uptimeMillis()
     ticking = true
     removeCallbacks(ticker)
@@ -147,7 +154,9 @@ class OniPixelSceneView(context: Context, appContext: AppContext) : ExpoView(con
       onRevealEnd(emptyMap<String, Any>())
     }
     val dissolveStarted = dissolveStartedAt
-    if (dissolveStarted != null && ((now - dissolveStarted) / dissolveStepMs).toInt() >= dissolveSteps) {
+    if (dissolveStarted != null &&
+      ((now - dissolveStarted) / dissolveStepMs).toInt() >= dissolveSteps
+    ) {
       ticking = false
       if (!dissolveEnded) {
         dissolveEnded = true
@@ -160,13 +169,58 @@ class OniPixelSceneView(context: Context, appContext: AppContext) : ExpoView(con
     if (ticking) postOnAnimation(ticker)
   }
 
+  private fun hasSize() = width > 0 && height > 0
+
+  /** One redraw's viewport into the layers, and how far the reveal and the dissolve have come. */
+  private inner class Frame(
+    val columns: Int,
+    val rows: Int,
+    sky: Layer,
+    val step: Int,
+    dissolve: Int
+  ) {
+    val left = sky.width / 2 - columns / 2
+    val top = sky.height / 2 - rows / 2
+    val shown = if (step < reveal.size) reveal[step] else Double.POSITIVE_INFINITY
+    val gone = dissolve.toDouble() / max(1, dissolveSteps)
+    val reach = hypot(columns / 2.0, rows / 2.0)
+  }
+
+  private fun layerPixelAt(sceneX: Int, sceneY: Int, step: Int): Int {
+    for (index in layers.indices.reversed()) {
+      val layer = layers[index]
+      val column = sceneX.coerceIn(0, layer.width - 1)
+      val row = (sceneY - layer.drops.getOrElse(step) { 0 }).coerceIn(0, layer.height - 1)
+      val pixel = layer.pixels[row * layer.width + column]
+      if (pixel ushr 24 != 0) return pixel
+    }
+    return 0
+  }
+
+  private fun pixelAt(x: Int, y: Int, frame: Frame): Int {
+    val sceneX = frame.left + x
+    val sceneY = frame.top + y
+    // The reveal and the dissolve step in 2-px cells, the size of the mark's own cells.
+    val threshold = BAYER[((sceneY shr 1) and 3) * 4 + ((sceneX shr 1) and 3)]
+    val edge = (threshold - 0.5) * revealEdge
+    return when {
+      threshold < frame.gone -> 0
+      distance(x, y, frame) + edge >= frame.shown -> hiddenColor
+      else -> layerPixelAt(sceneX, sceneY, frame.step)
+    }
+  }
+
+  private fun distance(x: Int, y: Int, frame: Frame) =
+    hypot((x - frame.columns / 2).toDouble(), (y - frame.rows / 2).toDouble()) / frame.reach
+
   private fun redraw(force: Boolean) {
-    val started = startedAt ?: return
-    val sky = layers.firstOrNull() ?: return
-    if (width == 0 || height == 0) return
+    val started = startedAt
+    val sky = layers.firstOrNull()
+    if (started == null || sky == null || !hasSize()) return
     val now = SystemClock.uptimeMillis()
     val step = min(((now - started) / stepMs).toInt(), reveal.size)
-    val dissolve = dissolveStartedAt?.let { min(((now - it) / dissolveStepMs).toInt() + 1, dissolveSteps) } ?: 0
+    val dissolve =
+      dissolveStartedAt?.let { min(((now - it) / dissolveStepMs).toInt() + 1, dissolveSteps) } ?: 0
     if (!force && step == drawnStep && dissolve == drawnDissolve) return
     drawnStep = step
     drawnDissolve = dissolve
@@ -175,37 +229,8 @@ class OniPixelSceneView(context: Context, appContext: AppContext) : ExpoView(con
     // An even viewport keeps the scene's centre on the view's centre, where the caller draws on top.
     val columns = 2 * ceil(width / scenePixel / 2).toInt()
     val rows = 2 * ceil(height / scenePixel / 2).toInt()
-    val left = sky.width / 2 - columns / 2
-    val top = sky.height / 2 - rows / 2
-    val shown = if (step < reveal.size) reveal[step] else Double.POSITIVE_INFINITY
-    val gone = dissolve.toDouble() / max(1, dissolveSteps)
-    val reach = hypot(columns / 2.0, rows / 2.0)
-    val pixels = IntArray(columns * rows)
-    for (y in 0 until rows) {
-      val sceneY = top + y
-      for (x in 0 until columns) {
-        val sceneX = left + x
-        // The reveal and the dissolve step in 2-px cells, the size of the mark's own cells.
-        val threshold = BAYER[((sceneY shr 1) and 3) * 4 + ((sceneX shr 1) and 3)]
-        if (dissolve > 0 && threshold < gone) continue
-        val distance = hypot((x - columns / 2).toDouble(), (y - rows / 2).toDouble()) / reach
-        if (distance + (threshold - 0.5) * revealEdge >= shown) {
-          pixels[y * columns + x] = hiddenColor
-          continue
-        }
-        val column = sceneX.coerceIn(0, sky.width - 1)
-        for (index in layers.indices.reversed()) {
-          val layer = layers[index]
-          val drop = layer.drops.getOrElse(step) { 0 }
-          val row = (sceneY - drop).coerceIn(0, layer.height - 1)
-          val pixel = layer.pixels[row * layer.width + column]
-          if (pixel ushr 24 != 0) {
-            pixels[y * columns + x] = pixel
-            break
-          }
-        }
-      }
-    }
+    val frame = Frame(columns, rows, sky, step, dissolve)
+    val pixels = IntArray(columns * rows) { pixelAt(it % columns, it / columns, frame) }
 
     val bitmap = output?.takeIf { it.width == columns && it.height == rows }
       ?: Bitmap.createBitmap(columns, rows, Bitmap.Config.ARGB_8888).also {
@@ -228,7 +253,7 @@ class OniPixelSceneView(context: Context, appContext: AppContext) : ExpoView(con
 
   private companion object {
     // Thresholds of the 4×4 ordered dither, in (0, 1).
-    val BAYER = doubleArrayOf(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0)
+    val BAYER = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
       .map { (it + 0.5) / 16 }
       .toDoubleArray()
   }
