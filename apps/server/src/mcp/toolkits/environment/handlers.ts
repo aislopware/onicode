@@ -114,6 +114,22 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   existing: McpServerEntry | undefined,
   projectId: ProjectId | undefined,
 ) {
+  const onlyEnabled =
+    server.command === undefined &&
+    server.url === undefined &&
+    server.args === undefined &&
+    server.env === undefined &&
+    server.headers === undefined;
+  // `existing` holds resolved secret values, so saving it back keeps its stored secrets.
+  if (onlyEnabled && existing?.transport !== undefined) {
+    return {
+      enabled: server.enabled ?? existing.enabled,
+      transport: existing.transport,
+    } satisfies McpServerConfig;
+  }
+  if (onlyEnabled && existing === undefined) {
+    return yield* invalid("No server by that name; give `command` or `url` to add one.");
+  }
   if ((server.command === undefined) === (server.url === undefined)) {
     return yield* invalid("Give either `command` or `url`.");
   }
@@ -163,7 +179,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
             ),
   );
   return {
-    enabled: server.enabled ?? true,
+    enabled: server.enabled ?? existing?.enabled ?? true,
     transport:
       server.command === undefined
         ? { type: "http" as const, url: server.url!, headers: variables }
@@ -176,25 +192,34 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   } satisfies McpServerConfig;
 });
 
-/** A project's entry: its own server, or with only `enabled`, a switch on the environment's. */
+/**
+ * A project's entry: its own server, or with only `enabled`, a switch on its own server when it
+ * has one, else on the environment's.
+ */
 const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(function* (
   server: McpServerInput,
   existing: McpServerProjectOverride | undefined,
   inherited: McpServerConfig | undefined,
   projectId: ProjectId | undefined,
 ) {
-  if (server.command !== undefined || server.url !== undefined) {
+  if (
+    server.command !== undefined ||
+    server.url !== undefined ||
+    existing?.transport !== undefined
+  ) {
     return yield* mcpServerConfig(server, existing, projectId);
   }
   if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
     return yield* invalid(
-      "Give `command` or `url`, or only `enabled` to switch the environment's.",
+      "Give `command` or `url`, or only `enabled` to switch the project's server or the environment's.",
     );
   }
   if (inherited === undefined) {
     return yield* invalid("The environment has no server by that name to switch.");
   }
-  return { enabled: server.enabled ?? true } satisfies McpServerProjectOverride;
+  return {
+    enabled: server.enabled ?? existing?.enabled ?? true,
+  } satisfies McpServerProjectOverride;
 });
 
 const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* (
