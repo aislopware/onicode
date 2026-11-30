@@ -5619,3 +5619,4 @@ de42051a87	take	taken as is; input-only loosening, wire-compatible
 dddeb6a72c	take	conflicts were Onicode's restructured scanner; applied upstream's openedFence→openedStandaloneBlock rename and HTML-block condition by hand
 68cf22b5f4	skip	Onicode's Android monochrome mark is its own oni art (bbox 118-314 of 432px, already inside the 66dp safe zone); upstream's PNG is T3's wordmark and Onicode has no export-android-icons.ts
 d2d4a5623e	take	took upstream's cgroup-aware idle gate for host CPU PSI (incl. cpu.max of ancestors) and readServerCpu in sample(); kept Onicode's decayed host idle for the load path, and decayed the PSI path's idle the same way so one idler window after a saturated minute keeps the warning (new test); kept Onicode's start-of-sample episode stamps
+fa44980f60	take	taken as is (display helper only, no schema change)
