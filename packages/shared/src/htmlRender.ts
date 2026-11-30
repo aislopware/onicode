@@ -514,9 +514,10 @@ function bootstrapMarkup(markup: string): string {
 }
 
 // Comments and raw text are blanked; other tags are kept, minus any `<` in their attribute values,
-// and declarations such as `<!doctype>` end at their first `>`.
+// and declarations such as `<!doctype>` end at their first `>`. A self-closed `<title/>` opens no
+// raw text, as in SVG (namespaces are not tracked); the slash of `data-base=/assets/>` is the value's.
 const NON_MARKUP = new RegExp(
-  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)[\s\S]*?(?:<\/\1(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)|$)|<plaintext(?![^\s/>])[\s\S]*$|(<\/?[a-z]${HTML_TAG_ATTRIBUTES}(?:>|$)|<[!?/][^>]*(?:>|$))`,
+  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)(?<!(?<!=\s*(?:[^\s"'>][^\s"'>]*)?)\/>)[\s\S]*?(?:<\/\1(?![^\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)|$)|<plaintext(?![^\s/>])[\s\S]*$|(<\/?[a-z]${HTML_TAG_ATTRIBUTES}(?:>|$)|<[!?/][^>]*(?:>|$))`,
   "gi",
 );
 
