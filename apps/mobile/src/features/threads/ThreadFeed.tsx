@@ -88,7 +88,7 @@ import {
 import type { ToolCallVisibility } from "@onicode/contracts/settings";
 import { encodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
 import { hasThreadLinks, parseThreadLinkHref, threadLinkRefs } from "@onicode/shared/threadLinks";
-import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@onicode/shared/promptLinks";
+import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@onicode/shared/promptLinks";
 import {
   parseComposerContextHref,
   collectComposerContextReferences,
@@ -449,7 +449,12 @@ function UserMessageCopyButton(props: {
     />
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
-  if (linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return button;
+  if (
+    linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
+    sanitizeLinkedPrompt(linkText).text.length === 0
+  ) {
+    return button;
+  }
   return (
     <Menu
       actions={USER_MESSAGE_COPY_MENU_ACTIONS.map((action) => ({
