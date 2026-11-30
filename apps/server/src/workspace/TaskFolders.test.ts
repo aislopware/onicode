@@ -1578,7 +1578,7 @@ it.live("restores a recorded repository the project stopped tracking as its work
           recreate: () => Effect.die("a checkout behind a link is never recreated"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "lies behind a link");
+      assert.include(refused.message, "lies behind a link");
     }),
   ),
 );
@@ -1640,7 +1640,7 @@ it.live("never rebuilds a missing plain project folder through a link on its way
           recreate: () => Effect.die("the repository's worktree is still there"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "lies behind a link");
+      assert.include(refused.message, "lies behind a link");
       assert.deepStrictEqual(yield* fileSystem.readDirectory(elsewhere), []);
 
       // A request that may not run the project's layout command rebuilds plainly, through the same guard.
@@ -1656,7 +1656,7 @@ it.live("never rebuilds a missing plain project folder through a link on its way
           recreate: () => Effect.die("the repository's worktree is still there"),
         })
         .pipe(Effect.flip);
-      assert.include(refusedWithoutCommands.detail, "lies behind a link");
+      assert.include(refusedWithoutCommands.message, "lies behind a link");
       assert.deepStrictEqual(yield* fileSystem.readDirectory(elsewhere), []);
 
       // A cleared layout command revoked while restore waits its turn still falls back through the guard.
@@ -1673,7 +1673,7 @@ it.live("never rebuilds a missing plain project folder through a link on its way
         revokeCreateCommand,
       );
       const refusedAfterRevoke = yield* Effect.flip(waiting);
-      assert.include(refusedAfterRevoke.detail, "lies behind a link");
+      assert.include(refusedAfterRevoke.message, "lies behind a link");
       assert.deepStrictEqual(yield* fileSystem.readDirectory(elsewhere), []);
     }),
   ),
