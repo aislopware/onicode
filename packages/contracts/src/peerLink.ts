@@ -86,6 +86,8 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
   message: Schema.String,
   /** The environment that answered at the addresses of the one the user picked, when one did. */
   answeredAs: Schema.optionalKey(Schema.String),
+  /** Node's TLS code when an address presented a certificate this machine rejected; waiting will not fix it. */
+  certificate: Schema.optionalKey(Schema.String),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 

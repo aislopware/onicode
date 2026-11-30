@@ -90,6 +90,12 @@ export const transportFailure = {
       code: "orchestration_error",
       message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
     }),
+  /** Its address answered with a certificate this machine rejects, so the token never left. */
+  certificateRejected: (rejected: string) =>
+    new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `${rejected} The call did not run there. Retrying will not help until the certificate is replaced or trusted on this machine: tell the user.`,
+    }),
   /** The peer answered the reachability check, then no session started. */
   sessionNotStarted: new OrchestratorMcpFailure({
     code: "orchestration_error",
@@ -121,18 +127,22 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
 }) {}
 
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
-  error.reason === "unreachable"
-    ? transportFailure.unreachable(error.message)
-    : new OrchestratorMcpFailure({
-        code:
-          error.reason === "unknown_link"
-            ? "invalid_request"
-            : error.reason === "expired" || error.reason === "incompatible"
-              ? "capability_denied"
-              : "orchestration_error",
-        message: error.message,
-      });
+const fromLinkError = (error: PeerLinkError) => {
+  if (error.reason === "unreachable") {
+    return error.certificate === undefined
+      ? transportFailure.unreachable(error.message)
+      : transportFailure.certificateRejected(error.message);
+  }
+  return new OrchestratorMcpFailure({
+    code:
+      error.reason === "unknown_link"
+        ? "invalid_request"
+        : error.reason === "expired" || error.reason === "incompatible"
+          ? "capability_denied"
+          : "orchestration_error",
+    message: error.message,
+  });
+};
 
 /** Not final, so a task already running there resumes once the beta is on there again. */
 const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({

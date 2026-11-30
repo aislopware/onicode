@@ -224,7 +224,11 @@ const probeFailure = (
   const unreachable = (message: string) => new PeerLinkError({ reason: "unreachable", message });
   const certificate = certificateErrorCode(error);
   if (certificate !== undefined) {
-    return unreachable(`${origin} presented a certificate this machine rejected (${certificate}).`);
+    return new PeerLinkError({
+      reason: "unreachable",
+      message: `${origin} presented a certificate this machine rejected (${certificate}).`,
+      certificate,
+    });
   }
   if (Cause.isTimeoutError(error)) {
     return unreachable(`${origin} did not answer within ${Duration.toSeconds(timeout)} seconds.`);
@@ -805,24 +809,39 @@ const make = Effect.gen(function* () {
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it. The
       // addresses race, so a silent one never delays one that answers.
-      const answered =
-        link.urls.length === 0
-          ? Option.none()
-          : yield* Effect.raceAll(
-              link.urls.map((url) =>
-                answersAs(url, environmentId).pipe(
-                  Effect.flatMap(Effect.fromOption),
-                  Effect.map((peer) => ({ url, peer })),
-                ),
-              ),
-            ).pipe(Effect.option);
-      if (Option.isNone(answered)) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-        });
-      }
-      const { url, peer } = answered.value;
+      const didNotAnswer = new PeerLinkError({
+        reason: "unreachable",
+        message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
+      });
+      if (link.urls.length === 0) return yield* didNotAnswer;
+      const { url, peer } = yield* Effect.raceAll(
+        link.urls.map((url) =>
+          probe(url).pipe(
+            Effect.filterOrFail(
+              (found) => found.environmentId === environmentId,
+              () => didNotAnswer,
+            ),
+            Effect.map((peer) => ({ url, peer })),
+          ),
+        ),
+      ).pipe(
+        // Every address failed. A rejected certificate stays rejected, so it is named
+        // apart from a peer that may only be asleep.
+        Effect.catchCause((cause) => {
+          const failures = cause.reasons.filter(Cause.isFailReason);
+          if (failures.length === 0 || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
+          const rejected = failures.find((failure) => failure.error.certificate !== undefined);
+          return Effect.fail(
+            rejected?.error.certificate === undefined
+              ? didNotAnswer
+              : new PeerLinkError({
+                  reason: "unreachable",
+                  message: `${link.label} could not be reached. ${rejected.error.message}`,
+                  certificate: rejected.error.certificate,
+                }),
+          );
+        }),
+      );
       // A link made before the peer had to fence linked work, or a peer moved
       // back to such a version, would carry work past those limits.
       if (!linkLimitsHold(peer)) {
