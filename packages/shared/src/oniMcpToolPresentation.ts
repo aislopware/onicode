@@ -410,6 +410,10 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
+  oni_thread_handoff: tool(
+    ["Ask", "Asking", "Asked", "to move this thread to another environment"],
+    "thread-update",
+  ),
   oni_environment_links: tool(
     ["List", "Listing", "Listed", "linked environments"],
     "environment-links",

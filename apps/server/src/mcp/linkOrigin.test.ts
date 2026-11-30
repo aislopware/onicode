@@ -16,6 +16,7 @@ import {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -181,6 +182,7 @@ const layerTools = Layer.mergeAll(
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(PeerForwarding.PeerForwarding)({}),
       Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+      HandoffTestkit.layerUnused,
       Layer.mock(ThreadImportService.ThreadImportService)({}),
       Layer.mock(PeerLinks.PeerLinks)({}),
       Layer.mock(ThreadSearch.ThreadSearch)({}),

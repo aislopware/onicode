@@ -23,6 +23,7 @@ import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -581,6 +582,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "The project was not found.",
           });
+        if (input.worktreePath !== undefined && input.bundle !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A bundle lands in a new worktree; omit worktreePath.",
+          });
         const worktreePath =
           input.worktreePath === undefined
             ? undefined
@@ -611,6 +617,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
+        const handoffs = yield* HandoffImport.HandoffImport;
+        const bundle = input.bundle;
+        const workspace =
+          bundle === undefined
+            ? undefined
+            : handoffs.applyBundle({
+                repoRoot: project.workspaceRoot,
+                handoffId: input.source.handoffId,
+                bundle,
+              });
         return yield* imports
           .importThread({
             ...input,
@@ -618,18 +634,20 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
+            ...(workspace === undefined ? {} : { workspace }),
           })
           .pipe(
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({
-                  code:
-                    error._tag === "ThreadImportProjectMismatchError" ||
-                    error._tag === "ThreadImportOtherLinkError"
-                      ? "invalid_request"
-                      : "orchestration_error",
-                  message: error.message,
-                }),
+            Effect.mapError((error) =>
+              error._tag === "OrchestratorMcpFailure"
+                ? error
+                : new OrchestratorMcpFailure({
+                    code:
+                      error._tag === "ThreadImportProjectMismatchError" ||
+                      error._tag === "ThreadImportOtherLinkError"
+                        ? "invalid_request"
+                        : "orchestration_error",
+                    message: error.message,
+                  }),
             ),
           );
       }),

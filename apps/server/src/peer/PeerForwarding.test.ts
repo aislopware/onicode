@@ -18,6 +18,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -278,6 +279,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           Layer.mock(PeerForwarding.PeerForwarding)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+          HandoffTestkit.layerUnused,
           Layer.mock(PeerLinks.PeerLinks)({}),
         ),
       ),
@@ -369,7 +371,10 @@ const makeLaptop = Effect.gen(function* () {
           waited: (_scope, _environmentId, waited) => Effect.succeed(waited),
         }),
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-        Layer.mock(ThreadImportService.ThreadImportService)({}),
+        Layer.merge(
+          Layer.mock(ThreadImportService.ThreadImportService)({}),
+          HandoffTestkit.layerUnused,
+        ),
       ),
     ),
     Layer.fresh,
