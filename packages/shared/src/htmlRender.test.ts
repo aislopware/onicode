@@ -107,6 +107,7 @@ describe("injectHtmlRenderBootstrap", () => {
     '<!-- note --!><meta name="viewport" content="width=600"><p>a --> b</p>',
     '<style-guide></style-guide><meta name="viewport" content="width=600">',
     '<meta content="<!--"><meta name="viewport" content="width=600">',
+    '<svg><title/><title data-x/><title a="x=y"/></svg><meta name="viewport" content="width=600">',
   ])("preserves a genuine viewport declaration: %s", (fragment) => {
     const injected = injectHtmlRenderBootstrap(fragment);
     expect(injected).not.toContain(

@@ -108,6 +108,7 @@ describe("HtmlRender", () => {
           `${quotedInText}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
           `<textarea style="background:url(${png})">Notes</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
+          `<svg><title data-x/></svg><svg><title data-x="a=b"/></svg>${commented}<img alt="after valueless" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
@@ -134,6 +135,7 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
       expect(prepared).toContain(`<textarea style="background:url(${pngUri})">Notes</textarea>`);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
+      expect(prepared).toContain(`${commented}<img alt="after valueless" src="${pngUri}">`);
       expect(prepared.replace(quotedInText, "")).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="oni-theme">'));
