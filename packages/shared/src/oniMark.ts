@@ -141,14 +141,3 @@ export const ONI_WORDMARKS = { oni: wordmark("oni"), onicode: wordmark("onicode"
 /** Cells a lockup of the mark and `text` spans. */
 export const oniLockupWidth = (text: OniWordmarkText) =>
   ONI_MARK_WIDTH + ONI_LOCKUP_GAP + ONI_WORDMARKS[text].width;
-
-const CODE_FROM = ONI_WORDMARKS.oni.width + LETTER_GAP;
-const CODE_ROWS = oniWordmarkRows("onicode").map((row) => row.slice(CODE_FROM));
-
-/** The "code" half on its own, for a row that drops it when "onicode" does not fit. */
-export const ONI_WORDMARK_CODE = {
-  width: CODE_ROWS[0]!.length,
-  /** Cells between "oni" and "code". */
-  gap: LETTER_GAP,
-  muted: oniPixelPath(CODE_ROWS, "m"),
-} as const;

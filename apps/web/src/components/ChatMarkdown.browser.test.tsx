@@ -5,6 +5,7 @@ import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
+import appIconUrl from "../../../../assets/prod/app-icon-tile.png";
 import { act, render } from "../../test/render";
 import "../index.css";
 
@@ -344,7 +345,7 @@ it("loads the <picture> source for the current theme", async () => {
 it("sizes a raw HTML image by width and height written with px units", async () => {
   setup();
   // An image the test server serves: a remote one can fail, and a broken image lays out its alt text.
-  const largeImage = `${window.location.origin}/splash-logo.png`;
+  const largeImage = new URL(appIconUrl, window.location.origin).href;
   await using screen = await render(
     <ChatMarkdown
       cwd={undefined}

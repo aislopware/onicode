@@ -24,6 +24,8 @@ export const BRAND_ASSET_PATHS = {
   androidNotificationIconPng: "apps/mobile/assets/android-notification-icon.png",
   mobileSplashIconPng: "apps/mobile/assets/splash-icon.png",
   widgetMarkSvg: "apps/mobile/assets/widget/OniMark.svg",
+  androidAgentActivityMarkXml:
+    "apps/mobile/modules/oni-agent-notifications/android/src/main/res/drawable/agent_activity_mark.xml",
 } as const;
 
 const NATIVE_CONTROLS = "apps/mobile/modules/oni-native-controls";

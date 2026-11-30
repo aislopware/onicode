@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } fr
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -15,14 +15,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { animateOniIdle, OniLockup, OniWordmarkCode } from "../OniMark";
 import { APP_STAGE_LABEL } from "../../branding";
-import {
-  ONI_LOCKUP_GAP,
-  ONI_MARK_WIDTH,
-  ONI_WORDMARK_CODE,
-  ONI_WORDMARKS,
-} from "@onicode/shared/oniMark";
 import { showsSidebarStageBackdrop, SidebarStageBackdrop } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -43,7 +36,6 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
@@ -63,10 +55,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
           />
         </div>
         <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-          {/* The scenery is the header's one accent; the mark and name on top of it only add clutter. */}
-          {onBackdrop ? null : <SidebarBrand />}
           {pillLabel ? (
-            <div className="flex h-7 items-center pl-1">
+            <div className="ml-1 flex h-7 items-center md:ml-[var(--workspace-titlebar-content-left)]">
               <Badge data-environment-identification="pill" size="sm" variant="secondary">
                 {pillLabel}
               </Badge>
@@ -85,31 +75,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
     </div>
   );
 });
-
-export function SidebarBrandWidthProbe({
-  onWidthChange,
-}: {
-  onWidthChange: (width: number) => void;
-}) {
-  const observeWidth = (probe: HTMLDivElement) => {
-    return observeResize(probe, ([entry]) => {
-      if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
-    });
-  };
-
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
-      ref={observeWidth}
-    >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark />
-        <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" />
-      </div>
-    </div>
-  );
-}
 
 function HistoryNavigationButton({
   direction,
@@ -146,61 +111,6 @@ function HistoryNavigationButton({
       <Icon className="size-3.5" />
     </SharedTooltipTrigger>
   );
-}
-
-// The lockups are one pixel per cell, so their widths are their cell counts.
-const BRAND_FULL_WIDTH =
-  ONI_MARK_WIDTH +
-  ONI_LOCKUP_GAP +
-  ONI_WORDMARKS.oni.width +
-  ONI_WORDMARK_CODE.gap +
-  ONI_WORDMARK_CODE.width;
-
-/**
- * Shows "code" only when the whole row still fits with it. Measured, not left to flex: a brand that
- * grows into spare room leaves a gap before its neighbours at every width between the two forms.
- */
-function fitSidebarBrand(brand: HTMLElement | null) {
-  const row = brand?.parentElement;
-  // React calls a ref with null on detach when it returned no cleanup.
-  if (!brand || !row) return;
-  const stopIdle = animateOniIdle(brand);
-  const stopFit = observeResize(row, () => {
-    const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-    let needed = BRAND_FULL_WIDTH + Number.parseFloat(getComputedStyle(brand).marginLeft);
-    for (const sibling of row.children) {
-      if (sibling !== brand) needed += (sibling as HTMLElement).offsetWidth + gap;
-    }
-    brand.toggleAttribute("data-full", needed <= row.clientWidth);
-  });
-  return () => {
-    stopFit();
-    stopIdle?.();
-  };
-}
-
-/** "onicode" when the row has room for it beside everything else, "oni" when it does not. */
-function SidebarBrand() {
-  const gt = useGT();
-  return (
-    <Link
-      aria-label={gt("Onicode home")}
-      className="group/brand relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 shrink-0 items-center rounded-md text-foreground outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex"
-      ref={fitSidebarBrand}
-      to="/"
-    >
-      <SidebarBrandMark />
-      <OniWordmarkCode
-        aria-hidden
-        className="hidden h-3.5 w-auto shrink-0 group-data-full/brand:block"
-        style={{ marginLeft: ONI_WORDMARK_CODE.gap }}
-      />
-    </Link>
-  );
-}
-
-function SidebarBrandMark() {
-  return <OniLockup aria-hidden className="h-3.5 w-auto shrink-0" text="oni" />;
 }
 
 function SidebarUtilityItem({
