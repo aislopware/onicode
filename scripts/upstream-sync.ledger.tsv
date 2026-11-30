@@ -5432,3 +5432,4 @@ bf53e68538	take	taken as is
 1718e35111	take	kept Onicode's extra raw-input path keys and viewedImagePath in the read case; paths untrimmed for all keys, labels trimmed
 b2d6cf46f5	take	scenario uses ControlOrMeta+p for the desktop target
 c0761f30d6	take	taken as is
+2ae21f6f5b	take	kept Onicode's single-parse displayedPlanMarkdown (one parse per streamed delta); adopted upstream's planHeadings generator inside it
