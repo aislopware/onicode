@@ -156,6 +156,8 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
 
 /** Overload covers both CPU and storage stalls, which share one title. */
 const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
+const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
+  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
 const KIND_ICONS = { memory: MemoryStickIcon, disk: HardDriveIcon, cpu: CpuIcon };
 
@@ -226,7 +228,9 @@ function KindExplanations(props: {
   const locale = useFormattingLocale();
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
-      <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      {startsTitleGroup(props.kinds, index) ? (
+        <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+      ) : null}
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
         {kindExplanation(gt, kind, props.pressure, locale, messages)}
       </p>
@@ -251,7 +255,7 @@ function MachinesDetails(props: {
           <p className="truncate text-xs font-medium">{entry.label}</p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
-              {entry.kinds.map((kind) => kindTitle(gt, kind, null)).join(" · ")}
+              {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
             </p>
           ) : null}
           <AgentList

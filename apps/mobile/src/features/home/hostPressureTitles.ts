@@ -21,6 +21,9 @@ export function hostPressureAlertKind(alert: HostPressureAlert): "memory" | "dis
 /** Overload covers both CPU and storage stalls, which share one title. */
 const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 
+export const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
+  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
+
 export function machinesTitle(gt: GT, strained: ReadonlyArray<StrainedHost>): string {
   const count = strained.length;
   const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));

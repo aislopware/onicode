@@ -34,7 +34,7 @@ import type { StrainedHost } from "../../state/host-pressure-alert";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
-import { kindTitle, machinesTitle } from "./hostPressureTitles";
+import { kindTitle, machinesTitle, startsTitleGroup } from "./hostPressureTitles";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -126,9 +126,11 @@ function SingleMachineDetails(props: { readonly entry: StrainedHost }) {
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind) => (
+      {props.entry.kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          <WarningTitle title={kindTitle(gt, kind, null)} />
+          {startsTitleGroup(props.entry.kinds, index) ? (
+            <WarningTitle title={kindTitle(gt, kind, null)} />
+          ) : null}
           <AppText textRole="caption" className="text-foreground-muted">
             {kindExplanation(gt, kind, pressure, locale, resolve)}
           </AppText>
@@ -153,9 +155,9 @@ function MachinesDetails(props: {
   return (
     <>
       <WarningTitle title={machinesTitle(gt, props.strained)} />
-      {kinds.map((kind) => (
+      {kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {kinds.length > 1 ? (
+          {kinds.length > 1 && startsTitleGroup(kinds, index) ? (
             <AppText textRole="footnote" className="text-foreground">
               {kindTitle(gt, kind, null)}
             </AppText>
@@ -183,7 +185,7 @@ function MachinesDetails(props: {
               </AppText>
               {kinds.length > 1 ? (
                 <AppText textRole="caption" className="text-foreground-muted">
-                  {entry.kinds.map((kind) => kindTitle(gt, kind, null)).join(" · ")}
+                  {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
                 </AppText>
               ) : null}
             </View>
