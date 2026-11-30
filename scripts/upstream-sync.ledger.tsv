@@ -5585,3 +5585,4 @@ d57649b83f	take	taken as is
 b23b6ff6fc	take	taken as is
 7380d2a73e	take	taken as is
 4a4e2822ff	take	taken as is
+df1448ed36	take	taken; handler fitted to Onicode's render-prop Toggle that stays focusable when unavailable (aria-disabled)
