@@ -792,6 +792,8 @@ function scanMarkdown(
   let pieceLines = 0;
   let chars = 0;
   let closes: ((line: string) => boolean) | null = null;
+  // The content column of the list item whose fence `closes` tracks; 0 outside such a fence.
+  let listFenceIndent = 0;
   let openedStandaloneBlock = false;
   // A cut line is outside every list and paragraph, so a resumed scan starts with neither.
   // The outermost list item's content column; a line indented less is outside every item.
@@ -892,12 +894,22 @@ function scanMarkdown(
     const sourceLine = textLines[index] ?? "";
     const line = knownLines && offset === 0 ? sourceLine.replace(/^\uFEFF/u, "") : sourceLine;
     const inFrontmatter = offset < frontmatter;
-    const blockBefore = closes;
     const blank = BLANK_LINE.test(line);
     const whitespace = /^[ \t]*/.exec(line)![0];
     const indent = indentationColumn(whitespace);
     if (emptyListItem && (blank || indent < listContentIndent)) listContentIndent = Infinity;
     emptyListItem = false;
+    const continued = whitespace.includes("\t")
+      ? " ".repeat(indent) + line.slice(whitespace.length)
+      : line;
+    // A line indented less than a list item's content ends the item, and with it any fence in it.
+    if (closes && listFenceIndent && !blank && indent < listFenceIndent) {
+      closes = null;
+      listFenceIndent = 0;
+      afterHeading = true;
+      resetFlow(index);
+    }
+    const blockBefore = closes;
     const dedented = indent < listContentIndent;
     let handledAsFootnote = false;
     let interruptedFootnote = false;
@@ -914,8 +926,9 @@ function scanMarkdown(
       // Masked to blank lines, so nothing inside is a cut, a block or a definition.
       openedStandaloneBlock = false;
     } else if (closes !== null) {
-      if (closes(line)) {
+      if (closes(continued)) {
         closes = null;
+        listFenceIndent = 0;
         closedBlock = true;
         resetFlow(index + 1);
       }
@@ -991,6 +1004,8 @@ function scanMarkdown(
           activeFootnote = { label, offset, lines: [line] };
         }
         pendingFootnoteBlanks = [];
+        if (dedented) listContentIndent = Infinity;
+        paragraphOpen = false;
         openedStandaloneBlock = false;
         handledAsFootnote = true;
       } else {
@@ -1008,7 +1023,56 @@ function scanMarkdown(
           !afterQuote &&
           listContentIndent === Infinity &&
           SETEXT_UNDERLINE.test(line);
-        const closer = blockCloser(line);
+        const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
+        const thematicBreak = THEMATIC_BREAK.test(line);
+        const contentColumn = dedented ? 0 : listContentIndent;
+        const canStartBlock = indent - contentColumn <= 3;
+        const content = canStartBlock ? line.slice(whitespace.length) : "";
+        const item = thematicBreak ? null : LIST_ITEM.exec(content);
+        const marker = item?.[1];
+        let itemContent = item ? content.slice(item[0].length) : "";
+        const itemIsEmpty = BLANK_LINE.test(itemContent);
+        const markerKind = marker?.at(-1);
+        const continuesList =
+          dedented && listContentIndent !== Infinity && markerKind === listMarker;
+        const opensItem: boolean =
+          item !== null &&
+          (!paragraphOpen ||
+            continuesList ||
+            (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
+        let startsIndentedCode = false;
+        let itemFenceIndent = 0;
+        if (item && opensItem) {
+          const markerEnd = indent + item[1]!.length;
+          const paddedColumn = indentationColumn(item[2]!, markerEnd);
+          emptyListItem = dedented && itemIsEmpty;
+          // Empty items and items starting with indented code use one column of padding.
+          startsIndentedCode = paddedColumn - markerEnd > 4;
+          if (dedented) {
+            listContentIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : paddedColumn;
+            listMarker = markerKind!;
+          }
+          const nestedMarkers = NESTED_LIST_MARKERS.exec(itemContent)?.[0] ?? "";
+          itemContent = itemContent.slice(nestedMarkers.length);
+          if (!startsIndentedCode) itemFenceIndent = indentationColumn(nestedMarkers, paddedColumn);
+        } else if (
+          dedented &&
+          !blank &&
+          (!paragraphOpen || afterBlankLine || afterStandaloneBlock || opensNonParagraph(line))
+        ) {
+          // Dedented prose can still be a lazy continuation until a block boundary.
+          listContentIndent = Infinity;
+        }
+        const listCloser =
+          itemFenceIndent && FENCE_OPEN.test(itemContent) ? blockCloser(itemContent) : null;
+        listFenceIndent = listCloser ? itemFenceIndent : 0;
+        const closer = listCloser
+          ? (next: string) => listCloser(next.slice(itemFenceIndent))
+          : blockCloser(line);
+        openedStandaloneBlock =
+          Boolean(listCloser) ||
+          (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
+          (line.startsWith("<") && SPANNING_BLOCKS.some(([open]) => open.test(line)));
         closes = closer ?? null;
         closedBlock = closer === null;
         if (
@@ -1050,54 +1114,11 @@ function scanMarkdown(
           if (index === flowStart || htmlStarts?.has(index)) closes = closesAtBlankLine;
           else if (index >= parsedThrough) ambiguousHtml = true;
         }
-        const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
-        const fence = FENCE_OPEN.test(line);
-        // Fence tracking ignores lists, so it finds the real end of a fence indented two or more
-        // spaces only when that fence is outside every list item.
-        openedStandaloneBlock =
-          (fence && (dedented || /^ ?[`~]/.test(line))) ||
-          (line.startsWith("<") && SPANNING_BLOCKS.some(([open]) => open.test(line)));
-        const thematicBreak = THEMATIC_BREAK.test(line);
-        const contentColumn = dedented ? 0 : listContentIndent;
-        const canStartBlock = indent - contentColumn <= 3;
-        const content = canStartBlock ? line.slice(whitespace.length) : "";
-        const item = thematicBreak ? null : LIST_ITEM.exec(content);
-        const marker = item?.[1];
-        let itemContent = item ? content.slice(item[0].length) : "";
-        const itemIsEmpty = BLANK_LINE.test(itemContent);
-        const markerKind = marker?.at(-1);
-        const continuesList =
-          dedented && listContentIndent !== Infinity && markerKind === listMarker;
-        const opensItem: boolean =
-          item !== null &&
-          (!paragraphOpen ||
-            continuesList ||
-            (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
         if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
           // An ordered list can interrupt a paragraph only when it starts at 1.
           if (afterPlainProse && item && !opensItem) knownLines.set(index + 1, "paragraph");
           if (afterPlainProse && SETEXT_EQUALS.test(line)) closedBlock = true;
           plainProse = !item && (startsDedentedBlock || afterPlainProse) && PLAIN_PROSE.test(line);
-        }
-        let startsIndentedCode = false;
-        if (item && opensItem) {
-          const markerEnd = indent + item[1]!.length;
-          const paddedColumn = indentationColumn(item[2]!, markerEnd);
-          emptyListItem = dedented && itemIsEmpty;
-          // Empty items and items starting with indented code use one column of padding.
-          startsIndentedCode = paddedColumn - markerEnd > 4;
-          if (dedented) {
-            listContentIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : paddedColumn;
-            listMarker = markerKind!;
-          }
-          itemContent = itemContent.replace(NESTED_LIST_MARKERS, "");
-        } else if (
-          dedented &&
-          !blank &&
-          (afterBlankLine || afterStandaloneBlock || opensNonParagraph(line))
-        ) {
-          // Dedented prose can still be a lazy continuation until a block boundary.
-          listContentIndent = Infinity;
         }
         // A definition cannot interrupt a paragraph, so it follows a blank line, a heading,
         // a closing code fence or another definition.
@@ -1139,6 +1160,7 @@ function scanMarkdown(
           !blank &&
           !startsDefinition &&
           !setextHeading &&
+          !(paragraphOpen && !dedented && SETEXT_UNDERLINE.test(content)) &&
           closes === null &&
           (canStartBlock || paragraphOpen) &&
           (item && opensItem

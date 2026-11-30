@@ -5653,3 +5653,4 @@ dcf2dee90a	take	taken as is
 8c4008f17f	take	taken as is
 2b06e1e872	take	kept Onicode's .js subpaths (package exports)
 fa51871bc0	take	guide paths use NonBlankString instead of NonEmptyString: older clients (trim + non-blank) still decode every saved guide
+1a7fe44843	take	applied by hand to Onicode's resumable scanner
