@@ -5258,3 +5258,4 @@ d0c6ead08c	take	taken as is
 301003aaed	take	taken; test keeps upstream's whitespace-only atom beside Onicode's singlePage-backed diffAtom (the cached atom cannot swap pages between tests)
 97e6f38fdb	take	taken as is
 35d24a9707	take	adapted: DocumentText VERSION 40->41 (extractor output changes; also covers 42a56fca46 and 3709ef490c in this batch); EPUB case merged with Onicode's heading row
+bf9e985109	take	taken as is
