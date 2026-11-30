@@ -5431,3 +5431,4 @@ bf53e68538	take	taken as is
 5cf31f265c	take	adopted upstream's draw:layer hiding and ODF_OFF_SCREEN_DISPLAY over Onicode's inline printer regex; kept Onicode's xml() parameters (odfHiddenLayers added as 5th)
 1718e35111	take	kept Onicode's extra raw-input path keys and viewedImagePath in the read case; paths untrimmed for all keys, labels trimmed
 b2d6cf46f5	take	scenario uses ControlOrMeta+p for the desktop target
+c0761f30d6	take	taken as is
