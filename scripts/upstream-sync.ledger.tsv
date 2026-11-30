@@ -5478,3 +5478,4 @@ b60cbfc74d	take	taken as is
 0dfb523c70	take	taken as is
 746bf1b753	take	taken as is
 2a875b20dc	take	test only: kept Onicode's identical isFocused guard (01ae87572c) and its comments; adopted upstream's regression test (isFocused reset in renderScreen)
+3807f8d47e	skip	edits upstream's unref helper test, not ported in b7635d253c; Onicode's own unref test already checks SigPnd/ShdPnd instead of the S state
