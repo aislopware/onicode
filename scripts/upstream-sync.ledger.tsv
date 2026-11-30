@@ -5362,3 +5362,4 @@ a6c4d64014	take	taken; doc keeps 'desktop one' wording
 70cb73f869	take	kept Onicode's shared terminalOutputPlainText stripper (also covers 8-bit C1 forms); added upstream's open-trailing-escape rule as a pre-pass, since the shared generic clause would leave an open CSI's parameters as text
 d7e01c3c70	take	taken as is
 628b4dc7b8	take	resolved against Onicode's queue imports and markdownMathRanges; GuestMessageName import dropped (guest links removed)
+ee52667c69	take	adapted: kept Onicode's summary read and deferred row (useLinkedIssueSummary carries assignees); test assignees moved onto Onicode's shared liveDetail fixture, cleared on completedDetail

@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@onicode/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MessageSquareIcon } from "~/icons";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -21,7 +21,10 @@ import {
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowLines,
 } from "../pullRequest/PullRequestListRow";
-import { PullRequestActorLabel } from "../pullRequest/pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+} from "../pullRequest/pullRequestPresentation";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -44,6 +47,7 @@ function LinkedIssueRowImpl({
   deferRead?: boolean;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const { seen, ref } = useSeenOnce(deferRead);
   const detail = useLinkedIssueSummary(
     threadRef.environmentId,
@@ -90,6 +94,42 @@ function LinkedIssueRowImpl({
         <span aria-hidden>{detail.commentCount}</span>
       </span>
     ) : null;
+  const assignedActors = detail?.assignees ?? [];
+  const [firstAssignee] = assignedActors;
+  const assigneeLabel = firstAssignee
+    ? gt("Assignees: {names}", {
+        names: new Intl.ListFormat(locale).format(
+          assignedActors.map((assignee) => assignee.name || assignee.login),
+        ),
+      })
+    : undefined;
+  const assignees = firstAssignee ? (
+    <SharedTooltipTrigger
+      render={
+        <span role="img" aria-label={assigneeLabel} className="flex shrink-0 items-center gap-1" />
+      }
+      label={assigneeLabel}
+      disabled={mountScope === "sidebar-tooltip"}
+    >
+      <span className="flex items-center -space-x-1">
+        {assignedActors.slice(0, 3).map((assignee) => (
+          <PullRequestActorAvatar
+            key={assignee.login}
+            actor={assignee}
+            className="ring-1 ring-background"
+          />
+        ))}
+      </span>
+      {assignedActors.length > 3 ? <span aria-hidden>+{assignedActors.length - 3}</span> : null}
+    </SharedTooltipTrigger>
+  ) : null;
+  const status =
+    assignees || comments ? (
+      <>
+        {assignees}
+        {comments}
+      </>
+    ) : null;
   const trackerIcon = (
     <trackerPresentation.Icon
       role="img"
@@ -103,7 +143,7 @@ function LinkedIssueRowImpl({
       <PullRequestRowLines
         number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{link.displayKey}</span>}
         title={title}
-        status={comments}
+        status={status}
         meta={
           <>
             {detail?.author ? (
@@ -134,7 +174,7 @@ function LinkedIssueRowImpl({
           {link.displayKey}
         </span>
         {trackerIcon}
-        {comments}
+        {status}
       </div>
     </div>
   ) : (

@@ -241,7 +241,11 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
       createdAt: issue.linkedAt,
       updatedAt: issue.linkedAt,
       closedAt: null,
-      assignees: [],
+      assignees: ["Alex Chen", "Jules Park", "Maya Ito", "Kit Ross"].map((name) => ({
+        login: name.split(" ")[0]!.toLowerCase(),
+        name,
+        avatarUrl: null,
+      })),
       labels: [],
       commentCount: 3,
       projectTitle: "render",
@@ -290,6 +294,7 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
       url: completed.url,
       title: completed.title,
       state: { category: "closed", closeReason: "completed", name: "Done" },
+      assignees: [],
       capabilities: { ...liveDetail.capabilities, linkedPullRequests: false },
       body: "",
       linkedPullRequests: [],
@@ -387,6 +392,17 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
       .getByRole("region", { name: "Linked items" })
       .getByRole("link", { name: issueName });
     await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
+    await expect
+      .element(
+        issueRow.getByRole("img", {
+          name: "Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross",
+        }),
+      )
+      .toBeVisible();
+    await issueRow.getByRole("img", { name: /^Assignees:/ }).hover();
+    await expect
+      .element(page.getByText("Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross"))
+      .toBeVisible();
     await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
     await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
     await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
