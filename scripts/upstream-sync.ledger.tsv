@@ -5667,3 +5667,4 @@ fbf208c9a9	take	kept Onicode's preferredRemoteUrl (already covers github: shorth
 10fb3fbcaa	take	adopted explicit-undefined search; kept surrogate-safe truncation and whole repository/selectedHost; tests into the browser route test
 0fc5af022a	skip	already fixed in Onicode: WorkflowAgentLinks tracks the wait's runId across waits (kept Onicode's: it also follows later continuations in owed's waits); the case is covered by 'a turn a restart continued there is followed to its continuation's reply'
 f9ebc3ed29	take	kept Onicode's graphemeFloor cuts (already grapheme-aware); took the astral-mark tests, which pass unchanged
+d7a0bf6323	take	adapted: kept Onicode's read-branch push source (covers upstream's expectedBranch ref), eval world drops upstream's unpushed refusal Onicode removed, budget remeasured

@@ -4702,6 +4702,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Refresh first so the branch, upstream and divergence reads below stay close together.
     yield* refreshStatusUpstream(cwd);
     const details = yield* readStatusDetailsRemote(cwd, false, false);
+    if (options?.expectedBranch !== undefined && details.branch !== options.expectedBranch) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.pushCurrentBranch",
+          cwd,
+          args: ["push"],
+        }),
+        detail: `${options.expectedBranch} is no longer checked out at ${cwd}. Nothing was pushed.`,
+      });
+    }
     const branch = details.branch ?? fallbackBranch;
     // The branch read above, not live HEAD: a checkout during the push would publish its commits.
     const source = details.branch === null ? "HEAD" : `refs/heads/${details.branch}`;
