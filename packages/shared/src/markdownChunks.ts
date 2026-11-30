@@ -792,7 +792,7 @@ function scanMarkdown(
   let pieceLines = 0;
   let chars = 0;
   let closes: ((line: string) => boolean) | null = null;
-  let openedFence = false;
+  let openedStandaloneBlock = false;
   // A cut line is outside every list and paragraph, so a resumed scan starts with neither.
   // The outermost list item's content column; a line indented less is outside every item.
   let listContentIndent = Infinity;
@@ -912,7 +912,7 @@ function scanMarkdown(
     }
     if (inFrontmatter) {
       // Masked to blank lines, so nothing inside is a cut, a block or a definition.
-      openedFence = false;
+      openedStandaloneBlock = false;
     } else if (closes !== null) {
       if (closes(line)) {
         closes = null;
@@ -991,7 +991,7 @@ function scanMarkdown(
           activeFootnote = { label, offset, lines: [line] };
         }
         pendingFootnoteBlanks = [];
-        openedFence = false;
+        openedStandaloneBlock = false;
         handledAsFootnote = true;
       } else {
         const continuesTable: boolean =
@@ -1050,11 +1050,13 @@ function scanMarkdown(
           if (index === flowStart || htmlStarts?.has(index)) closes = closesAtBlankLine;
           else if (index >= parsedThrough) ambiguousHtml = true;
         }
-        const afterFence = afterHeading && openedFence && dedented;
+        const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
         const fence = FENCE_OPEN.test(line);
         // Fence tracking ignores lists, so it finds the real end of a fence indented two or more
         // spaces only when that fence is outside every list item.
-        openedFence = fence && (dedented || /^ ?[`~]/.test(line));
+        openedStandaloneBlock =
+          (fence && (dedented || /^ ?[`~]/.test(line))) ||
+          (line.startsWith("<") && SPANNING_BLOCKS.some(([open]) => open.test(line)));
         const thematicBreak = THEMATIC_BREAK.test(line);
         const contentColumn = dedented ? 0 : listContentIndent;
         const canStartBlock = indent - contentColumn <= 3;
@@ -1092,7 +1094,7 @@ function scanMarkdown(
         } else if (
           dedented &&
           !blank &&
-          (afterBlankLine || afterFence || opensNonParagraph(line))
+          (afterBlankLine || afterStandaloneBlock || opensNonParagraph(line))
         ) {
           // Dedented prose can still be a lazy continuation until a block boundary.
           listContentIndent = Infinity;
@@ -1226,7 +1228,7 @@ function scanMarkdown(
       pieceLines = 0;
       chars = 0;
       closes = null;
-      openedFence = false;
+      openedStandaloneBlock = false;
       listContentIndent = Infinity;
       listMarker = "";
       emptyListItem = false;
@@ -1252,7 +1254,10 @@ function scanMarkdown(
       !inFrontmatter &&
       !handledAsFootnote &&
       closes === null &&
-      (openedFence || setextHeading || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
+      (openedStandaloneBlock ||
+        setextHeading ||
+        ATX_HEADING.test(line) ||
+        THEMATIC_BREAK.test(line));
     offset += sourceLine.length + 1;
     linesBefore++;
   }
