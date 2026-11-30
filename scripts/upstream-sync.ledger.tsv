@@ -5497,3 +5497,4 @@ c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompa
 452355aa87	take	CONFLICT: adopted upstream's remote-first status read and skip ladder (working-tree scan only when behind); kept Onicode's pullCurrentBranchWhenIdle through GitWorkflowService (serializes with agents and scheduled tasks)
 8c359ea727	take	taken as is
 8766e9d843	take	test CONFLICT on imports only: kept Onicode's imports, added EnvironmentShellState and upstream's history family in the harness; source merged cleanly
+95b3b26647	take	CONFLICT: adopted single-pass knip-check, export-workspace filter and verdict cache, hand-ported into Onicode's TS7 native preprocessor; knip 6.34 patch/lockfile not ported (Onicode on 6.48); knip --cache verified on 6.48 (in-file, cross-file, config-import probes); EXPORT_WORKSPACES adds provider-command-code
