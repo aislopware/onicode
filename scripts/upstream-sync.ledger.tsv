@@ -5359,3 +5359,4 @@ a6c4d64014	take	taken; doc keeps 'desktop one' wording
 69f053811e	take	adapted: provider-update pill takes the row inset; host-pressure warning kept Onicode's icon-row item (not a full-width pill), so no inset there
 40e9bb30ef	take	taken as is
 9aa935930e	take	translations resolved against Onicode's renamed busy-host key
+70cb73f869	take	kept Onicode's shared terminalOutputPlainText stripper (also covers 8-bit C1 forms); added upstream's open-trailing-escape rule as a pre-pass, since the shared generic clause would leave an open CSI's parameters as text
