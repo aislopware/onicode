@@ -89,7 +89,9 @@ export function AppRouteModal({
     inputWhileClosingRef.current?.stop.abort();
     inputWhileClosingRef.current = null;
   };
-  const close = () => {
+  const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);
+  const close = (reason: DialogPrimitive.Root.ChangeEventReason | null = null) => {
+    closeReasonRef.current = reason;
     // Base UI returns focus once the exit animation ends. The closing key or press is past
     // the window's capture phase, so only later input counts.
     const watch: CloseWatch = { seen: false, stop: new AbortController(), returnOnUnmount: false };
@@ -108,8 +110,8 @@ export function AppRouteModal({
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
-  // On close, return focus to the opener only after a keyboard close; after a pointer close it
-  // would paint a focus ring.
+  // On close, return focus to the opener only after a keyboard close (Esc, or a shortcut that
+  // closes through `actionsRef`); after a pointer close it would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
   // Read the opener's area now: the page under the modal may unmount and take it along. With
   // nothing focused there is no opener; Base UI would send focus to the page's first control.
@@ -188,7 +190,7 @@ export function AppRouteModal({
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
-        close();
+        close(details.reason);
       }}
       onOpenChangeComplete={(nextOpen) => {
         // Shown again after a skipped close: the close it was finishing is over.
@@ -235,7 +237,9 @@ export function AppRouteModal({
                 return false;
               }
               const element = opener?.returnTo;
-              if (closeType !== "keyboard" || !element || !watch) {
+              const keyboardClose =
+                closeType === "keyboard" || closeReasonRef.current === "imperative-action";
+              if (!keyboardClose || !element || !watch) {
                 stopWatch();
                 return false;
               }
