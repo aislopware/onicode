@@ -56,6 +56,8 @@ carries obu's commands, beside the session Playwright already holds.
   a webview as the app window could show, and repeats the page across any
   larger capture. The server captures a larger clip as tiles within the painted
   size and joins them ([`pngTiles`](../../apps/server/src/preview/pngTiles.ts)).
+  Tiles are always PNG; a JPEG or WebP capture is encoded from the joined image
+  by a canvas in the page's isolated world, as the server has no image encoder.
   Tiles step by CSS pixels that are whole output pixels too, so they meet
   without a seam at a fractional ratio. A clip is refused before any tile is
   taken when no such step exists, when the joined image, held whole in memory,

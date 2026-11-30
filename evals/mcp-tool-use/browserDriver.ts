@@ -52,6 +52,16 @@ const schemaOf = (tool: string) => {
 };
 // The captured release decides what `vision` takes, so a case fails on a driver that lacks it.
 const visionFields = new Set(Object.keys(schemaOf("vision")));
+// What `file` would print for each format obu writes.
+const PNG = { cdp: "png", ext: "png", file: "PNG image data" };
+const JPEG = { cdp: "jpeg", ext: "jpg", file: "JPEG image data" };
+const WEBP = { cdp: "webp", ext: "webp", file: "RIFF (little-endian) data, Web/P image" };
+const SHOT_FORMATS: Readonly<Record<string, typeof PNG>> = {
+  png: PNG,
+  jpg: JPEG,
+  jpeg: JPEG,
+  webp: WEBP,
+};
 const runAction = schemaOf("run").steps;
 const visionIsRunStep = JSON.stringify(runAction ?? null).includes('"vision"');
 
@@ -126,11 +136,26 @@ export const browserDriverResult = (
     if (typeof step.path !== "string" || step.path === "") {
       return { text: `screenshot${of}`, isError: false };
     }
-    if (!step.path.toLowerCase().endsWith(".png")) {
-      return failed(`vision path must end in .png, got '${step.path}'`);
+    // obu's shot_format: `format`, else the path's extension, and the two must agree.
+    const extension = /\.([a-z]+)$/i.exec(step.path)?.[1]?.toLowerCase();
+    const named = extension === undefined ? undefined : SHOT_FORMATS[extension];
+    const asked =
+      typeof step.format === "string" && step.format !== ""
+        ? SHOT_FORMATS[step.format.toLowerCase()]
+        : undefined;
+    if (typeof step.format === "string" && step.format !== "" && asked === undefined) {
+      return failed(`unknown vision format '${step.format}' (use png, jpeg, or webp)`);
+    }
+    if (asked !== undefined && asked !== named) {
+      return failed(
+        `vision path must end in .${asked.ext} for format ${asked.cdp}, got '${step.path}'`,
+      );
+    }
+    if (named === undefined) {
+      return failed(`vision path must end in .png, .jpg, .jpeg or .webp, got '${step.path}'`);
     }
     const file = step.path.startsWith("/") ? step.path : `${world.cwd}/${step.path}`;
-    state.saved.push(`${file} (PNG image data, ${width} x ${height})`);
+    state.saved.push(`${file} (${named.file}, ${width} x ${height})`);
     return {
       text: `screenshot saved to ${file} (${width}x${height} px, ${Math.round((width * height) / 40_000)} KB)${of}`,
       isError: false,
