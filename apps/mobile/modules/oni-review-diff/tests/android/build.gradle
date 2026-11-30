@@ -14,6 +14,7 @@ repositories {
 configurations {
   compiler
   androidTestAars
+  robolectricRuntimeJars { transitive = false }
 }
 
 dependencies {
@@ -26,6 +27,9 @@ dependencies {
   }
   // Compile against the same API used by @Config(sdk = [35]), without a local Android SDK.
   testImplementation 'org.robolectric:android-all:15-robolectric-12650502'
+  // Robolectric 4.16.1's own jar for SDK 35. Robolectric fetches it itself at run time with no
+  // retry, and Maven Central's 429s failed CI; Gradle retries, caches it, and the tests run offline.
+  robolectricRuntimeJars 'org.robolectric:android-all-instrumented:15-robolectric-13954326-i7'
   androidTestAars 'androidx.test:monitor:1.8.0@aar'
   androidTestAars 'androidx.test.espresso:espresso-idling-resource:3.7.0@aar'
   testImplementation files(layout.buildDirectory.dir('android-test-jars').map {
@@ -96,8 +100,16 @@ tasks.register('compileRegression', JavaExec) {
   }
 }
 
+def robolectricJarsDir = layout.buildDirectory.dir('robolectric-jars')
+tasks.register('copyRobolectricRuntimeJars', Sync) {
+  from configurations.robolectricRuntimeJars
+  into robolectricJarsDir
+}
+
 test {
-  dependsOn 'compileRegression'
+  dependsOn 'compileRegression', 'copyRobolectricRuntimeJars'
+  systemProperty 'robolectric.offline', 'true'
+  systemProperty 'robolectric.dependency.dir', robolectricJarsDir.get().asFile.absolutePath
   testClassesDirs = files(layout.buildDirectory.dir('regression'))
   classpath = files(testClassesDirs, configurations.testRuntimeClasspath)
   testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
