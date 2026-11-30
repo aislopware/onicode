@@ -5486,3 +5486,4 @@ e4c64c2a35	take	CONFLICT: adopted upstream's per-attempt deletion recheck over O
 2c2dca8e83	take	MISSING test: recreated UsageModelDialog.browser.test.tsx with only upstream's retained-window case; the static-markup case stays dropped (df9c4cf96d)
 eb37934065	take	taken as is
 f405c9ff00	take	taken as is
+53bc5b5d17	take	CONFLICT on import context in apps/web/vite.config.ts: added cliTestFiles import only (no DEV_PROXIED_PATH_PREFIXES), filtered projects, kept Onicode's FrozenBrowserWatchdog reporter
