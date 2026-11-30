@@ -5317,3 +5317,4 @@ c2d5c2d1c1	take	taken as is
 63f7db7327	take	adapted: acknowledgement bypasses Onicode's streaming resend windows in skipUnchangedThreadShells; field stays server-side (schema encode drops it)
 09cc6da895	take	adapted: close(reason) records the reason (backdrop clears it); Onicode's close-watch finalFocus treats imperative-action as a keyboard close
 7985efcbe7	take	adapted: kept Onicode's grapheme-based truncate (Segmenter already keeps flags); upstream's regional-indicator pairing added to the Hermes fallback, which split flags
+722a1732c7	take	taken as is
