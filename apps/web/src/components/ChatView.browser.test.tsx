@@ -370,6 +370,8 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
     }
     const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
     await expect.element(groupedBadge).toBeVisible();
+    // A bare count would read as the issue number of a single linked issue.
+    await expect.element(groupedBadge).toHaveTextContent("+2");
     if (issueSummaries) {
       // A group shows its open issue's state over a completed one.
       await vi.waitFor(() =>
