@@ -4106,6 +4106,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "truncates a typed commit subject without cutting a mark outside the BMP off its letter",
+    () =>
+      Effect.gen(function* () {
+        // Chakma KAA plus vowel sign A: both letter and mark are two code units each.
+        const syllable = "\u{11107}\u{11127}";
+        const repoDir = yield* makeTempDir("onicode-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "astral mark\n");
+        const { manager } = yield* makeManager();
+
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(67)}${syllable}bbbb`,
+        });
+
+        expect(result.toast.description).toBe(`${"a".repeat(67)}...`);
+      }),
+  );
+
   it.effect("lowercases a capitalized Conventional Commits description", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("onicode-git-manager-");
