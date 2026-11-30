@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -322,6 +323,59 @@ const make = Effect.gen(function* () {
     const found = yield* probe(url).pipe(Effect.option);
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
+
+  /** A link none of whose addresses answered, one of them with a certificate this machine rejected. */
+  const certificateRejected = (link: PeerLink, error: PeerLinkError, certificate: string) =>
+    new PeerLinkError({
+      reason: "unreachable",
+      message: `${link.label} could not be reached. ${error.message}`,
+      certificate,
+    });
+
+  /**
+   * The first of a link's addresses to answer as its peer; the addresses race, so a silent one
+   * never delays one that answers. A rejected certificate stays rejected, so when no address
+   * answers it is named apart from a peer that may only be asleep. `onRejected` hears it as soon
+   * as one address rejects, for a caller that stops waiting on the others.
+   */
+  const reach = (
+    link: PeerLink,
+    onRejected: (error: PeerLinkError) => Effect.Effect<void> = () => Effect.void,
+  ) => {
+    const didNotAnswer = new PeerLinkError({
+      reason: "unreachable",
+      message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
+    });
+    if (link.urls.length === 0) return Effect.fail(didNotAnswer);
+    return Effect.raceAll(
+      link.urls.map((url) =>
+        probe(url).pipe(
+          Effect.tapError((error) =>
+            error.certificate === undefined
+              ? Effect.void
+              : onRejected(certificateRejected(link, error, error.certificate)),
+          ),
+          Effect.filterOrFail(
+            (found) => found.environmentId === link.environmentId,
+            () => didNotAnswer,
+          ),
+          Effect.map((peer) => ({ url, peer })),
+          Effect.withSpan("PeerLinks.answersAs"),
+        ),
+      ),
+    ).pipe(
+      Effect.catchCause((cause) => {
+        const failures = cause.reasons.filter(Cause.isFailReason);
+        if (failures.length === 0 || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
+        const rejected = failures.find((failure) => failure.error.certificate !== undefined);
+        return Effect.fail(
+          rejected?.error.certificate === undefined
+            ? didNotAnswer
+            : certificateRejected(link, rejected.error, rejected.error.certificate),
+        );
+      }),
+    );
+  };
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
@@ -652,15 +706,20 @@ const make = Effect.gen(function* () {
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
-    // A race over no addresses never settles.
-    if (link.urls.length === 0) return { ...link, status: "unreachable" };
-    const answered = yield* Effect.raceAll(
-      link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
-      ),
-    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
-    if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    const rejected = yield* Ref.make(Option.none<PeerLinkError>());
+    const answered = yield* reach(link, (error) => Ref.set(rejected, Option.some(error))).pipe(
+      Effect.timeoutOption(LIST_PROBE_TIMEOUT),
+      Effect.orElseSucceed(Option.none),
+    );
+    if (Option.isSome(answered)) {
+      return { ...(yield* withLabel(link, answered.value.peer.label)), status: "reachable" };
+    }
+    // Calls leave no "did not answer" behind, so a rejected certificate is the one reason shown,
+    // even while another address is still silent.
+    return Option.match(yield* Ref.get(rejected), {
+      onNone: () => ({ ...link, status: "unreachable" as const }),
+      onSome: (error) => ({ ...link, status: "unreachable" as const, lastError: error.message }),
+    });
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -807,41 +866,8 @@ const make = Effect.gen(function* () {
         });
       }
       // The token goes only to an address that still answers as this peer,
-      // so one that now answers as another machine never receives it. The
-      // addresses race, so a silent one never delays one that answers.
-      const didNotAnswer = new PeerLinkError({
-        reason: "unreachable",
-        message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-      });
-      if (link.urls.length === 0) return yield* didNotAnswer;
-      const { url, peer } = yield* Effect.raceAll(
-        link.urls.map((url) =>
-          probe(url).pipe(
-            Effect.filterOrFail(
-              (found) => found.environmentId === environmentId,
-              () => didNotAnswer,
-            ),
-            Effect.map((peer) => ({ url, peer })),
-          ),
-        ),
-      ).pipe(
-        // Every address failed. A rejected certificate stays rejected, so it is named
-        // apart from a peer that may only be asleep.
-        Effect.catchCause((cause) => {
-          const failures = cause.reasons.filter(Cause.isFailReason);
-          if (failures.length === 0 || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
-          const rejected = failures.find((failure) => failure.error.certificate !== undefined);
-          return Effect.fail(
-            rejected?.error.certificate === undefined
-              ? didNotAnswer
-              : new PeerLinkError({
-                  reason: "unreachable",
-                  message: `${link.label} could not be reached. ${rejected.error.message}`,
-                  certificate: rejected.error.certificate,
-                }),
-          );
-        }),
-      );
+      // so one that now answers as another machine never receives it.
+      const { url, peer } = yield* reach(link);
       // A link made before the peer had to fence linked work, or a peer moved
       // back to such a version, would carry work past those limits.
       if (!linkLimitsHold(peer)) {

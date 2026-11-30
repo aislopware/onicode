@@ -155,6 +155,7 @@
   "cd63d78559603b12": "Ce fil n’est plus sur {label}",
   "bd29efc163476e72": "Il a peut-être été supprimé là-bas.",
   "f7870ef3a4828ab1": "{label} a besoin d’une mise à jour",
+  "6d7dc783b5337eae": "{via} ne fait pas confiance au certificat de {label}",
   "eabbf064657519ee": "{label} ne répond pas à {via}",
   "f71597ae3afaef44": "{first} et {second}",
   "4047174839a16714": "{first} et {last}",

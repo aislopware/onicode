@@ -177,12 +177,13 @@ const isLinkedThreadUnreachable = (error: unknown): boolean =>
   hasStringField(error, "_tag") &&
   error._tag === "PeerLinkThreadReadError" &&
   hasStringField(error, "reason") &&
-  error.reason === "unreachable";
+  error.reason === "unreachable" &&
+  !hasStringField(error, "certificate");
 
 export interface LinkedThreadFailure {
   readonly title: string;
   readonly detail: string;
-  /** Whether reading again can succeed without the user changing something first. */
+  /** Whether reading again can succeed: offered by hand, as after trusting a certificate. */
   readonly retryable: boolean;
 }
 
@@ -261,6 +262,14 @@ export function linkedThreadFailure(
         retryable,
       };
     default:
+      if (hasStringField(error, "certificate")) {
+        return {
+          title: resolve(msg("{via} does not trust {label}'s certificate", { via, label })),
+          detail: serverMessage,
+          // Not retried on its own, but trusting the certificate elsewhere makes reading work again.
+          retryable: true,
+        };
+      }
       return {
         title: resolve(msg("{label} is not answering {via}", { label, via })),
         detail: serverMessage,

@@ -86,6 +86,7 @@ const fromLinkError = (error: PeerLinkError, label: string) =>
         : "unreachable",
     label,
     message: error.message,
+    ...(error.certificate === undefined ? {} : { certificate: error.certificate }),
     cause: error,
   });
 
