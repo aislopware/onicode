@@ -32,7 +32,7 @@ const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 // The icon's scene, with the bleed Android masks; the colour only shows if the image fails to load.
 const androidAdaptiveBackgroundImage = "./assets/android-icon-background.png";
-const ICON_NIGHT = "#0D0216";
+const ICON_SKY = "#B7014D";
 // `ONI_SPLASH_COLORS.hidden`, which the in-app splash blooms out of.
 const SPLASH_BACKDROP = "#170A22";
 
@@ -50,7 +50,7 @@ const DEVELOPMENT_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIconComposerProject),
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: ICON_NIGHT,
+  androidAdaptiveBackgroundColor: ICON_SKY,
   androidAdaptiveBackgroundImage,
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
@@ -61,7 +61,7 @@ const RELEASE_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIconComposerProject),
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: ICON_NIGHT,
+  androidAdaptiveBackgroundColor: ICON_SKY,
   androidAdaptiveBackgroundImage,
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",

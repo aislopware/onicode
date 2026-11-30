@@ -50,7 +50,7 @@ const mixRgb = (from: Rgb, to: Rgb, amount: number): Rgb => [
 const color = (oklch: Oklch) => packRgb(oklchToRgb(oklch));
 
 /** A stable pseudo-random value in [0, 1) for a pixel. */
-export function oniHash(x: number, y: number) {
+function oniHash(x: number, y: number) {
   let n = (x * 374761393 + y * 668265263) | 0;
   // A plain multiply, not `Math.imul`: its float rounding is part of where the stars sit.
   n = (n ^ (n >> 13)) * 1274126177;
@@ -67,7 +67,7 @@ const SKY_KEYS: ReadonlyArray<Oklch> = [
   [0.62, 0.16, 402],
 ];
 
-export function oniSkyBands(count: number): Rgb[] {
+function oniSkyBands(count: number): Rgb[] {
   return Array.from({ length: count }, (_, index) => {
     const position = (index / (count - 1)) * 4;
     const key = Math.min(3, Math.floor(position));

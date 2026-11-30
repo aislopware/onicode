@@ -1,13 +1,7 @@
 // The app icon's pixel art and the raster helpers the brand export shares. Colours are packed for a
 // little-endian `Uint32Array` over RGBA bytes, as in `@onicode/shared/oniSplashScene`; 0 is clear.
 import { ONI_MARK_ROWS } from "@onicode/shared/oniMark";
-import {
-  ONI_SCENE_COLORS as C,
-  oniBayer,
-  oniHash,
-  oniSkyBands,
-  packRgb,
-} from "@onicode/shared/oniSplashScene";
+import { ONI_SCENE_COLORS as C, oniBayer, packRgb } from "@onicode/shared/oniSplashScene";
 
 export interface Raster {
   readonly width: number;
@@ -57,33 +51,26 @@ const hex = (value: string) =>
   ]);
 
 const triangle = (value: number) => Math.abs((((value % 2) + 2) % 2) - 1);
-type Rgb = readonly [number, number, number];
-const mix = (from: Rgb, to: Rgb, amount: number) =>
-  packRgb([
-    Math.round(from[0] + (to[0] - from[0]) * amount),
-    Math.round(from[1] + (to[1] - from[1]) * amount),
-    Math.round(from[2] + (to[2] - from[2]) * amount),
-  ]);
 
 export const ICON_GRID = 64;
 /** Where the oni sits in the 64-px icon, and its cell size there. */
 export const ICON_ONI = { x: 18, y: 28, unit: 2 } as const;
 
-const BANDS = 7;
+// A bright sunset, crimson down to orange, so the icon holds its own beside other apps' icons. The
+// splash is the same landscape after dark.
+const SKY = ["#b7014d", "#d9124c", "#f13343", "#ff563a", "#ff762e", "#ff932e", "#ffae3b"].map(hex);
+const BANDS = SKY.length;
 const HORIZON = 46;
-const SKY_RGB = oniSkyBands(BANDS);
-const SKY = SKY_RGB.map(packRgb);
 const WHITE = packRgb(C.white);
 const INK = packRgb(C.ink);
-const RED = packRgb(C.red);
-const RIDGE = packRgb(C.ridge);
-const HAZE = mix(C.ridge, SKY_RGB[BANDS - 1]!, 0.4);
-const RIDGE_FAR = packRgb(C.ridgeFar);
-const HILL = packRgb(C.hill);
-const RIM = packRgb(C.rim);
-const MOUNTAIN = C.mountain.map(packRgb);
-const SNOW = C.snow.map(packRgb);
-const STAR = packRgb(C.star);
+const GATE = hex("#550436");
+const RIDGE = hex("#aa003d");
+const HAZE = hex("#cc463c");
+const RIDGE_FAR = hex("#74003d");
+const HILL = hex("#3f032c");
+const RIM = hex("#6b1346");
+const MOUNTAIN = ["#872465", "#481456"].map(hex);
+const SNOW = ["#fdf0dc", "#ebad97"].map(hex);
 const PEAK = { x: 47, y: 11, slope: 36 / 30 ** 0.85 } as const;
 const SNOW_TONGUES = [0, 1, 3, 2, 0, 2, 4, 1];
 const TORII = [
@@ -121,7 +108,7 @@ export function iconOniPixel(x: number, y: number) {
 export function iconScenePixel(x: number, y: number) {
   const ground = nearY(x);
   if (y >= ground) return y === ground ? RIM : HILL;
-  if (TORII[y - TORII_Y]?.[x - TORII_X] === "#") return RED;
+  if (TORII[y - TORII_Y]?.[x - TORII_X] === "#") return GATE;
   if (y >= ridgeFarY(x)) return RIDGE_FAR;
   const ridge = ridgeY(x);
   if (y >= ridge) return y - ridge > 1 && oniBayer(x, y) < (y - ridge - 1) / 7 ? HAZE : RIDGE;
@@ -135,11 +122,9 @@ export function iconScenePixel(x: number, y: number) {
   const position = Math.max(0, Math.min(0.999, y / HORIZON)) * BANDS;
   const index = Math.floor(position);
   const blend = position - index;
-  const band = Math.min(
-    BANDS - 1,
-    index + (blend > 0.6 && oniBayer(x, y) < (blend - 0.6) / 0.4 ? 1 : 0),
-  );
-  return band < 2 && oniHash(x, y) > 0.985 ? STAR : SKY[band]!;
+  return SKY[
+    Math.min(BANDS - 1, index + (blend > 0.6 && oniBayer(x, y) < (blend - 0.6) / 0.4 ? 1 : 0))
+  ]!;
 }
 
 export const iconPixel = (x: number, y: number) => iconOniPixel(x, y) || iconScenePixel(x, y);
@@ -169,15 +154,15 @@ export function iconSvg() {
 // Below 64 px the scene turns to noise, so the two small sizes are drawn by hand: the sky's bands,
 // a strip of ground, and the oni as large as it fits.
 const ICON_32_COLORS: Record<string, number> = {
-  a: hex("#0d0216"),
-  b: hex("#2a0029"),
-  c: hex("#590034"),
+  a: SKY[0]!,
+  b: SKY[1]!,
+  c: SKY[3]!,
   d: WHITE,
-  e: hex("#8f0d35"),
-  f: hex("#27091e"),
-  g: hex("#cc5824"),
-  h: hex("#1b0d21"),
-  i: hex("#0b020f"),
+  e: SKY[5]!,
+  f: INK,
+  g: RIDGE,
+  h: RIM,
+  i: HILL,
 };
 const ICON_32_ROWS = [
   ...Array.from({ length: 5 }, () => "a".repeat(32)),
@@ -231,15 +216,13 @@ const MICRO_ROWS = [
   ".##########.",
   "..########..",
 ];
-const ICON_16_BANDS = ["#2a0f33", "#4a1238", "#7a1d3a", "#c85a2a"].map(hex);
-const ICON_16_GROUND = hex("#170a1c");
-const ICON_16_EYE = hex("#2a1626");
+const ICON_16_BANDS = [SKY[0]!, SKY[2]!, SKY[4]!, RIDGE];
 export const icon16 = () =>
   raster(16, 16, (x, y) => {
     const cell = MICRO_ROWS[y - 4]?.[x - 2];
     if (cell === "#") return WHITE;
-    if (cell === "e") return ICON_16_EYE;
-    if (y >= 14) return ICON_16_GROUND;
+    if (cell === "e") return INK;
+    if (y >= 14) return HILL;
     return ICON_16_BANDS[y < 5 ? 0 : y < 8 ? 1 : y < 11 ? 2 : 3]!;
   });
 
