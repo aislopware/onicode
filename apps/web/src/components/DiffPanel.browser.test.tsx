@@ -651,7 +651,7 @@ it("filters base-ref dropdown rows against the search query", async () => {
     </RegistryContext.Provider>,
   );
   await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
-  const searchInput = page.getByPlaceholder("Search refs...");
+  const searchInput = page.getByPlaceholder("Search refs…");
   const automaticOption = page.getByRole("option", { name: "Automatic", exact: true });
   const mainOption = page.getByRole("option", { name: "main", exact: true });
   const remoteOption = page.getByRole("option", { name: /origin\/orphan/ });
