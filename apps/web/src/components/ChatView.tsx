@@ -2100,6 +2100,18 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
+  const steerNextQueuedMessage = (repeat = false) => {
+    if (routeKind === "draft") return false;
+    if (queuedRunsControlRef.current?.steerNext(repeat) === true) return true;
+    const waiting =
+      canOperateThread && serverProjection
+        ? oldestWaitingSteer(serverProjection.turnItems)
+        : undefined;
+    if (!waiting) return false;
+    if (!repeat) void sendWaitingSteerNow(waiting.messageId);
+    return true;
+  };
+  const steerNextQueuedMessageStable = useStableCallback(steerNextQueuedMessage);
 
   const {
     activatePanelTerminalStable,
@@ -3043,17 +3055,7 @@ export default function ChatView(props: ChatViewProps) {
         const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
         if (next) onEnvironmentChangeStable(next.environmentId);
       },
-      "thread.steerQueuedMessage": ({ event }) => {
-        if (routeKind === "draft") return false;
-        if (queuedRunsControlRef.current?.steerNext(event.repeat) === true) return true;
-        const waiting =
-          canOperateThread && serverProjection
-            ? oldestWaitingSteer(serverProjection.turnItems)
-            : undefined;
-        if (!waiting) return false;
-        if (!event.repeat) void sendWaitingSteerNow(waiting.messageId);
-        return true;
-      },
+      "thread.steerQueuedMessage": ({ event }) => steerNextQueuedMessage(event.repeat),
       "thread.editQueuedMessage": ({ event }) =>
         routeKind !== "draft" &&
         composerRef.current?.isCaretAtStart() === true &&
@@ -4053,6 +4055,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onPageScrollRelease={onComposerPageScrollReleaseStable}
                                 onCompactContext={onComposerCompactContextStable}
                                 onSend={onComposerSendStable}
+                                onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}
                                 onInterrupt={onInterruptStable}
