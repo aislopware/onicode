@@ -18,8 +18,11 @@ it("agrees with an uncached run after a new file takes over an import or an impo
       [NodePath.join(import.meta.dirname, "knip-check.ts"), "--cwd", cwd],
       { encoding: "utf8" },
     );
-    return { status: result.status, output: result.stdout + result.stderr };
+    // stderr is left out: under load the native checker can print "context canceled" as it is
+    // stopped, and the check's result is its exit code and report.
+    return { status: result.status, output: result.stdout, stderr: result.stderr };
   };
+  const report = ({ status, output }: ReturnType<typeof run>) => ({ status, output });
   const uncached = () => {
     NodeFS.rmSync(NodePath.join(cwd, "node_modules"), { recursive: true, force: true });
     return run();
@@ -56,17 +59,17 @@ it("agrees with an uncached run after a new file takes over an import or an impo
       `import * as S from "effect/Schema"; export type Shape = typeof S.String;`,
     );
     const first = run();
-    expect(first.status, first.output).toBe(0);
+    expect(first.status, first.output + first.stderr).toBe(0);
     // A second run answers from both caches.
-    expect(run()).toEqual(first);
+    expect(report(run())).toEqual(report(first));
 
     // "./shape" now resolves here; entry.ts and shape/index.ts are untouched.
     write("apps/web/shape.ts", `export type Shape = { id: number };`);
     const takenOver = run();
-    expect(takenOver.status, takenOver.output).toBe(1);
+    expect(takenOver.status, takenOver.output + takenOver.stderr).toBe(1);
     expect(takenOver.output).toContain("Value");
     expect(takenOver.output).not.toContain("shape.ts");
-    expect(takenOver).toEqual(uncached());
+    expect(report(takenOver)).toEqual(report(uncached()));
 
     // Only a file that entry.ts imports changes.
     run();
@@ -75,8 +78,8 @@ it("agrees with an uncached run after a new file takes over an import or an impo
       `import * as S from "effect/Schema"; export type Shape = typeof S.Number;`,
     );
     const schemaAgain = run();
-    expect(schemaAgain.status, schemaAgain.output).toBe(0);
-    expect(schemaAgain).toEqual(uncached());
+    expect(schemaAgain.status, schemaAgain.output + schemaAgain.stderr).toBe(0);
+    expect(report(schemaAgain)).toEqual(report(uncached()));
   } finally {
     NodeFS.rmSync(cwd, { recursive: true, force: true });
   }
