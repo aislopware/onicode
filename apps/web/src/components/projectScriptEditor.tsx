@@ -322,9 +322,10 @@ function ProjectScriptEditorForm({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     // Tab moves on and a bare Esc closes the dialog.
     if (event.key === "Tab" || isBareEscape(event)) return;
+    const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Backspace" || event.key === "Delete") {
+    if ((event.key === "Backspace" || event.key === "Delete") && !hasModifier) {
       setKeybinding("");
       return;
     }
