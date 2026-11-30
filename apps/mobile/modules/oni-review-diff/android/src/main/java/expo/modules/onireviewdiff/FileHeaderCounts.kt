@@ -21,9 +21,15 @@ internal class FileHeaderCountCache(private val gapPx: Float) {
 
   fun clear() = countsByRowId.clear()
 
-  fun setLocale(locale: Locale) {
-    countFormat = NumberFormat.getIntegerInstance(locale)
+  private var localeTag = ""
+
+  /** Returns whether the counts changed, so their header layout must be rebuilt. */
+  fun setLocaleTag(tag: String): Boolean {
+    if (tag == localeTag) return false
+    localeTag = tag
+    countFormat = NumberFormat.getIntegerInstance(Locale.forLanguageTag(tag))
     clear()
+    return true
   }
 
   private fun formatDiffCount(count: Int): String = countFormat.format(count.toLong())

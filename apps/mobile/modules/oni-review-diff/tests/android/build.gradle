@@ -1,8 +1,14 @@
 plugins { id 'java' }
 
 repositories {
+  // androidx lives only on Google's repository; asking Maven Central first turns its rate limit into a failure.
+  google {
+    content {
+      includeGroupByRegex 'androidx\\..*'
+      includeGroupByRegex 'com\\.android\\..*'
+    }
+  }
   mavenCentral()
-  google()
 }
 
 configurations {

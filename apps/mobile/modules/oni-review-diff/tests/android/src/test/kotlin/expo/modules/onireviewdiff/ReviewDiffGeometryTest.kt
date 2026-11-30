@@ -8,7 +8,6 @@ import android.graphics.RectF
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.View
-import java.util.Locale
 import kotlin.math.ceil
 import expo.modules.kotlin.AppContext
 import org.junit.Assert.assertEquals
@@ -494,10 +493,10 @@ class ReviewDiffGeometryTest {
   fun fileHeaderCountsFollowTheFormattingLocale() {
     val cache = FileHeaderCountCache(0f)
     val header = row("big.txt:header", "").copy(kind = "file", additions = 1234, deletions = 1500)
-    cache.setLocale(Locale.US)
+    cache.setLocaleTag("en-US")
     assertEquals("+1,234", cache.get(header, Paint()).additions)
 
-    cache.setLocale(Locale.GERMANY)
+    assertTrue(cache.setLocaleTag("de-DE"))
     val counts = cache.get(header, Paint())
     assertEquals("+1.234", counts.additions)
     assertEquals("−1.500", counts.deletions)
