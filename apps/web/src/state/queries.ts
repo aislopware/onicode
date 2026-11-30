@@ -18,7 +18,6 @@ import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
-  trimAsciiWhitespace,
 } from "@onicode/contracts";
 import { messageSearchTokens } from "@onicode/shared/paletteSearch";
 import { mergeBranchRefPages, type VcsRefTarget } from "@onicode/client-runtime/state/vcs";
@@ -219,7 +218,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     cursors: INITIAL_BRANCH_CURSORS,
   });
   const { environmentId, cwd } = target;
-  const query = trimAsciiWhitespace(target.query ?? "");
+  const query = target.query?.trim() ?? "";
   const targetKey =
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;

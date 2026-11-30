@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace, type EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "~/icons";
 import { useState } from "react";
@@ -74,7 +74,7 @@ export function WorktreeBaseBranchPicker({
   );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
-  const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
+  const normalizedQuery = query.trim().toLowerCase();
   const filteredItems = items.filter((itemValue) =>
     shouldIncludeBranchPickerItem({
       itemValue,

@@ -10,7 +10,6 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  trimAsciiWhitespace,
   type ContextMenuItem,
   type EnvironmentId,
   type VcsRef,
@@ -285,7 +284,7 @@ export function BranchToolbarBranchSelector({
       : vcsEnvironment.status({ environmentId, input: { cwd: activeProjectCwd } }),
   );
   const activeProjectCheckoutRoot = projectStatusQuery.data?.workingTree.rootPath;
-  const trimmedBranchQuery = trimAsciiWhitespace(branchQuery);
+  const trimmedBranchQuery = branchQuery.trim();
   const branchRefState = usePaginatedBranches(
     {
       environmentId,

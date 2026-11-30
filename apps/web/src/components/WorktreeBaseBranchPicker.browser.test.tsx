@@ -112,4 +112,28 @@ describe("WorktreeBaseBranchPicker", () => {
     await userEvent.keyboard("{Enter}");
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("main");
   });
+
+  it("matches refs when an IME leaves a full-width space at the query's end", async () => {
+    setup();
+    mocks.resolvedQueries.add("main");
+    const onValueChange = vi.fn();
+    await using screen = await render(
+      <WorktreeBaseBranchPicker
+        environmentId={EnvironmentId.make("primary")}
+        cwd="/repo"
+        value=""
+        onValueChange={onValueChange}
+        startFromOrigin={false}
+        onStartFromOriginChange={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.type(page.getByPlaceholder("Search refs…"), "main\u3000");
+
+    await expect
+      .element(page.getByRole("option", { name: "main", exact: true }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{Enter}");
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("main");
+  });
 });

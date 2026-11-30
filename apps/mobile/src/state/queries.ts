@@ -29,7 +29,7 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@onicode/client-runtime/state/thread-search";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@onicode/contracts";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@onicode/contracts";
 import { messageSearchTokens } from "@onicode/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -300,7 +300,7 @@ export function useBranches(input: {
   readonly cwd: string | null;
   readonly query?: string | null;
 }) {
-  const query = trimAsciiWhitespace(input.query ?? "");
+  const query = input.query?.trim() ?? "";
   return useEnvironmentQuery(
     input.environmentId !== null && input.cwd !== null
       ? vcsEnvironment.listRefs({
@@ -319,7 +319,7 @@ export function usePaginatedBranches(
   target: VcsRefTarget & { readonly refKind?: VcsListRefsInput["refKind"] },
 ) {
   const resolve = useMessages();
-  const query = trimAsciiWhitespace(target.query ?? "");
+  const query = target.query?.trim() ?? "";
   const { refKind } = target;
   const targetKey =
     target.environmentId !== null && target.cwd !== null
