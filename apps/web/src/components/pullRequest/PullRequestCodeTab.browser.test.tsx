@@ -12,12 +12,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
 import { setAppearanceMode } from "../../hooks/useTheme";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 
 const {
   diffAtom,
+  whitespaceOnlyDiffAtom,
   onlyTestFilesDiffAtom,
   testFileDiffAtom,
   testFileFirstDiffAtom,
@@ -69,6 +70,9 @@ const {
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
     diffAtom: Atom.make(() => AsyncResult.success(singlePage.current)),
+    whitespaceOnlyDiffAtom: Atom.make(
+      AsyncResult.success({ ...firstPage, patch: filePatch("a.ts", "  before()") }),
+    ),
     onlyTestFilesDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
     ),
@@ -102,6 +106,7 @@ const mocks = vi.hoisted(() => ({
   shortPages: false,
   withTestFile: false,
   onlyTestFiles: false,
+  whitespaceOnly: false,
   refreshed: false,
   testChanged: false,
   testFileFirst: false,
@@ -157,6 +162,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         if (mocks.paged) return pagedDiffAtom([mocks.shortPages, input.cursor ?? "first"] as const);
         if (mocks.testFileFirst) return testFileFirstDiffAtom;
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
+        if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
         return mocks.withTestFile ? testFileDiffAtom : diffAtom;
       }) as never,
     },
@@ -165,7 +171,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -228,6 +234,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.shortPages = false;
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
+  mocks.whitespaceOnly = false;
   mocks.refreshed = false;
   mocks.testChanged = false;
   mocks.testFileFirst = false;
@@ -1073,4 +1080,52 @@ it("hands panel focus from the loading diff to the diff once the diff workers st
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(container.querySelector(".diff-render-surface")),
   );
+});
+
+it("follows whitespace setting changes until the tab toggle overrides it", async () => {
+  setup({ paged: false });
+  mocks.whitespaceOnly = true;
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    diffFilesCollapsed: false,
+    diffIgnoreWhitespace: true,
+  });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  const setIgnoreWhitespace = (diffIgnoreWhitespace: boolean) =>
+    act(() => persistClientSettingsPatch({ diffIgnoreWhitespace }, async () => {}));
+  const container = document.createElement("div");
+  container.className = "h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  const changedLines = () =>
+    container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelectorAll('[data-line][data-line-type="change-addition"]').length ?? 0;
+
+  await expect
+    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+    .toBeVisible();
+  expect(changedLines()).toBe(0);
+
+  await setIgnoreWhitespace(false);
+  await expect
+    .element(screen.getByRole("button", { name: "Hide whitespace changes" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(changedLines()).toBe(1));
+
+  await screen.getByRole("button", { name: "Hide whitespace changes" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(changedLines()).toBe(0));
+
+  await setIgnoreWhitespace(true);
+  await setIgnoreWhitespace(false);
+  await expect
+    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+    .toBeVisible();
+  expect(changedLines()).toBe(0);
 });

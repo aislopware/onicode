@@ -5255,3 +5255,4 @@ d0c6ead08c	take	taken as is
 54a42b22f4	take	taken; kept Onicode's single-parse displayedPlanMarkdown, with upstream's untrimmed title source and heading end
 8bfb258ac8	take	adapted test to Onicode's angle-bracket oni-thread autolinks (no hosted links); rows fail on main
 6f238caa83	skip	browser launching (launchBrowser/resolveBrowserLaunch) removed in Onicode: the server serves no UI to browsers (630de36779 precedent)
+301003aaed	take	taken; test keeps upstream's whitespace-only atom beside Onicode's singlePage-backed diffAtom (the cached atom cannot swap pages between tests)
