@@ -39,7 +39,8 @@ routes to the internet through Tailscale Funnel without exposing the main server
   cannot land on another process). Pointing Funnel at the main listener would leak loopback trust
   to the internet.
 - **Live path gating.** Each request checks current `publicWebhooksEnabled` (`/api/hooks/*`) and
-  `publicAgentsEnabled` (`/mcp`, `/oauth/mcp/*`, `/.well-known/oauth-*`) settings before forwarding
+  `publicAgentsEnabled` (`/mcp`, `/oauth/mcp/*`, `/.well-known/oauth-*`, and the signed
+  `/api/attachments/upload/*` URLs MCP tools hand out) settings before forwarding
   to the main router, so turning a switch off stops its routes immediately and every other path
   returns 404. The gate checks the raw request target, which the router dispatches unchanged, and
   refuses any target a URL parser would rewrite (dot segments, encoded slashes, backslashes).

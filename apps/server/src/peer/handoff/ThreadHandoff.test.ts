@@ -73,7 +73,7 @@ import * as PeerLinkRequests from "../PeerLinkRequests.ts";
 // its conversation and its git work, and only one copy stays live.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box", { threadImport: true });
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -624,6 +624,47 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       expect(moved.state).toBe("departed");
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a machine whose Onicode cannot import a thread is offered as unavailable and refused",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        // The box runs an Onicode from before thread moves.
+        yield* Ref.update(
+          b.descriptor,
+          ({ capabilities: { threadImport: _, ...rest }, ...descriptor }) => ({
+            ...descriptor,
+            capabilities: rest,
+          }),
+        );
+
+        expect(yield* a.handoff.options(threadId)).toEqual([
+          {
+            environmentId: box.environmentId,
+            label: "Box",
+            projectId: null,
+            reason:
+              "Box runs an Onicode version without thread moves. Update it, then move the thread.",
+          },
+        ]);
+        const refused = yield* a.handoff
+          .start({ threadId, environmentId: box.environmentId })
+          .pipe(Effect.flip);
+        expect(refused.message).toContain("without thread moves");
+        expect(
+          (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
+        ).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live.each(["branch diverged", "worktree unavailable"] as const)(

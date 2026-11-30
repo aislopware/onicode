@@ -23,6 +23,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import { Headers, HttpBody, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../assets/AttachmentUpload.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { guardHttpResponseWriteErrors, keepIdleConnections } from "../httpResponseErrorGuard.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -49,7 +50,13 @@ export interface PublicRouteSettings {
   readonly publicAgentsEnabled: boolean;
 }
 
-const AGENT_PATHS = ["/mcp", "/oauth/mcp/", "/.well-known/oauth-"];
+// Uploads go to the signed URLs `oni_attachment_prepare_upload` hands an agent, at this origin.
+const AGENT_PATHS = [
+  "/mcp",
+  "/oauth/mcp/",
+  "/.well-known/oauth-",
+  `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`,
+];
 
 /**
  * The path of a request target, only when the router will see the same path the gate checks:
