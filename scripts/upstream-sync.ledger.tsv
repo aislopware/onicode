@@ -5318,3 +5318,4 @@ c2d5c2d1c1	take	taken as is
 09cc6da895	take	adapted: close(reason) records the reason (backdrop clears it); Onicode's close-watch finalFocus treats imperative-action as a keyboard close
 7985efcbe7	take	adapted: kept Onicode's grapheme-based truncate (Segmenter already keeps flags); upstream's regional-indicator pairing added to the Hermes fallback, which split flags
 722a1732c7	take	taken as is
+ec111d006e	take	adapted: upstream's bare-word prefilter replaces Onicode's ASCII-only one; ASCII words use WORD_START/WORD_END instead of upstream's \b (which fails Onicode's accented/digit prefix rows)
