@@ -64,6 +64,18 @@ export function groupMatchRanges(
 }
 
 /** Preserve server ranking and query normalization while filtering files and computing highlights. */
+const queryCharsOf = (rawQuery: string) =>
+  Array.from(
+    normalizeSearchQuery(rawQuery, {
+      trimLeadingPattern: /^[@./]+/,
+    }).replaceAll(/\s/g, ""),
+  );
+
+/** Whether `rawQuery` still matches a file kept from an earlier search, as the newer one will. */
+export function fileMatchesQuery(path: string, rawQuery: string): boolean {
+  return findMatchIndices(path, queryCharsOf(rawQuery)) !== null;
+}
+
 export function getProjectFilePickerMatches(
   entries: ReadonlyArray<ProjectEntry>,
   rawQuery: string,
@@ -71,11 +83,7 @@ export function getProjectFilePickerMatches(
 ): ProjectFilePickerMatch[] {
   if (limit <= 0) return [];
 
-  const queryChars = Array.from(
-    normalizeSearchQuery(rawQuery, {
-      trimLeadingPattern: /^[@./]+/,
-    }).replaceAll(/\s/g, ""),
-  );
+  const queryChars = queryCharsOf(rawQuery);
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {
