@@ -243,7 +243,7 @@ it("keeps focus in the dialog when the branch selector opens it", async () => {
 
   await userEvent.click(page.getByRole("combobox", { name: /Branch:/ }));
 
-  const searchInput = page.getByPlaceholder("Search refs...");
+  const searchInput = page.getByPlaceholder("Search refs…");
   await userEvent.fill(searchInput, "#123");
   await userEvent.click(page.getByRole("option", { name: /Checkout pull request/ }));
 
