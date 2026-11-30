@@ -80,6 +80,16 @@ function wallClockAsUtc(date: Date): Date {
 
 const timestampFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
+/** With Time format "locale", a UI language other than the system's keeps the system's clock. */
+function systemHourCycle(
+  timestampFormat: TimestampFormat,
+  locale: string | undefined,
+): Pick<Intl.DateTimeFormatOptions, "hourCycle"> {
+  if (timestampFormat !== "locale" || locale === timestampLocale) return {};
+  const { hourCycle } = getTimestampFormatter("locale", false).resolvedOptions();
+  return hourCycle === undefined ? {} : { hourCycle };
+}
+
 function getTimestampFormatter(
   timestampFormat: TimestampFormat,
   includeSeconds: boolean,
@@ -92,13 +102,9 @@ function getTimestampFormatter(
     return cachedFormatter;
   }
 
-  const hourCycle =
-    timestampFormat === "locale" && locale !== timestampLocale
-      ? getTimestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
-      : undefined;
   const formatter = new Intl.DateTimeFormat(locale, {
     ...getTimestampFormatOptions(timestampFormat, includeSeconds),
-    ...(hourCycle === undefined ? {} : { hourCycle }),
+    ...systemHourCycle(timestampFormat, locale),
     timeZone,
   });
   timestampFormatterCache.set(cacheKey, formatter);
@@ -206,7 +212,9 @@ export function formatDateTimeTimestamp(
     formatter = new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
       timeStyle: "short",
-      ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+      ...(timestampFormat === "locale"
+        ? systemHourCycle(timestampFormat, locale)
+        : { hour12: timestampFormat === "12-hour" }),
       timeZone: "UTC",
     });
     dateTimeFormatterCache.set(cacheKey, formatter);

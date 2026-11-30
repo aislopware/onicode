@@ -14,7 +14,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 export const environmentSessionStatesAtom = environmentAtomList(

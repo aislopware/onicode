@@ -97,8 +97,15 @@ import { useSelectedThreadRequests } from "../../state/use-selected-thread-reque
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@onicode/client-runtime/state/thread-relationships";
-import { resolveLatestMergeBackRun } from "@onicode/client-runtime/state/thread-workflows";
-import { threadEnvironment } from "../../state/threads";
+import {
+  oldestWaitingSteer,
+  resolveLatestMergeBackRun,
+  resolveQueuedRunSendNow,
+  resolveQueuedRunSteerTarget,
+} from "@onicode/client-runtime/state/thread-workflows";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useSendQueuedRunNow } from "./ThreadQueueControl";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
@@ -754,6 +761,53 @@ function ThreadRouteContent(
     }
   };
 
+  const sendQueuedRunNow = useSendQueuedRunNow();
+  const sendSteerNow = useAtomCommand(threadEnvironment.sendSteerNow, "send steer now");
+  const steerNextBusyRef = useRef(false);
+  const handleSteerNextQueued = async () => {
+    if (steerNextBusyRef.current || !canOperateThread || selectedThreadDetailRef === null) return;
+    const workflow = appAtomRegistry.get(
+      environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
+    );
+    const next = workflow === null ? undefined : resolveQueuedRunSteerTarget(workflow);
+    // Stop settling blocks the row, and the key waits for it rather than taking the steer.
+    if (next?.stopBlocksPromotion) return;
+    const sendNow =
+      workflow === null || next === undefined
+        ? null
+        : resolveQueuedRunSendNow(workflow, next.run.id);
+    const turnItems =
+      sendNow === null
+        ? appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(selectedThreadDetailRef))
+            ?.projection.turnItems
+        : undefined;
+    const waiting = turnItems === undefined ? undefined : oldestWaitingSteer(turnItems);
+    if (sendNow === null && waiting === undefined) return;
+    const target = selectedThreadDetailRef;
+    const steer = async () => {
+      if (next !== undefined && sendNow !== null) {
+        await sendQueuedRunNow(target, next.run.id, sendNow);
+        return;
+      }
+      if (waiting === undefined) return;
+      const result = await sendSteerNow({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, messageId: waiting.messageId },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        Dialog.alert(
+          gt("Could not send steer now"),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        );
+      }
+    };
+    steerNextBusyRef.current = true;
+    // A promise's finally, as the React Compiler cannot compile try without catch.
+    await steer().finally(() => {
+      steerNextBusyRef.current = false;
+    });
+  };
+
   const handleOpenTerminal = (nextTerminalId?: string | null) => {
     if (
       !selectedThread ||
@@ -1165,6 +1219,7 @@ function ThreadRouteContent(
           serverConfig={serverConfig}
           onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
           onResumeQueue={composer.canResume ? handleResumeQueue : null}
+          onSteerNextQueued={() => void handleSteerNextQueued()}
           onSendMessage={composer.onSendMessage}
           offersSideChat={composer.sideChatUnavailableReason === null}
           onSendCommand={composer.onSendCommand}

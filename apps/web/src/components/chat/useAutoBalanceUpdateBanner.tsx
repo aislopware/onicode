@@ -3,7 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ServerUpdateState } from "@onicode/client-runtime/state/server";
 import { useState } from "react";
 
-import { environmentIdsKey } from "~/state/environmentAtomList";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { environmentUpdateStatesAtom } from "~/state/server";
 import {

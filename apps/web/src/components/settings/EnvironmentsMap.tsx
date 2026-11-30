@@ -51,7 +51,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { type EnvironmentPresentation, useEnvironments } from "~/state/environments";
-import { environmentIdsKey } from "~/state/environmentAtomList";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";

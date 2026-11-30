@@ -24,7 +24,10 @@ import { useContext, useEffect } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { useEnvironmentQuery } from "./query";

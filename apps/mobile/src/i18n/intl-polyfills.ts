@@ -55,13 +55,15 @@ if (Platform.OS === "android") {
         Number.isNaN(this.getTime())
       )
         return native.call(this, locales, options);
-      // Intl.Locale objects stringify to their tags; JSON would collapse them all to {}. Without an
-      // explicit zone the key carries the local offset, a cheap native read, so a device zone change
-      // gets a new formatter; reading the zone's name would mean building a formatter per call.
+      // Intl.Locale objects become their tags: JSON would collapse them all to {}, and native Intl
+      // reads a lone polyfilled Locale as no locale at all. Without an explicit zone the key carries
+      // the local offset, a cheap native read, so a device zone change gets a new formatter;
+      // reading the zone's name would mean building a formatter per call.
+      const tags = typeof locales === "object" ? [locales].flat().map(String) : locales;
       const key = JSON.stringify([
         required,
         defaults,
-        typeof locales === "object" ? [locales].flat().map(String) : locales,
+        tags,
         options,
         options?.timeZone === undefined ? this.getTimezoneOffset() : null,
       ]);
@@ -74,7 +76,7 @@ if (Platform.OS === "android") {
           options?.timeStyle === undefined &&
           !(required !== "time" && has(dateFields)) &&
           !(required !== "date" && has(timeFields));
-        formatter = new Intl.DateTimeFormat(locales, {
+        formatter = new Intl.DateTimeFormat(tags, {
           ...options,
           ...(needsDefaults && defaults !== "time"
             ? { year: "numeric", month: "numeric", day: "numeric" }

@@ -227,6 +227,8 @@ export interface ThreadComposerProps {
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
+  /** Sends the next queued message or waiting steer into the running turn. */
+  readonly onSteerNextQueued?: () => void;
   /**
    * `stillSendable` reports whether the draft is unchanged after any wait before sending, and
    * `approvalIdsAtPress` the approvals shown when Send was pressed.
@@ -383,6 +385,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     queuedEditHoldsAttachments;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
+  const onSteerNextQueued = props.onSteerNextQueued;
   const [resumingQueue, setResumingQueue] = useState(false);
   const showResumeAction =
     !hasContent && !showStopAction && queuedEdit === null && onResumeQueue !== null;
@@ -1212,13 +1215,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   placeholder={props.placeholder}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
-                  onSubmit={(alternate) =>
+                  onSubmit={(alternate) => {
+                    // On an empty composer the steer key sends what already waits, as on desktop.
+                    if (
+                      alternate &&
+                      sendPresentation.alternate === "steer" &&
+                      !hasContent &&
+                      heldSend === null &&
+                      onSteerNextQueued !== undefined
+                    ) {
+                      onSteerNextQueued();
+                      return;
+                    }
                     sendOrDefer(
                       alternate && sendPresentation.alternate !== null
                         ? sendPresentation.alternate
                         : undefined,
-                    )
-                  }
+                    );
+                  }}
                   onRecallPrompt={recallPrompt}
                   submitTitle={sendPresentation.label}
                   alternateSubmitTitle={

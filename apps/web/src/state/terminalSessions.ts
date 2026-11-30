@@ -25,7 +25,10 @@ import { closeDraftThreadTerminals } from "../lib/closeDraftThreadTerminals";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
-import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 import {
   environmentSession,
   readEnvironmentScope,

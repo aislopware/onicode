@@ -314,6 +314,8 @@ export interface ThreadDetailScreenProps {
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
+  /** Sends the next queued message or waiting steer into the running turn. */
+  readonly onSteerNextQueued?: () => void;
   readonly offersSideChat: boolean;
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
@@ -2067,6 +2069,7 @@ function ThreadDetailBody(
                         onRemoveDraftImage={props.onRemoveDraftImage}
                         onStopThread={props.onStopThread}
                         onResumeQueue={props.onResumeQueue}
+                        onSteerNextQueued={props.onSteerNextQueued}
                         onSendMessage={sendMessage}
                         onShowUsageLimits={showUsageLimits}
                         onProviderSessionView={(view) => {

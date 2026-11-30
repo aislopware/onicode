@@ -1,4 +1,5 @@
-import { environmentIdsKey, resetCreditFailureText } from "@onicode/client-runtime/state/usage";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { resetCreditFailureText } from "@onicode/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@onicode/client-runtime/state/provider-instance-display";
@@ -349,12 +350,12 @@ export function useRefreshLimits(
   const connectedIds = selected
     .filter(([, presentation]) => presentation.connection.phase === "connected")
     .map(([environmentId]) => environmentId);
-  const connectedKey = environmentIdsKey(connectedIds);
+  const connectedKey = environmentIdsKey([...connectedIds].sort());
   useAtomMount(
     active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
   );
   const failedIds = new Set(
-    useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
+    useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id).sort()))),
   );
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))

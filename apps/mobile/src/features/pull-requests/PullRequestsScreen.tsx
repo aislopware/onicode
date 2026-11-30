@@ -1,4 +1,5 @@
 import { usePaneRole } from "../../components/ui/Pane";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { Button } from "../../components/ui/Button";
 import {
   applyPullRequestFilterChange,
@@ -186,7 +187,7 @@ export function PullRequestsScreen(
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedPullRequestKey ?? primaryColumn?.selectedPullRequestKey;
-  const connectedKey = connectedTargets.map((target) => target.environmentId).join("\n");
+  const connectedKey = environmentIdsKey(connectedTargets.map((target) => target.environmentId));
   const entries = useMemo(
     () =>
       filterPullRequestList(

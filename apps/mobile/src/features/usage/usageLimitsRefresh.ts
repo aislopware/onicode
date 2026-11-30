@@ -44,10 +44,10 @@ const limitsAutoRefreshAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 function splitEnvironmentIds(key: string): EnvironmentId[] {
-  return key === "" ? [] : (JSON.parse(key) as string[]).map((id) => EnvironmentId.make(id));
+  return key === "" ? [] : key.split("\n").map((id) => EnvironmentId.make(id));
 }
 
-/** Keyed by a sorted, JSON-encoded id list so equal selections share one atom. */
+/** Keyed by `environmentIdsKey` of a sorted id list so equal selections share one atom. */
 export const limitsAutoRefreshSetAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) => {
     for (const environmentId of splitEnvironmentIds(environmentIds)) {

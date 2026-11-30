@@ -10,13 +10,16 @@ import {
   offersLinkThrough,
 } from "@onicode/client-runtime/state/peerLinks";
 import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
+import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   mcpClientScopes,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -29,11 +32,9 @@ export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtom
 
 const idsOf = (key: string) => (key === "" ? [] : (key.split("\n") as EnvironmentId[]));
 
-/** Each environment's link list, in the order of the newline-joined ids. */
-const peerLinkListsAtom = Atom.family((key: string) =>
-  Atom.make((get) =>
-    idsOf(key).map((environmentId) => get(peerLinkEnvironment.list({ environmentId, input: {} }))),
-  ).pipe(Atom.withLabel(`peer-links:lists:${key}`)),
+/** Each environment's link list, in the order of the keyed ids. */
+const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
+  peerLinkEnvironment.list({ environmentId, input: {} }),
 );
 
 /**
@@ -132,13 +133,15 @@ export function useLinkThroughRoutes(
       environment.connection.phase === "connected" &&
       offersLinkThrough(environment.serverConfig),
   );
-  const offeringKey = offering.map((environment) => environment.environmentId).join("\n");
+  const offeringKey = environmentIdsKey(offering.map((environment) => environment.environmentId));
   const scoped = idsOf(offeringKey).map((environmentId) => ({ environmentId }));
   const writable = useEnvironmentsWithScope(scoped, AuthAccessWriteScope);
   const pairScopes = useMemo(() => [AuthAccessWriteScope, ...mcpClientScopes(access)], [access]);
   const pairs = useEnvironmentsWithScope(scoped, pairScopes);
   const hosts = offering.filter((environment) => writable.has(environment.environmentId));
-  const lists = useAtomValue(peerLinkListsAtom(hosts.map((host) => host.environmentId).join("\n")));
+  const lists = useAtomValue(
+    peerLinkListsAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
+  );
   const nowMinuteMs = useNowMinuteMs();
   return linkThroughRoutes({
     sourceEnvironmentId: sourceId,

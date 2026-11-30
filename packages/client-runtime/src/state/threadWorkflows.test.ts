@@ -6,8 +6,10 @@ import {
   canPromoteQueuedRun,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
+  oldestWaitingSteer,
   resolveLatestMergeBackRun,
   resolveQueuedRunSendNow,
+  resolveQueuedRunSteerTarget,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
@@ -460,6 +462,53 @@ describe("thread workflows", () => {
     expect(resolveQueuedRunSendNow(reviewFirst, "review" as never)).toBeNull();
     const idle = deriveThreadQueueWorkflowState(projection("completed"));
     expect(resolveQueuedRunSendNow(idle, "review" as never)).toEqual({ type: "start" });
+  });
+
+  it.each([
+    { name: "the first row", rows: ["plain", "later"], expected: "plain" },
+    { name: "past a row waiting on compaction", rows: ["~held", "plain"], expected: "plain" },
+    { name: "past a command it would steer", rows: ["/review", "plain"], expected: "plain" },
+    { name: "past /goal", rows: ["/goal pause", "plain"], expected: "plain" },
+    { name: "nothing when only commands wait", rows: ["/review", "~held"], expected: undefined },
+    { name: "a command when idle", rows: ["/review", "plain"], idle: true, expected: "/review" },
+    {
+      name: "a command when skipping compaction",
+      rows: ["/review", "plain"],
+      skipsCompaction: true,
+      expected: "/review",
+    },
+  ])("picks $name for the steer shortcut", ({ rows, idle, skipsCompaction, expected }) => {
+    const workflow = {
+      canSendNow: idle === true,
+      promoteSkipsCompaction: skipsCompaction === true,
+      queuedRuns: rows.map((row) => ({
+        run: { id: row },
+        text: row.replace(/^~/, ""),
+        attachments: [],
+        awaitsCompaction: row.startsWith("~"),
+      })),
+    } as never;
+    expect(resolveQueuedRunSteerTarget(workflow)?.run.id).toBe(expected);
+  });
+
+  it("sends the oldest steer still waiting when no queued message can take it", () => {
+    const steer = (id: string, fields: object) => ({
+      type: "user_message",
+      messageId: id,
+      status: "pending",
+      inputIntent: "steer",
+      ...fields,
+    });
+    const turnItems = [
+      { type: "assistant_message", status: "running" },
+      steer("delivered", { status: "completed" }),
+      steer("queued", { inputIntent: "queued_turn" }),
+      steer("sent-now", { sentNow: true }),
+      steer("promoted", { inputIntent: "promoted_queued_to_steer" }),
+      steer("newer", {}),
+    ] as never;
+    expect(oldestWaitingSteer(turnItems)?.messageId).toBe("promoted");
+    expect(oldestWaitingSteer([] as never)).toBeUndefined();
   });
 
   it("marks a held steer as waiting only while its turn is compacting", () => {

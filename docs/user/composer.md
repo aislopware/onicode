@@ -112,8 +112,9 @@ Mobile has the same choice under **Settings → Chat**. While a turn is
 running the send button shows which action it will take. Long-press it to use the
 other action for a single message. From a hardware keyboard, `Cmd+Return`
 (`Ctrl+Return` on Android) uses the other action, or `Cmd+Shift+Return`
-(`Ctrl+Shift+Return`) when Return inserts a new line. The button only offers
-Steer when the running agent supports it.
+(`Ctrl+Shift+Return`) when Return inserts a new line. When that other action is Steer
+and the composer is empty, the shortcut sends the oldest queued message, or a steer still
+waiting, into the turn. The button only offers Steer when the running agent supports it.
 
 ## Queue messages offline on mobile
 
