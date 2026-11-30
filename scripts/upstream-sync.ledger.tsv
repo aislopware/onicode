@@ -5336,3 +5336,4 @@ dc04f35af7	take	taken as is
 8b82698456	skip	single channel via better-update; no preview/draft releases; GH_TOKEN auth already in cli/update.ts
 df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable identity); rows get the environment's providers for the earlier-provider stack
 92ef2e3774	take	taken as is
+531c977e54	skip	kept Onicode's icon-row warning (desktop) and own mobile pill; popover already dismisses; machine named only when >1 environment
