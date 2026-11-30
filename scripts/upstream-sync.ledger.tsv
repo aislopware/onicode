@@ -5465,3 +5465,4 @@ b6d7358c05	take	scenario chord ControlOrMeta+p
 0e64357dbc	take	taken as is
 c074aca3ca	take	CONFLICT x3: kept Onicode's notice steers, scheduledFreshRunAt, reserveTurnItemPositions and keepExisting shortcut (66bf7d626d), added upstream's moveTurnItemToEnd/runId guard; the run-lookup shortcut now also needs !moveToEnd so a moved notification lands at its run's end
 b7635d253c	take	test only: kept Onicode's ProcessLauncher over upstream's patched effect proxy process (it already SIGKILLs unreleased children on disconnect, no dependency patch); no patch/lockfile change; ported the channel-close test, not the unref helper test (Onicode's own is stronger)
+1891b4ecf5	take	CONFLICT: dispatchOnce plans Onicode's decided command (steer to send-now rewrite) with upstream's cascadeIds
