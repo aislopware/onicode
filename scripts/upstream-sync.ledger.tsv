@@ -5261,3 +5261,4 @@ d0c6ead08c	take	taken as is
 bf9e985109	take	taken as is
 e31be39eaa	take	taken; kept Onicode's longer navigation-blur comment and focus tests; added the menu test
 0303e60311	skip	kept Onicode's graphemeFloor (@onicode/shared/String, used by truncateText and sanitizeProgressText): handles whole grapheme clusters, a superset of upstream's cutText (\p{M} and lone surrogates); String.test covers it
+29ce13240f	skip	kept Onicode's held reveal in LargeFilePreview.tsx (largeFileRevealReady/holdReveal): same fix (waits for the requested line) plus abandon-on-scroll and the plain viewer; clampFileLine already stops early
