@@ -12,6 +12,7 @@ import type {
 } from "@onicode/contracts";
 import { SourceControlProviderKind } from "@onicode/contracts";
 import {
+  cloneUrlProtocol,
   cloneUrlRepositoryPath,
   isScpLikeCloneUrl,
   withoutScpQuery,
@@ -245,7 +246,7 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
   // Only a URL or `host:path` has a query or fragment; local paths keep `#` and `?`, and SCP
-  // paths keep a literal `#` in the repository name.
+  // paths and ssh:// remotes keep a literal `#` in the repository name.
   const isRemote =
     trimmed.includes("://") ||
     isScpLikeCloneUrl(trimmed) ||
@@ -253,7 +254,7 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   const withoutQuery = isRemote
     ? isScpLikeCloneUrl(trimmed)
       ? withoutScpQuery(trimmed)
-      : trimmed.split(/[?#]/, 1)[0]!
+      : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!
     : trimmed;
   const schemeIndex = withoutQuery.indexOf("://");
   const hasHost = schemeIndex >= 0 || /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery);
@@ -267,7 +268,8 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
     return "";
   }
-  return lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
+  const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
+  return name === "." || name === ".." ? "" : name;
 }
 
 /** The folder a clone gets below its base: `<repo>`, or `<host>/<owner>/<repo>` like ghq. */
