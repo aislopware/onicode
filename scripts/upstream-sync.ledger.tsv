@@ -5525,3 +5525,4 @@ af4208eb0a	take	kept Onicode's importsThreads gate (refuses peers without thread
 ccb829ab9c	take	taken as is
 49b605fba0	take	taken; Russian value only (neighbouring keys already present)
 bdb0068977	take	taken as is
+765cb86dc1	take	kept Onicode's Claude context-limit block and compaction table test; took the [1m] reported-window lookup and added its rows to the table
