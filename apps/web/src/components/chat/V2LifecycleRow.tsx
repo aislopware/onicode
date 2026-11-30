@@ -70,7 +70,7 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
-import { OniWordmark } from "../OniWordmark";
+import { OniMark } from "../OniMark";
 
 export type { HandoffTimelineRun } from "@onicode/client-runtime/handoff";
 
@@ -161,7 +161,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<OniWordmark className="size-5" aria-hidden />}
+        icon={<OniMark className="h-3.5 w-4" aria-hidden />}
         label={
           item.title ? (
             <T>

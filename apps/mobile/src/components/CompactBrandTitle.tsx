@@ -2,16 +2,17 @@ import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceCol
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Platform, View } from "react-native";
+import { PixelRatio, Platform, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
-import { OniWordmark } from "./OniWordmark";
+import { pickBrandTitleForm, type BrandTitleForm } from "./compactBrandTitle.logic";
+import { OniLockup, OniMark } from "./OniMark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
-const WORDMARK = "Onicode";
+const FULL_TITLE: BrandTitleForm = { text: "onicode", stage: true };
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -22,7 +23,7 @@ export function CompactBrandTitle(
   props: {
     readonly allowFontScaling?: boolean;
     readonly accessibilityLabel?: string;
-    /** Fills the row and hides the stage badge when the full title does not fit. */
+    /** Fills the row and shortens the title when "onicode" and the stage badge do not fit. */
     readonly fit?: boolean;
   } = {},
 ) {
@@ -30,41 +31,36 @@ export function CompactBrandTitle(
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
+  // A whole number of device pixels per cell keeps the pixels sharp; 5/3 of a point makes the oni
+  // 23 points tall on a 3x screen.
+  const unit = PixelRatio.roundToNearestPixel((5 / 3) * scale);
+  const gap = Platform.OS === "android" ? 5.25 * scale : 6;
   const [availableWidth, setAvailableWidth] = useState<number | null>(null);
-  // Measured only while the badge shows, so hiding it does not make it look like it fits.
-  const [fullWidth, setFullWidth] = useState<number | null>(null);
-  const showStage =
-    stageLabel !== null &&
-    (!props.fit || availableWidth === null || fullWidth === null || fullWidth <= availableWidth);
+  // Kept from the last time the badge showed: once it is hidden there is nothing to measure.
+  const [stageWidth, setStageWidth] = useState(0);
+  const form =
+    props.fit && availableWidth !== null
+      ? pickBrandTitleForm({
+          available: availableWidth - titleOffset,
+          unit,
+          stageWidth: stageLabel === null ? null : stageWidth + gap,
+        })
+      : FULL_TITLE;
+  const showStage = stageLabel !== null && form.stage;
 
   const title = (
     <View
-      onLayout={
-        props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
-      }
       aria-level={1}
       accessibilityLabel={props.accessibilityLabel ?? gt("Onicode, Threads")}
       accessible
       role="heading"
-      className="flex-row items-center gap-1.5"
-      style={[
-        { marginLeft: titleOffset },
-        Platform.OS === "android" && { gap: 5.25 * scale },
-        props.fit && { flexShrink: 0 },
-      ]}
+      className="flex-row items-center"
+      style={[{ marginLeft: titleOffset, gap }, props.fit && { flexShrink: 0 }]}
     >
-      <OniWordmark height={Math.round(20 * scale)} />
-      {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}
-      <Text
-        allowFontScaling={props.allowFontScaling}
-        maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className="font-oni-medium text-foreground-muted"
-        style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
-      >
-        {WORDMARK}
-      </Text>
+      {form.text ? <OniLockup text={form.text} unit={unit} /> : <OniMark unit={unit} />}
       {showStage ? (
         <View
+          onLayout={(event) => setStageWidth(event.nativeEvent.layout.width)}
           className="rounded-full bg-subtle px-1.5 py-0.5"
           style={
             Platform.OS === "android"

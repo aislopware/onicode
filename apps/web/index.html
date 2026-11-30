@@ -293,30 +293,43 @@
         color: var(--boot-foreground);
       }
 
-      #boot-shell-card {
-        position: relative;
-        z-index: 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 96px;
-        height: 96px;
-      }
-
-      #boot-shell-logo {
-        width: 64px;
-        height: 64px;
-        object-fit: contain;
-        border-radius: 22.5%;
-      }
-
       #boot-shell-progress {
-        position: absolute;
-        top: 100%;
-        width: min(360px, 80vw);
+        position: fixed;
+        z-index: 2147483647;
+        right: 0;
+        bottom: 32px;
+        left: 0;
+        margin: 0;
         text-align: center;
         font: 13px system-ui;
         opacity: 0.7;
+      }
+
+      :root:has(#boot-splash) #boot-shell-progress {
+        color: #f7efe6;
+      }
+
+      /* Sits above #root so it can dissolve over the mounted app. Clicks pass through it. */
+      #boot-splash {
+        position: fixed;
+        z-index: 2147483646;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+
+      #boot-splash-mark,
+      #boot-splash-scene {
+        position: absolute;
+        image-rendering: pixelated;
+      }
+
+      /* The first frame, painted before any script loads: the oni where the scene will draw it. */
+      #boot-splash-mark {
+        top: var(--boot-splash-y);
+        left: var(--boot-splash-x);
+        width: calc(16 * var(--boot-splash-cell));
+        height: calc(14 * var(--boot-splash-cell));
       }
 
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
@@ -559,12 +572,45 @@
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="Onicode splash screen">
-          <img id="boot-shell-logo" src="/splash-logo.png" alt="Onicode" />
-          <p id="boot-shell-progress" role="status" aria-live="polite"></p>
-        </div>
+        <p id="boot-shell-progress" role="status" aria-live="polite"></p>
       </div>
     </div>
+    <div id="boot-splash" role="img" aria-label="Onicode splash screen">
+      <!-- boot-splash-mark -->
+      <canvas id="boot-splash-scene"></canvas>
+    </div>
+    <script>
+      // Sizes the splash before first paint: one scene pixel is a whole number of device pixels,
+      // at least 224 of them across and 140 down a wide window (120 and 200 for a tall one), so
+      // a short window never cuts the wordmark off. src/bootSplash.ts draws the scene on the
+      // same grid. A reload in the same window skips the splash.
+      (() => {
+        const splash = document.getElementById("boot-splash");
+        const SEEN_KEY = "onicode:boot-splash-seen";
+        try {
+          if (sessionStorage.getItem(SEEN_KEY)) return splash.remove();
+          sessionStorage.setItem(SEEN_KEY, "1");
+        } catch {
+          // No session storage: the splash plays on every load.
+        }
+        const width = window.innerWidth || 1;
+        const height = window.innerHeight || 1;
+        const scale = window.devicePixelRatio || 1;
+        const wide = width >= height;
+        const unit = wide ? 3 : 2;
+        const fit = wide
+          ? Math.min(width / 224, height / 140)
+          : Math.min(width / 120, height / 200);
+        const pixel = Math.max(1, Math.floor(fit * scale)) / scale;
+        const snap = (value) => Math.round(value * scale) / scale;
+        const x = snap(width / 2 - 8 * unit * pixel);
+        const y = snap(height / 2 - 7 * unit * pixel);
+        Object.assign(splash.dataset, { unit, pixel, x, y });
+        splash.style.setProperty("--boot-splash-cell", `${unit * pixel}px`);
+        splash.style.setProperty("--boot-splash-x", `${x}px`);
+        splash.style.setProperty("--boot-splash-y", `${y}px`);
+      })();
+    </script>
     <script>
       const migrationLabel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
@@ -584,6 +630,7 @@
         void updateMigrationProgress();
       }
     </script>
+    <script type="module" src="/src/bootSplash.ts"></script>
     <script type="module" src="/src/bootstrap.ts"></script>
   </body>
 </html>

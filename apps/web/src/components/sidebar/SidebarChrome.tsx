@@ -15,8 +15,14 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { animateOniIdle, OniWordmark } from "../OniWordmark";
+import { animateOniIdle, OniLockup, OniWordmarkCode } from "../OniMark";
 import { APP_STAGE_LABEL } from "../../branding";
+import {
+  ONI_LOCKUP_GAP,
+  ONI_MARK_WIDTH,
+  ONI_WORDMARK_CODE,
+  ONI_WORDMARKS,
+} from "@onicode/shared/oniMark";
 import { showsSidebarStageBackdrop, SidebarStageBackdrop } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -60,7 +66,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
           {/* The scenery is the header's one accent; the mark and name on top of it only add clutter. */}
           {onBackdrop ? null : <SidebarBrand />}
           {pillLabel ? (
-            <div className="ml-1 flex h-7 items-center">
+            <div className="flex h-7 items-center pl-1">
               <Badge data-environment-identification="pill" size="sm" variant="secondary">
                 {pillLabel}
               </Badge>
@@ -142,30 +148,59 @@ function HistoryNavigationButton({
   );
 }
 
+// The lockups are one pixel per cell, so their widths are their cell counts.
+const BRAND_FULL_WIDTH =
+  ONI_MARK_WIDTH +
+  ONI_LOCKUP_GAP +
+  ONI_WORDMARKS.oni.width +
+  ONI_WORDMARK_CODE.gap +
+  ONI_WORDMARK_CODE.width;
+
+/**
+ * Shows "code" only when the whole row still fits with it. Measured, not left to flex: a brand that
+ * grows into spare room leaves a gap before its neighbours at every width between the two forms.
+ */
+function fitSidebarBrand(brand: HTMLElement | null) {
+  const row = brand?.parentElement;
+  // React calls a ref with null on detach when it returned no cleanup.
+  if (!brand || !row) return;
+  const stopIdle = animateOniIdle(brand);
+  const stopFit = observeResize(row, () => {
+    const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+    let needed = BRAND_FULL_WIDTH + Number.parseFloat(getComputedStyle(brand).marginLeft);
+    for (const sibling of row.children) {
+      if (sibling !== brand) needed += (sibling as HTMLElement).offsetWidth + gap;
+    }
+    brand.toggleAttribute("data-full", needed <= row.clientWidth);
+  });
+  return () => {
+    stopFit();
+    stopIdle?.();
+  };
+}
+
+/** "onicode" when the row has room for it beside everything else, "oni" when it does not. */
 function SidebarBrand() {
   const gt = useGT();
   return (
     <Link
       aria-label={gt("Onicode home")}
-      className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md text-foreground outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex"
-      ref={animateOniIdle}
+      className="group/brand relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 shrink-0 items-center rounded-md text-foreground outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex"
+      ref={fitSidebarBrand}
       to="/"
     >
       <SidebarBrandMark />
+      <OniWordmarkCode
+        aria-hidden
+        className="hidden h-3.5 w-auto shrink-0 group-data-full/brand:block"
+        style={{ marginLeft: ONI_WORDMARK_CODE.gap }}
+      />
     </Link>
   );
 }
 
 function SidebarBrandMark() {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium tracking-tight">
-      <OniWordmark aria-label="Onicode" className="h-4 w-auto shrink-0" />
-      <span className="truncate text-muted-foreground [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1">
-        {/* oxlint-disable-next-line onicode/no-untranslated-copy -- product wordmark */}
-        {"Oni"}
-      </span>
-    </span>
-  );
+  return <OniLockup aria-hidden className="h-3.5 w-auto shrink-0" text="oni" />;
 }
 
 function SidebarUtilityItem({

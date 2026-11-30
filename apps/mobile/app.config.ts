@@ -30,7 +30,11 @@ const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
-const BRAND_RED = "#FF2D55";
+// The icon's scene, with the bleed Android masks; the colour only shows if the image fails to load.
+const androidAdaptiveBackgroundImage = "./assets/android-icon-background.png";
+const ICON_NIGHT = "#0D0216";
+// `ONI_SPLASH_COLORS.hidden`, which the in-app splash blooms out of.
+const SPLASH_BACKDROP = "#170A22";
 
 if (
   isIosPersonalTeamBuild &&
@@ -46,8 +50,8 @@ const DEVELOPMENT_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIconComposerProject),
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: BRAND_RED,
-  androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
+  androidAdaptiveBackgroundColor: ICON_NIGHT,
+  androidAdaptiveBackgroundImage,
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#00639B",
@@ -57,8 +61,8 @@ const RELEASE_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.productionIconComposerProject),
   androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: BRAND_RED,
-  androidAdaptiveBackgroundImage: undefined,
+  androidAdaptiveBackgroundColor: ICON_NIGHT,
+  androidAdaptiveBackgroundImage,
   androidMonochromeIcon: "./assets/android-icon-mark.png",
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#FFFFFF",
@@ -327,9 +331,7 @@ const config: ExpoConfig = {
     versionCode: storeBuildNumber,
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      ...(variant.assets.androidAdaptiveBackgroundImage
-        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-        : {}),
+      backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
       foregroundImage: variant.assets.androidAdaptiveForeground,
       monochromeImage: variant.assets.androidMonochromeIcon,
     },
@@ -415,9 +417,7 @@ const config: ExpoConfig = {
           shortcut_icon: {
             foregroundImage: variant.assets.androidAdaptiveForeground,
             backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            ...(variant.assets.androidAdaptiveBackgroundImage
-              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-              : {}),
+            backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
           },
         },
       },
@@ -451,11 +451,11 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        // The bare mochi on brand red in both appearances. 288 matches Android 12+'s splash icon
-        // canvas, whose central two thirds the mochi stays inside.
+        // The oni on the splash's dark plum in both appearances, which is the first frame of the in-app splash
+        // (LaunchSplash). 288 matches Android 12+'s splash icon canvas; the oni fills a third of it.
         image: "./assets/splash-icon.png",
         resizeMode: "contain",
-        backgroundColor: BRAND_RED,
+        backgroundColor: SPLASH_BACKDROP,
         imageWidth: 288,
       },
     ],

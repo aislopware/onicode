@@ -16,7 +16,6 @@
     "icons:check": "node scripts/export-brand-icons.ts --check",
     "i18n:check": "node scripts/i18n-check.ts",
     "licenses:sync": "node scripts/sync-third-party-license-notices.ts",
-    "icons:export:mochi": "node scripts/export-mochi-assets.ts",
     "build": "vp run --filter './apps/*' build",
     "build:desktop": "vp run --filter @onicode/desktop --filter onicode build",
     "build:desktop:bundle": "vp run --filter @onicode/desktop build:bundle",

@@ -379,6 +379,10 @@
       "types": "./src/oniMark.ts",
       "import": "./src/oniMark.ts"
     },
+    "./oniSplashScene": {
+      "types": "./src/oniSplashScene.ts",
+      "import": "./src/oniSplashScene.ts"
+    },
     "./chatList": {
       "types": "./src/chatList.ts",
       "import": "./src/chatList.ts"
