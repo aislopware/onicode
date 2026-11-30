@@ -5290,3 +5290,4 @@ a39f9b57cb	take	taken as is
 3257af75e3	take	adapted: adopted upstream's shared exported MARKDOWN_LINK (angle-bracket addresses, titles) and kept Onicode's escape-aware label group; LINK_LABEL and ThreadSearch's local regex retired; no webhook token redaction here (follow-up)
 d44762945a	take	taken as is
 6ea2ee8917	take	adapted: both catchDefect hunks taken (cover editor and file-manager launches); test rewritten against launchEditor since Onicode removed launchBrowser; fails without the fix
+2c9b6062ec	take	adapted: moreFailed added beside Onicode's goal/depth reader; mobile gates auto Load more on moreFailed; scenario ported
