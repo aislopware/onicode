@@ -5626,3 +5626,4 @@ df49b4e9d6	take	taken as is (input-only loosening, wire-compatible)
 ec072c0cc2	take	taken as is
 41f9378405	take	adopted upstream's keptQueuedEditAttachments over Onicode's liveQueuedEditAttachments: it treats only files chipped in the original text as droppable (Onicode treated every context record as a chip), cached per edit; kept Onicode's composerDraftKeyForThread and post-hook placement in ThreadComposer; made Onicode's every-chip-removed test chip its file in the text; took the paste reuse of the edit's own files
 f6cba0d1d6	take	taken as is
+fb8bd606a0	take	taken as is (import conflict only)
