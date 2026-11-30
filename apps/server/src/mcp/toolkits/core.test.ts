@@ -28,6 +28,7 @@ import {
 import { pinOrderKeyBetween } from "@onicode/shared/pinOrderKey";
 import * as DateTime from "effect/DateTime";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
@@ -404,6 +405,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       McpHttpServer.layerHtmlToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpProviderSessions.layer),
+        Layer.provide(ThreadViewers.layer),
         Layer.provide(PreviewBrowser.layer),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-html-render-" })),
         Layer.provide(

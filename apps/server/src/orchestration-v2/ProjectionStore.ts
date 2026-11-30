@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@onicode/shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@onicode/shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   ThreadPullRequestLink,
@@ -7264,10 +7265,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE item.turn_item_id = ${itemId} AND item.thread_id = ${threadId}`;
         if (row === undefined) return null;
         const item = yield* decodeTurnItemPayload(row.payload_json);
-        return row.deleted === 0 || (yield* isShownByLiveFork(threadId, item)) ? item : null;
+        if (row.deleted !== 0 && !(yield* isShownByLiveFork(threadId, item))) return null;
+        return yield* withRecoveredCommandNoticeDetail(threadId, item);
       },
       (effect, { threadId }) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
+
+    const withRecoveredCommandNoticeDetail = (
+      threadId: ThreadId,
+      item: OrchestrationV2TurnItem,
+    ) => {
+      if (item.type !== "notification" || item.detail?.trim() || item.runId === null) {
+        return Effect.succeed(item);
+      }
+      const prefix = truncatedCommandNotificationPrefix(item);
+      if (prefix === undefined) return Effect.succeed(item);
+      // The legacy notice has no command ID. A unique prefix within the same run is enough.
+      return sql<{ command: string }>`
+        SELECT DISTINCT trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND run_id = ${item.runId}
+          AND ordinal < ${item.ordinal} AND type = 'command_execution'
+          AND provider_thread_id IS ${item.providerThreadId}
+          AND substr(ltrim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
+        LIMIT 2
+      `.pipe(
+        Effect.map((commands) =>
+          commands.length === 1 ? { ...item, detail: commands[0]!.command } : item,
+        ),
+      );
+    };
 
     // The same test `readTimelineIndex` applies to a fork's inherited rows, for each run fork whose
     // history a live thread still shows.

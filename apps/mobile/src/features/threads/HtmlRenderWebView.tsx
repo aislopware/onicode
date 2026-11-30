@@ -33,7 +33,7 @@ export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
 }
 
-function useHtmlRenderTheme() {
+export function useHtmlRenderTheme() {
   const { themeAppearance, themeVariables, systemColorsActive } = useAppearancePreferences();
   return mobileHtmlRenderTheme({
     appearance: themeAppearance,

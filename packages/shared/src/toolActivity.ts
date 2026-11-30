@@ -1,4 +1,14 @@
-import type { ToolLifecycleItemType } from "@onicode/contracts";
+import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@onicode/contracts";
+
+export function truncatedCommandNotificationPrefix(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+): string | undefined {
+  if (notification.source.kind !== "command") return undefined;
+  // Match the single-command summary written by backgroundWorkNotification.
+  return /^Command "(.+)…" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?$/u.exec(
+    notification.summary,
+  )?.[1];
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
