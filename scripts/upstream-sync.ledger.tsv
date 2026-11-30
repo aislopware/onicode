@@ -5350,3 +5350,4 @@ e33bf3ed90	skip	only touches infra/relay (T3 Connect), removed in Onicode
 3f63afc1f8	take	adapted: handoff guard added to Onicode's planQueueStart; cancelled/failed moves restart the queue after commit; handoff_request card read through getRunCardRecords; feedback_request and guest-send contexts dropped (removed in Onicode); threadHandoff capability added so clients gate the action; tool params annotateEncoded so agents see their descriptions; server layer pipe split at 20; budget remeasured; mobile key translated
 571203911c	take	handoff menu entries ported; guest share/feedback dropped; menus gated on threadHandoff capability for old servers; movedThreadCopyKeys returns early without departed threads
 37474b44a7	take	shared presets resolve with Onicode's formatting locale and device 24h clock
+589c443725	take	taken as is
