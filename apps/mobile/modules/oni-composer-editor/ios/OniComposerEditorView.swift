@@ -254,7 +254,8 @@ private final class ComposerTextView: UITextView {
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    if action == #selector(submitMessage(_:)) || action == #selector(insertNewline(_:)) {
+    if action == #selector(submitMessage(_:)) || action == #selector(submitMessageAlternate(_:))
+      || action == #selector(insertNewline(_:)) {
       return isEditable && !isReadOnly && markedTextRange == nil
     }
     if action == #selector(recallOlderPrompt(_:)) {

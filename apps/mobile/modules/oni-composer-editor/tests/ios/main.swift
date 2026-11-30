@@ -201,6 +201,39 @@ do {
   )
 }
 
+// A hardware keyboard's alternate chord submits with alternate set, whether Return sends or not.
+do {
+  let view = makeEditor("")
+  let editor = view.editor
+  func press(_ flags: UIKeyModifierFlags) -> [Bool] {
+    guard let command = editor.keyCommands?.first(where: { $0.input == "\r" && $0.modifierFlags == flags }),
+          let action = command.action else {
+      check(false, "No Return command with modifiers \(flags.rawValue)")
+      exit(1)
+    }
+    check(editor.canPerformAction(action, withSender: command), "UIKit must offer \(action)")
+    editor.perform(action, with: command)
+    return view.onComposerSubmit.payloads.compactMap { $0["alternate"] as? Bool }
+  }
+  check(press([]) == [false], "Return must send with the default action")
+  check(press(.command) == [false, true], "Command-Return must send with the alternate action")
+  view.setEnterBehavior("newline")
+  check(
+    editor.keyCommands?.contains { $0.input == "\r" && $0.modifierFlags.isEmpty } == false,
+    "Return must insert a newline once JS asks for it"
+  )
+  check(press(.command) == [false, true, false], "Command-Return must send with the default action")
+  check(
+    press([.command, .shift]) == [false, true, false, true],
+    "Command-Shift-Return must send with the alternate action"
+  )
+  editor.isEditable = false
+  check(
+    !editor.canPerformAction(NSSelectorFromString("submitMessageAlternate:"), withSender: nil),
+    "A disabled editor must not send with the alternate action"
+  )
+}
+
 // Cutting a chip is undoable: Undo restores the chip and tells the parent, Redo removes it again.
 // The parent echoes each edit with its re-derived chips; those echoes must not rebuild the text.
 do {
