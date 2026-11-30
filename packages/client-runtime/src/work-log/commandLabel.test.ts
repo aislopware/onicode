@@ -12,6 +12,7 @@ describe("commandProgramName", () => {
     ["bash -O extglob -c 'echo hi'", "echo"],
     ["bash -co pipefail 'ls -la'", "ls"],
     ['bash +x +o history -c "ls -la"', "ls"],
+    ['bash -lc "echo $(echo "hello world")"', "echo"],
     // fish runs `--` itself as the script; "printf ok" is a positional argument
     ['fish -c -- "printf ok"', "--"],
     ["zsh -lc 'CI=1 env -u DEBUG sudo -u root vp test run'", "vp"],
@@ -144,6 +145,12 @@ describe("commandProgramName", () => {
     ["work=$(mktemp -d) || exit 1; make", "make"],
     ["true || exit 1; make", "make"],
     ["builtin true || exit 1; make", "make"],
+    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
+    ['VAR="${FOO:-"a; b"}" && pnpm test', "pnpm"],
+    ['VAR="${FOO#*{}" && pnpm test', "pnpm"],
+    ['VAR="$(\n  # don\'t break\n  echo hi\n)" && pnpm test', "pnpm"],
+    ['VAR="$(echo $# "c")" && pnpm test', "pnpm"],
+    ['VAR="$(echo foo\\ # literal "c")" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -282,6 +289,7 @@ describe("commandDisplayText with shell option terminators", () => {
   it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
+    ['bash -lc "echo $(echo "hello world")"', 'echo $(echo "hello world")'],
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
