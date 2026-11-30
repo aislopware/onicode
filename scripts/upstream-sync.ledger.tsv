@@ -5246,3 +5246,4 @@ f176e71208	take	taken; test conflict kept both appended tests
 517cbe5555	take	adapted: memoryAvailableShare from Onicode's existing linuxAvailableMemory over os.totalmem() (one meminfo parser); adopted upstream's host-PSI gate
 27c4aad697	take	adapted: stopTaskThere carries Onicode's cancelQueued into stopThere; kept dropsQueuedThere; adopted upstream's per-run cancel for a queued follow-up; test fake merges both run rows
 c7de676dea	take	taken as is
+d0c6ead08c	take	taken as is
