@@ -5590,3 +5590,4 @@ df1448ed36	take	taken; handler fitted to Onicode's render-prop Toggle that stays
 f340c517ad	take	taken; the tag escape went into Onicode's shared escapeMarkdownProse (packages/shared/src/pastedMarkdownLinks.ts), which owns the inline-Markdown escape for both clients
 3d3b66f186	take	taken; explicit undefined keys, but kept Onicode's whole repository/selectedHost and grapheme-safe host cut; test moved to Onicode's browser route test
 39f75bc90b	take	taken as is
+a0ec8059d3	take	taken; test placed before Onicode's drag-close table; scenario ported (labels match)
