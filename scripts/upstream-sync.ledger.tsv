@@ -5506,3 +5506,4 @@ a8f897e644	take	CONFLICT: kept Onicode's executedModel beside inactivityOutcomeC
 e0d24d6bb9	take	taken as is (predicted test conflict gone)
 522705e07c	skip	kept Onicode's icon-row host-pressure warning: its trigger already shows the full title in a SharedTooltip; no truncated pill exists
 8b609772ef	take	CONFLICT: configured-URL regex applied in Onicode's sourceControlDefinitions.ts (upstream's resolver copy dropped); remote -v regexes, untrimmed requestedRemoteName and remote check; remoteName contracts become GitRefName (wire-safe); kept Onicode's alias test part and push table beside upstream's new cases
+faad516e3c	take	test CONFLICT only: inserted upstream's control-character test after Onicode's keeps-every-path test (no separate empty-files test in Onicode); adapter merged cleanly
