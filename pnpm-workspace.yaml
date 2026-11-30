@@ -316,16 +316,12 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@cloudflare/build-output-utils@1.0.0-rc.5"
   - "@cloudflare/config@1.0.0-rc.5"
-  - "@cloudflare/runtime-types@0.1.35"
-  - "@cloudflare/vite-plugin@2.0.0-rc.6"
   - "@cloudflare/workerd-darwin-64@1.20261127.1"
   - "@cloudflare/workerd-darwin-arm64@1.20261127.1"
   - "@cloudflare/workerd-linux-64@1.20261127.1"
   - "@cloudflare/workerd-linux-arm64@1.20261127.1"
   - "@cloudflare/workerd-windows-64@1.20261127.1"
-  - "@cloudflare/workers-types@5.20261127.1"
   - "@crowecawcaw/xa11y-darwin-arm64@0.16.2"
   - "@crowecawcaw/xa11y-darwin-x64@0.16.2"
   - "@crowecawcaw/xa11y-linux-arm64-gnu@0.16.2"
@@ -372,10 +368,8 @@ minimumReleaseAgeExclude:
   - "@tiptap/starter-kit@3.35.1"
   - agent-device@0.21.44
   - effect@4.1.7
-  - lucide-react@1.82.0
-  - miniflare@5.20261127.0-beta
-  - tldts-core@7.6.2 || 7.6.4
-  - tldts@7.6.2 || 7.6.4
+  - tldts-core@7.6.4
+  - tldts@7.6.4
   - workerd@1.20261127.1
   - "@transcribe-cpp/darwin-arm64-metal@0.5.2"
   - "@transcribe-cpp/darwin-x64-cpu@0.5.2"
