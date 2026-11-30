@@ -271,64 +271,110 @@ it.effect("oni_mcp_server_update refuses to keep a secret across a change of tra
   ),
 );
 
-it.effect("oni_mcp_server_update with projectId switches the environment's server there", () => {
-  const linear = {
-    enabled: true,
-    transport: {
-      type: "http" as const,
-      url: "https://mcp.linear.app/mcp",
-      headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
-    },
-  };
-  let saved: unknown;
-  return Effect.gen(function* () {
-    const toolkit = yield* EnvironmentToolkit;
-    const result = yield* toolkit
-      .handle("oni_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
-      .pipe(Stream.unwrap, Stream.runCollect);
-
-    expect(saved).toEqual([projectId, "docs", { enabled: false }]);
-    expect(result.at(-1)?.result).toEqual({
-      servers: {
-        linear: {
-          enabled: true,
-          url: "https://mcp.linear.app/mcp",
-          headers: { Authorization: { stored: true } },
-        },
-        docs: { enabled: false },
+it.effect(
+  "oni_mcp_server_update with only `enabled` switches the project's own server, else the environment's",
+  () => {
+    const linear = {
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "https://mcp.linear.app/mcp",
+        headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
       },
-    });
-  }).pipe(
-    Effect.provide(
-      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
-        Layer.provideMerge(
-          layerEnvironment({
-            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
-            settings: {
-              ...DEFAULT_SERVER_SETTINGS,
-              mcpServers: {
-                docs: {
-                  enabled: true,
-                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+    };
+    const docs = {
+      enabled: false,
+      transport: { type: "stdio" as const, command: "docs-mcp", args: [], env: [] },
+    };
+    const saved: unknown[] = [];
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const result = yield* toolkit
+        .handle("oni_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      yield* toolkit
+        .handle("oni_mcp_server_update", { projectId, name: "linear", server: { enabled: false } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      yield* toolkit
+        .handle("oni_mcp_server_update", { projectId, name: "search", server: {} })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      yield* toolkit
+        .handle("oni_mcp_server_update", { name: "docs", server: { enabled: true } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      yield* toolkit
+        .handle("oni_mcp_server_update", { name: "docs", server: { command: "docs-mcp-2" } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const missing = yield* toolkit
+        .handle("oni_mcp_server_update", { name: "missing", server: { enabled: false } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+      expect(saved).toEqual([
+        [projectId, "docs", { enabled: false }],
+        [projectId, "linear", { ...linear, enabled: false }],
+        [projectId, "search", { enabled: false }],
+        { mcpServers: { docs: { ...docs, enabled: true } } },
+        {
+          mcpServers: {
+            docs: { ...docs, transport: { ...docs.transport, command: "docs-mcp-2" } },
+          },
+        },
+      ]);
+      expect(missing.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: "No server by that name; give `command` or `url` to add one.",
+      });
+      expect(result.at(-1)?.result).toEqual({
+        servers: {
+          linear: {
+            enabled: true,
+            url: "https://mcp.linear.app/mcp",
+            headers: { Authorization: { stored: true } },
+          },
+          docs: { enabled: false },
+        },
+      });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                mcpServers: {
+                  docs,
+                  search: { ...docs, enabled: true },
+                  linear: {
+                    enabled: true,
+                    transport: { type: "http", url: "https://linear.example/mcp", headers: [] },
+                  },
+                },
+                projectSettingsOverrides: {
+                  [projectId]: {
+                    defaultAutoPull: false,
+                    mcpServers: { linear, search: { enabled: false } },
+                  },
                 },
               },
-              projectSettingsOverrides: {
-                [projectId]: { defaultAutoPull: false, mcpServers: { linear } },
-              },
-            },
-            updateProjectMcpServer: (id, name, server) =>
-              Effect.sync(() => {
-                saved = [id, name, server];
-                return {
-                  ...DEFAULT_SERVER_SETTINGS,
-                  projectSettingsOverrides: {
-                    [id]: { mcpServers: { linear, [name]: server! } },
-                  },
-                };
-              }),
-          }),
+              updateProjectMcpServer: (id, name, server) =>
+                Effect.sync(() => {
+                  saved.push([id, name, server]);
+                  return {
+                    ...DEFAULT_SERVER_SETTINGS,
+                    projectSettingsOverrides: {
+                      [id]: { mcpServers: { linear, [name]: server! } },
+                    },
+                  };
+                }),
+              updateSettings: (patch) =>
+                Effect.sync(() => {
+                  saved.push(patch);
+                  return DEFAULT_SERVER_SETTINGS;
+                }),
+            }),
+          ),
         ),
       ),
-    ),
-  );
-});
+    );
+  },
+);
