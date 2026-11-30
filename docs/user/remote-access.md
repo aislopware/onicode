@@ -246,9 +246,9 @@ mobile — and use the switches under **Public access**. Both switches are off b
 - **Public webhooks** publishes `/api/hooks/…` so services on the internet, such as GitHub, can
   call the webhook addresses of [scheduled tasks](./project-settings.md#webhook-automations) and
   [workflows](./workflows.md#triggers).
-- **Public agents** publishes `/mcp` and its sign-in endpoints so cloud apps, such as ChatGPT and
-  Claude, can connect as [outside agents](./outside-agents.md). Every app still needs your
-  approval.
+- **Public agents** publishes `/mcp`, its sign-in endpoints and the one-time upload addresses its
+  tools hand out, so cloud apps, such as ChatGPT and Claude, can connect as
+  [outside agents](./outside-agents.md) and send files. Every app still needs your approval.
 
 Turning either switch on starts [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) at an
 address such as `https://<machine>.<tailnet>.ts.net:8443`. Turning one switch off stops its routes
@@ -696,7 +696,7 @@ any other thread on desktop, and a shorter read-only list on mobile.
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle, and both machines need a version of Onicode with thread moves; an older one is listed as unavailable.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 

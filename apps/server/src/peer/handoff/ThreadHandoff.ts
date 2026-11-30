@@ -196,6 +196,25 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Fails unless the machine there runs an Onicode that imports moved threads. */
+  const importsThreads = Effect.fn("ThreadHandoff.importsThreads")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const resolved = yield* links
+      .resolve(environmentId)
+      .pipe(
+        Effect.mapError(
+          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
+        ),
+      );
+    if (resolved.capabilities.threadImport !== true) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: `${resolved.link.label} runs an Onicode version without thread moves. Update it, then move the thread.`,
+      });
+    }
+  });
+
   /** The project there with this thread's repository, or the one named. */
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
@@ -541,12 +560,15 @@ const make = Effect.gen(function* () {
                       : "This link is read-only, so nothing can be moved over it.",
               };
             }
-            return yield* remoteProject(
-              scopeFor(records.thread),
-              link.environmentId,
-              records.thread.projectId,
-              undefined,
-            ).pipe(
+            return yield* importsThreads(link.environmentId).pipe(
+              Effect.andThen(
+                remoteProject(
+                  scopeFor(records.thread),
+                  link.environmentId,
+                  records.thread.projectId,
+                  undefined,
+                ),
+              ),
               Effect.map((projectId) => ({ ...destination, projectId, reason: null })),
               Effect.catch((error) =>
                 Effect.succeed({
@@ -745,6 +767,7 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      yield* importsThreads(input.environmentId);
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??
