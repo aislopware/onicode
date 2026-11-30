@@ -200,6 +200,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ["#!/usr/bin/env --split-string=node\nconsole.log('hello')\n", "text/javascript"],
           ["#!/usr/bin/env -u FOO node\nconsole.log('hello')\n", "text/javascript"],
           ["#!/usr/bin/env -S -iu PYTHONPATH node\nconsole.log('hello')\n", "text/javascript"],
+          ["#!/usr/bin/env -a myapp node\nconsole.log('hello')\n", "text/javascript"],
+          ["#!/usr/bin/env --argv0 myapp node\nconsole.log('hello')\n", "text/javascript"],
         ] as const;
         const scriptPaths = scripts.map((_, index) => path.join(cwd, `run-${index}`));
         for (const [index, [script]] of scripts.entries()) {
