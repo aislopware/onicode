@@ -5499,3 +5499,4 @@ c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompa
 8766e9d843	take	test CONFLICT on imports only: kept Onicode's imports, added EnvironmentShellState and upstream's history family in the harness; source merged cleanly
 95b3b26647	take	CONFLICT: adopted single-pass knip-check, export-workspace filter and verdict cache, hand-ported into Onicode's TS7 native preprocessor; knip 6.34 patch/lockfile not ported (Onicode on 6.48); knip --cache verified on 6.48 (in-file, cross-file, config-import probes); EXPORT_WORKSPACES adds provider-command-code
 9c21fba6c5	skip	T3 Connect only: relay-learned routes and watchDiscoveredCompatibility were removed from Onicode
+f58dcc2f9f	take	taken as is
