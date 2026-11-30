@@ -5247,3 +5247,4 @@ f176e71208	take	taken; test conflict kept both appended tests
 27c4aad697	take	adapted: stopTaskThere carries Onicode's cancelQueued into stopThere; kept dropsQueuedThere; adopted upstream's per-run cancel for a queued follow-up; test fake merges both run rows
 c7de676dea	take	taken as is
 d0c6ead08c	take	taken as is
+344833bc21	take	adapted test: Onicode has no BUILT_IN_THEMES; the plain draft uses ONICODE_CODE_LIGHT_THEME_COLORS
