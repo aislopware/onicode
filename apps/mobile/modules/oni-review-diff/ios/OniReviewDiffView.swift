@@ -885,6 +885,10 @@ public final class OniReviewDiffView: ExpoView, UIScrollViewDelegate {
     contentView.labels = labels
   }
 
+  func setFormattingLocale(_ tag: String) {
+    contentView.formattingLocale = tag
+  }
+
   func setRowHeight(_ rowHeight: CGFloat) {
     rowHeightOverride = rowHeight.isFinite && rowHeight > 0 ? rowHeight : nil
     applyStyle()
@@ -1065,18 +1069,6 @@ private struct ReviewDiffFileHeaderCounts {
   let width: CGFloat
 }
 
-// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale).
-private let reviewDiffCountFormatter: NumberFormatter = {
-  let formatter = NumberFormatter()
-  formatter.numberStyle = .decimal
-  formatter.maximumFractionDigits = 0
-  return formatter
-}()
-
-private func formatReviewDiffCount(_ count: Int) -> String {
-  reviewDiffCountFormatter.string(from: NSNumber(value: count)) ?? String(count)
-}
-
 private struct ReviewDiffStickyFileHeaderTarget {
   let rowIndex: Int
   let row: ReviewDiffNativeRow
@@ -1227,6 +1219,16 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
       if labels != oldValue { setNeedsDisplayForVisibleBounds() }
     }
   }
+  var formattingLocale = "" {
+    didSet {
+      guard formattingLocale != oldValue else { return }
+      countFormatter.locale = Locale(identifier: formattingLocale)
+      fileHeaderCountsByRowId.removeAll()
+      rebuildRowLayout()
+      clampHorizontalOffsets()
+      setNeedsDisplayForVisibleBounds()
+    }
+  }
   var viewportWidth: CGFloat = 0 {
     didSet {
       if style.wordWrap, viewportWidth != oldValue {
@@ -1254,6 +1256,13 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   private var tokenColorsByHex: [String: UIColor] = [:]
   private var tokenAttributedStringsByRowId: [String: NSAttributedString] = [:]
   private var fileHeaderCountsByRowId: [String: ReviewDiffFileHeaderCounts] = [:]
+  // Matches the JS `formatDiffCount`; the device locale until JS sends the app's formatting locale.
+  private let countFormatter: NumberFormatter = {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.maximumFractionDigits = 0
+    return formatter
+  }()
   private var codeCharacterWidth: CGFloat = 8
   private var codeWrapColumns: Int?
   private var codeLayoutsByRowId: [String: ReviewDiffCodeLayout] = [:]
@@ -2355,13 +2364,17 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     min(style.fileHeaderCountGap, 4)
   }
 
+  private func formatCount(_ count: Int) -> String {
+    countFormatter.string(from: NSNumber(value: count)) ?? String(count)
+  }
+
   /// Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start.
   private func fileHeaderCounts(for row: ReviewDiffNativeRow) -> ReviewDiffFileHeaderCounts {
     if let cached = fileHeaderCountsByRowId[row.id] {
       return cached
     }
-    let additions = (row.additions ?? 0) > 0 ? "+\(formatReviewDiffCount(row.additions ?? 0))" : nil
-    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatReviewDiffCount(row.deletions ?? 0))" : nil
+    let additions = (row.additions ?? 0) > 0 ? "+\(formatCount(row.additions ?? 0))" : nil
+    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatCount(row.deletions ?? 0))" : nil
     let additionsWidth = additions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
     let deletionsWidth = deletions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
     let gap = additions != nil && deletions != nil ? fileHeaderCountGap : 0

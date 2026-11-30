@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
+import { mFallback } from "gt-i18n";
 import {
   ONICODE_MCP_TOOL_NAMES,
   resolveOniMcpToolDefinition,
@@ -13,6 +14,8 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
+  threadReadSentence,
+  threadReadStatus,
   toolGroupSummaryKind,
   toolItemForDisplay,
   type WorkLogPresentationEntry,
@@ -271,6 +274,50 @@ describe("resolveWorkEntryToolPresentation", () => {
         toolData: { server: "another-server", tool: "preview_click" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("threadReadStatus", () => {
+  const read = (
+    status: "inProgress" | "completed",
+    output?: unknown,
+  ): WorkLogPresentationEntry => ({
+    id: "thread-read",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    label: "onicode.oni_thread_read",
+    tone: "tool",
+    itemType: "dynamic_tool",
+    toolLifecycleStatus: status,
+    structuredPayload: {
+      id: TurnItemId.make("thread-read"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: status === "inProgress" ? "running" : status,
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-30T00:00:00.000Z"),
+      type: "dynamic_tool",
+      toolName: "mcp__onicode__oni_thread_read",
+      input: { threadId: "target" },
+      ...(output === undefined ? {} : { output }),
+    },
+  });
+  const sentence = (entry: WorkLogPresentationEntry) => {
+    const label = resolveWorkEntryToolPresentation(entry, undefined, mFallback)?.displayName ?? "";
+    const status = threadReadStatus(label, entry, mFallback);
+    return status && threadReadSentence(status, "T", mFallback);
+  };
+
+  it("words the row by the read's state", () => {
+    expect(sentence(read("inProgress"))).toBe("Reading thread “T”");
+    expect(sentence(read("completed", { isError: true }))).toBe("Failed to read thread “T”");
   });
 });
 

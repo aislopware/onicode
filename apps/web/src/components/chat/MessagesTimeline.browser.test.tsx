@@ -474,7 +474,17 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await renderElement(<MessagesTimeline {...props} />);
     const row = () =>
       document.querySelector<HTMLElement>('[data-work-entry-id="command-notice"] [role="button"]');
-    await expect.element(screen.getByText('Command "npm test" finished')).toBeVisible();
+    const label = screen.getByText('Command "npm test" finished');
+    await expect.element(label).toBeVisible();
+    expect(row()).toBeNull();
+    // Revealing the hover timestamp must not narrow the label into measuring as cut off.
+    const labelWidth = label.element().clientWidth;
+    const entry = document.querySelector<HTMLElement>('[data-work-entry-id="command-notice"]')!;
+    await userEvent.hover(entry);
+    await vi.waitFor(() =>
+      expect(getComputedStyle(entry.querySelector(".tabular-nums")!).opacity).toBe("1"),
+    );
+    expect(label.element().clientWidth).toBe(labelWidth);
     expect(row()).toBeNull();
     const long = `Command "${"npm run build && ".repeat(30)}npm test" finished`;
     await screen.rerender(<MessagesTimeline {...props} timelineEntries={[noticeRow(long)]} />);

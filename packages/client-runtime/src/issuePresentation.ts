@@ -1,7 +1,8 @@
-import type { IssueDetail, IssueEvent } from "@onicode/contracts";
+import type { IssueActor, IssueDetail, IssueEvent } from "@onicode/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
+import { formatConjunctionList } from "./listFormat.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** A git host's tracker links change requests on its own host; another tracker's name none. */
@@ -13,6 +14,19 @@ export function linksChangeRequestsOnItsHost(issue: Pick<IssueDetail, "tracker">
 function issueCloseReasonLabel(reason: string): string {
   const words = reason.replace(/[-_]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function issueAssigneesLabel(
+  assignees: ReadonlyArray<Pick<IssueActor, "login" | "name">>,
+  locale: string | undefined,
+  resolve: MFunctionType = mFallback,
+): string {
+  const names = formatConjunctionList(
+    assignees.map((assignee) => assignee.name || assignee.login),
+    locale,
+    resolve,
+  );
+  return resolve(msg("Assignees: {names}", { names }));
 }
 
 export function issueEventSentence(event: IssueEvent, resolve: MFunctionType = mFallback): string {

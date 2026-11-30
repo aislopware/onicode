@@ -16,6 +16,7 @@ import { msg, useMessages } from "gt-react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { NativeViewResolutionError } from "../../native/nativeViewResolutionError";
 
 const NATIVE_REVIEW_DIFF_MODULE_NAME = "OniReviewDiffSurface";
@@ -199,6 +200,8 @@ type NativeReviewDiffRawViewProps = Omit<
     readonly commentLine: string;
     readonly commentBody: string;
   };
+  /** BCP 47 tag for the file header counts, so they match `formatDiffCount` in JS. */
+  readonly formattingLocale: string;
   readonly refreshEnabled: boolean;
   readonly ref?: Ref<NativeReviewDiffViewRef>;
 };
@@ -360,6 +363,7 @@ function NativeReviewDiffContent(
     }),
     [messages],
   );
+  const formattingLocale = useFormattingLocale();
   const contentResetKey = props.contentResetKey ?? "";
   // Native clears its rows on every key change, so each change waits for its own rows-decoded.
   const [readiness, setReadiness] = useState({ key: contentResetKey, ready: false });
@@ -437,6 +441,7 @@ function NativeReviewDiffContent(
   const nativeView = createElement(RawNativeView, {
     ...nativeProps,
     labels,
+    formattingLocale,
     style: StyleSheet.absoluteFill,
     refreshEnabled: props.onPullToRefresh !== undefined,
     onDebug: (event) => {

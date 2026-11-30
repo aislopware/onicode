@@ -49,6 +49,9 @@ class OniReviewDiffModule : Module() {
       Prop("labels") { view: OniReviewDiffView, labels: Map<String, String> ->
         view.setLabels(labels)
       }
+      Prop("formattingLocale") { view: OniReviewDiffView, formattingLocale: String ->
+        view.setFormattingLocale(formattingLocale)
+      }
       Prop("rowHeight") { view: OniReviewDiffView, rowHeight: Double ->
         view.setRowHeight(rowHeight.toFloat())
       }

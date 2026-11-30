@@ -98,6 +98,8 @@ import {
 } from "./thread-feed-scroll-position";
 import {
   resolveWorkEntryToolPresentation,
+  threadReadSentence,
+  threadReadStatus,
   toolGroupAction,
   type ToolGroupSummaryKind,
   workEntryViewedImagePath,
@@ -1171,16 +1173,19 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
-  const previewText =
-    readTitle ??
+  const rowLabel =
     row.groupStandIn?.label ??
     workEntryRowLabel(row.workEntry, false, messages, props.workspaceRoot);
+  const readStatus = readTitle ? threadReadStatus(rowLabel, row.workEntry, messages) : null;
+  const readLabel =
+    readTitle && readStatus ? threadReadSentence(readStatus, readTitle, messages) : null;
+  const previewText = readLabel ?? rowLabel;
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
-    readTitle ??
+    readLabel ??
     row.groupStandIn?.label ??
     workEntryRowLabel(row.workEntry, expanded, messages, props.workspaceRoot);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
@@ -1202,7 +1207,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     >
       <WorkLogPressable
         trailing={
-          readRef && readTitle ? (
+          readRef && readTitle && readLabel ? (
             <ThreadReadWorkLogLink
               target={readRef}
               sourceEnvironmentId={props.environmentId}

@@ -38,6 +38,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { contextChipAccent, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { useQuietThreadShell } from "../../state/entities";
@@ -167,6 +168,11 @@ export function useSendQueuedRunNow() {
 
 export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const theme = useUniwindTheme();
+  const citationColor = contextChipAccent(
+    contextChipPresentation("citation").accent,
+    theme,
+    theme["--color-foreground"],
+  );
   const target = route.params;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -402,7 +408,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         }
                         numberOfLines={1}
                       >
-                        {title}
+                        {controls.displaySegments.length > 0
+                          ? controls.displaySegments.map((segment) =>
+                              segment.kind === "text" ? (
+                                segment.text
+                              ) : (
+                                <Text key={segment.key} style={{ color: citationColor }}>
+                                  {segment.label}
+                                </Text>
+                              ),
+                            )
+                          : title}
                       </Text>
                     </View>
                     {controls.isEditing ? (

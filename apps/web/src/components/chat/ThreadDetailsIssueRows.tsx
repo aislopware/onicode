@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
+import { issueAssigneesLabel } from "@onicode/client-runtime/issue-presentation";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@onicode/contracts";
-import { T, useGT, useLocale, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MessageSquareIcon } from "~/icons";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -47,6 +48,7 @@ function LinkedIssueRowImpl({
   deferRead?: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const { seen, ref } = useSeenOnce(deferRead);
   const detail = useLinkedIssueSummary(
@@ -96,13 +98,7 @@ function LinkedIssueRowImpl({
     ) : null;
   const assignedActors = detail?.assignees ?? [];
   const [firstAssignee] = assignedActors;
-  const assigneeLabel = firstAssignee
-    ? gt("Assignees: {names}", {
-        names: new Intl.ListFormat(locale).format(
-          assignedActors.map((assignee) => assignee.name || assignee.login),
-        ),
-      })
-    : undefined;
+  const assigneeLabel = firstAssignee ? issueAssigneesLabel(assignedActors, locale, m) : undefined;
   const assignees = firstAssignee ? (
     <SharedTooltipTrigger
       render={

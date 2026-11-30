@@ -2,6 +2,7 @@ package expo.modules.onireviewdiff
 
 import android.graphics.Paint
 import java.text.NumberFormat
+import java.util.Locale
 
 internal class FileHeaderCounts(
   val additions: String?,
@@ -15,7 +16,17 @@ internal class FileHeaderCounts(
 internal class FileHeaderCountCache(private val gapPx: Float) {
   private val countsByRowId = HashMap<String, FileHeaderCounts>()
 
+  // Matches the JS `formatDiffCount`; the device locale until JS sends the app's formatting locale.
+  private var countFormat: NumberFormat = NumberFormat.getIntegerInstance()
+
   fun clear() = countsByRowId.clear()
+
+  fun setLocale(locale: Locale) {
+    countFormat = NumberFormat.getIntegerInstance(locale)
+    clear()
+  }
+
+  private fun formatDiffCount(count: Int): String = countFormat.format(count.toLong())
 
   /** [paint] must already be configured for the header counts. */
   fun get(row: DiffRow, paint: Paint): FileHeaderCounts = countsByRowId.getOrPut(row.id) {
@@ -33,8 +44,3 @@ internal class FileHeaderCountCache(private val gapPx: Float) {
     )
   }
 }
-
-// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale). Used on the UI thread only.
-private val diffCountFormat = NumberFormat.getIntegerInstance()
-
-private fun formatDiffCount(count: Int): String = diffCountFormat.format(count.toLong())
