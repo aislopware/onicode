@@ -17,18 +17,18 @@ import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@onicode/client-runtime/state/thread-execution";
 import {
   resolveViewedImageAsset,
-  resolveWorkEntryToolPresentation,
+  threadReadSentence,
+  threadReadStatus,
   toolGroupAction,
   workEntryViewedImagePath,
 } from "@onicode/client-runtime/work-log/presentation";
-import { oniToolResultIndicatesFailure } from "@onicode/client-runtime/oniToolSummary";
 import {
   threadReadTarget,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "@onicode/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -128,31 +128,6 @@ export function useThreadReadTarget(
   };
 }
 
-const THREAD_READ_STATUSES = ["inProgress", "completed", "failed", "declined", "stopped"] as const;
-type ThreadReadStatus = (typeof THREAD_READ_STATUSES)[number];
-
-// The label arrives resolved (or still English), so its status is found by resolving each one.
-function threadReadStatus(
-  label: string,
-  entry: TimelineWorkEntry,
-  resolve: MessageResolver,
-): ThreadReadStatus | null {
-  const payload = entry.structuredPayload;
-  if (payload?.type !== "dynamic_tool") return null;
-  if (oniToolResultIndicatesFailure(payload.output)) return "failed";
-  for (const resolver of [resolve, undefined]) {
-    for (const status of THREAD_READ_STATUSES) {
-      const presentation = resolveWorkEntryToolPresentation(
-        { ...entry, toolLifecycleStatus: status },
-        undefined,
-        resolver,
-      );
-      if (presentation?.displayName === label) return status;
-    }
-  }
-  return null;
-}
-
 export function threadReadLabel(
   label: string,
   entry: TimelineWorkEntry,
@@ -161,16 +136,7 @@ export function threadReadLabel(
 ) {
   const status = target && threadReadStatus(label, entry, resolve);
   if (!target || !status) return null;
-  return {
-    ...target,
-    status,
-    text: resolve(
-      msg(
-        "{status, select, inProgress {Reading thread “{title}”} completed {Read thread “{title}”} failed {Failed to read thread “{title}”} declined {Declined to read thread “{title}”} stopped {Stopped reading thread “{title}”} other {Reading thread “{title}”}}",
-        { status, title: target.title },
-      ),
-    ),
-  };
+  return { ...target, status, text: threadReadSentence(status, target.title, resolve) };
 }
 
 export function ThreadReadLabel({
@@ -717,6 +683,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+              reserveSpace={labelOnly}
             />
           )}
           {createdThread ? (

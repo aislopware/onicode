@@ -45,6 +45,7 @@ import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
+import { nativeColumnBar } from "../../native/column-bar";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
@@ -186,6 +187,7 @@ function ColumnScreen(props: {
               onCompose={isNewTaskRoute(descriptor.route) ? undefined : props.onCompose}
             />
             <ColumnContent
+              bar={nativeColumnBar(options, false)}
               primary={sidebar}
               column={props.primary ? "primary" : undefined}
               insetHorizontally={
@@ -609,6 +611,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
                   <PaneContext value={null}>
                     <V5CardStackView
                       {...props}
+                      presentation={descriptor.options.presentation}
                       state={{
                         ...props.state,
                         routes: group,

@@ -1,6 +1,9 @@
 import type { EnvironmentId, RunId, ThreadId } from "@onicode/contracts";
 import { msg } from "gt-react-native";
-import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
+import {
+  assistantCitationLabel,
+  collectAssistantCitations,
+} from "@onicode/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -10,6 +13,10 @@ import { markdownMathRanges } from "@onicode/shared/markdownMath";
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");
 
+type ThreadQueueDisplaySegment =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "citation"; readonly key: number; readonly label: string };
+
 export interface ThreadQueueRowControls {
   /** Already headed into the turn once it finishes compacting, so there is nothing to send. */
   readonly awaitsCompaction: boolean;
@@ -18,6 +25,7 @@ export interface ThreadQueueRowControls {
   readonly canSend: boolean;
   readonly dismissAccessibilityLabel: string;
   readonly displayText: string;
+  readonly displaySegments: ReadonlyArray<ThreadQueueDisplaySegment>;
   readonly isEditing: boolean;
 }
 
@@ -34,6 +42,7 @@ export function resolveThreadQueueRowControls(input: {
   const mutationEnabled = !input.busy;
   const isEditing = input.isEditing === true;
   const awaitsCompaction = input.awaitsCompaction === true && !isEditing;
+  const displaySegments = queuedMessageDisplaySegments(input.text);
 
   return {
     awaitsCompaction,
@@ -47,17 +56,30 @@ export function resolveThreadQueueRowControls(input: {
       !isEditing &&
       !awaitsCompaction,
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
-    // Editing and sending keep the original text so quoted citations stay linked.
-    displayText: isAttachmentOnlyBootstrapPrompt(input.text)
-      ? ""
-      : assistantCitationsToPlainText(
-          composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
-            markdownMathRanges,
-          ),
-        ).trim(),
+    displayText: displaySegments
+      .map((segment) => (segment.kind === "text" ? segment.text : segment.label))
+      .join(""),
+    displaySegments,
     isEditing,
   };
+}
+
+/** Display only: editing and sending keep the original text so quoted citations stay linked. */
+function queuedMessageDisplaySegments(text: string): ThreadQueueDisplaySegment[] {
+  if (isAttachmentOnlyBootstrapPrompt(text)) return [];
+  const prepared = composerFileLinksToPlainText(
+    replaceComposerContextReferences(text, (reference) => reference.label),
+    markdownMathRanges,
+  ).trim();
+  const segments: ThreadQueueDisplaySegment[] = [];
+  let cursor = 0;
+  for (const { citation, start, end } of collectAssistantCitations(prepared)) {
+    segments.push({ kind: "text", text: prepared.slice(cursor, start) });
+    segments.push({ kind: "citation", key: start, label: assistantCitationLabel(citation) });
+    cursor = end;
+  }
+  segments.push({ kind: "text", text: prepared.slice(cursor) });
+  return segments.filter((segment) => segment.kind === "citation" || segment.text.length > 0);
 }
 
 export function buildCancelQueuedRunCommand(input: {

@@ -17,6 +17,7 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -155,6 +156,10 @@ class OniReviewDiffView(context: Context, appContext: AppContext) : ExpoView(con
 
   fun setLabels(value: Map<String, String>) {
     canvasView.labels = DiffLabels(value)
+  }
+
+  fun setFormattingLocale(value: String) {
+    canvasView.formattingLocale = value
   }
 
   fun setRowHeight(value: Float) {
@@ -873,6 +878,13 @@ private class DiffCanvasView(context: Context) : View(context) {
     set(value) {
       field = value
       invalidate()
+    }
+  var formattingLocale = ""
+    set(value) {
+      if (value == field) return
+      field = value
+      headerCounts.setLocale(Locale.forLanguageTag(value))
+      rebuildOffsets()
     }
   var theme: DiffTheme = DiffTheme.fallback("light")
     set(value) {

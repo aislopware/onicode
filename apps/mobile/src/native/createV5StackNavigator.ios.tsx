@@ -32,6 +32,7 @@ import { NativeScrollEdgeEffectsContext } from "./NativeScrollViewMarker";
 import { V5StackHeader } from "./V5StackHeader.ios";
 import type { AppNativeStackNavigationOptions } from "./StackHeader";
 import { NativeColumnContent } from "./NativeColumnContent.ios";
+import { isSheetPresentation, nativeColumnBar, NativeSheetStackContext } from "./column-bar";
 import {
   isPresentedRoute,
   nativeStackPopAction,
@@ -61,6 +62,8 @@ export function V5CardStackView(
     readonly onRootVisibilityChange?: (visible: boolean) => void;
     /** The card native Back is popping, which the router still shows until the pop finishes. */
     readonly onNativePopChange?: (key: string | null) => void;
+    /** How the group these cards belong to is presented; unset for the base stack. */
+    readonly presentation?: NativeStackNavigationOptions["presentation"];
   },
 ) {
   const { preventedRoutes } = usePreventRemoveContext();
@@ -76,6 +79,9 @@ export function V5CardStackView(
   // Back reveals the card beneath; a full-screen presentation covers the card without revealing one.
   const cardRevealed = useRef(false);
   const { onNativePopChange } = props;
+  const inheritedSheet = use(NativeSheetStackContext);
+  const sheet =
+    props.presentation === undefined ? inheritedSheet : isSheetPresentation(props.presentation);
   const setNativePopSource = useCallback(
     (key: string | null) => {
       nativePopSource.current = key;
@@ -164,128 +170,133 @@ export function V5CardStackView(
     }
   };
   return (
-    <View className="flex-1 bg-screen">
-      <Stack.Host>
-        {screens.routes.map((route, index) => {
-          const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
-          if (!descriptor) return null;
-          const options = slotScreenOptions(slot, route.key, descriptor.options);
-          const attached = props.state.routes.some((current) => current.key === route.key);
-          return (
-            <Stack.Screen
-              key={route.key}
-              screenKey={route.key}
-              activityMode={
-                attached || screens.nativeCompletingPops.has(route.key) ? "attached" : "detached"
-              }
-              preventNativeDismiss={
-                preventedRoutes[route.key]?.preventRemove || options.gestureEnabled === false
-              }
-              onDismiss={removeDismissed}
-              onNativeDismiss={nativeDismiss}
-              onNativeDismissPrevented={() => {
-                if (preventedRoutes[route.key]?.preventRemove) descriptor.navigation.goBack();
-              }}
-              onWillAppear={() => {
-                if (prewarming) return;
-                cardRevealed.current = true;
-                if (isActiveTabSlot()) props.onRootVisibilityChange?.(index === 0);
-                props.navigation.emit({
-                  type: "transitionStart",
-                  target: route.key,
-                  data: { closing: false },
-                });
-              }}
-              onDidAppear={() => {
-                if (prewarming) return;
-                if (index > 0 && isActiveTabSlot()) props.onRootVisibilityChange?.(false);
-                const source = nativePopSource.current;
-                if (source === route.key) {
-                  setNativePopSource(null);
-                } else if (source) {
-                  const state = props.navigation.getState();
-                  const action = nativeStackPopAction(state, source, route.key);
-                  if (action) {
-                    const sourceIndex = state.routes.findIndex((current) => current.key === source);
-                    // Keep children until UIKit's dismissal callback; early router removal would enqueue a second pop.
-                    const poppedKeys = state.routes
-                      .slice(sourceIndex - action.payload.count + 1, sourceIndex + 1)
-                      .map((popped) => popped.key);
-                    setScreens((current) => ({
-                      ...current,
-                      nativeCompletingPops: new Set([
-                        ...current.nativeCompletingPops,
-                        ...poppedKeys,
-                      ]),
-                    }));
+    <NativeSheetStackContext value={sheet}>
+      <View className="flex-1 bg-screen">
+        <Stack.Host>
+          {screens.routes.map((route, index) => {
+            const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
+            if (!descriptor) return null;
+            const options = slotScreenOptions(slot, route.key, descriptor.options);
+            const attached = props.state.routes.some((current) => current.key === route.key);
+            return (
+              <Stack.Screen
+                key={route.key}
+                screenKey={route.key}
+                activityMode={
+                  attached || screens.nativeCompletingPops.has(route.key) ? "attached" : "detached"
+                }
+                preventNativeDismiss={
+                  preventedRoutes[route.key]?.preventRemove || options.gestureEnabled === false
+                }
+                onDismiss={removeDismissed}
+                onNativeDismiss={nativeDismiss}
+                onNativeDismissPrevented={() => {
+                  if (preventedRoutes[route.key]?.preventRemove) descriptor.navigation.goBack();
+                }}
+                onWillAppear={() => {
+                  if (prewarming) return;
+                  cardRevealed.current = true;
+                  if (isActiveTabSlot()) props.onRootVisibilityChange?.(index === 0);
+                  props.navigation.emit({
+                    type: "transitionStart",
+                    target: route.key,
+                    data: { closing: false },
+                  });
+                }}
+                onDidAppear={() => {
+                  if (prewarming) return;
+                  if (index > 0 && isActiveTabSlot()) props.onRootVisibilityChange?.(false);
+                  const source = nativePopSource.current;
+                  if (source === route.key) {
                     setNativePopSource(null);
-                    props.navigation.dispatch(action);
+                  } else if (source) {
+                    const state = props.navigation.getState();
+                    const action = nativeStackPopAction(state, source, route.key);
+                    if (action) {
+                      const sourceIndex = state.routes.findIndex(
+                        (current) => current.key === source,
+                      );
+                      // Keep children until UIKit's dismissal callback; early router removal would enqueue a second pop.
+                      const poppedKeys = state.routes
+                        .slice(sourceIndex - action.payload.count + 1, sourceIndex + 1)
+                        .map((popped) => popped.key);
+                      setScreens((current) => ({
+                        ...current,
+                        nativeCompletingPops: new Set([
+                          ...current.nativeCompletingPops,
+                          ...poppedKeys,
+                        ]),
+                      }));
+                      setNativePopSource(null);
+                      props.navigation.dispatch(action);
+                    }
                   }
-                }
-                props.navigation.emit({
-                  type: "transitionEnd",
-                  target: route.key,
-                  data: { closing: false },
-                });
-              }}
-              onWillDisappear={() => {
-                if (prewarming) return;
-                if (index === 0 && isActiveTabSlot()) props.onRootVisibilityChange?.(false);
-                const state = props.navigation.getState();
-                // Only native Back leaves the disappearing card active; JS navigation already changed history.
-                if (
-                  isActiveTabSlot() &&
-                  state.index > 0 &&
-                  state.routes[state.index]?.key === route.key
-                ) {
-                  cardRevealed.current = false;
-                  setNativePopSource(route.key);
-                }
-                props.navigation.emit({
-                  type: "transitionStart",
-                  target: route.key,
-                  data: { closing: true },
-                });
-              }}
-              onDidDisappear={() => {
-                if (prewarming) return;
-                if (nativePopSource.current === route.key && !cardRevealed.current) {
-                  setNativePopSource(null);
-                }
-                props.navigation.emit({
-                  type: "transitionEnd",
-                  target: route.key,
-                  data: { closing: true },
-                });
-              }}
-            >
-              <NavigationContext value={descriptor.navigation}>
-                <NavigationRouteContext value={descriptor.route}>
-                  <V5StackHeader
-                    options={options}
-                    canGoBack={
-                      attached
-                        ? props.state.routes.findIndex((current) => current.key === route.key) > 0
-                        : index > 0
-                    }
-                  />
-                  <NativeColumnContent
-                    backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
-                    insetHorizontally={
-                      (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
-                    }
-                  >
-                    <NativeScrollEdgeEffectsContext value={options.scrollEdgeEffects}>
-                      {descriptor.render()}
-                    </NativeScrollEdgeEffectsContext>
-                  </NativeColumnContent>
-                </NavigationRouteContext>
-              </NavigationContext>
-            </Stack.Screen>
-          );
-        })}
-      </Stack.Host>
-    </View>
+                  props.navigation.emit({
+                    type: "transitionEnd",
+                    target: route.key,
+                    data: { closing: false },
+                  });
+                }}
+                onWillDisappear={() => {
+                  if (prewarming) return;
+                  if (index === 0 && isActiveTabSlot()) props.onRootVisibilityChange?.(false);
+                  const state = props.navigation.getState();
+                  // Only native Back leaves the disappearing card active; JS navigation already changed history.
+                  if (
+                    isActiveTabSlot() &&
+                    state.index > 0 &&
+                    state.routes[state.index]?.key === route.key
+                  ) {
+                    cardRevealed.current = false;
+                    setNativePopSource(route.key);
+                  }
+                  props.navigation.emit({
+                    type: "transitionStart",
+                    target: route.key,
+                    data: { closing: true },
+                  });
+                }}
+                onDidDisappear={() => {
+                  if (prewarming) return;
+                  if (nativePopSource.current === route.key && !cardRevealed.current) {
+                    setNativePopSource(null);
+                  }
+                  props.navigation.emit({
+                    type: "transitionEnd",
+                    target: route.key,
+                    data: { closing: true },
+                  });
+                }}
+              >
+                <NavigationContext value={descriptor.navigation}>
+                  <NavigationRouteContext value={descriptor.route}>
+                    <V5StackHeader
+                      options={options}
+                      canGoBack={
+                        attached
+                          ? props.state.routes.findIndex((current) => current.key === route.key) > 0
+                          : index > 0
+                      }
+                    />
+                    <NativeColumnContent
+                      bar={nativeColumnBar(options, sheet)}
+                      backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
+                      insetHorizontally={
+                        (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
+                      }
+                    >
+                      <NativeScrollEdgeEffectsContext value={options.scrollEdgeEffects}>
+                        {descriptor.render()}
+                      </NativeScrollEdgeEffectsContext>
+                    </NativeColumnContent>
+                  </NavigationRouteContext>
+                </NavigationContext>
+              </Stack.Screen>
+            );
+          })}
+        </Stack.Host>
+      </View>
+    </NativeSheetStackContext>
   );
 }
 
@@ -309,6 +320,7 @@ export function V5StackView(props: V5StackViewProps) {
           render: () => (
             <V5CardStackView
               {...props}
+              presentation={descriptor.options.presentation}
               state={{
                 ...props.state,
                 routes: group,

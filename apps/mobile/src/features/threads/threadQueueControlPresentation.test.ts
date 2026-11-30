@@ -49,6 +49,36 @@ describe("threadQueueControlPresentation", () => {
     expect(controls.displayText).toBe(
       "Retry the sync after the lock clears. Can we add a backoff here?",
     );
+    expect(controls.displaySegments).toEqual([
+      { kind: "citation", key: 0, label: "Retry the sync after the lock clears." },
+      { kind: "text", text: " Can we add a backoff here?" },
+    ]);
+
+    const commentedHref = formatAssistantCitationHref({
+      version: 1,
+      environmentId: "environment:test" as never,
+      threadId: "thread:test" as never,
+      messageId: "message:assistant" as never,
+      text: "Retry the sync after the lock clears.",
+      start: 0,
+      end: 37,
+      prefix: "",
+      suffix: "",
+      comment: "Too eager",
+    });
+    const commented = resolveThreadQueueRowControls({
+      busy: false,
+      canPromoteToSteer: true,
+      canSendNow: false,
+      text: `Look at [Assistant quote](${commentedHref}) and fix it`,
+    });
+
+    expect(commented.displaySegments).toEqual([
+      { kind: "text", text: "Look at " },
+      { kind: "citation", key: 8, label: "Too eager" },
+      { kind: "text", text: " and fix it" },
+    ]);
+    expect(commented.displayText).toBe("Look at Too eager and fix it");
   });
 
   it("shows context chips by their labels", () => {
