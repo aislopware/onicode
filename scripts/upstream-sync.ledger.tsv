@@ -5517,3 +5517,4 @@ b825054e88	take	applied cleanly; Sidebar.motion only
 6636f3482b	take	adopted upstream's in-transaction openGeneration check (EventSink onlyIf) over Onicode's replaced flag; kept sessionClosed and closeRemovedEntry
 2e10e77779	take	source clean; kept both citation tests, isMacPlatform from ~/lib/utils
 4cc8f4c44f	skip	kept Onicode's composerFoldSummary (27333211a0): shared, math-aware, used by web and mobile fold headers
+a58d86f863	take	blocked-goal guard added before Onicode's piped thread/goal/set; resumeOnWake optional (wire-compatible)
