@@ -79,6 +79,7 @@ import { toastManager } from "../ui/toast";
 import {
   buildKeybindingRows,
   filterKeybindingRows,
+  KEYBINDING_SOURCE_LABELS,
   buildKeybindingCommandOptions,
   buildWhenVariableOptions,
   commandLabel,
@@ -1036,13 +1037,11 @@ function KeybindingRowMenu({
 }
 
 function KeybindingSourceBadge({ source }: { source: KeybindingRow["source"] }) {
-  const gt = useGT();
+  const m = useMessages();
   if (source === "Default") return null;
   return (
     <Badge variant="outline" size="sm">
-      {source === "Custom"
-        ? gt("Custom", { $context: "keybinding source badge" })
-        : gt("Project", { $context: "keybinding source badge" })}
+      {m(KEYBINDING_SOURCE_LABELS[source])}
     </Badge>
   );
 }
