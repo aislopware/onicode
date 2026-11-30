@@ -5565,3 +5565,4 @@ e1f3ff4bb8	take	taken as is
 7a6217cce6	take	taken as is
 a88fe7e5e0	take	taken; kept Onicode's cancel (not decline) for an elicitation without a form
 c98983aba5	take	taken as is
+c6577e02a6	take	taken; test written against Onicode's stashInput helper
