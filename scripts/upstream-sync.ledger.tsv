@@ -5385,3 +5385,4 @@ d9515395e2	take	kept Onicode's test-harness client override (spread after upstre
 3ab57d0b99	take	taken as is
 04289f732a	take	taken as is
 34337ac3bb	take	adopted upstream's launcher spawn over Onicode's env -C trampoline for the probe: reuses the Linux launcher, no fork; kept Onicode's probe stderr forwarding: stderrTail is the only probe-failure diagnostic; dropped the reset-credits hunk (no such block); once() via NodeJS.EventEmitter view for @types/node 26
+5f420dd908	take	taken as is
