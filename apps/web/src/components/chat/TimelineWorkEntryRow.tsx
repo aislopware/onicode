@@ -282,11 +282,12 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
 const NOTICE_COLLAPSED_LINES = "line-clamp-3";
 
 /** Whether a clamped or truncated element hides text, measured while collapsed. */
-function useCutOffText(expanded: boolean) {
+function useCutOffText(expanded: boolean, text: string) {
   const [cutOff, setCutOff] = useState(false);
-  // A new ref per `expanded` re-observes on collapse, so a resize while open is measured too.
+  // A new ref per `expanded` and `text` re-observes on collapse and when a truncated label's text
+  // changes without resizing its box.
   const observe = (element: HTMLElement | null) => {
-    if (!element || expanded) return;
+    if (!element || expanded || !text) return;
     return observeResize(element, () => {
       setCutOff(
         element.scrollHeight > element.clientHeight + 1 ||
@@ -382,7 +383,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const [expanded, setExpanded] = useState(
     () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
   );
-  const [labelCutOff, observeLabelCutOff] = useCutOffText(expanded);
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {
     const next = !expanded;
@@ -412,6 +412,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // Other rows whose details only repeat the label open in place the same way, when it is cut off.
   const labelOnly = !isNotice && item !== undefined && inspectorRepeatsLabel(item, previewText);
   const wrapLabel = expanded && labelOnly;
+  const [labelCutOff, observeLabelCutOff] = useCutOffText(expanded, previewText);
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;

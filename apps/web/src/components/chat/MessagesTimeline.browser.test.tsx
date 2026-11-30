@@ -455,6 +455,32 @@ describe("MessagesTimeline work rows", () => {
     expect(row.getBoundingClientRect().height).toBe(collapsedHeight);
   });
 
+  it("offers to open a label-only row once its label grows past the row", async () => {
+    const noticeRow = (summary: string) => {
+      const projectedItem = v2Item("notification", {
+        source: { kind: "command" },
+        outcome: "completed",
+        summary,
+      });
+      return work("command-notice", {
+        tone: "info",
+        itemType: "notification",
+        label: summary,
+        projectedItem,
+        structuredPayload: (projectedItem as { item: unknown }).item,
+      });
+    };
+    const props = { ...baseProps(), timelineEntries: [noticeRow('Command "npm test" finished')] };
+    await using screen = await renderElement(<MessagesTimeline {...props} />);
+    const row = () =>
+      document.querySelector<HTMLElement>('[data-work-entry-id="command-notice"] [role="button"]');
+    await expect.element(screen.getByText('Command "npm test" finished')).toBeVisible();
+    expect(row()).toBeNull();
+    const long = `Command "${"npm run build && ".repeat(30)}npm test" finished`;
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={[noticeRow(long)]} />);
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+  });
+
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     setup();
     const props = baseProps();
