@@ -100,7 +100,14 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     if (!environmentId || !readEnvironmentScope(environmentId, AuthFilesystemReadScope)) {
       return false;
     }
-    const query = getFileMetadataQueryAtom(environmentId, iconPath, undefined, metadataThreadRef);
+    // iconPath has its position stripped already; a name ending in `:<digits>` stays whole.
+    const query = getFileMetadataQueryAtom(
+      environmentId,
+      iconPath,
+      undefined,
+      metadataThreadRef,
+      true,
+    );
     if (!query) return false;
     const isDirectory = executeAtomQuery(appAtomRegistry, query, { reportFailure: false }).then(
       (result) => result._tag === "Success" && result.value?.kind === "directory",
