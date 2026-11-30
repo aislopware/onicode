@@ -29,6 +29,16 @@ describe("truncate", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 
+  it.each([
+    ["before a joiner", "👩‍💻", 1],
+    ["after a joiner", "👩‍💻", 2],
+    ["inside a multi-part emoji", "👩🏽‍❤️‍👩🏻", 5],
+    ["before a skin tone", "👍🏽", 1],
+    ["inside a tag flag", "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", 3],
+  ] as const)("moves the cut back %s", (_boundary, emoji, offset) => {
+    expect(truncate(`Title ${emoji} notes`, 6 + offset)).toBe("Title...");
+  });
+
   it("keeps marks, skin tones and ZWJ emoji whole without Intl.Segmenter, as on Hermes", async () => {
     vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
     vi.resetModules();

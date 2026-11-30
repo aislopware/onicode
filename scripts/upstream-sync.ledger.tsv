@@ -5379,3 +5379,142 @@ d43f7db428	take	taken; mobile translation conflicts were only the file tail (new
 3d2fde2de1	take	adapted (conflicts): adopted upstream's nonzero additions-first header counts on iOS/Android over Onicode's always-shown -N +N; positioned from Onicode's countsMaxX/fileHeaderCountsRight (same x, also bounds the Viewed hit target); kept Onicode's localized formatDiffCount(locale) and comment labels beside upstream's readiness state; minus is U+2212 as upstream
 73c1866fc8	take	adapted (conflicts): CheckpointCaptureService keeps Onicode's isStopped/currentRun stop-signal read and adds upstream's completed/interrupted status filter; adopted upstream's retryPreparation (waits for the interrupted checkout's release, uninterruptible only around dispatch+prepare) over Onicode's whole-call uninterruptible
 66cc44d75b	take	adapted: kept Onicode's 3-line clamped system notices (upstream's one-line wrap-in-place applies to other label-only rows via the shared ref-callback measure, no new layout effect); file-search detail rule stays client-runtime turnItemHasDetail; getTurnItem keeps live-fork visibility and gains the command-notice recovery; adopted upstream over Onicode's disclosure reveal-scroll machinery: simpler pause-follow anchoring
+62adefa2c3	take	adapted: ported into Onicode's app-builder-lib@26.18.1 patch (upstream patches 26.16.1); resulting templates are byte-identical to upstream's; installer.nsh hunk n/a (Onicode's installer.nsh has no PowerShell check). ARM64 guards kept: runtime-only, they protect the x64 installer on Windows-on-ARM hosts
+b65185cfb0	take	taken as is
+d9515395e2	take	kept Onicode's test-harness client override (spread after upstream's getThreadFamily stub): tests still override RPCs
+3ab57d0b99	take	taken as is
+04289f732a	take	taken as is
+34337ac3bb	take	adopted upstream's launcher spawn over Onicode's env -C trampoline for the probe: reuses the Linux launcher, no fork; kept Onicode's probe stderr forwarding: stderrTail is the only probe-failure diagnostic; dropped the reset-credits hunk (no such block); once() via NodeJS.EventEmitter view for @types/node 26
+5f420dd908	take	taken as is
+9c5dea3b06	take	taken as is
+b081051209	take	adopted upstream over Onicode's ff63d7f589: also keeps the toggle above the composer overlay
+0f85bc4fd2	take	taken as is
+aaad3eb474	take	test only; kept Onicode's promptedRunIds/stoppedNoteToldAt: equally linear and also honours a steered attempt's message id against compaction
+13c770aa96	take	kept Onicode's windows-aware tokenizer signature; inserted upstream's POSIX word rules above it
+be0f379441	take	taken as is
+161a6f0edf	take	taken as is
+889bbe0ffe	take	taken as is
+d4e1724ba2	take	kept Onicode's typographic-ellipsis ref strings; scenario ported on the desktop target with them
+8c7009452c	take	taken as is
+02a8562e59	take	taken as is
+e3c87b7247	take	taken as is
+19c4134abe	take	taken as is
+41d873c1f1	take	taken as is
+29a7f18eb6	take	tests only; kept Onicode's a402589ad1: same server fix, and multi-file changes stay complete patches on web so upstream's hunk exemption is unreachable
+6d1604c048	take	kept Onicode's AppRouteModal opener/returnOnUnmount (handles an opener unmounting mid-close); adopted upstream's nothing-focused content fallback inside it and the Issues/Workflows page areas; scenarios ported
+2c5e689b69	take	taken as is (merged cleanly beside Onicode's isImeKeyDown guard); scenario ported unchanged
+a57d9eeb39	take	kept Onicode's escape-aware MARKDOWN_LINK label part, added upstream's parenthesised title alternation; no migration (as upstream): 133 re-reads only escaped-label rows, so older parenthesised-title rows keep their stored search_text
+a2c0901b08	take	taken as is; inside an existing effect's closure, Sidebar hook order unchanged
+353e99f748	take	taken as is
+18e7038958	take	taken as is
+6ea7252818	take	kept Onicode's codexAppContext/afterAcceptedPrompt beside upstream's codexReasoningEffort; effort on thread/start only; test re-inserted against Onicode's test file
+a7a7ebd035	take	taken as is
+6232aa1e76	take	per-tracker moreFailures fitted into Onicode's goal/depth reader; askMoreIssues also clears asked failures; kept per-host loading/busy
+074ecd92e0	take	taken as is
+bfe2f0aa59	take	taken as is
+0302477fde	take	taken as is
+9cf544cd87	take	taken as is
+429af775f2	take	taken as is
+d69bf932d3	take	kept Onicode's ESCAPE-constant scanner: same escape rule, also shared by the destination/title scanners and block-aware; took upstream's test rows and scenario
+2848c40b0b	take	taken as is
+38707d11dc	take	taken as is
+5fa9b7d293	take	taken as is
+68f19b7f20	take	taken as is
+7f5c20ec0b	take	taken as is (predicted import-block conflict merged cleanly)
+6e398d622a	take	taken as is
+301dd13d5c	take	taken as is
+196468bc26	take	taken as is
+3655b8f9a5	take	kept Onicode's Intl.Segmenter truncate: one grapheme rule covers every case upstream's EXTENDER/ZWJ loop adds; took upstream's test rows and scenario
+993a5de56f	take	taken as is
+c10b6cee1b	take	taken as is
+bf53e68538	take	taken as is
+5cf31f265c	take	adopted upstream's draw:layer hiding and ODF_OFF_SCREEN_DISPLAY over Onicode's inline printer regex; kept Onicode's xml() parameters (odfHiddenLayers added as 5th)
+1718e35111	take	kept Onicode's extra raw-input path keys and viewedImagePath in the read case; paths untrimmed for all keys, labels trimmed
+b2d6cf46f5	take	scenario uses ControlOrMeta+p for the desktop target
+c0761f30d6	take	taken as is
+2ae21f6f5b	take	kept Onicode's single-parse displayedPlanMarkdown (one parse per streamed delta); adopted upstream's planHeadings generator inside it
+2b74a1bfb1	take	taken as is
+1ebd217d0d	take	taken as is
+ccf42dbaf1	take	took upstream's Schema.NonEmptyString over Onicode's NonBlankString: whitespace-only names are legal in Git; wire-safe (old clients trim as before)
+8472ae3d47	take	taken as is
+5c46546d9d	take	taken as is
+5530f28b29	skip	relay/T3 Connect DPoP authorization only; removed in Onicode (no authorizeDpop in client-runtime authorization)
+1002f254d2	take	taken as is
+c37f5a0cff	take	taken as is
+7058125080	take	taken as is
+3fcd749fec	take	taken as is
+79eae1a751	take	taken as is
+2055ac5962	take	taken as is
+dc5aebb717	take	taken as is
+2c2748ac78	take	Sidebar.tsx value change only (hook order kept); test mocks taken through DisposableStack beside Onicode's mockSidebarThreads
+79ffc15efe	take	taken as is
+a911b267a2	take	taken as is
+431b19d94e	take	taken as is (builds on 19c4134abe)
+5d43ad33bd	take	taken as is: pages every local ref for auto feature branch names
+19c8ea773c	take	test CONFLICT: kept Onicode's DOMAIN\\user row beside upstream's rows; scenario chord ControlOrMeta+k
+ea37398753	take	taken as is
+10d04d5d4a	take	test CONFLICT: took upstream's ["user","subagent"], kept Onicode's nativeSubagents assertion
+58b6980454	take	taken as is
+b6d7358c05	take	scenario chord ControlOrMeta+p
+3e9d7b4721	take	CONFLICT: kept Onicode's composerDraftKeyForThread draft key, took upstream's prebuilt draft
+594e00df5a	take	taken as is
+2edd31c381	take	taken as is
+13bd35c7cc	take	taken as is; scenario unchanged
+213cf2ae3c	take	taken as is
+37a319e8af	take	CONFLICT: adopted upstream's pendingSelection/selectionApplyLock; kept Onicode's reuseLive + ClaudeInstalledBuild restart (a09738fb43), so no program/startedWithApiModelId; awaitSelectionApply runs at the top of reuseLive so both of its calls wait
+0e64357dbc	take	taken as is
+c074aca3ca	take	CONFLICT x3: kept Onicode's notice steers, scheduledFreshRunAt, reserveTurnItemPositions and keepExisting shortcut (66bf7d626d), added upstream's moveTurnItemToEnd/runId guard; the run-lookup shortcut now also needs !moveToEnd so a moved notification lands at its run's end
+b7635d253c	take	test only: kept Onicode's ProcessLauncher over upstream's patched effect proxy process (it already SIGKILLs unreleased children on disconnect, no dependency patch); no patch/lockfile change; ported the channel-close test, not the unref helper test (Onicode's own is stronger)
+1891b4ecf5	take	CONFLICT: dispatchOnce plans Onicode's decided command (steer to send-now rewrite) with upstream's cascadeIds
+c3277861fd	take	taken as is
+935445ce31	take	taken as is
+253ea79a16	take	CONFLICT x4: dropped per-run/profile temp dirs; kept Onicode's win32-only ELECTRON_RUN_AS_NODE (POSIX helpers set it via env), isolated, onProfilePrepared, includeDefaultCustomizations; Windows test now asserts host TEMP/TMP; MAX_PATH test dropped
+7f3d4a9ac2	take	test CONFLICT: kept Onicode's userinfo rows beside upstream's percent-escape rows
+fb918734a0	take	taken as is
+687e359e36	take	taken as is
+b60cbfc74d	take	taken as is
+2699c3e41e	take	taken as is
+649ada3275	take	taken as is
+0dfb523c70	take	taken as is
+746bf1b753	take	taken as is
+2a875b20dc	take	test only: kept Onicode's identical isFocused guard (01ae87572c) and its comments; adopted upstream's regression test (isFocused reset in renderScreen)
+3807f8d47e	skip	edits upstream's unref helper test, not ported in b7635d253c; Onicode's own unref test already checks SigPnd/ShdPnd instead of the S state
+1af3fc7134	take	taken as is
+5201069ebf	take	trivial CONFLICT: added the id, kept Onicode's bg-muted
+59c38681ca	take	taken as is
+e4c64c2a35	take	CONFLICT: adopted upstream's per-attempt deletion recheck over Onicode's per-mount flag (310f3da989): also covers delete then re-import within one mount, no mutable flag; kept Onicode's unavailable comment and burst test
+2c2dca8e83	take	MISSING test: recreated UsageModelDialog.browser.test.tsx with only upstream's retained-window case; the static-markup case stays dropped (df9c4cf96d)
+eb37934065	take	taken as is
+f405c9ff00	take	taken as is
+53bc5b5d17	take	CONFLICT on import context in apps/web/vite.config.ts: added cliTestFiles import only (no DEV_PROXIED_PATH_PREFIXES), filtered projects, kept Onicode's FrozenBrowserWatchdog reporter
+1fb3b52090	take	CONFLICT: kept Onicode's column-aware indented-code check (no parse); adopted upstream's chunked markdownFlowLineLookup for the ordered-prose check (Onicode's whole-document 16 KiB budget failed long descriptions); knownLines hooks hand-ported into scanMarkdown behind an optional argument, paragraph kind only
+c344a05875	take	taken as is (settle block stays after Onicode's settleEmptyCompaction return)
+4dc5eac33b	take	test CONFLICT: added upstream's input/textarea case as a top-level it with using disposals, in the file's style
+399e8087a0	take	CONFLICT: added the two auto-settle fields to Onicode's fallback object (no decodeSettingsFile); assertions extend the existing broken-settings table instead of a new it
+333aa7b9dd	take	taken as is
+28b572c589	take	CONFLICT: took raceAllFirst loop without relayRefused (T3 Connect); tests use a third BearerConnectionTarget in place of the relay; publish-only relay describe not ported (relay only)
+2c2eb09928	take	taken as is
+452355aa87	take	CONFLICT: adopted upstream's remote-first status read and skip ladder (working-tree scan only when behind); kept Onicode's pullCurrentBranchWhenIdle through GitWorkflowService (serializes with agents and scheduled tasks)
+8c359ea727	take	taken as is
+8766e9d843	take	test CONFLICT on imports only: kept Onicode's imports, added EnvironmentShellState and upstream's history family in the harness; source merged cleanly
+95b3b26647	take	CONFLICT: adopted single-pass knip-check, export-workspace filter and verdict cache, hand-ported into Onicode's TS7 native preprocessor; knip 6.34 patch/lockfile not ported (Onicode on 6.48); knip --cache verified on 6.48 (in-file, cross-file, config-import probes); EXPORT_WORKSPACES adds provider-command-code
+9c21fba6c5	skip	T3 Connect only: relay-learned routes and watchDiscoveredCompatibility were removed from Onicode
+f58dcc2f9f	take	taken as is
+32158b76a3	take	taken as is
+61b410af08	take	taken as is
+a8f897e644	take	CONFLICT: kept Onicode's executedModel beside inactivityOutcomeCheck; test keeps Onicode's harness options and wrapped runtime, adds steerDispatchGate to its prompt override and threadId; kept the on-steer test, added upstream's two
+e0d24d6bb9	take	taken as is (predicted test conflict gone)
+522705e07c	skip	kept Onicode's icon-row host-pressure warning: its trigger already shows the full title in a SharedTooltip; no truncated pill exists
+8b609772ef	take	CONFLICT: configured-URL regex applied in Onicode's sourceControlDefinitions.ts (upstream's resolver copy dropped); remote -v regexes, untrimmed requestedRemoteName and remote check; remoteName contracts become GitRefName (wire-safe); kept Onicode's alias test part and push table beside upstream's new cases
+faad516e3c	take	test CONFLICT only: inserted upstream's control-character test after Onicode's keeps-every-path test (no separate empty-files test in Onicode); adapter merged cleanly
+ca6f241645	take	taken as is
+95a3ec5464	take	taken as is
+c607f13fb4	take	optional chaining on hiddenModels/modelOrder; taken as is
+b825054e88	take	applied cleanly; Sidebar.motion only
+5b7cf0aaa2	take	applied cleanly
+661a9ed1a3	take	applied cleanly
+1e2b50fcae	take	applied cleanly
+6636f3482b	take	adopted upstream's in-transaction openGeneration check (EventSink onlyIf) over Onicode's replaced flag; kept sessionClosed and closeRemovedEntry
+2e10e77779	take	source clean; kept both citation tests, isMacPlatform from ~/lib/utils
+4cc8f4c44f	skip	kept Onicode's composerFoldSummary (27333211a0): shared, math-aware, used by web and mobile fold headers
+a58d86f863	take	blocked-goal guard added before Onicode's piped thread/goal/set; resumeOnWake optional (wire-compatible)

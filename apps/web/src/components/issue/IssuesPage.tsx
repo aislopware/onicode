@@ -5,6 +5,7 @@ import {
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
+  issueMoreFailureForHost,
   issueFilterScopes,
   issuePageLoading,
   issueTrackerKey,
@@ -93,6 +94,7 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { issueLinkWorkspace } from "@onicode/client-runtime/issue-links";
 import { issueSurfaceRef } from "~/lib/openIssueLink";
 import { isTerminalFocused } from "~/lib/terminalFocus";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
   ISSUES_PANEL_REF,
@@ -650,7 +652,7 @@ export function IssuesPage() {
             })}
             {group.more.map((environmentId) => {
               const page = held.get(environmentId);
-              const moreFailure = page?.moreFailure ?? null;
+              const moreFailure = page ? issueMoreFailureForHost(page, group.tracker.host) : null;
               const loading = page !== undefined && issuePageLoading(page, group.tracker.host);
               // One read runs per environment, so another tracker's page waits for it.
               const busy = page === undefined || issuePageLoading(page);
@@ -684,7 +686,10 @@ export function IssuesPage() {
   );
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      {...workspaceAreaProps("issues", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
       <div className="relative flex min-h-0 flex-1">
         <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
           <WorkspacePageHeader

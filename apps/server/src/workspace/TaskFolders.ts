@@ -202,7 +202,7 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | E>;
+    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
     /** The project's layout commands as its `onicode.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -211,6 +211,21 @@ export class TaskFolders extends Context.Service<
 >()("onicode/workspace/TaskFolders") {}
 
 const isTaskFolderError = Schema.is(TaskFolderError);
+
+/** A checkout that is not the thread's worktree sits where one of its worktrees belongs. */
+export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolderCheckoutBlockedError>()(
+  "TaskFolderCheckoutBlockedError",
+  {
+    worktreePath: Schema.String,
+    /** The folder as the user knows it: relative to the thread's folder, empty for that folder itself. */
+    folder: Schema.String,
+  },
+) {
+  override get message(): string {
+    const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
+    return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+  }
+}
 
 /**
  * A caller's answer for who asked. Whether a person approved the command's text and whether
@@ -1800,9 +1815,11 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
-        return yield* new TaskFolderError({
-          operation: "create",
-          detail: `${checkout.worktreePath} holds a checkout that is not a worktree of ${checkout.repositoryPath}. Move it away to restore the thread's worktree.`,
+        return yield* new TaskFolderCheckoutBlockedError({
+          worktreePath: checkout.worktreePath,
+          folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
+            ? path.relative(taskFolder.projectPath, checkout.worktreePath)
+            : checkout.worktreePath,
         });
       }
       const blocked = yield* blockedOnTheWay(taskFolder.root, checkout.worktreePath);

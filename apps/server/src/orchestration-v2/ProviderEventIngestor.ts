@@ -680,6 +680,7 @@ export const layer: Layer.Layer<
               // A notice steered into the turn keeps its message's item id.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
+                item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
@@ -831,6 +832,7 @@ export const layer: Layer.Layer<
               return ownerResult.storedEvents;
             }
             if (input.writeIfRunCurrent === undefined) {
+              const update = events[0];
               return yield* eventSink
                 .write({
                   guardPendingUserInputCancellations: true,
@@ -839,6 +841,12 @@ export const layer: Layer.Layer<
                   ...(input.reserveTurnItemPositions === undefined
                     ? {}
                     : { reserveTurnItemPositions: input.reserveTurnItemPositions }),
+                  ...(input.event.type === "steer.updated" &&
+                  input.event.status === "completed" &&
+                  input.event.atPromptStart &&
+                  update?.type === "turn-item.updated"
+                    ? { moveTurnItemToEnd: update.payload.id }
+                    : {}),
                   events,
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));

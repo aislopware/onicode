@@ -7,6 +7,14 @@ it.each([
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[7D\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[1;9f\u001b[Kdone", "Status: done"],
+  ["界界界界\twaiting\u001b[17G\u001b[Kdone", "界界界界        done"],
+  ["12345678waiting\r\t\u001b[Kdone", "12345678done"],
+  ["done\t\u001b[K", "done"],
+  ["\t\t\t\u001b[1CX\u001b[K", " ".repeat(25) + "X"],
+  [("\t".repeat(8) + "X\r\u001b[2K").repeat(20) + "Done", "Done"],
+  ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\r\u001b[2KDone", "Done"],
+  ["\t".repeat(8) + "waiting" + "\rZ\u001b[72G\u001b[1K".repeat(100) + "\r\u001b[2KDone", "Done"],
+  ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\rZ\u001b[1Kdone\u001b[K", " done"],
   ["\u009b31mStatus: waiting\r\u009b9G\u009bKdone", "Status: done"],
   ["\u009b31mred\u009b0m\n\u001b[Kx", "red\nx"],
   ["\u001b]8;;https://a.b\u001b\\link\u001b]8;;\u0007\n\u001b[Kx", "link\nx"],
@@ -31,6 +39,16 @@ it.each([
     expect(notebookStreamText(input)).toBe(expected);
   },
 );
+
+it.each([
+  ["a\tbc\rXYZW", "XYZW    bc"],
+  ["abcdefghij\r\tX", "abcdefghXj"],
+  ["ab\u009b31mcdefg\th\rZ", "Zbcdefg h"],
+  ["ab\u001b]0;title\u0007cdefg\th\rZ", "Zbcdefg h"],
+  ["a\tb\rX\bY", "Y       b"],
+])("uses tab stops in a carriage-return redraw (%#)", (input, expected) => {
+  expect(notebookStreamText(input)).toBe(expected);
+});
 
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);

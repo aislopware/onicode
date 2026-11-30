@@ -50,17 +50,57 @@ const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 
-export function markdownParagraphLines(source: string): ReadonlySet<number> {
-  const lines = new Set<number>();
-  if (source.length > HTML_PARSE_BUDGET_CHARS) return lines;
+// Charge for parser startup even when a block is only a few characters long.
+const MIN_FLOW_PARSE_COST = 512;
+const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
+// A plain line in this position cannot be a table, link definition, or block opener.
+const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
+type FlowLineKind = "paragraph";
+
+/** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
+export function markdownFlowLineLookup(source: string) {
+  const knownLines = new Map<number, FlowLineKind>();
+  const chunks =
+    source.length <= HTML_PARSE_BUDGET_CHARS
+      ? [{ text: source, lines: Infinity }]
+      : scanMarkdown(source, 0, true, [], "", initialResume(source, 0, "shared"), knownLines)
+          .chunks;
+  let remaining = HTML_PARSE_BUDGET_CHARS;
+  let precedingLines = 0;
+  let chunkIndex = 0;
+  let kinds: ReturnType<typeof classifyFlowLines> | undefined;
+
+  return (line: number) => {
+    const known = knownLines.get(line);
+    if (known) return known;
+    let chunk = chunks[chunkIndex];
+    while (chunk && line > precedingLines + chunk.lines) {
+      precedingLines += chunk.lines;
+      chunk = chunks[++chunkIndex];
+      kinds = undefined;
+    }
+    if (!chunk) return undefined;
+    if (kinds === undefined) {
+      const cost = Math.max(chunk.text.length, MIN_FLOW_PARSE_COST);
+      if (cost > remaining) return undefined;
+      remaining -= cost;
+      kinds = classifyFlowLines(chunk.text);
+    }
+    return kinds.get(line - precedingLines);
+  };
+}
+
+function classifyFlowLines(source: string) {
+  const kinds = new Map<number, FlowLineKind>();
   const nodes = [...flowParser.parse(source).children];
   for (const node of nodes) {
     if (node.type === "paragraph" && node.position) {
-      for (let line = node.position.start.line; line <= node.position.end.line; line++)
-        lines.add(line);
+      for (let line = node.position.start.line; line <= node.position.end.line; line++) {
+        kinds.set(line, "paragraph");
+      }
     } else if ("children" in node) nodes.push(...node.children);
   }
-  return lines;
+  return kinds;
 }
 
 function indentationColumn(whitespace: string, column = 0): number {
@@ -580,7 +620,22 @@ export function splitMarkdown(
   footnoteMode: MarkdownFootnoteMode = "shared",
 ): SplitMarkdown {
   if (keepsWhole(text, footnoteMode)) return wholeMarkdown(text);
-  return scanMarkdown(text, targetChars, complete, [], "", {
+  return scanMarkdown(
+    text,
+    targetChars,
+    complete,
+    [],
+    "",
+    initialResume(text, targetChars, footnoteMode),
+  );
+}
+
+function initialResume(
+  text: string,
+  targetChars: number,
+  footnoteMode: MarkdownFootnoteMode,
+): MarkdownSplitResume {
+  return {
     targetChars,
     textLength: 0,
     start: 0,
@@ -598,7 +653,7 @@ export function splitMarkdown(
     footnoteChars: 0,
     footnoteCapExceeded: false,
     inFootnoteList: false,
-  });
+  };
 }
 
 /**
@@ -706,6 +761,8 @@ function scanMarkdown(
   chunks: MarkdownChunk[],
   definitionsBefore: string,
   from: MarkdownSplitResume,
+  // Only markdownFlowLineLookup passes it; the split itself never reads it.
+  knownLines?: Map<number, FlowLineKind>,
 ): SplitMarkdown {
   const { frontmatter } = from;
   const definitions = definitionsBefore ? [definitionsBefore] : [];
@@ -721,6 +778,8 @@ function scanMarkdown(
   let parsedThrough = 0;
   let htmlStarts: Set<number> | undefined;
   let parseBudget = from.parseBudget;
+  let afterClosedBlock = false;
+  let afterPlainProse = false;
   const resetFlow = (start: number) => {
     flowStart = start;
     parsedThrough = start;
@@ -825,7 +884,8 @@ function scanMarkdown(
     return refs.length > 0 ? { ...piece, footnoteRefs: refs } : piece;
   };
   for (let index = 0; index < textLines.length; index++) {
-    const line = textLines[index] ?? "";
+    const sourceLine = textLines[index] ?? "";
+    const line = knownLines && offset === 0 ? sourceLine.replace(/^\uFEFF/u, "") : sourceLine;
     const inFrontmatter = offset < frontmatter;
     const blockBefore = closes;
     const blank = BLANK_LINE.test(line);
@@ -836,6 +896,8 @@ function scanMarkdown(
     const dedented = indent < listContentIndent;
     let handledAsFootnote = false;
     let interruptedFootnote = false;
+    let closedBlock = false;
+    let plainProse = false;
     if (bodyLines !== null) bodyLines[index] = 0;
     if (inFootnoteDef && !inFrontmatter && closes === null && index > definitionEnd) {
       const step = continueFootnote(line);
@@ -848,11 +910,14 @@ function scanMarkdown(
     } else if (closes !== null) {
       if (closes(line)) {
         closes = null;
+        closedBlock = true;
         resetFlow(index + 1);
       }
     } else if (index > definitionEnd && !handledAsFootnote) {
       // The last line may still be growing; "1" can become "1. item" and "#" "#tag".
       if (openWrappers > 0 && chars - wrapperStart >= WRAPPED_MAX_CHARS) openWrappers = 0;
+      const startsDedentedBlock =
+        dedented && !blank && (offset === 0 || afterBlankLine || afterHeading || afterClosedBlock);
       const cutPoint =
         !ambiguousHtml &&
         pieceLines > 0 &&
@@ -860,7 +925,8 @@ function scanMarkdown(
         chars >= targetChars &&
         ((line.startsWith("#") && ATX_HEADING.test(line)) ||
           (afterBlankLine &&
-            ((BLOCK_START.test(line) && !LIST_ITEM.test(line)) || WRAPPER_START.test(line))));
+            ((BLOCK_START.test(line) && !LIST_ITEM.test(line)) || WRAPPER_START.test(line))) ||
+          (knownLines !== undefined && startsDedentedBlock));
       if (cutPoint) {
         const at: MarkdownSplitResume = {
           targetChars,
@@ -924,6 +990,7 @@ function scanMarkdown(
       } else {
         const closer = blockCloser(line);
         closes = closer ?? null;
+        closedBlock = closer === null;
         if (closer === null || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line)) {
           resetFlow(index + 1);
         } else if (closer === undefined && HTML_STANDALONE_TAG.test(line)) {
@@ -979,6 +1046,12 @@ function scanMarkdown(
           (!paragraphOpen ||
             continuesList ||
             (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
+        if (knownLines && !ambiguousHtml && openWrappers === 0 && dedented && closes === null) {
+          // An ordered list can interrupt a paragraph only when it starts at 1.
+          if (afterPlainProse && item && !opensItem) knownLines.set(index + 1, "paragraph");
+          if (afterPlainProse && SETEXT_EQUALS.test(line)) closedBlock = true;
+          plainProse = !item && (startsDedentedBlock || afterPlainProse) && PLAIN_PROSE.test(line);
+        }
         let startsIndentedCode = false;
         if (item && opensItem) {
           const markerEnd = indent + item[1]!.length;
@@ -1090,7 +1163,7 @@ function scanMarkdown(
       if (blank && !inCommentBlock) commentIn = null;
     }
     pieceLines++;
-    chars += line.length + 1;
+    chars += sourceLine.length + 1;
     // Cuts at the held cut and rescans from it in place, as extendMarkdownSplit would resume
     // there. A growing last line may still become a cut itself, so it waits for its line break.
     if (held !== null && index < wholeLines && chars - 1 > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
@@ -1134,11 +1207,15 @@ function scanMarkdown(
       wrapperStart = 0;
       commentIn = null;
       inCommentBlock = false;
+      afterClosedBlock = false;
+      afterPlainProse = false;
       index = held.index - 1;
       held = null;
       continue;
     }
     afterBlankLine = inFrontmatter || blank;
+    afterClosedBlock = closedBlock;
+    afterPlainProse = plainProse;
     if (afterBlankLine) {
       ambiguousHtml = false;
       resetFlow(index + 1);
@@ -1148,7 +1225,7 @@ function scanMarkdown(
       !handledAsFootnote &&
       closes === null &&
       (openedFence || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
-    offset += line.length + 1;
+    offset += sourceLine.length + 1;
     linesBefore++;
   }
   if (inFootnoteDef) finishFootnoteDef();

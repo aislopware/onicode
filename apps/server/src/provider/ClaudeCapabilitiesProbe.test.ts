@@ -7,6 +7,8 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -14,8 +16,10 @@ import {
   buildClaudeCapabilitiesProbeQueryOptions,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
-  spawnClaudeProbeThroughEnv,
+  spawnClaudeProbeThroughLauncher,
 } from "./ClaudeProvider.ts";
+import * as LaunchedChild from "../process/launchedChild.ts";
+import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
@@ -54,26 +58,36 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       );
       yield* fileSystem.chmod(`${workspace}/claude`, 0o755);
       let stderr = "";
-      const child = spawnClaudeProbeThroughEnv(
-        {
-          command: "claude",
-          args: ["--probe"],
-          cwd: workspace,
-          env: { PATH: `.:${hostPath}`, "BASH_FUNC_oni_launch%%": '() { echo "$PWD $@"; }' },
-          // @effect-diagnostics-next-line abortControllerInEffect:off - The launcher exits on its own.
-          signal: new AbortController().signal,
-        },
+      const launch = LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner);
+      let launched: ReturnType<LaunchedChild.Spawn> | undefined;
+      const child = spawnClaudeProbeThroughLauncher(
+        (command, args, options) => (launched = launch(command, args, options)),
         (chunk) => {
           stderr += chunk;
         },
-      );
-      const closed = new Promise((resolve) => child.once("close", resolve));
-      assert.deepEqual(child.spawnargs.slice(0, 3), ["/usr/bin/env", "-C", workspace]);
+      )({
+        command: "claude",
+        args: ["--probe"],
+        cwd: workspace,
+        env: { PATH: `.:${hostPath}`, "BASH_FUNC_oni_launch%%": '() { echo "$PWD $@"; }' },
+        // @effect-diagnostics-next-line abortControllerInEffect:off - The launcher exits on its own.
+        signal: new AbortController().signal,
+      });
       const output = yield* Effect.promise(() => child.stdout.setEncoding("utf8").toArray());
       assert.equal(output.join(""), `${workspace} --probe\n`);
-      yield* Effect.promise(() => closed);
+      const stderrStream = launched?.stderr;
+      assert.ok(stderrStream);
+      yield* Effect.promise(
+        () =>
+          new Promise((resolve) =>
+            stderrStream?.readableEnded ? resolve(undefined) : stderrStream?.once("end", resolve),
+          ),
+      );
       assert.equal(stderr, "not enrolled\n");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(NonBlockingSpawner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
 );
 
 it.effect("reports a deleted worktree's scan as finished, not pending", () =>

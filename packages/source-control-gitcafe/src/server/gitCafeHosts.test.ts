@@ -22,6 +22,8 @@ describe("gitCafeHosts", () => {
     ["git.cafe:team/project.git", "git.cafe"],
     ["https://alice@corp.com:token@git.cafe/team/project.git", "git.cafe"],
     ["alice@corp.com@git.cafe:team/project.git", "git.cafe"],
+    ["https://git.cafe/%74eam/project.git", "git.cafe"],
+    ["https://git.cafe/team/%70roject%2Egit", "git.cafe"],
   ])("reads the host and repository of %s", (url, host) => {
     assert.deepStrictEqual(GitCafeHosts.parseGitCafeRemote(url), {
       host,
@@ -31,6 +33,9 @@ describe("gitCafeHosts", () => {
 
   it.each([
     "https://evil.git.cafe/team/project.git",
+    "https://git.cafe/team%2Fproject.git",
+    "https://git.cafe/versecafe/ashlar.git%20",
+    "https://git.cafe/team/%E0%A4%A.git",
     "https://git.cafe/team/nested/project.git",
     "git.cafe://team/project.git",
     "team/project",

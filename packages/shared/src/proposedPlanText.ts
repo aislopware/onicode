@@ -10,7 +10,7 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-function findPlanTitle(lines: readonly string[]) {
+function* planHeadings(lines: readonly string[]) {
   for (const node of planParser.parse(lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
@@ -23,9 +23,8 @@ function findPlanTitle(lines: readonly string[]) {
             .filter(Boolean)
             .join(" ")
         : headingText(lines[index] ?? "");
-    if (heading) return { index, end, text: heading };
+    if (heading) yield { index, end, text: heading };
   }
-  return null;
 }
 
 export interface DisplayedPlan {
@@ -39,13 +38,16 @@ export interface DisplayedPlan {
 export function displayedPlanMarkdown(planMarkdown: string): DisplayedPlan {
   const source = planMarkdown.replace(/^\uFEFF/, "");
   const lines = source.trimEnd().split(/\r\n?|\n/);
-  const found = findPlanTitle(source.split(/\r\n?|\n/));
-  return { title: found?.text ?? null, ...displayedPlanBody(lines, found) };
+  const [found, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
+  return { title: found?.text ?? null, ...displayedPlanBody(lines, found, nextHeading) };
 }
+
+type PlanHeading = { index: number; end: number; text: string };
 
 function displayedPlanBody(
   lines: readonly string[],
-  title: { index: number; end: number } | null,
+  title: PlanHeading | undefined,
+  nextHeading: PlanHeading | undefined,
 ): { markdown: string; separatorLine?: number } {
   let start = 0;
   let commentStart = -1;
@@ -73,9 +75,11 @@ function displayedPlanBody(
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-    while (lines[start]?.trim().length === 0) {
-      start += 1;
-    }
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+    start = nextHeading.end + 1;
+  }
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {

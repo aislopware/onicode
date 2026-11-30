@@ -33,6 +33,7 @@ import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { makeProcessDescendantPoll } from "@onicode/provider-core/server/processDescendants";
 import { signalProcessGroup } from "@onicode/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as LaunchedChild from "../../process/launchedChild.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
@@ -1610,13 +1611,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           NodeFS.writeFileSync(NodePath.join(dir, "record"), String(pid));
           return () => Deferred.doneUnsafe(forgotten, Effect.void);
         },
+        // Linux servers launch it, so its pid and record come only once it has started.
+        LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner),
       );
       const seen = yield* Effect.promise(() =>
         NodeFS.promises.readFile(NodePath.join(dir, "seen"), "utf8"),
       );
       assert.equal(seen, `${registered} ${registered}`);
       yield* Deferred.await(forgotten);
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("marks the CLI's jobs with its thread and counts it as an agent until it exits", () => {
