@@ -12,7 +12,7 @@ import type * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
+import { CheckIcon, MoreVerticalIcon as MoreVertical, PlusIcon, ServerIcon } from "~/icons";
 import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 

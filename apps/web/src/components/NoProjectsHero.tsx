@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { T, useGT } from "gt-react";
-import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
+import { MessageSquareDashedIcon, PlusIcon } from "~/icons";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { useScratchProject } from "../hooks/useScratchProject";

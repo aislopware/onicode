@@ -41,14 +41,13 @@ import {
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@onicode/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@onicode/shared/previewViewport";
-import { MoreVertical, Plus as PlusIcon } from "lucide-react";
+import { MoreVerticalIcon as MoreVertical, PlusIcon, ScreenRotationIcon } from "~/icons";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 
 import { previewTunnelLoopbackAtom } from "~/browser/previewWebviewConfigState";
-import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";

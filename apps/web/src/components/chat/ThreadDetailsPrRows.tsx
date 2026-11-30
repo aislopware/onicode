@@ -16,7 +16,7 @@ import {
   visibleThreadPullRequests,
 } from "@onicode/client-runtime/thread-pull-requests";
 import { T, useMessages, Var } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon } from "~/icons";
 import {
   useContext,
   useState,

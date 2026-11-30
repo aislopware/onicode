@@ -5,7 +5,7 @@ import {
 import { PullRequestEntryRow } from "./PullRequestEntryRow";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
+import hugeiconsGitCommit from "@hugeicons/core-free-icons/GitCommitIcon";
 import {
   pullRequestConversationThreads,
   type PullRequestActivity,
@@ -17,6 +17,7 @@ import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
+import { createIcon } from "../../components/ui/createIcon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { byTimestamp, relativeTime } from "../../lib/time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
@@ -28,6 +29,8 @@ import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import type { MessageResolver } from "../../i18n/messages";
+
+const IconGitCommit = createIcon(hugeiconsGitCommit);
 
 function TimelineEvent(props: {
   icon: AppSymbolName | "commit";

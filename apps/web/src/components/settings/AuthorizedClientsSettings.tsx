@@ -5,7 +5,7 @@ import { managedCapabilityDenial } from "@onicode/client-runtime/contract-labels
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@onicode/shared/authScopeOptions";
 import { buildPairingAppLink } from "@onicode/shared/remote";
 import { openUseInAnotherApp } from "../mcp/UseInAnotherAppDialog";
-import { PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
+import { PlugIcon, PlusIcon, QrCodeIcon } from "~/icons";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import {

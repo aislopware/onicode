@@ -4,7 +4,7 @@ import {
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
-} from "lucide-react";
+} from "~/icons";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 

@@ -66,6 +66,10 @@ describe("upstream-sync translation", () => {
       'T3_CHAT_THEME.id === "t3-chat" && host === "t3.chat"',
       'T3_CHAT_THEME.id === "t3-chat" && host === "t3.chat"',
     ],
+    [
+      'import {\n  BotIcon,\n  type LucideIcon,\n} from "lucide-react";\nimport * as Lucide from "lucide-react";',
+      'import {\n  BotIcon,\n  type LucideIcon,\n} from "~/icons";\nimport * as Lucide from "lucide-react";',
+    ],
     ["com.t3tools.t3code.widgets", "dev.aislopware.onicode.widgets"],
     ["java/com/t3tools/t3code/MainActivity.kt", "java/dev/aislopware/onicode/MainActivity.kt"],
   ])("%s", (upstream, onicode) => {

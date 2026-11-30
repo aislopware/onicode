@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import type { ScopedThreadRef } from "@onicode/contracts";
-import { X } from "lucide-react";
+import { XIcon as X } from "~/icons";
 
 import { isValidHistoryTimestamp, type BrowserHistoryEntry } from "~/browserHistoryStore";
 import { RelativeTime } from "~/components/RelativeTime";

@@ -1,6 +1,6 @@
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@onicode/contracts";
 import { T, useGT } from "gt-react";
-import { SettingsIcon } from "lucide-react";
+import { SettingsIcon } from "~/icons";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { commandForProjectScript } from "../../projectScripts";
 import { ScriptIcon } from "../projectScriptEditor";

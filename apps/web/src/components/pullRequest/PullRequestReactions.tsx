@@ -7,7 +7,7 @@ import type {
 } from "@onicode/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { SmilePlusIcon } from "lucide-react";
+import { SmilePlusIcon } from "~/icons";
 import { useState } from "react";
 
 import { m } from "~/i18n/messages";

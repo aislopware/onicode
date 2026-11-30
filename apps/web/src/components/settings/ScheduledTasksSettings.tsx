@@ -9,12 +9,12 @@ import {
   CopyIcon,
   InboxIcon,
   MessageSquareIcon,
-  MoreHorizontalIcon,
+  EllipsisIcon as MoreHorizontalIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
   Trash2Icon,
-} from "lucide-react";
+} from "~/icons";
 import { type ReactNode, type Ref, useContext, useImperativeHandle, useRef, useState } from "react";
 import type {
   EnvironmentId,

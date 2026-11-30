@@ -5,7 +5,7 @@ import type {
   PullRequestMergeMethod,
 } from "@onicode/contracts";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "~/icons";
 import { msg, T, useGT, Var } from "gt-react";
 import { useState } from "react";
 

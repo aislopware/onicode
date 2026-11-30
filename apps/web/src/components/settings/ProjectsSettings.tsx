@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@onicode/contracts";
 import { T, useGT } from "gt-react";
-import { LayersIcon } from "lucide-react";
+import { LayersIcon } from "~/icons";
 
 import { Button } from "../ui/button";
 import { ImportThreadsRow } from "./ImportThreadsSettings";

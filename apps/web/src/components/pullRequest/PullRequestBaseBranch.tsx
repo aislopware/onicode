@@ -1,7 +1,7 @@
 import type { PullRequestUpdateMethod } from "@onicode/contracts";
 import { T, useGT } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/icons";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";

@@ -8,7 +8,7 @@ import {
 import type { ProviderOptionDescriptor, RuntimeMode } from "@onicode/contracts";
 import type { EffortDisplay } from "@onicode/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@onicode/shared/model";
-import { WorkflowIcon } from "lucide-react";
+import { WorkflowIcon } from "~/icons";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 

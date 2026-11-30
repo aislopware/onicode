@@ -3,7 +3,7 @@ import {
   readHostCredentialSettings,
   sourceControlClients,
 } from "@onicode/client-runtime/source-control-clients";
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon } from "~/icons";
 import { T, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../hooks/useSettings";

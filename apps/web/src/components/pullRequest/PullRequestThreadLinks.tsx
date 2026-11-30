@@ -5,7 +5,7 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@onicode/contracts";
-import { MessageSquareIcon } from "lucide-react";
+import { MessageSquareIcon } from "~/icons";
 import { Branch, msg, T, useGT } from "gt-react";
 import { useState } from "react";
 

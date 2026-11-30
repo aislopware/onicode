@@ -37,7 +37,7 @@ import {
   PlusIcon,
   SmartphoneIcon,
   TerminalIcon,
-} from "lucide-react";
+} from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";

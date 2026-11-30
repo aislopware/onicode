@@ -9,13 +9,13 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  AlertTriangleIcon,
+  TriangleAlertIcon as AlertTriangleIcon,
   CopyIcon,
   FolderOpenIcon,
   InfoIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-} from "lucide-react";
+} from "~/icons";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

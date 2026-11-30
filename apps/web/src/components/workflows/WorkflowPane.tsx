@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { workflowReferenceLabel } from "@onicode/client-runtime/workflows";
 import { EnvironmentId, ThreadId, type WorkflowRunReference } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { BotIcon, Maximize2Icon, XIcon } from "lucide-react";
+import { BotIcon, Maximize2Icon, XIcon } from "~/icons";
 
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";

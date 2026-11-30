@@ -8,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "~/icons";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useOniProjectFileState } from "../../hooks/useOniProjectFileScripts";

@@ -9,17 +9,11 @@ import type {
 } from "@onicode/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
-import {
-  type LucideIcon,
-  LockIcon,
-  PenLineIcon,
-  ShieldCheckIcon,
-  ShieldOffIcon,
-} from "lucide-react";
+import { type IconComponent, LockIcon, PenLineIcon, ShieldCheckIcon, ShieldOffIcon } from "~/icons";
 
 export const runtimeModeConfig: Record<
   RuntimeMode,
-  { label: string; description: string; icon: LucideIcon }
+  { label: string; description: string; icon: IconComponent }
 > = {
   "approval-required": {
     label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
@@ -105,7 +99,7 @@ export function resolveRuntimeModeOption(
   mode: RuntimeMode;
   label: string;
   description: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   disabledReason?: string;
 } {
   const config = runtimeModeConfig[mode];

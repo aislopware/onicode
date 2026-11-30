@@ -6,7 +6,7 @@ import {
   MonitorIcon,
   PencilIcon,
   RouteIcon,
-} from "lucide-react";
+} from "~/icons";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";

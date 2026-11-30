@@ -2,7 +2,7 @@ import { workflowReferenceThreadId } from "@onicode/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@onicode/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { FileCode2Icon } from "~/icons";
 import { lazy, Suspense, useState, type MouseEvent } from "react";
 
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";

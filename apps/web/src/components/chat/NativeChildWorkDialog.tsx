@@ -6,7 +6,7 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "lucide-react";
+import { ListTreeIcon } from "~/icons";
 import { useState } from "react";
 
 import { orchestrationEnvironment } from "../../state/orchestration";

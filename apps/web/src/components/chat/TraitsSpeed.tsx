@@ -1,7 +1,7 @@
 import type { ProviderDriverKind, ProviderOptionDescriptor } from "@onicode/contracts";
 import { getProviderOptionCurrentValue } from "@onicode/shared/model";
 import { msg, T } from "gt-react";
-import { ZapIcon } from "lucide-react";
+import { ZapIcon } from "~/icons";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { UltrafastIcon } from "../Icons";
 import { cn } from "~/lib/utils";

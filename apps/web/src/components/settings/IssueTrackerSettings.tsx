@@ -11,7 +11,7 @@ import {
 } from "@onicode/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "~/icons";
 import { useState, type ElementType } from "react";
 import type {
   EnvironmentId,

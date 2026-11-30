@@ -56,7 +56,7 @@ import {
   Trash2Icon,
   UnlinkIcon,
   XIcon,
-} from "lucide-react";
+} from "~/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 

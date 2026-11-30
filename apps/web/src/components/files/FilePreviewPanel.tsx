@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -48,7 +48,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { mediaFileReference } from "@onicode/client-runtime/media-reference";
-import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
+import { FolderTreeIcon as FolderTree, Globe2Icon as Globe2, WrapTextIcon } from "~/icons";
 import * as Schema from "effect/Schema";
 import {
   lazy,

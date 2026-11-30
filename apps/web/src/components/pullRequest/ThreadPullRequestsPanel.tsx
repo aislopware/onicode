@@ -21,9 +21,9 @@ import {
   EyeIcon,
   EyeOffIcon,
   LinkIcon,
-  MoreHorizontalIcon,
+  EllipsisIcon as MoreHorizontalIcon,
   PlusIcon,
-} from "lucide-react";
+} from "~/icons";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";

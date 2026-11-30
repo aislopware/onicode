@@ -34,7 +34,7 @@ import {
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
-} from "lucide-react";
+} from "~/icons";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";

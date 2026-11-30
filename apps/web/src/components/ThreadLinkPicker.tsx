@@ -1,6 +1,6 @@
 import { threadTitleText } from "@onicode/client-runtime/operations";
 import type { EnvironmentId, ThreadId } from "@onicode/contracts";
-import { CheckIcon, MessageSquareIcon } from "lucide-react";
+import { CheckIcon, MessageSquareIcon } from "~/icons";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 

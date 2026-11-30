@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { NotificationSettings } from "./NotificationSettings";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";

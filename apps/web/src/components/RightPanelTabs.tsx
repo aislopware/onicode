@@ -45,21 +45,21 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  Bot,
+  BotIcon as Bot,
   CircleDotIcon,
-  Smartphone,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  FileDiff,
-  Files,
-  Globe2,
-  MessagesSquare,
-  Plus,
-  TerminalSquare,
+  SmartphoneIcon as Smartphone,
+  ChevronDownIcon as ChevronDown,
+  ChevronLeftIcon as ChevronLeft,
+  ChevronRightIcon as ChevronRight,
+  FileDiffIcon as FileDiff,
+  FilesIcon as Files,
+  Globe2Icon as Globe2,
+  MessagesSquareIcon as MessagesSquare,
+  PlusIcon as Plus,
+  TerminalSquareIcon as TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
-} from "lucide-react";
+} from "~/icons";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,

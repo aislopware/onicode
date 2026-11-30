@@ -26,7 +26,7 @@ import {
   isLearned,
   pendingRouteOrder,
 } from "@onicode/client-runtime/connection";
-import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { GripVerticalIcon, PlusIcon, XIcon } from "~/icons";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

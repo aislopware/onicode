@@ -12,7 +12,7 @@ import {
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
 import { msg, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon } from "~/icons";
 import { Input } from "~/components/ui/input";
 import { observeResize } from "~/lib/observeResize";
 import {

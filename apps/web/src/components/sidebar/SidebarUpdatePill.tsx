@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { managedUpdatesDenial } from "@onicode/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@onicode/contracts";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";

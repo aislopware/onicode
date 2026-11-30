@@ -6,7 +6,7 @@ import { replaceComposerContextReferences } from "@onicode/shared/composerContex
 import { composerFileLinksToPlainText } from "@onicode/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 import { T, useGT, useMessages } from "gt-react";
-import { SquarePenIcon, XIcon } from "lucide-react";
+import { SquarePenIcon, XIcon } from "~/icons";
 import {
   memo,
   useState,

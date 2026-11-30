@@ -54,12 +54,12 @@ import {
   DownloadIcon,
   EyeIcon,
   HourglassIcon,
-  type LucideIcon,
+  type IconComponent,
   MessagesSquareIcon,
   Redo2Icon,
   PencilIcon,
   LinkIcon,
-} from "lucide-react";
+} from "~/icons";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -420,7 +420,7 @@ export function useScheduledTaskTitle(
 }
 
 export function FoldedMessageHeader(props: {
-  icon: LucideIcon;
+  icon: IconComponent;
   label: string;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;

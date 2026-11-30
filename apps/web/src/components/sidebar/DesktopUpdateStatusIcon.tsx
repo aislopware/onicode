@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { CheckIcon, CircleArrowUpIcon, DownloadIcon, RotateCwIcon } from "lucide-react";
+import { CheckIcon, CircleArrowUpIcon, DownloadIcon, RotateCwIcon } from "~/icons";
 import type { AnimationEventHandler, CSSProperties, ReactNode } from "react";
 
 const DOWNLOAD_PROGRESS_RADIUS = 14;

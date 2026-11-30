@@ -1,7 +1,7 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { XIcon } from "~/icons";
 import {
   useEffect,
   useRef,

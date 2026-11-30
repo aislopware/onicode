@@ -1,5 +1,5 @@
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
-import { SettingsIcon } from "lucide-react";
+import { SettingsIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { type BackgroundActivityProfile } from "@onicode/contracts";

@@ -2,7 +2,7 @@ import { type EnvironmentId, SourceControlProviderKind } from "@onicode/contract
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
-import { StarIcon } from "lucide-react";
+import { StarIcon } from "~/icons";
 
 import { m } from "../i18n/messages";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";

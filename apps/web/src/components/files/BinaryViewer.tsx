@@ -3,7 +3,7 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { decodeFilePreviewText, filePreviewKind } from "@onicode/shared/filePreview";
 import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
-import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";

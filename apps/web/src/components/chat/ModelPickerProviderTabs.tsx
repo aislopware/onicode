@@ -1,7 +1,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { ProviderInstanceId } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { LayoutGridIcon } from "lucide-react";
+import { LayoutGridIcon } from "~/icons";
 import type { ReactNode } from "react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

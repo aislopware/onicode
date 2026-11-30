@@ -12,7 +12,7 @@ import {
   FileIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
-} from "lucide-react";
+} from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 

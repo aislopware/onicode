@@ -1,6 +1,6 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type { DevicePlatform, DeviceServiceState, EnvironmentId } from "@onicode/contracts";
-import { Check, CircleAlert } from "lucide-react";
+import { CheckIcon as Check, CircleAlertIcon as CircleAlert } from "~/icons";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
 import { useAtomMount } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

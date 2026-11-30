@@ -6,7 +6,7 @@ import {
   ClockAlertIcon,
   DownloadIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/icons";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";

@@ -34,6 +34,13 @@ describe("onicode/no-sparkles-icon", () => {
 
   rule.invalid("reports Lucide icon nodes", `import { Sparkles } from "lucide";`);
 
+  rule.invalid("reports app icon module sparkles", `import { SparklesIcon } from "~/icons";`);
+
+  rule.invalid(
+    "reports Hugeicons sparkles deep imports",
+    `import AiSparkles from "@hugeicons/core-free-icons/AiSparklesIcon";`,
+  );
+
   rule.invalid(
     "reports Tabler sparkles deep imports",
     `import IconSparkles from "@tabler/icons-react-native/IconSparkles";`,

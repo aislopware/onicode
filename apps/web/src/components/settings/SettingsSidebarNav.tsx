@@ -3,7 +3,7 @@ import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
-  createLucideIcon,
+  createIcon,
   CalendarClockIcon,
   FileDiffIcon,
   FolderTreeIcon,
@@ -24,7 +24,7 @@ import {
   SmartphoneIcon,
   WrenchIcon,
   XIcon,
-} from "lucide-react";
+} from "~/icons";
 import { resolveEventKeys } from "@onicode/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -60,16 +60,16 @@ import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
 
-const SnapShotIcon = createLucideIcon("snap-shot", [
+const SnapShotIcon = createIcon([
   [
     "path",
     {
       d: "M8 3H6a3 3 0 0 0-3 3v2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2",
-      key: "capture-frame",
+      stroke: "currentColor",
     },
   ],
-  ["rect", { width: "10", height: "8", x: "7", y: "8", rx: "2", key: "window" }],
-  ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
+  ["rect", { width: "10", height: "8", x: "7", y: "8", rx: "2", stroke: "currentColor" }],
+  ["circle", { cx: "12", cy: "12", r: "1.5", stroke: "currentColor" }],
 ]);
 
 const SETTINGS_SECTION_ICONS: Readonly<

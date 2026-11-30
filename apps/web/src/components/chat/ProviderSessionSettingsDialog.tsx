@@ -10,7 +10,7 @@ import type {
 } from "@onicode/contracts";
 import { formatTokens } from "@onicode/shared/usageFormat";
 import { useMessages } from "gt-react";
-import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronRightIcon } from "~/icons";
 import { useState } from "react";
 
 import { useProviderSessionViewStore } from "../../providerSessionViewStore";

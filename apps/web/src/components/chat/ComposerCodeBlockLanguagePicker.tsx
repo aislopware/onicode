@@ -1,5 +1,5 @@
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon } from "~/icons";
 import { useState } from "react";
 
 import {

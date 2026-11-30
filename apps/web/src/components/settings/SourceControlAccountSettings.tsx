@@ -1,5 +1,5 @@
 import type { EnvironmentId, SourceControlProviderAuth } from "@onicode/contracts";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon } from "~/icons";
 import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
 

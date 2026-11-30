@@ -20,7 +20,7 @@ import {
   cloneUrlProtocol,
   withoutRemoteUrlCredentials,
 } from "@onicode/shared/cloneUrl";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon } from "~/icons";
 import { useId, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { create } from "zustand";

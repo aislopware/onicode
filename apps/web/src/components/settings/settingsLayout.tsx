@@ -3,7 +3,7 @@ import { AuthSettingsWriteScope } from "@onicode/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { InfoIcon, Undo2Icon } from "lucide-react";
+import { InfoIcon, Undo2Icon } from "~/icons";
 import {
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,

@@ -15,7 +15,7 @@ import {
   Trash2Icon,
   CircleCheckIcon,
   CircleIcon,
-} from "lucide-react";
+} from "~/icons";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";

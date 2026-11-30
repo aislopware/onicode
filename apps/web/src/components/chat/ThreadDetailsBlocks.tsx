@@ -11,7 +11,7 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
-import { GripVerticalIcon } from "lucide-react";
+import { GripVerticalIcon } from "~/icons";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 

@@ -14,7 +14,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "~/icons";
 import { type MouseEvent, useState } from "react";
 
 import { resolveExternalServerUrl } from "../../browser/browserTargetResolver";

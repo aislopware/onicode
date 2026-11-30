@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { SearchIcon, SquarePenIcon, XIcon } from "~/icons";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,

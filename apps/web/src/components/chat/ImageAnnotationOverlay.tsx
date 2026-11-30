@@ -8,7 +8,7 @@ import {
 } from "@onicode/shared/annotationStroke";
 import type { PreviewAnnotationRect } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { EraserIcon, PencilIcon, Undo2Icon } from "lucide-react";
+import { EraserIcon, PencilIcon, Undo2Icon } from "~/icons";
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
 import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";

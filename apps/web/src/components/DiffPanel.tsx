@@ -24,11 +24,11 @@ import {
   GitCompareArrowsIcon,
   PilcrowIcon,
   Rows3Icon,
-  TextWrapIcon,
+  WrapTextIcon as TextWrapIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
-} from "lucide-react";
+} from "~/icons";
 import * as Schema from "effect/Schema";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";

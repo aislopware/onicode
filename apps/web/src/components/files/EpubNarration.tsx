@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { HeadphonesIcon, PauseIcon } from "lucide-react";
+import { HeadphonesIcon, PauseIcon } from "~/icons";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "~/components/ui/button";
 import type { EpubNarrationCue } from "./officePreviewProtocol";

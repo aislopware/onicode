@@ -1,5 +1,5 @@
 import type { EnvironmentIssueEntry } from "@onicode/client-runtime/issue-list";
-import { MessageSquareIcon } from "lucide-react";
+import { MessageSquareIcon } from "~/icons";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";

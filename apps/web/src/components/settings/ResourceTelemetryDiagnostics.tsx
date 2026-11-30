@@ -5,7 +5,7 @@ import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ActivityIcon,
-  AlertTriangleIcon,
+  TriangleAlertIcon as AlertTriangleIcon,
   BatteryIcon,
   CpuIcon,
   DatabaseIcon,
@@ -14,7 +14,7 @@ import {
   MemoryStickIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-} from "lucide-react";
+} from "~/icons";
 import type {
   BackgroundBooleanState,
   EnvironmentId,

@@ -1,5 +1,5 @@
 import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@onicode/contracts";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon } from "~/icons";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 

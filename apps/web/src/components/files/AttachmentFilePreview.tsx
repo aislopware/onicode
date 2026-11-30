@@ -22,7 +22,7 @@ import {
   CopyIcon,
   EyeIcon,
   Table2Icon,
-} from "lucide-react";
+} from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";

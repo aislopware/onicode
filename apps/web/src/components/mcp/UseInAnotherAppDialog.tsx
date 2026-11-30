@@ -8,7 +8,7 @@ import {
   type EnvironmentId,
   mcpApprovalCode,
 } from "@onicode/contracts";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "~/icons";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
 import { Atom } from "effect/reactivity";

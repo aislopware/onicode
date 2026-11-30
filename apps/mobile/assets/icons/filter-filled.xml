@@ -1,7 +1,7 @@
-<!-- Tabler Icons filter, filled (MIT), matching AppSymbol's line.3.horizontal.decrease.circle.fill. -->
+<!-- Hugeicons Filter (MIT), filled. Strokes expanded to fills: Expo UI's vector parser does not support strokes. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#000000"
-        android:pathData="M20,3 h-16 a1,1 0 0,0 -1,1 v2.227 l0.008,0.223 a3,3 0 0,0 0.772,1.795 l4.22,4.641 v8.114 a1,1 0 0,0 1.316,0.949 l6,-2 l0.108,-0.043 a1,1 0 0,0 0.576,-0.906 v-6.586 l4.121,-4.12 a3,3 0 0,0 0.879,-2.123 v-2.171 a1,1 0 0,0 -1,-1 z" />
+    <path android:fillColor="#000000" android:fillType="evenOdd"
+        android:pathData="M3.054,7.932Q5.713,11.092 8.408,13.107L8.408,13.107Q8.5,13.175 8.512,13.323Q8.838,17.313 9.188,20.266Q9.288,21.111 10.022,21.538Q10.866,22.03 11.659,21.469Q11.848,21.335 12.342,21.035Q14.613,19.656 14.851,18.382Q15.178,16.637 15.478,13.329Q15.491,13.182 15.581,13.114Q18.283,11.096 20.946,7.932Q21.464,7.316 21.574,6.468Q21.757,5.04 21.749,4.529Q21.734,3.561 21.227,3.003Q20.727,2.452 19.759,2.32Q19.243,2.25 17.766,2.25L6.234,2.25Q4.757,2.25 4.241,2.32Q3.273,2.452 2.773,3.003Q2.266,3.562 2.251,4.529Q2.243,5.04 2.426,6.468Q2.535,7.316 3.054,7.932Z" />
 </vector>

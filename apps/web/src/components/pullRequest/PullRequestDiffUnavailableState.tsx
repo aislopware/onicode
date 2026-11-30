@@ -1,6 +1,6 @@
 import type { ScopedThreadRef, SourceControlProviderKind } from "@onicode/contracts";
 import { T, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
+import { ExternalLinkIcon, TriangleAlertIcon } from "~/icons";
 
 import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";

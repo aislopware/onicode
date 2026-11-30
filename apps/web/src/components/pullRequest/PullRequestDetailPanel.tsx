@@ -38,7 +38,7 @@ import {
   MessageSquareIcon,
   PanelRightIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/icons";
 import {
   lazy,
   Suspense,

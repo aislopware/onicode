@@ -1,7 +1,7 @@
 import { T, useGT } from "gt-react";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { type ProviderDriverKind, type ProviderInstanceId } from "@onicode/contracts";
-import { CheckIcon, StarIcon } from "lucide-react";
+import { CheckIcon, StarIcon } from "~/icons";
 import { memo, type ComponentProps } from "react";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";

@@ -6,7 +6,14 @@ import type {
   DeviceSummary,
   ScopedThreadRef,
 } from "@onicode/contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
+import {
+  ArrowUpRightIcon as ArrowUpRight,
+  CircleAlertIcon as CircleAlert,
+  PlayIcon as Play,
+  SmartphoneIcon as Smartphone,
+  SquareIcon as Square,
+  XIcon as X,
+} from "~/icons";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
