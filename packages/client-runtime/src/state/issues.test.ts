@@ -411,6 +411,7 @@ describe("createIssueEnvironmentAtoms", () => {
           connect: Effect.void,
           disconnect: Effect.void,
           retryNow: Effect.void,
+          closed: Effect.never,
         });
         const environment = EnvironmentRegistry.of({
           run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
@@ -421,7 +422,7 @@ describe("createIssueEnvironmentAtoms", () => {
           "run" | "followStream"
         > as EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, environment));
-        const { list } = createIssueEnvironmentAtoms(runtime);
+        const { list } = createIssueEnvironmentAtoms(runtime, () => Atom.make(0));
         const registry = AtomRegistry.make();
         yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
         for (const labels of [
