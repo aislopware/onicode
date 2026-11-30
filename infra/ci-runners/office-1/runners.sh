@@ -16,7 +16,7 @@ for n in $(seq "$first" "$last"); do
           -e REGISTER_ONLY=1 --network onicode-ci onicode-ci-runner:latest
       fi
       docker rm -f "$name" >/dev/null 2>&1 || true
-      # 4 CPUs and 10 GB each; onicode-ci.slice caps all of them together at 12 CPUs and 16 GB.
+      # 4 CPUs and 10 GB each; onicode-ci.slice caps all of them together at 12 CPUs and 20 GB.
       docker run -d --name "$name" --hostname "office-ci-$n" --restart unless-stopped \
         --cgroup-parent onicode-ci.slice --network onicode-ci \
         --cpus 4 --memory 10g --memory-swap 10g --pids-limit 8192 --shm-size 2g \

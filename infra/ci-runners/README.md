@@ -13,9 +13,13 @@ test task cache). Nothing they cache counts against the repository's 10 GB of Ac
 
 office-1 also runs other people's services, so the runners are boxed in:
 
-- [`onicode-ci.slice`](office-1/onicode-ci.slice) caps all four together at 12 CPUs and 16 GB with
+- [`onicode-ci.slice`](office-1/onicode-ci.slice) caps all four together at 12 CPUs and 20 GB with
   no swap, and gives them the lowest CPU and disk weight on the host. Each container also stops at
   4 CPUs and 10 GB.
+- Their volumes sit on the host's slow SATA disk, so the slice also caps their disk bandwidth and
+  IOPS, and a runner keeps `node_modules` between jobs instead of deleting and reinstalling it
+  (checkout's `clean` is off on self-hosted runners; the job-started hook cleans everything else).
+  Desktop scenarios, which need an Electron app and a dev server per shard, stay on hosted runners.
 - [`guard.nft`](office-1/guard.nft) lets their network (`onicode-ci`, bridge `br-onicode-ci`)
   reach the internet and nothing else: no LAN, tailnet, other docker network or the host itself.
   They get no docker socket.
