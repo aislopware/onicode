@@ -1,4 +1,4 @@
-import { offersLinkedEnvironments } from "@onicode/client-runtime/link-request";
+import { offersThreadHandoff } from "@onicode/client-runtime/link-request";
 import { sessionDeniesScope } from "@onicode/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
@@ -62,7 +62,7 @@ export function createThreadRowPermissionsAtom(input: {
         canOperateThread,
         triageOnly,
         canMoveThreads:
-          get(input.moveThreadPermissionAtom(environmentId)) && offersLinkedEnvironments(config),
+          get(input.moveThreadPermissionAtom(environmentId)) && offersThreadHandoff(config),
       };
       const prior = previous.get(environmentId);
       if (prior !== undefined && samePermissions(prior, computed)) {

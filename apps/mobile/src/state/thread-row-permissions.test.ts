@@ -24,11 +24,15 @@ function sessionState(scopes: ReadonlyArray<string>): AuthSessionState {
   } as unknown as AuthSessionState;
 }
 
-function serverConfig(options: { readonly linkedEnvironmentsEnabled?: boolean }): ServerConfig {
+function serverConfig(options: {
+  readonly linkedEnvironmentsEnabled?: boolean;
+  readonly threadHandoff?: boolean;
+}): ServerConfig {
   return {
     environment: {
       capabilities: {
         peerLinks: true,
+        threadHandoff: options.threadHandoff ?? false,
       },
     },
     settings: {
@@ -71,6 +75,12 @@ describe("createThreadRowPermissionsAtom", () => {
     registry.set(sessionA, AsyncResult.success(sessionState([AuthOrchestrationOperateScope])));
     registry.set(configs, new Map([[ENV_A, serverConfig({ linkedEnvironmentsEnabled: true })]]));
     registry.set(moveA, true);
+    // A server that offers links but predates thread moves cannot take one.
+    expect(registry.get(permissionsAtom).get(ENV_A)?.canMoveThreads).toBe(false);
+    registry.set(
+      configs,
+      new Map([[ENV_A, serverConfig({ linkedEnvironmentsEnabled: true, threadHandoff: true })]]),
+    );
 
     const granted = registry.get(permissionsAtom);
     expect(granted).not.toBe(initial);
