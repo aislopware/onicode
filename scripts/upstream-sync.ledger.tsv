@@ -5569,3 +5569,4 @@ c6577e02a6	take	taken; test written against Onicode's stashInput helper
 af3a93d047	take	taken; test uses Onicode's tab roles (aria-selected)
 ffcd550046	take	taken; kept Onicode's single-change raw-contents guard in toolCallDiff (already covers multi-file Index: patches without a special case)
 6c54e7d9ec	take	taken; kept Onicode's held-steer guard before the follow-up pick
+bc7396c218	take	taken as is
