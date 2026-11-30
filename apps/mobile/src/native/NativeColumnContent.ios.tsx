@@ -7,9 +7,13 @@ import {
   SafeAreaView,
 } from "react-native-safe-area-context";
 import { NativeColumnEstimatedTopContext } from "./column-bar";
-import { NativeColumnLayoutMetricsContext, useNativeLayoutMetrics } from "./native-layout-metrics";
+import {
+  NativeColumnLayoutMetricsContext,
+  useDeviceType,
+  useNativeLayoutMetrics,
+} from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
-import { IOS_NAV_BAR_HEIGHT } from "./native-glass";
+import { IOS_NAV_BAR_HEIGHT, iosSheetBarHeight } from "./native-glass";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
 import {
   NativeWorkspaceTabActivityContext,
@@ -27,8 +31,8 @@ export function NativeColumnContent(props: {
   readonly bar?: "page" | "sheet";
 }) {
   const tabActivity = use(NativeWorkspaceTabActivityContext);
-  const windowTop =
-    useNativeLayoutMetrics()?.safeArea.top ?? initialWindowMetrics?.insets.top ?? null;
+  const windowMetrics = useNativeLayoutMetrics();
+  const windowTop = windowMetrics?.safeArea.top ?? initialWindowMetrics?.insets.top ?? null;
   const shared = use(WorkspaceColumnMetricsContext);
   const [measured, setMeasured] = useState<NativeLayoutMetrics | null>(null);
   const onMetrics = (next: NativeLayoutMetrics) => {
@@ -39,10 +43,13 @@ export function NativeColumnContent(props: {
   };
   const metrics =
     measured ?? (props.column === undefined ? null : (shared?.byColumn.get(props.column) ?? null));
+  // An iPad's regular-width window shows a form sheet as a centred card.
+  const sheetIsCard =
+    useDeviceType() === "pad" && (windowMetrics?.horizontalSizeClass ?? "regular") === "regular";
   // UIKit lays a column's content under its bar, solid or glass.
   const estimatedTop =
     props.bar === "sheet"
-      ? IOS_NAV_BAR_HEIGHT
+      ? iosSheetBarHeight(sheetIsCard)
       : props.bar === "page" && windowTop !== null
         ? windowTop + IOS_NAV_BAR_HEIGHT
         : null;
