@@ -19,6 +19,8 @@ const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|\r?$)/;
 // A thematic break, or a "---" setext underline; no paragraph stays open after either. A lone
 // "===" is paragraph text unless it underlines one, so it is left out.
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*\r?$/;
+const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?\r?$/;
 // A column-0 paragraph, quote or table after a blank line closes any open list, quote or table.
 const BLOCK_START = /^[\p{L}\p{N}`[!|>]/u;
 const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
@@ -797,6 +799,9 @@ function scanMarkdown(
   let listMarker = "";
   let emptyListItem = false;
   let paragraphOpen = false;
+  let inTable = false;
+  // Prose after a quote line may be its lazy continuation, which an underline cannot end.
+  let afterQuote = false;
   // A cut needs no open wrapper, so a resumed scan starts with none.
   let openWrappers = 0;
   let wrapperStart = 0;
@@ -898,6 +903,7 @@ function scanMarkdown(
     let interruptedFootnote = false;
     let closedBlock = false;
     let plainProse = false;
+    let setextHeading = false;
     if (bodyLines !== null) bodyLines[index] = 0;
     if (inFootnoteDef && !inFrontmatter && closes === null && index > definitionEnd) {
       const step = continueFootnote(line);
@@ -988,10 +994,29 @@ function scanMarkdown(
         openedFence = false;
         handledAsFootnote = true;
       } else {
+        const continuesTable: boolean =
+          paragraphOpen &&
+          (inTable ||
+            (line.includes("|") &&
+              (textLines[index - 1] ?? "").includes("|") &&
+              TABLE_DELIMITER.test(line)));
+        // An underline below a table row or a list item's lazy continuation is just text.
+        setextHeading =
+          !ambiguousHtml &&
+          paragraphOpen &&
+          !continuesTable &&
+          !afterQuote &&
+          listContentIndent === Infinity &&
+          SETEXT_UNDERLINE.test(line);
         const closer = blockCloser(line);
         closes = closer ?? null;
         closedBlock = closer === null;
-        if (closer === null || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line)) {
+        if (
+          closer === null ||
+          setextHeading ||
+          ATX_HEADING.test(line) ||
+          THEMATIC_BREAK.test(line)
+        ) {
           resetFlow(index + 1);
         } else if (closer === undefined && HTML_STANDALONE_TAG.test(line)) {
           // Type-7 HTML cannot interrupt prose. Keep ambiguous tags beyond the parse
@@ -1111,6 +1136,7 @@ function scanMarkdown(
         paragraphOpen =
           !blank &&
           !startsDefinition &&
+          !setextHeading &&
           closes === null &&
           (canStartBlock || paragraphOpen) &&
           (item && opensItem
@@ -1118,6 +1144,8 @@ function scanMarkdown(
               !startsIndentedCode &&
               !opensNonParagraph(itemContent)
             : !opensNonParagraph(line));
+        inTable = continuesTable && paragraphOpen;
+        afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
         if (
           bodyLines !== null &&
           closes === null &&
@@ -1224,7 +1252,7 @@ function scanMarkdown(
       !inFrontmatter &&
       !handledAsFootnote &&
       closes === null &&
-      (openedFence || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
+      (openedFence || setextHeading || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
     offset += sourceLine.length + 1;
     linesBefore++;
   }
@@ -1335,7 +1363,6 @@ function headingIdNumberer(): (slug: string) => string {
 }
 
 const ATX_HEADING_TEXT = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*\r?$/;
-const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*\r?$/;
 // Lines that start a block other than a paragraph, which a setext underline cannot follow, and
 // those of them that also end an open paragraph.
 const NON_PARAGRAPH_LINE = /^(?: {4}|\t| {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|\|))/;
