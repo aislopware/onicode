@@ -471,6 +471,8 @@ it.effect.each([
   { steer: "dropped" },
   // Stop drops the unread steer instead, so the stopped run answers.
   { steer: "stopped" },
+  // Retry after a Stop of worktree setup cancels that Stop; the dropped steer still moves on.
+  { steer: "dropped after a retried stop" },
   // The user cancels the run the dropped message moved to before it starts.
   { steer: "requeue cancelled" },
   // The move commits right after the wait sees the message on the ended run.
@@ -539,8 +541,10 @@ it.effect.each([
                         steer === "read" || requeued === "completed" ? "completed" : "pending",
                     },
                     ...(steer === "stopped"
-                      ? [{ type: "run_interrupt_request", runId: activeId }]
-                      : []),
+                      ? [{ type: "run_interrupt_request", runId: activeId, status: "completed" }]
+                      : steer === "dropped after a retried stop"
+                        ? [{ type: "run_interrupt_request", runId: activeId, status: "cancelled" }]
+                        : []),
                   ].filter((item) => filter?.turnItemRunIds?.includes(item.runId) ?? true),
                 } as unknown as OrchestrationV2ThreadProjection;
                 // The turn ends right after the wait learns which run took the message.

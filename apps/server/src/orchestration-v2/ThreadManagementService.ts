@@ -1257,7 +1257,10 @@ const make = Effect.gen(function* () {
       turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
       messageId: MessageId,
     ) =>
-      !turnItems.some((item) => item.type === "run_interrupt_request") &&
+      // Retry cancels the Stop of an interrupted worktree setup; that Stop dropped nothing.
+      !turnItems.some(
+        (item) => item.type === "run_interrupt_request" && item.status !== "cancelled",
+      ) &&
       turnItems.some(
         (item) =>
           item.type === "user_message" &&
