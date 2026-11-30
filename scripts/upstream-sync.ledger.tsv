@@ -5519,3 +5519,4 @@ b825054e88	take	applied cleanly; Sidebar.motion only
 4cc8f4c44f	skip	kept Onicode's composerFoldSummary (27333211a0): shared, math-aware, used by web and mobile fold headers
 a58d86f863	take	blocked-goal guard added before Onicode's piped thread/goal/set; resumeOnWake optional (wire-compatible)
 812fecef53	take	kept Onicode's remote check (keeps the DOMAIN\user SCP fix) and took upstream's ssh:// # handling
+529eecdbd1	take	taken as is
