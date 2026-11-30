@@ -30,7 +30,7 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
+type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff" | "lineage"> & {
   readonly linkOrigin?: EnvironmentThreadShell["linkOrigin"];
 };
 

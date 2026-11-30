@@ -540,6 +540,18 @@ it.live.each([0, 2])(
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+        const [checkpoint] = here.checkpoints;
+        if (checkpoint === undefined) return yield* Effect.die("no checkpoint to rewind to");
+        const rewind = yield* a.orchestrator
+          .dispatch({
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("command:rewind:after-move"),
+            threadId,
+            scopeId: checkpoint.scopeId,
+            checkpointId: checkpoint.id,
+          })
+          .pipe(Effect.flip);
+        expect(rewind.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
