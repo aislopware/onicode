@@ -9,6 +9,7 @@ import { startSecondEnvironment } from "./second-environment.ts";
 import { run } from "./shell.ts";
 import { test, WEB } from "./desktop.ts";
 import { rpcClient, runPromise } from "./onicode.ts";
+import { ENVIRONMENT_LABEL } from "./start-app.ts";
 
 const SECOND_HOME = `${ONICODE_HOME}-second-environment`;
 
@@ -97,10 +98,31 @@ test(
         }).pipe(Effect.scoped),
       );
     } finally {
+      // Opening the moved thread pairs this app with the destination, and the desktop app keeps
+      // paired environments between scenarios, so a later one pairing the same label would find two.
       try {
-        await runPromise(unlinkEnvironment(origin, linkedId));
+        await onicode.open("/settings/connections");
+        // The map is the default view; its rows carry no actions menu.
+        const list = screen.getByRole("button", "List", { exact: true });
+        const moreActions = screen.getByRole("button", `More actions for ${ENVIRONMENT_LABEL}`);
+        const appears = (locator: typeof list) =>
+          locator.waitFor({ timeout: 15_000 }).then(
+            () => true,
+            () => false,
+          );
+        if (await appears(list)) await list.tap();
+        if (await appears(moreActions)) {
+          await moreActions.tap();
+          await screen.getByRole("menuitem", "Remove from this device…").tap();
+          await screen.getByRole("button", "Confirm").tap();
+          await expect(moreActions).toBeHidden({ timeout: 30_000 });
+        }
       } finally {
-        await remote.stop();
+        try {
+          await runPromise(unlinkEnvironment(origin, linkedId));
+        } finally {
+          await remote.stop();
+        }
       }
     }
   },
