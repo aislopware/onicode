@@ -180,7 +180,7 @@ function resolveProjectOverrides(
         | { customModels?: unknown }
         | undefined;
       if (
-        settings.providerModelPreferences?.[instanceId]?.hiddenModels.includes(model) &&
+        settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) &&
         !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === model)
       ) {
         continue;

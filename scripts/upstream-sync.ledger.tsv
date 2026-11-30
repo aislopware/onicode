@@ -5509,3 +5509,4 @@ e0d24d6bb9	take	taken as is (predicted test conflict gone)
 faad516e3c	take	test CONFLICT only: inserted upstream's control-character test after Onicode's keeps-every-path test (no separate empty-files test in Onicode); adapter merged cleanly
 ca6f241645	take	taken as is
 95a3ec5464	take	taken as is
+c607f13fb4	take	optional chaining on hiddenModels/modelOrder; taken as is
