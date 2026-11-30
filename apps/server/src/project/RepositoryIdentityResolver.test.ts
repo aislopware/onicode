@@ -170,14 +170,26 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           prefix: "oni-repository-identity-instead-of-shorthand-test-",
         });
         yield* git(shorthandCwd, ["init"]);
-        yield* git(shorthandCwd, ["remote", "add", "origin", "gh:Onicode/onicode.git"]);
-        yield* git(shorthandCwd, ["config", "url.https://github.com/.insteadOf", "gh:"]);
+        // Git fetches from GitHub's public host for each, so that names the repository, even over
+        // a configured URL that names another forge.
+        const target = "https://github.com/";
+        for (const prefix of ["gh:", "github:", "https://gitlab/"]) {
+          yield* git(shorthandCwd, ["config", `url.${target}.insteadOf`, prefix]);
+          yield* git(shorthandCwd, [
+            "remote",
+            prefix === "gh:" ? "add" : "set-url",
+            remoteName,
+            `${prefix}Onicode/onicode.git`,
+          ]);
+          const rewritten = yield* git(shorthandCwd, ["remote", "-v"]);
+          expect(rewritten.stdout).toContain(`${target}Onicode/onicode.git (fetch)`);
 
-        const shorthandIdentity = yield* resolver.resolve(shorthandCwd);
+          const shorthandIdentity = yield* resolver.resolve(shorthandCwd, { refresh: true });
 
-        expect(shorthandIdentity?.canonicalKey).toBe("github.com/onicode/onicode");
-        expect(shorthandIdentity?.provider).toBe("github");
-        expect(shorthandIdentity?.locator.remoteUrl).toBe("https://github.com/Onicode/onicode.git");
+          expect(shorthandIdentity?.canonicalKey).toBe("github.com/onicode/onicode");
+          expect(shorthandIdentity?.provider).toBe("github");
+          expect(shorthandIdentity?.locator.remoteUrl).toBe(`${target}Onicode/onicode.git`);
+        }
 
         // `github.personal` carries GitHub's label, but the rewrite names the real host.
         const aliasCwd = yield* fileSystem.makeTempDirectoryScoped({
