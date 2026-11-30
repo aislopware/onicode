@@ -6,19 +6,15 @@ import {
   SafeAreaProvider,
   SafeAreaView,
 } from "react-native-safe-area-context";
-import { IOS_NAV_BAR_HEIGHT } from "../lib/layoutMetrics";
 import { NativeColumnEstimatedTopContext } from "./column-bar";
 import { NativeColumnLayoutMetricsContext, useNativeLayoutMetrics } from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
-import { NATIVE_LIQUID_GLASS_SUPPORTED } from "./native-glass";
+import { IOS_NAV_BAR_HEIGHT } from "./native-glass";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
 import {
   NativeWorkspaceTabActivityContext,
   WorkspaceColumnMetricsContext,
 } from "./v5-workspace-context";
-
-// UIKit lays a column's content under its bar, solid or glass. iOS 26's bar is 54pt tall.
-const BAR_HEIGHT = NATIVE_LIQUID_GLASS_SUPPORTED ? 54 : IOS_NAV_BAR_HEIGHT;
 
 export function NativeColumnContent(props: {
   readonly children: ReactNode;
@@ -43,11 +39,12 @@ export function NativeColumnContent(props: {
   };
   const metrics =
     measured ?? (props.column === undefined ? null : (shared?.byColumn.get(props.column) ?? null));
+  // UIKit lays a column's content under its bar, solid or glass.
   const estimatedTop =
     props.bar === "sheet"
-      ? BAR_HEIGHT
+      ? IOS_NAV_BAR_HEIGHT
       : props.bar === "page" && windowTop !== null
-        ? windowTop + BAR_HEIGHT
+        ? windowTop + IOS_NAV_BAR_HEIGHT
         : null;
   return (
     <View

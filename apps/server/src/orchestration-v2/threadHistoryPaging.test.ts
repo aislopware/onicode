@@ -784,6 +784,16 @@ describe("threadHistoryPaging", () => {
         creationSource: "provider" as const,
         createdAt: NOW,
         updatedAt: NOW,
+        // Wake messages from old runs too: clients read one only through its visible item or run.
+        ...(index % 2 === 0
+          ? {
+              delegatedCompletion: {
+                parentRunId: RunId.make(`old-parent-run-${index}`),
+                generation: 1,
+                taskIds: [],
+              },
+            }
+          : {}),
       })),
     } as typeof projection;
 
@@ -794,6 +804,25 @@ describe("threadHistoryPaging", () => {
 
     expect(bounded.projection.messages).toEqual([]);
     expect(Buffer.byteLength(JSON.stringify(bounded.projection), "utf8")).toBeLessThan(
+      THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes + 100_000,
+    );
+
+    // The latest run's messages always ship, so the window gives up their room.
+    const busy = buildBoundedThreadProjection({
+      projection: {
+        ...makeProjection(
+          Array.from({ length: 70 }, (_, index) => makeRow(index, { outputBytes: 20_000 })),
+        ),
+        messages: full.messages.slice(0, 150).map((message) => ({
+          ...message,
+          runId: RunId.make("run-1"),
+          text: "x".repeat(2_000),
+        })),
+      } as typeof projection,
+      snapshotSequence: 9,
+    });
+    expect(busy.projection.messages).toHaveLength(150);
+    expect(Buffer.byteLength(JSON.stringify(busy.projection), "utf8")).toBeLessThan(
       THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes + 100_000,
     );
   });

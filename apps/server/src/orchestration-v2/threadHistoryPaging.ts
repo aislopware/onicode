@@ -593,21 +593,15 @@ function localTurnItemsForVisibleWindow(
   return visible.filter((row) => isLocalProjectedRow(projection, row)).map((row) => row.item);
 }
 
-function messagesForBoundedProjection(
+/** Messages a bounded snapshot carries whatever its window holds: those of the runs clients act on. */
+function pinnedMessages(
   projection: OrchestrationV2ThreadProjection,
-  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
 ): OrchestrationV2ThreadProjection["messages"] {
-  const retainedMessageIds = new Set<string>();
-  for (const item of turnItems) {
-    if ("messageId" in item) {
-      retainedMessageIds.add(String(item.messageId));
-    }
-  }
-
   const latestRun = projection.runs.reduce<(typeof projection.runs)[number] | null>(
     (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
     null,
   );
+  const retainedMessageIds = new Set<string>();
   const retainedRunIds = new Set<string>();
   for (const run of projection.runs) {
     if (
@@ -627,10 +621,23 @@ function messagesForBoundedProjection(
     (message) =>
       retainedMessageIds.has(String(message.id)) ||
       (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
-      message.delegatedCompletion !== undefined ||
       // Keep the workflow script outside the history window; clients use it to open the coordinator thread.
       message.workflowScript === true,
   );
+}
+
+function messagesForBoundedProjection(
+  projection: OrchestrationV2ThreadProjection,
+  pinned: OrchestrationV2ThreadProjection["messages"],
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): OrchestrationV2ThreadProjection["messages"] {
+  const retainedMessageIds = new Set<string>(pinned.map((message) => String(message.id)));
+  for (const item of turnItems) {
+    if ("messageId" in item) {
+      retainedMessageIds.add(String(item.messageId));
+    }
+  }
+  return projection.messages.filter((message) => retainedMessageIds.has(String(message.id)));
 }
 
 /** Watermark prevents old missing updates from appending newest when bounded windows lack local rows. */
@@ -690,9 +697,10 @@ export function buildBoundedThreadProjection(input: {
     }
     return reserve;
   })();
+  const pinned = pinnedMessages(controlProjection);
   const controlBytes = bytesOfJson({
     ...controlProjection,
-    messages: [],
+    messages: pinned,
     turnItems: [],
     visibleTurnItems: [],
   });
@@ -763,7 +771,7 @@ export function buildBoundedThreadProjection(input: {
     ...controlProjection,
     plans,
     contextHandoffs,
-    messages: messagesForBoundedProjection(controlProjection, turnItems),
+    messages: messagesForBoundedProjection(controlProjection, pinned, turnItems),
     turnItems,
     visibleTurnItems,
   };

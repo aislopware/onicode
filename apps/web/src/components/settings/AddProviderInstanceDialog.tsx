@@ -7,10 +7,7 @@ import { CheckIcon, ChevronDownIcon } from "~/icons";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  deriveAvailableInstanceId,
-  deriveInstanceId,
-} from "@onicode/client-runtime/provider-instance-ids";
+import { deriveAvailableInstanceId } from "@onicode/client-runtime/provider-instance-ids";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@onicode/provider-core/client";
 import {
@@ -51,6 +48,7 @@ import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
+  deriveDraftInstanceId,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
@@ -227,12 +225,10 @@ export function AddProviderInstanceDialog({
   const instanceId =
     instanceIdOverride ??
     deriveAvailableInstanceId(
-      (candidateLabel) => {
-        if (!candidateLabel.trim() || candidateLabel === driverOption.label) {
-          return isAcpRegistry ? `${driver}_custom` : driver;
-        }
-        return deriveInstanceId(driver, candidateLabel);
-      },
+      (candidateLabel) =>
+        candidateLabel === driverOption.label
+          ? deriveDraftInstanceId(driver)
+          : deriveDraftInstanceId(driver, candidateLabel),
       label,
       existingIds,
     );
@@ -319,7 +315,7 @@ export function AddProviderInstanceDialog({
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
-      (candidateLabel) => deriveInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel),
+      (candidateLabel) => deriveDraftInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel, agent.id),
       nextLabel,
       existingIds,
     );

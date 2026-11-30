@@ -1,7 +1,8 @@
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
-// Hermes has no Intl.Segmenter; there marks, skin tones and ZWJ joins stay with their base.
+// Hermes has no Intl.Segmenter; there marks, skin tones, ZWJ joins and tag-sequence flags stay
+// with their base.
 let segmenter: Intl.Segmenter | null | undefined;
 const graphemes = () =>
   (segmenter ??=
@@ -26,6 +27,7 @@ const joinsPrevious = (text: string, at: number) => {
     point === 0x200d ||
     text.charCodeAt(at - 1) === 0x200d ||
     (point >= 0x1f3fb && point <= 0x1f3ff) ||
+    (point >= 0xe0020 && point <= 0xe007f) ||
     /\p{M}/u.test(String.fromCodePoint(point))
   );
 };
