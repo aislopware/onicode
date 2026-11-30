@@ -5360,3 +5360,4 @@ a6c4d64014	take	taken; doc keeps 'desktop one' wording
 40e9bb30ef	take	taken as is
 9aa935930e	take	translations resolved against Onicode's renamed busy-host key
 70cb73f869	take	kept Onicode's shared terminalOutputPlainText stripper (also covers 8-bit C1 forms); added upstream's open-trailing-escape rule as a pre-pass, since the shared generic clause would leave an open CSI's parameters as text
+d7e01c3c70	take	taken as is
