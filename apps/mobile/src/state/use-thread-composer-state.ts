@@ -49,7 +49,7 @@ import {
 } from "@onicode/client-runtime/state/threads";
 import { resolveThreadWorkingStartedAt } from "@onicode/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@onicode/client-runtime/operations";
-import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
+import type { UpgradedLegacyContext } from "@onicode/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@onicode/shared/composerContextReferences";
 import {
   composerContextSendBlockReason,
@@ -165,15 +165,14 @@ const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly text: string;
+  readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
 }): void {
   const draftKey = composerDraftKeyForThread(scopedThreadKey(input.environmentId, input.threadId));
-  const upgraded = upgradeLegacyContextMessage(input.text);
   if (
     !insertComposerDraftContext(
       draftKey,
-      reidentifyComposerContext(upgraded.text, upgraded.records, uuidv4),
+      reidentifyComposerContext(input.draft.text, input.draft.records, uuidv4),
     )
   ) {
     Dialog.alert(

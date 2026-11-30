@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { OrchestrationMessageContext } from "@onicode/contracts";
+import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@onicode/contracts";
+import * as Schema from "effect/Schema";
+import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -399,6 +401,17 @@ export function formatReviewCommentContext(target: ReviewCommentTarget, comment:
     fence,
     "</review_comment>",
   ].join("\n");
+}
+
+const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
+
+/** Parses only the generated block, so markup in the note cannot end it or open its fence. */
+export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment: string) {
+  const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
+  const record = { ...draft.records[0], text: comment.trim() };
+  return isReviewCommentContextRecord(record)
+    ? { text: draft.text, records: [record] }
+    : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
 
 export function parseReviewInlineComments(
