@@ -35,6 +35,12 @@ function graphemeAt(text: string, index: number): { start: number; end: number }
   const segments = graphemes();
   if (segments === null) {
     let start = codePointStart(text, index);
+    if (isRegionalIndicator(text, start)) {
+      let run = start;
+      while (isRegionalIndicator(text, run - 2)) run -= 2;
+      if ((start - run) % 4 !== 0) start -= 2;
+      return { start, end: start + (isRegionalIndicator(text, start + 2) ? 4 : 2) };
+    }
     while (start > 0 && joinsPrevious(text, start)) start = codePointStart(text, start - 1);
     let end = codePointEnd(text, start);
     while (end < text.length && joinsPrevious(text, end)) end = codePointEnd(text, end);

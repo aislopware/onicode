@@ -24,6 +24,11 @@ describe("truncate", () => {
     expect(truncate("\u26A0\uFE0F\u26A0\uFE0F", 3)).toBe("\u26A0\uFE0F...");
   });
 
+  it("moves the cut back so flag emoji stay whole", () => {
+    expect(truncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");
+    expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
+  });
+
   it("keeps marks, skin tones and ZWJ emoji whole without Intl.Segmenter, as on Hermes", async () => {
     vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
     vi.resetModules();
@@ -34,6 +39,8 @@ describe("truncate", () => {
       expect(hermesTruncate("บ้านที่", 6)).toBe("บ้าน...");
       expect(hermesTruncate("👍🏽".repeat(3), 3)).toBe("👍🏽...");
       expect(hermesTruncate("👩\u200d👩\u200d👦!", 3)).toBe("...");
+      expect(hermesTruncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");
+      expect(hermesTruncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
       expect(hermesCeil("cafe\u0301!", 4)).toBe(5);
       expect(hermesCeil("e\u0301e\u0301", 2)).toBe(2);
       expect(hermesCeil("😀x", 1)).toBe(2);
