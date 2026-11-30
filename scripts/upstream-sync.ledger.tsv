@@ -5604,3 +5604,4 @@ ed2e9d9a8f	take	taken as is
 257baaafe5	skip	removed surface: anonymous agent feedback and analytics (Onicode has no feedback/ or telemetry/; ToolFailures only feeds them), as with 15e232c391
 d8b9253d14	take	taken as is
 ac130f90fa	take	taken as is
+164587714c	take	taken; evals run.ts conflict: took peerFailure and its mock, left out upstream's pushed() helper (not in Onicode's runner, unused); eval cases dry-run build, not run against a model
