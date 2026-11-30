@@ -5605,3 +5605,4 @@ ed2e9d9a8f	take	taken as is
 d8b9253d14	take	taken as is
 ac130f90fa	take	taken as is
 164587714c	take	taken; evals run.ts conflict: took peerFailure and its mock, left out upstream's pushed() helper (not in Onicode's runner, unused); eval cases dry-run build, not run against a model
+e18269f937	take	taken; translation conflicts resolved to upstream's plural keys (dropped a duplicated session key), catalogs regenerated
