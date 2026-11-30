@@ -5617,3 +5617,4 @@ de42051a87	take	taken as is; input-only loosening, wire-compatible
 7e0121dccb	take	kept Onicode's envCommand (handles --, -a/--argv0 that upstream's loop lacks); added upstream's grouped short options (-iu) to it, test row in Onicode's table
 6ae2b5146f	take	kept Onicode's listing of trailing-space folders (b62faad74d: browsable, refused only as project roots) and NonBlankString entries (old mobile decodes them); the server skips only whitespace-only names. Upstream's test adapted to expect padded names
 dddeb6a72c	take	conflicts were Onicode's restructured scanner; applied upstream's openedFence→openedStandaloneBlock rename and HTML-block condition by hand
+68cf22b5f4	skip	Onicode's Android monochrome mark is its own oni art (bbox 118-314 of 432px, already inside the 66dp safe zone); upstream's PNG is T3's wordmark and Onicode has no export-android-icons.ts
