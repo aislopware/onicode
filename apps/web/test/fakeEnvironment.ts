@@ -474,7 +474,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
-const handlers: Record<string, (input: never) => unknown> = {
+const handlers: Record<string, RpcHandler> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -577,6 +577,11 @@ const handlers: Record<string, (input: never) => unknown> = {
   [WS_METHODS.subscribeServerConfig]: () => subscribeServerConfig(),
 };
 
+type RpcHandler = (input: never) => unknown;
+
+// Each method's active `answerRpc` handlers, newest last, so each disposes only its own.
+const answers = new Map<string, Array<{ readonly handler: RpcHandler }>>();
+
 // Ends calls still unanswered when an environment is disposed: the app's query cache outlives the
 // test, and a read it left pending would never be asked again in the next one.
 let unanswered = Deferred.makeUnsafe<never>();
@@ -586,7 +591,10 @@ const client = new Proxy(handlers, {
   get: (target, method: string) => {
     const rpc = WsRpcGroup.requests.get(method);
     const streams = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
-    const handler = target[method] ?? (() => (streams ? Stream.never : Effect.never));
+    const handler =
+      answers.get(method)?.at(-1)?.handler ??
+      target[method] ??
+      (() => (streams ? Stream.never : Effect.never));
     return (input: never) =>
       streams
         ? handler(input)
@@ -785,11 +793,13 @@ export function answerRpc(
   method: string,
   handler: (input: never) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>,
 ): Disposable {
-  const previous = handlers[method];
-  handlers[method] = handler;
+  const entry = { handler };
+  const active = answers.get(method) ?? [];
+  answers.set(method, [...active, entry]);
   return disposeWithTest(() => {
-    if (previous) handlers[method] = previous;
-    else delete handlers[method];
+    const remaining = (answers.get(method) ?? []).filter((candidate) => candidate !== entry);
+    if (remaining.length > 0) answers.set(method, remaining);
+    else answers.delete(method);
   });
 }
 
