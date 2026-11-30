@@ -5826,7 +5826,7 @@
   "9df5ffc1581d2291": "Otra…",
   "73e140507fcd3678": "Configurar de otra forma",
   "2dfc5df71f396e67": "Este dispositivo llega al entorno por http sin cifrar, donde los agentes no pueden terminar de iniciar sesión. Usa Tailscale HTTPS en Ajustes → Compartir y acceso, ejecuta el agente en el equipo donde se ejecuta Onicode o activa los agentes públicos.",
-  "b16224a0c84a2a4a": "Las apps en la nube acceden a Onicode desde internet. \"Agentes públicos\" publica solo /mcp y su inicio de sesión mediante Tailscale Funnel; cada app sigue necesitando tu aprobación. La tailnet necesita certificados HTTPS y el atributo de nodo funnel.",
+  "58049e6b78d98876": "Las apps en la nube acceden a Onicode desde internet. \"Agentes públicos\" publica solo /mcp, su inicio de sesión y las subidas de archivos mediante Tailscale Funnel; cada app sigue necesitando tu aprobación. La tailnet necesita certificados HTTPS y el atributo de nodo funnel.",
   "76cedead766483ba": "Activar agentes públicos",
   "ef124701a4e16fa3": "Este dispositivo no puede cambiar los ajustes de este entorno.",
   "626417fc17a6402a": "¿No tienes un dispositivo con Onicode a mano? Aprueba con un código",

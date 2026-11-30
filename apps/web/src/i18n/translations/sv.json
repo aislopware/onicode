@@ -5827,7 +5827,7 @@
   "9df5ffc1581d2291": "Något annat…",
   "73e140507fcd3678": "Konfigurera på annat sätt",
   "2dfc5df71f396e67": "Den här enheten når miljön via okrypterad http, där agenter inte kan slutföra inloggningen. Använd Tailscale HTTPS i Inställningar → Delning och åtkomst, kör agenten på datorn där Onicode körs eller slå på offentliga agenter.",
-  "b16224a0c84a2a4a": "Molnappar når Onicode från internet. ”Offentliga agenter” publicerar bara /mcp och dess inloggning via Tailscale Funnel; varje app behöver fortfarande ditt godkännande. Tailnet behöver HTTPS-certifikat och nodattributet funnel.",
+  "58049e6b78d98876": "Molnappar når Onicode från internet. ”Offentliga agenter” publicerar bara /mcp, dess inloggning och filuppladdningar via Tailscale Funnel; varje app behöver fortfarande ditt godkännande. Tailnet behöver HTTPS-certifikat och nodattributet funnel.",
   "76cedead766483ba": "Slå på offentliga agenter",
   "ef124701a4e16fa3": "Den här enheten kan inte ändra miljöns inställningar.",
   "626417fc17a6402a": "Ingen Onicode-enhet till hands? Godkänn med en kod",

@@ -31,7 +31,11 @@ import type { LinkedThreadView } from "../linkedThread.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadAwaitsAdoption,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -298,4 +302,21 @@ describe("refreshNamesLacking", () => {
       ).toEqual([id("known"), id("new")]);
     }).pipe(Effect.scoped),
   );
+});
+
+describe("threadAwaitsAdoption", () => {
+  it("holds for a fenced moved thread and the forks of one, until it is adopted", () => {
+    const fenced = { sessionId: "session", label: "Laptop", access: "auto" } as const;
+    const rows = [
+      ["thread:import:moved", "thread:import:moved", fenced, true],
+      ["thread:fork", "thread:import:moved", fenced, true],
+      ["thread:fork", "thread:import:moved", { ...fenced, adopted: true }, false],
+      ["thread:import:moved", "thread:import:moved", { ...fenced, access: "full-access" }, false],
+      ["thread:delegated", "thread:delegated", fenced, false],
+      ["thread:import:moved", "thread:import:moved", undefined, false],
+    ] as const;
+    for (const [id, rootThreadId, linkOrigin, awaits] of rows) {
+      expect(threadAwaitsAdoption({ id, lineage: { rootThreadId }, linkOrigin }), id).toBe(awaits);
+    }
+  });
 });

@@ -663,6 +663,27 @@ it.live(
         expect(
           (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
         ).toBeUndefined();
+
+        // A move a restart left unsure of its import fails instead of retrying forever.
+        yield* a.orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("command:handoff:unsure"),
+          threadId,
+          expected: null,
+          handoff: {
+            state: "departing",
+            handoffId: "handoff-unsure",
+            environmentId: box.environmentId,
+            label: "Box",
+            confirmingImport: true,
+          },
+        });
+        yield* a.handoff.settle(threadId);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+          state: "failed",
+          lastError:
+            "Box runs an Onicode version without thread moves. Update it, then move the thread.",
+        });
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

@@ -5827,7 +5827,7 @@
   "9df5ffc1581d2291": "Autre chose…",
   "73e140507fcd3678": "Configurer autrement",
   "2dfc5df71f396e67": "Cet appareil accède à l’environnement en http non chiffré, où les agents ne peuvent pas terminer leur connexion. Utilisez Tailscale HTTPS dans Paramètres → Partage et accès, exécutez l’agent sur l’ordinateur où tourne Onicode, ou activez les agents publics.",
-  "b16224a0c84a2a4a": "Les apps cloud accèdent à Onicode depuis internet. « Agents publics » publie uniquement /mcp et sa connexion via Tailscale Funnel ; chaque app nécessite toujours votre approbation. Le tailnet a besoin des certificats HTTPS et de l’attribut de nœud funnel.",
+  "58049e6b78d98876": "Les apps cloud accèdent à Onicode depuis internet. « Agents publics » publie uniquement /mcp, sa connexion et les envois de fichiers via Tailscale Funnel ; chaque app nécessite toujours votre approbation. Le tailnet a besoin des certificats HTTPS et de l’attribut de nœud funnel.",
   "76cedead766483ba": "Activer les agents publics",
   "ef124701a4e16fa3": "Cet appareil ne peut pas modifier les paramètres de cet environnement.",
   "626417fc17a6402a": "Pas d’appareil Onicode sous la main ? Approuver avec un code",

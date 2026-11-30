@@ -5832,7 +5832,7 @@
   "9df5ffc1581d2291": "其他…",
   "73e140507fcd3678": "以其他方式设置",
   "2dfc5df71f396e67": "此设备通过未加密的 http 访问环境，智能体无法在这种连接下完成登录。请在“设置 → 共享与访问”中使用 Tailscale HTTPS，在运行 Onicode 的电脑上运行智能体，或开启公开智能体。",
-  "b16224a0c84a2a4a": "云端应用通过互联网访问 Onicode。“公开智能体”仅通过 Tailscale Funnel 发布 /mcp 及其登录；每个应用仍需你批准。tailnet 需要 HTTPS 证书和 funnel 节点属性。",
+  "58049e6b78d98876": "云端应用通过互联网访问 Onicode。“公开智能体”仅通过 Tailscale Funnel 发布 /mcp、其登录和文件上传；每个应用仍需你批准。tailnet 需要 HTTPS 证书和 funnel 节点属性。",
   "76cedead766483ba": "开启公开智能体",
   "ef124701a4e16fa3": "此设备无法更改此环境的设置。",
   "626417fc17a6402a": "手边没有 Onicode 设备？用代码批准",

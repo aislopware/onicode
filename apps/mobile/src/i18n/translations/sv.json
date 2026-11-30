@@ -3673,7 +3673,7 @@
   "cf7e2f5f1a427445": "Uppdatera Onicode i den här miljön för att använda den från andra appar.",
   "254c52cdab30c88f": "Appar som Claude Code, Codex, Claude och ChatGPT använder Onicode via MCP. När en loggar in godkänner du den i Onicode på någon av dina enheter och kontrollerar att båda visar samma kod.",
   "e23dba7815539383": "Agenter slutför inloggningen bara via https eller på datorn som kör Onicode. Slå på Tailscale HTTPS i Inställningar → Delning och åtkomst på den datorn, eller slå på offentliga agenter.",
-  "5322c27c26b0e613": "Molnappar, som Claude och ChatGPT, når Onicode från internet. Offentliga agenter publicerar bara /mcp och dess inloggning via Tailscale Funnel; varje app behöver fortfarande ditt godkännande. Tailnetet behöver HTTPS-certifikat och nodattributet funnel.",
+  "9f22628da190a33f": "Molnappar, som Claude och ChatGPT, når Onicode från internet. Offentliga agenter publicerar bara /mcp, dess inloggning och filuppladdningar via Tailscale Funnel; varje app behöver fortfarande ditt godkännande. Tailnetet behöver HTTPS-certifikat och nodattributet funnel.",
   "ef124701a4e16fa3": "Den här enheten kan inte ändra miljöns inställningar.",
   "a76020f46d881eee": "Köa",
   "00b1b3b0bf010b1d": "Ditt meddelande väntar och körs när den aktuella omgången är klar.",

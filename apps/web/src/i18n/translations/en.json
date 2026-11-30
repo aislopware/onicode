@@ -5828,7 +5828,7 @@
   "9df5ffc1581d2291": "Something else…",
   "73e140507fcd3678": "Set up another way",
   "2dfc5df71f396e67": "This device reaches the environment over plain http, where agents cannot finish signing in. Use Tailscale HTTPS in Settings → Sharing & access, run the agent on the computer running Onicode, or turn on public agents.",
-  "b16224a0c84a2a4a": "Cloud apps reach Onicode from the internet. Public agents publishes only /mcp and its sign-in through Tailscale Funnel; every app still needs your approval. The tailnet needs HTTPS certificates and the funnel node attribute.",
+  "58049e6b78d98876": "Cloud apps reach Onicode from the internet. Public agents publishes only /mcp, its sign-in and file uploads through Tailscale Funnel; every app still needs your approval. The tailnet needs HTTPS certificates and the funnel node attribute.",
   "76cedead766483ba": "Turn on public agents",
   "ef124701a4e16fa3": "This device cannot change this environment's settings.",
   "626417fc17a6402a": "No Onicode device at hand? Approve with a code",

@@ -3667,7 +3667,7 @@
   "cf7e2f5f1a427445": "Mettez Onicode à jour sur cet environnement pour l’utiliser depuis d’autres apps.",
   "254c52cdab30c88f": "Des apps comme Claude Code, Codex, Claude et ChatGPT utilisent Onicode via MCP. Quand l’une se connecte, approuvez-la dans Onicode sur n’importe lequel de vos appareils, et vérifiez que les deux affichent le même code.",
   "e23dba7815539383": "Les agents ne terminent leur connexion qu’en https ou sur l’ordinateur qui exécute Onicode. Activez Tailscale HTTPS dans Paramètres → Partage et accès sur cet ordinateur, ou activez les agents publics.",
-  "5322c27c26b0e613": "Les apps cloud, comme Claude et ChatGPT, atteignent Onicode depuis internet. Agents publics ne publie que /mcp et sa connexion via Tailscale Funnel ; chaque app a toujours besoin de votre approbation. Le tailnet a besoin de certificats HTTPS et de l’attribut de nœud funnel.",
+  "9f22628da190a33f": "Les apps cloud, comme Claude et ChatGPT, atteignent Onicode depuis internet. Agents publics ne publie que /mcp, sa connexion et les envois de fichiers via Tailscale Funnel ; chaque app a toujours besoin de votre approbation. Le tailnet a besoin de certificats HTTPS et de l’attribut de nœud funnel.",
   "ef124701a4e16fa3": "Cet appareil ne peut pas modifier les paramètres de cet environnement.",
   "a76020f46d881eee": "Mettre en file d’attente",
   "00b1b3b0bf010b1d": "Votre message attend et s’exécute une fois le tour actuel terminé.",

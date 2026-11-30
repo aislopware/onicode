@@ -3669,7 +3669,7 @@
   "cf7e2f5f1a427445": "请更新此环境中的 Onicode，才能从其他应用使用它。",
   "254c52cdab30c88f": "Claude Code、Codex、Claude 和 ChatGPT 等应用通过 MCP 使用 Onicode。当某个应用登录时，请在你任意一台设备上的 Onicode 中批准，并确认两边显示相同的代码。",
   "e23dba7815539383": "智能体只能通过 https 或在运行 Onicode 的电脑上完成登录。请在那台电脑的“设置 → 共享与访问”中开启 Tailscale HTTPS，或开启公开智能体。",
-  "5322c27c26b0e613": "Claude 和 ChatGPT 等云端应用从互联网访问 Onicode。公开智能体只通过 Tailscale Funnel 发布 /mcp 及其登录；每个应用仍需你批准。tailnet 需要 HTTPS 证书和 funnel 节点属性。",
+  "9f22628da190a33f": "Claude 和 ChatGPT 等云端应用从互联网访问 Onicode。公开智能体只通过 Tailscale Funnel 发布 /mcp、其登录和文件上传；每个应用仍需你批准。tailnet 需要 HTTPS 证书和 funnel 节点属性。",
   "ef124701a4e16fa3": "此设备无法更改此环境的设置。",
   "a76020f46d881eee": "加入队列",
   "00b1b3b0bf010b1d": "你的消息会等待，并在当前轮次结束后运行。",

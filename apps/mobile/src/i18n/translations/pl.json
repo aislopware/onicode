@@ -3722,7 +3722,7 @@
   "cf7e2f5f1a427445": "Zaktualizuj Onicode w tym środowisku, aby używać go z innych aplikacji.",
   "254c52cdab30c88f": "Aplikacje takie jak Claude Code, Codex, Claude i ChatGPT korzystają z Onicode przez MCP. Gdy któraś się loguje, zatwierdź ją w Onicode na dowolnym ze swoich urządzeń i sprawdź, czy oba pokazują ten sam kod.",
   "e23dba7815539383": "Agenci kończą logowanie tylko przez https lub na komputerze z Onicode. Włącz Tailscale HTTPS w Ustawienia → Udostępnianie i dostęp na tym komputerze lub włącz publicznych agentów.",
-  "5322c27c26b0e613": "Aplikacje chmurowe, takie jak Claude i ChatGPT, łączą się z Onicode z internetu. Publiczni agenci publikują tylko /mcp i jego logowanie przez Tailscale Funnel; każda aplikacja nadal wymaga twojego zatwierdzenia. Tailnet potrzebuje certyfikatów HTTPS i atrybutu węzła funnel.",
+  "9f22628da190a33f": "Aplikacje chmurowe, takie jak Claude i ChatGPT, łączą się z Onicode z internetu. Publiczni agenci publikują tylko /mcp, jego logowanie i przesyłanie plików przez Tailscale Funnel; każda aplikacja nadal wymaga twojego zatwierdzenia. Tailnet potrzebuje certyfikatów HTTPS i atrybutu węzła funnel.",
   "ef124701a4e16fa3": "To urządzenie nie może zmieniać ustawień tego środowiska.",
   "a76020f46d881eee": "Kolejka",
   "00b1b3b0bf010b1d": "Twoja wiadomość czeka i zostanie uruchomiona po zakończeniu bieżącej tury.",

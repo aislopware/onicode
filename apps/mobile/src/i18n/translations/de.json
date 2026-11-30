@@ -3671,7 +3671,7 @@
   "cf7e2f5f1a427445": "Aktualisiere Onicode in dieser Umgebung, um sie aus anderen Apps zu nutzen.",
   "254c52cdab30c88f": "Apps wie Claude Code, Codex, Claude und ChatGPT nutzen Onicode über MCP. Wenn sich eine anmeldet, genehmige sie in Onicode auf einem deiner Geräte und prüfe, dass beide denselben Code zeigen.",
   "e23dba7815539383": "Agenten schließen die Anmeldung nur über https oder auf dem Computer ab, auf dem Onicode läuft. Schalte auf diesem Computer Tailscale HTTPS unter Einstellungen → Freigabe & Zugriff ein oder schalte öffentliche Agenten ein.",
-  "5322c27c26b0e613": "Cloud-Apps wie Claude und ChatGPT erreichen Onicode aus dem Internet. Öffentliche Agenten veröffentlicht nur /mcp und die zugehörige Anmeldung über Tailscale Funnel; jede App braucht weiterhin deine Genehmigung. Das Tailnet braucht HTTPS-Zertifikate und das Knotenattribut „funnel“.",
+  "9f22628da190a33f": "Cloud-Apps wie Claude und ChatGPT erreichen Onicode aus dem Internet. Öffentliche Agenten veröffentlicht nur /mcp, die zugehörige Anmeldung und Datei-Uploads über Tailscale Funnel; jede App braucht weiterhin deine Genehmigung. Das Tailnet braucht HTTPS-Zertifikate und das Knotenattribut „funnel“.",
   "ef124701a4e16fa3": "Dieses Gerät kann die Einstellungen dieser Umgebung nicht ändern.",
   "a76020f46d881eee": "Einreihen",
   "00b1b3b0bf010b1d": "Deine Nachricht wartet und wird nach der aktuellen Runde ausgeführt.",
