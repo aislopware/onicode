@@ -99,6 +99,7 @@ describe("AuthorizedClientsHeaderAction", () => {
         environmentId={localId}
         onPairingLinkCreated={() => {}}
         clientSessions={null}
+        pairingLinkCount={0}
         isRevokingOtherClients={false}
         onRevokeOtherClients={() => {}}
         delegatableScopes={[...AuthStandardClientScopes]}
