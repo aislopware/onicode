@@ -5505,3 +5505,4 @@ f58dcc2f9f	take	taken as is
 a8f897e644	take	CONFLICT: kept Onicode's executedModel beside inactivityOutcomeCheck; test keeps Onicode's harness options and wrapped runtime, adds steerDispatchGate to its prompt override and threadId; kept the on-steer test, added upstream's two
 e0d24d6bb9	take	taken as is (predicted test conflict gone)
 522705e07c	skip	kept Onicode's icon-row host-pressure warning: its trigger already shows the full title in a SharedTooltip; no truncated pill exists
+8b609772ef	take	CONFLICT: configured-URL regex applied in Onicode's sourceControlDefinitions.ts (upstream's resolver copy dropped); remote -v regexes, untrimmed requestedRemoteName and remote check; remoteName contracts become GitRefName (wire-safe); kept Onicode's alias test part and push table beside upstream's new cases

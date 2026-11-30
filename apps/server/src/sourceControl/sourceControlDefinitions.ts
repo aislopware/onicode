@@ -46,7 +46,7 @@ export const configuredRemoteUrlMayWin = (fetchUrl: string) => !isPublicForgeRem
 export function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
-    const match = /^remote\.(\S+)\.url (.+)$/u.exec(line);
+    const match = /^remote\.([^ ]+)\.url (.+)$/u.exec(line);
     // Git fetches from the first of several configured URLs.
     if (match?.[1] && match[2] && !urls.has(match[1])) urls.set(match[1], match[2]);
   }
