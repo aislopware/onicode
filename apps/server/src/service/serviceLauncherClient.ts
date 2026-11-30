@@ -13,6 +13,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
+  generatedWindowsShimTarget,
+  isVersionExecutable,
   launcherOwnsVersionsDir,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
@@ -171,12 +173,64 @@ export const awaitServiceLauncherStop = Effect.fn("service.service_launcher_clie
   },
 );
 
+const repointWindowsShims = Effect.fn("service.service_launcher_client.repoint_windows_shims")(
+  function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const environment = yield* HostProcess.Environment;
+    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
+    const installBinDir =
+      environment["ONICODE_INSTALL_BIN_DIR"] ||
+      (environment["USERPROFILE"]
+        ? path.join(environment["USERPROFILE"], ".local", "bin")
+        : undefined);
+    // The service does not see the installer's bin dir or PATH; the installer records its shim.
+    const recorded = yield* fs
+      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const candidates = new Set(
+      [
+        ...(installBinDir === undefined ? [] : [path.join(installBinDir, "onicode.cmd")]),
+        ...(environment["PATH"] ?? environment["Path"] ?? "")
+          .split(";")
+          .filter((directory) => directory.trim().length > 0)
+          .map((directory) => path.join(directory, "onicode.cmd")),
+        ...recorded
+          .split(/\r?\n/)
+          .filter((shim) => path.basename(shim).toLowerCase() === "onicode.cmd"),
+      ]
+        .filter((shim) => path.isAbsolute(shim))
+        .map((shim) => path.resolve(shim)),
+    );
+    for (const shim of candidates) {
+      yield* Effect.gen(function* () {
+        const contents = yield* fs.readFileString(shim).pipe(Effect.option);
+        if (Option.isNone(contents)) return;
+        const current = generatedWindowsShimTarget(contents.value);
+        if (current === undefined || !isVersionExecutable(path, versionsDir, current)) return;
+        yield* fs.writeFileString(shim, `@echo off\r\n"${target.entryPath}" %*`);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not move the onicode command to the updated version", {
+                launchedAs: shim,
+                cause,
+              }),
+        ),
+      );
+    }
+  },
+);
+
 export const repointLaunchers = Effect.fn("service.service_launcher_client.repoint_launchers")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const platform = yield* HostProcess.Platform;
+    if (platform === "win32") return yield* repointWindowsShims(input);
     if (platform !== "linux" && platform !== "darwin") return;
     const installBinDir =
       environment["ONICODE_INSTALL_BIN_DIR"] ||
