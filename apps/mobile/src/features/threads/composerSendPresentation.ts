@@ -67,3 +67,34 @@ export function resolveComposerSendPresentation(
     offersFollowUpChoice: input.canSteer,
   };
 }
+
+type ComposerSubmit =
+  | { readonly kind: "steer-next" }
+  | { readonly kind: "send"; readonly followUp: ActiveTurnComposerAction | undefined };
+
+/** What the editor's submit key, or its alternate chord when `alternate`, does. */
+export function resolveComposerSubmit(input: {
+  readonly alternate: boolean;
+  readonly presentation: Pick<ComposerSendPresentation, "alternate">;
+  readonly hasContent: boolean;
+  readonly held: boolean;
+  readonly canSteerNext: boolean;
+}): ComposerSubmit {
+  // On an empty composer the steer key sends what already waits, as on desktop.
+  if (
+    input.alternate &&
+    input.presentation.alternate === "steer" &&
+    !input.hasContent &&
+    !input.held &&
+    input.canSteerNext
+  ) {
+    return { kind: "steer-next" };
+  }
+  return {
+    kind: "send",
+    followUp:
+      input.alternate && input.presentation.alternate !== null
+        ? input.presentation.alternate
+        : undefined,
+  };
+}

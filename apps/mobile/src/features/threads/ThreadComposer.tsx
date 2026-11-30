@@ -135,6 +135,7 @@ import {
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
+  resolveComposerSubmit,
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
 import {
@@ -1216,22 +1217,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) => {
-                    // On an empty composer the steer key sends what already waits, as on desktop.
-                    if (
-                      alternate &&
-                      sendPresentation.alternate === "steer" &&
-                      !hasContent &&
-                      heldSend === null &&
-                      onSteerNextQueued !== undefined
-                    ) {
-                      onSteerNextQueued();
-                      return;
-                    }
-                    sendOrDefer(
-                      alternate && sendPresentation.alternate !== null
-                        ? sendPresentation.alternate
-                        : undefined,
-                    );
+                    const submit = resolveComposerSubmit({
+                      alternate,
+                      presentation: sendPresentation,
+                      hasContent,
+                      held: heldSend !== null,
+                      canSteerNext: onSteerNextQueued !== undefined,
+                    });
+                    if (submit.kind === "steer-next") onSteerNextQueued?.();
+                    else sendOrDefer(submit.followUp);
                   }}
                   onRecallPrompt={recallPrompt}
                   submitTitle={sendPresentation.label}
