@@ -795,7 +795,7 @@ describe("MessagesTimeline work rows", () => {
       ],
     ]);
     using _threadShell = vi
-      .spyOn(environmentThreadShells, "threadShellAtom")
+      .spyOn(environmentThreadShells, "quietThreadShellAtom")
       .mockImplementation(
         (ref) => (shells.get(`${ref.environmentId}:${ref.threadId}`) ?? missing) as never,
       );
