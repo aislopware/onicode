@@ -19,6 +19,7 @@ import { AppRouteModal } from "../AppRouteModal";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 import { ThemeLibrary } from "./ThemeSettings";
+import { useThemeEditorStore } from "./themeEditorStore";
 
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
@@ -364,6 +365,38 @@ it("names an oversized file in a batch import in the UI language", async () => {
     .toHaveTextContent(
       "huge.json: Diese Datei ist 1,00 MB groß. Design-Dateien haben nur wenige KB, daher wurde sie nicht gelesen (Limit 256 KB).",
     );
+});
+
+it("names a duplicated theme in the UI language", async () => {
+  using _locale = await testLocale("de");
+  using _editor = {
+    [Symbol.dispose]() {
+      useThemeEditorStore.getState().closeThemeEditor();
+    },
+  };
+  await using _screen = await render(
+    <I18nProvider>
+      <SharedTooltipProvider>
+        <ThemeLibrary
+          appearanceMode="dark"
+          customThemes={[]}
+          initialAppearance="dark"
+          isImportOpen={false}
+          onImportOpenChange={() => {}}
+          refreshTheme={() => {}}
+          setAppearanceMode={() => true}
+          setTheme={() => true}
+          setThemeHalf={() => true}
+          theme="dark"
+          themeHalves={null}
+        />
+      </SharedTooltipProvider>
+    </I18nProvider>,
+  );
+
+  await page.getByRole("button", { name: "Onicode duplizieren" }).click();
+
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("Onicode Kopie");
 });
 
 it.each(["failed read", "batch install"])(
