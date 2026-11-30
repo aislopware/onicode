@@ -2292,7 +2292,12 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let midLine = false;
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
-  let endsWithWord = false;
+  let endsAtDescriptionBoundary = false;
+  // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
+  const descriptionBoundaryEnd =
+    extension === ".epub"
+      ? /[\p{L}\p{M}\p{N}_]$/u
+      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…]['"]?$/u;
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
@@ -2395,7 +2400,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       // Pending cell whitespace has already used its share of the output budget.
       if (
         (isImageDescription || afterImageDescription) &&
-        endsWithWord &&
+        endsAtDescriptionBoundary &&
         !(cellDepth > 0 && started && space) &&
         /^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw)
       )
@@ -2427,7 +2432,9 @@ export async function extractDocumentText(path: string, extension: string): Prom
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          endsWithWord = /[\p{L}\p{M}\p{N}_]$/u.test(value.slice(Math.max(0, end - 2), end));
+          endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
+            value.slice(Math.max(0, end - 3), end),
+          );
           afterImageDescription = isImageDescription;
         }
       }
