@@ -92,6 +92,7 @@ import {
   mcpAppToolResourceUri,
 } from "@onicode/shared/mcpApp";
 import { AgentScope } from "@onicode/shared/AgentScope";
+import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -555,10 +556,11 @@ export function spawnClaudeProcessGroup(
   onStderr: (text: string) => void = () => {},
   onStderrClose: () => void = () => {},
   register?: (pid: number) => () => void,
-): ClaudeSpawnedProcess & Pick<NodeChildProcess.ChildProcess, "pid"> {
+  spawn: LaunchedChild.Spawn = LaunchedChild.spawnNative,
+): ClaudeSpawnedProcess & Pick<NodeChildProcess.ChildProcess, "pid" | "once"> {
   // Relative to the server's cwd, as a native cwd is; the `./` keeps CDPATH out of it.
   const cwd = options.cwd ?? ".";
-  const child = NodeChildProcess.spawn(
+  const child = spawn(
     "/bin/sh",
     [
       "-c",
@@ -578,7 +580,10 @@ export function spawnClaudeProcessGroup(
   let forget: (() => void) | undefined;
   // Always drained, so a chatty CLI never blocks on a full stderr pipe.
   child.stderr?.setEncoding("utf8").on("data", onStderr).once("close", onStderrClose);
-  child.once("exit", () => {
+  // @types/node 26 types ChildProcess's events, so the union with a launched child has no
+  // callable `once`; both are plain emitters.
+  const events: NodeJS.EventEmitter = child;
+  events.once("exit", () => {
     try {
       signalProcessGroup(child.pid ?? 0, "SIGKILL");
     } catch {}
@@ -588,9 +593,10 @@ export function spawnClaudeProcessGroup(
     onExit?.();
   });
   const gate = child.stdio[4];
-  if (child.pid !== undefined && gate !== null && gate !== undefined && "end" in gate) {
+  const release = (pid: number) => {
+    if (gate === null || gate === undefined || !("end" in gate)) return;
     try {
-      forget = register?.(child.pid);
+      forget = register?.(pid);
       gate.on("error", () => child.kill("SIGKILL"));
       gate.end("ready\n");
     } catch (cause) {
@@ -598,9 +604,18 @@ export function spawnClaudeProcessGroup(
       gate.destroy();
       throw cause;
     }
+  };
+  if (child.pid !== undefined) release(child.pid);
+  else {
+    // A launched child has its pid once it has started; until then the gate holds it.
+    events.once("spawn", () => {
+      try {
+        release(child.pid ?? 0);
+      } catch {}
+    });
   }
   // Node's typings make stdin and stdout nullable once stdio has a fourth entry; both are pipes.
-  return child as ClaudeSpawnedProcess & Pick<NodeChildProcess.ChildProcess, "pid">;
+  return child as ClaudeSpawnedProcess & Pick<NodeChildProcess.ChildProcess, "pid" | "once">;
 }
 
 export const ClaudeProviderCapabilitiesV2 = {
@@ -1805,6 +1820,8 @@ export const layerQueryRunner: Layer.Layer<
     const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
     const platform = yield* HostProcess.Platform;
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
+    // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
+    const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
@@ -1958,11 +1975,16 @@ export const layerQueryRunner: Layer.Layer<
               appendStderr,
               stderrDone,
               providerProcesses.register,
+              launchChild,
             );
-            if (unit === undefined && child.pid !== undefined) {
-              const tracker = trackDescendants(child.pid);
-              child.once("exit", () => runFork(tracker.stop));
-              descendants = tracker;
+            if (unit === undefined) {
+              const track = (pid: number) => {
+                const tracker = trackDescendants(pid);
+                child.once("exit", () => runFork(tracker.stop));
+                descendants = tracker;
+              };
+              if (child.pid !== undefined) track(child.pid);
+              else child.once("spawn", () => child.pid !== undefined && track(child.pid));
             }
             return child;
           }
