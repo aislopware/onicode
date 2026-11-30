@@ -4143,6 +4143,7 @@
   "e58a1d884fa1d8f2": "Detalhes da thread",
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} comentário} other {{count} comentários}}",
+  "ebbd5bb8cf5fcaf3": "Responsáveis: {names}",
   "43c5fbd02c6f330a": "Mostrar menos",
   "de45b075b016cb14": [
     "Mostrar mais ",
@@ -4152,7 +4153,6 @@
       "v": "v"
     }
   ],
-  "ebbd5bb8cf5fcaf3": "Responsáveis: {names}",
   "42f634397f3960aa": "Mostrar nos detalhes da thread",
   "e3738ef0423ddfe7": "Redefinir para o padrão",
   "393308c663f983cb": "Carga da máquina",
@@ -11761,11 +11761,13 @@
   "6b9f480a525f04bc": "Baixando… {percent}%",
   "35165ea723f146f6": "A atualização não foi instalada.",
   "34702130b2ee8d94": "Não foi possível baixar a atualização.",
+  "91156fceaef7e9f4": "Hora de atualizar",
+  "e8fc0d8af36f1015": "Uma atualização do Onicode está esperando há dois dias. Instale-a para continuar trabalhando.",
+  "eb63fad9eaa809bd": "O Onicode {version} está esperando há dois dias. Instale-o para continuar trabalhando.",
   "9b844f57a08463bd": "Esta versão do Onicode não é mais compatível. Instale a atualização para continuar trabalhando.",
   "32be58523fbc4da1": "Esta versão do Onicode não é mais compatível. Instale a {version} para continuar trabalhando.",
   "205b692d96633032": "Reiniciar para atualizar",
   "101bed20f10365e9": "Reiniciar agora",
-  "4d443e60ba179221": "Atualização obrigatória",
   "300a948f90c4d75c": "Voltar",
   "2a50e229df85d553": "Avançar",
   "938918f25d56a1ee": "Início do Onicode",
@@ -11884,6 +11886,7 @@
   "a500f32fad5e7ebb": "Não foi possível atualizar tudo",
   "3275c80d44af2684": "O Onicode {version} está pronto",
   "0576c87870fb6389": "Atualizar",
+  "f93a88cd6adf35cb": "Se você deixar, o Onicode reinicia para atualizar enquanto você estiver ausente.",
   "bdb3f19ad674d592": "{tooltip}: {detail}",
   "0890f74435af5a97": "Notas da versão da atualização",
   "9dd53d8800e2c835": "Build Intel no Apple Silicon",

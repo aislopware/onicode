@@ -283,4 +283,33 @@ describe("SidebarUpdatePill restart prompt", () => {
     expect(installUpdate).toHaveBeenCalledOnce();
     localStorage.removeItem("onicode:update-everything-result:v1");
   });
+
+  it("restarts into a downloaded update while the user is away, unless they come back", async () => {
+    localStorage.removeItem(PROMPT_SNOOZE_KEY);
+    const installUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      failed: false,
+      state: mocks.update,
+    }));
+    using _bridge = stubGlobal("desktopBridge", { installUpdate, onUpdateState: () => () => {} });
+    setup(downloadedUpdate());
+    await using _screen = await render(
+      <ToastProvider>
+        <SidebarUpdatePill />
+      </ToastProvider>,
+    );
+    using _timers = fakeTimers();
+
+    await publish(downloadedUpdate({ userAway: true }));
+    await vi.advanceTimersByTimeAsync(119_000);
+    await publish(downloadedUpdate({ userAway: false }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(installUpdate).not.toHaveBeenCalled();
+
+    await publish(downloadedUpdate({ userAway: true }));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(installUpdate).toHaveBeenCalledOnce();
+    localStorage.removeItem("onicode:update-everything-result:v1");
+  });
 });

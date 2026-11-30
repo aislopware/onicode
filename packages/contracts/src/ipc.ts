@@ -296,9 +296,17 @@ export interface DesktopUpdateState {
   errorContext: "check" | "download" | "install" | null;
   canRetry: boolean;
   notAppliedVersion?: string;
-  /** The feed no longer supports the running version, so the app blocks until this update installs. */
+  /** The app blocks until this update installs; `requiredReason` says why. */
   required?: boolean;
+  /** `unsupported`: the feed's minimum version is above this one. `overdue`: the update waited too long. */
+  requiredReason?: DesktopUpdateRequiredReason;
+  /** ISO time this run first found an update it has not installed; absent while up to date. */
+  pendingSince?: string;
+  /** The screen is locked or nobody has used the machine for a while, so a restart goes unnoticed. */
+  userAway?: boolean;
 }
+
+export type DesktopUpdateRequiredReason = "unsupported" | "overdue";
 
 export interface DesktopUpdateReleaseNote {
   version: string;
@@ -341,6 +349,9 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   canRetry: Schema.Boolean,
   notAppliedVersion: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
+  requiredReason: Schema.optionalKey(Schema.Literals(["unsupported", "overdue"])),
+  pendingSince: Schema.optionalKey(Schema.String),
+  userAway: Schema.optionalKey(Schema.Boolean),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({

@@ -6,20 +6,25 @@ of the desktop sidebar and **Settings → Environments** offer to update it.
 
 ## When a new version is out
 
-The desktop app looks for a new version shortly after it starts and every four hours, and downloads
-it in the background. When it is ready, a prompt offers **Restart to update**. **Later** hides the
-prompt for four hours; the update button at the bottom of the sidebar installs it any time before
-then.
+The desktop app looks for a new version shortly after it starts, every hour, and when your computer
+wakes or unlocks, and downloads it in the background. When it is ready, a prompt offers **Restart to
+update**. **Later** hides the prompt for four hours, or one hour once the update has waited a day; the
+update button at the bottom of the sidebar installs it any time before then.
+
+You rarely need to click. On macOS, quitting Onicode installs the waiting update. When your screen is
+locked or nobody has used the computer for 15 minutes, Onicode restarts into the update by itself, as
+long as no thread on this computer is running or waiting for your answer. Coming back before the
+restart stops it.
 
 Restarting takes a moment. Threads, drafts, and settings are saved, and running threads continue on
 their own unless you turned off **Continue threads after restarts**. See **Before you update**.
 
-Some releases are required. When the version you run is no longer supported, Onicode shows **Update
-required** and stays there until you restart into the new version. Once the download is ready it
-restarts by itself after a one-minute countdown, so a machine nobody is watching updates too. With
-**Continue threads after restarts** off it waits for you to click instead, because running threads
-would stop. If the download or the install fails, **Not now** lets you keep working and the update
-button retries.
+Some releases are required, and so is any update that has waited two days. Onicode then shows **Update
+required** or **Time to update** and stays there until you restart into the new version. Once the
+download is ready it restarts by itself after a one-minute countdown, so a machine nobody is watching
+updates too. With **Continue threads after restarts** off it waits for you to click instead, because
+running threads would stop. If the download or the install fails, **Not now** lets you keep working
+and the update button retries.
 
 After a restart into a new version, Onicode confirms that the app was updated.
 

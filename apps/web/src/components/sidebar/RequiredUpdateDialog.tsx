@@ -102,17 +102,23 @@ function RequiredUpdateDialogContent({
     <>
       <AlertDialogHeader>
         <AlertDialogTitle>
-          <T>Update required</T>
+          {view.reason === "overdue" ? gt("Time to update") : gt("Update required")}
         </AlertDialogTitle>
         <AlertDialogDescription>
-          {version === null
-            ? gt(
-                "This version of Onicode is no longer supported. Install the update to keep working.",
-              )
-            : gt(
-                "This version of Onicode is no longer supported. Install {version} to keep working.",
-                { version },
-              )}{" "}
+          {view.reason === "overdue"
+            ? version === null
+              ? gt("An Onicode update has been waiting for two days. Install it to keep working.")
+              : gt("Onicode {version} has been waiting for two days. Install it to keep working.", {
+                  version,
+                })
+            : version === null
+              ? gt(
+                  "This version of Onicode is no longer supported. Install the update to keep working.",
+                )
+              : gt(
+                  "This version of Onicode is no longer supported. Install {version} to keep working.",
+                  { version },
+                )}{" "}
           {note}
         </AlertDialogDescription>
       </AlertDialogHeader>

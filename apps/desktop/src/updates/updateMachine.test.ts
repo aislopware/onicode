@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createInitialDesktopUpdateState,
+  DESKTOP_UPDATE_OVERDUE_AFTER_MS,
   isUpdateRequired,
   reduceDesktopUpdateStateOnCheckFailure,
+  reduceDesktopUpdateStateOnClock,
   reduceDesktopUpdateStateOnCheckStart,
   reduceDesktopUpdateStateOnDownloadComplete,
   reduceDesktopUpdateStateOnDownloadFailure,
@@ -135,7 +137,7 @@ describe("updateMachine", () => {
       "2026-03-04T00:00:00.000Z",
       [],
       0,
-      true,
+      "unsupported",
     );
     expect(offered.required).toBe(true);
     expect(reduceDesktopUpdateStateOnDownloadComplete(offered, "1.1.0").required).toBe(true);
@@ -145,5 +147,30 @@ describe("updateMachine", () => {
     expect(
       reduceDesktopUpdateStateOnNoUpdate(offered, "2026-03-04T01:00:00.000Z"),
     ).not.toHaveProperty("required");
+  });
+
+  it("dates a pending update from its first offer and forgets it once up to date", () => {
+    const idle = { ...createInitialDesktopUpdateState("1.0.0", runtimeInfo), enabled: true };
+    const first = reduceDesktopUpdateStateOnUpdateAvailable(idle, "1.1.0", "2026-03-04T00:00:00Z");
+    const newer = reduceDesktopUpdateStateOnUpdateAvailable(first, "1.2.0", "2026-03-05T00:00:00Z");
+    expect(newer.pendingSince).toBe("2026-03-04T00:00:00Z");
+
+    const since = Date.parse("2026-03-04T00:00:00Z");
+    expect(
+      reduceDesktopUpdateStateOnClock(newer, since + DESKTOP_UPDATE_OVERDUE_AFTER_MS - 1),
+    ).toBe(newer);
+    expect(
+      reduceDesktopUpdateStateOnClock(newer, since + DESKTOP_UPDATE_OVERDUE_AFTER_MS),
+    ).toMatchObject({ required: true, requiredReason: "overdue" });
+    // Nothing offered, nothing to require.
+    expect(
+      reduceDesktopUpdateStateOnClock(
+        { ...idle, pendingSince: "2026-03-04T00:00:00Z" },
+        since + DESKTOP_UPDATE_OVERDUE_AFTER_MS,
+      ),
+    ).not.toHaveProperty("required");
+
+    const upToDate = reduceDesktopUpdateStateOnNoUpdate(newer, "2026-03-06T00:00:00Z");
+    expect(upToDate).not.toHaveProperty("pendingSince");
   });
 });
