@@ -10,6 +10,8 @@ const INERT = [
   /^\.(agents|cursor|vscode|devcontainer|repos)\//,
   /^[^/]+\.md$/,
   /^LICENSE$/,
+  // Self-hosted runner setup, applied by hand on the runner hosts.
+  /^infra\/ci-runners\//,
 ];
 
 // Shared test setup and vendored mobile dependencies affect every package.

@@ -37,7 +37,8 @@ runs:
       with:
         node-version-file: package.json
         cache: false
-        cache-toolchain: true
+        # A self-hosted runner keeps its toolchain, which setup-vp reuses.
+        cache-toolchain: ${{ runner.environment == 'github-hosted' }}
         # A boolean expression, so an empty input cannot fall back to setup-vp's default of saving.
         cache-save: ${{ inputs.save-toolchain == 'true' }}
         run-install: false
@@ -50,8 +51,11 @@ runs:
       id: pnpm_store
       if: inputs.install == 'true'
       shell: bash
+      # A self-hosted runner keeps the metadata, so it needs no Actions cache.
       run: |
-        metadata_dir="${pnpm_config_cache_dir:-$RUNNER_TEMP/pnpm-metadata}"
+        default_dir="$RUNNER_TEMP/pnpm-metadata"
+        [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && default_dir="$HOME/.cache/pnpm-metadata"
+        metadata_dir="${pnpm_config_cache_dir:-$default_dir}"
         echo "pnpm_config_cache_dir=$metadata_dir" >> "$GITHUB_ENV"
         echo "verified=$metadata_dir/lockfile-verified.jsonl" >> "$GITHUB_OUTPUT"
 
@@ -59,7 +63,7 @@ runs:
     # a cached record skips fetching registry metadata for every package.
     - name: Restore lockfile verification
       id: pnpm_verified
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && runner.environment == 'github-hosted'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.verified }}
@@ -74,7 +78,7 @@ runs:
       run: vp install $INSTALL_ARGS
 
     - name: Save lockfile verification
-      if: inputs.install == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'
+      if: inputs.install == 'true' && runner.environment == 'github-hosted' && steps.pnpm_verified.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.verified }}

@@ -1,0 +1,55 @@
+name: Cache prune
+
+# The repository gets 10 GB of Actions cache, and past it GitHub evicts the least recently used
+# entries, which were often the Gradle and ccache entries the Android build needs. Most of the
+# space went to entries a newer one had replaced: a Gradle cache per lockfile, a ccache per build,
+# a server test cache per day. This keeps the newest entry of each kind and drops the rest.
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: cache-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune superseded caches
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # A key's kind is the key with its hashes, dates, timestamps and versions cut out, so
+      # `gradle-mobile-<hash>` entries are one kind and `server-tests-v2-3-Linux-<hash>-<day>`
+      # another. iOS dev clients keep two: pull requests restore the newest by prefix while main
+      # moves on. A pull request's entries serve only that pull request and go after two days.
+      - name: Delete superseded entries
+        run: |
+          gh cache list --limit 1000 --sort created_at --order desc \
+            --json id,key,ref,sizeInBytes,lastAccessedAt > caches.json
+          jq -r --arg stale "$(date -u -d '2 days ago' +%FT%TZ)" '
+            def kind: .key
+              | gsub("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z"; "*")
+              | gsub("[0-9]{4}-[0-9]{2}-[0-9]{2}"; "*")
+              | gsub("[0-9a-f]{20,}"; "*")
+              | gsub("[0-9]+(\\.[0-9]+)+"; "*");
+            def keep: if (.key | startswith("ios-dev-client-")) then 2 else 1 end;
+            ([.[] | select(.ref != "refs/heads/main" and .lastAccessedAt < $stale)])
+            + ([.[] | select(.ref == "refs/heads/main")]
+                | group_by(kind)
+                | map(sort_by(.id) | reverse | .[(.[0] | keep):])
+                | flatten)
+            | .[] | "\(.id)\t\(.sizeInBytes)\t\(.ref)\t\(.key)"' caches.json > delete.tsv
+          freed=0
+          while IFS=$'\t' read -r id size ref key; do
+            echo "Deleting $key ($ref, $((size / 1048576)) MB)"
+            gh cache delete "$id" && freed=$((freed + size))
+          done < delete.tsv
+          total=$(jq '[.[].sizeInBytes] | add // 0' caches.json)
+          echo "Freed $((freed / 1048576)) MB of $((total / 1048576)) MB." | tee -a "$GITHUB_STEP_SUMMARY"

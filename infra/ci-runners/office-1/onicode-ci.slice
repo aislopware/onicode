@@ -1,0 +1,11 @@
+[Unit]
+Description=Onicode CI runners: capped, and last in line for CPU and disk
+
+[Slice]
+CPUWeight=20
+IOWeight=20
+CPUQuota=1200%
+MemoryHigh=14G
+MemoryMax=16G
+MemorySwapMax=0
+TasksMax=16384

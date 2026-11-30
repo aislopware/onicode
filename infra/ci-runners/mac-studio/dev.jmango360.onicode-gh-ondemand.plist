@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.jmango360.onicode-gh-ondemand</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>/Users/jmmacstudio/onicode-gh/ondemand.sh</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>ExitTimeOut</key><integer>180</integer>
+  <key>StandardOutPath</key><string>/Users/jmmacstudio/onicode-gh/ondemand.log</string>
+  <key>StandardErrorPath</key><string>/Users/jmmacstudio/onicode-gh/ondemand.log</string>
+</dict>
+</plist>

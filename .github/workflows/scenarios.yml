@@ -42,16 +42,39 @@ on:
 permissions:
   contents: read
 
+# A pull request cancels its older run. Pushes to main wait for the run in progress, and the
+# newest replaces any push already waiting.
 concurrency:
-  group: scenarios-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: scenarios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Office-1's idle self-hosted runners take the first shards (.github/scripts/route-runners.cjs).
+  route:
+    name: Route
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.route.outputs.runners }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /.github/scripts/route-runners.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Route the desktop shards
+        id: route
+        env:
+          OFFICE_RUNNERS_TOKEN: ${{ secrets.OFFICE_RUNNERS_TOKEN }}
+        run: node .github/scripts/route-runners.cjs desktop-{1..4}
+
   # One stack serves a run's scenarios one after another, so the suite is split across runners
   # instead: each shard starts its own app.
   desktop:
     name: Desktop scenarios ${{ matrix.shard }}
-    runs-on: ubuntu-26.04
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.runners)[format('desktop-{0}', matrix.shard)] || 'ubuntu-26.04' }}
     timeout-minutes: 30
     env:
       # The dev runner stops itself above half of RAM to protect a developer's machine from a
@@ -80,6 +103,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Cache Electron download
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
@@ -107,8 +131,11 @@ jobs:
         working-directory: scripts
         run: node "$(realpath node_modules/@e2e-dev/web)/../../playwright-core/cli.js" install ffmpeg
 
-      # Ubuntu denies unprivileged user namespaces, which Chromium's sandbox needs.
+      # Ubuntu denies unprivileged user namespaces, which Chromium's sandbox needs. A self-hosted
+      # runner is a container, which cannot change the host's kernel settings; there the launcher
+      # starts Electron with --no-sandbox.
       - name: Allow Electron's sandbox
+        if: runner.environment == 'github-hosted'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # e2e's own --shard cuts the sorted list into equal counts, and one slice then held most

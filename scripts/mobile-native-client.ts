@@ -1057,7 +1057,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
 const main = Command.make(
   "mobile-native-client",
   {
-    mode: Argument.Literals("mode", ["check", "ensure"]),
+    mode: Argument.Literals("mode", ["check", "ensure", "fingerprint"]),
     platform: Argument.Literals("platform", ["ios", "android"]),
     device: Argument.String("device").pipe(Argument.optional),
     session: Flag.String("session").pipe(
@@ -1098,6 +1098,8 @@ const main = Command.make(
     prepare,
   }) {
     const started = yield* Clock.currentTimeMillis;
+    if (mode === "fingerprint")
+      return yield* Console.log(yield* encodeOutput({ fingerprint: yield* fingerprint(platform) }));
     if (prepare) {
       if (mode !== "ensure" || Option.isSome(requested) || Option.isSome(session))
         return yield* new NativeClientError({

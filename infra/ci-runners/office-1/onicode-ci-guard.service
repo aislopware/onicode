@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the Onicode CI runners' network away from the LAN, tailnet and host
+Before=docker.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/onicode-ci/guard.nft
+ExecStop=/usr/sbin/nft delete table inet onicode_ci_guard
+
+[Install]
+WantedBy=multi-user.target

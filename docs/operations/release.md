@@ -176,7 +176,9 @@ The workflow passes the planned fingerprint to the native build as
 compute it again during the native build; pass the same variable if the two must agree.
 
 iOS builds on the self-hosted runner labelled `onicode-ios`, a macOS VM on the maintainers' Mac Studio
-that keeps ccache, the pnpm store and CocoaPods between runs. The macOS desktop build runs there too
+that keeps ccache, the pnpm store and CocoaPods between runs. The VM starts when such a job is
+queued and stops when idle ([CI runners](../../infra/ci-runners/README.md)), so the first job waits
+a minute or two for it to boot. The macOS desktop build runs there too
 when the run ships no iOS build; with one, it takes a hosted runner so the desktop release does not
 wait behind iOS. If the runner is offline its jobs wait in the queue; cancel the run and rerun with
 `-f mac_runner=github` for hosted macOS runners, which are far slower.
