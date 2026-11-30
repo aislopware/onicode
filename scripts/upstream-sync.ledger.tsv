@@ -5655,3 +5655,4 @@ dcf2dee90a	take	taken as is
 fa51871bc0	take	guide paths use NonBlankString instead of NonEmptyString: older clients (trim + non-blank) still decode every saved guide
 1a7fe44843	take	applied by hand to Onicode's resumable scanner
 5c95c69845	take	taken as is
+0f7ae4e8ae	take	taken; test conflicts only (kept both sides)
