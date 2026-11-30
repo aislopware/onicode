@@ -5355,3 +5355,4 @@ e33bf3ed90	skip	only touches infra/relay (T3 Connect), removed in Onicode
 c16ad0ce17	skip	Onicode already resets the audience after a customer reply (web and mobile, with a browser test); mobile also keeps the audience for text typed during the send
 05bd8e5cc0	take	taken as is
 a6c4d64014	take	taken; doc keeps 'desktop one' wording
+41e6cae2ca	skip	only gates the empty state against T3 Connect cloud rows; Onicode's environments screen has no CloudEnvironmentRows
