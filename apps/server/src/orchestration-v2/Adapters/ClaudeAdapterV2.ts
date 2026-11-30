@@ -35,6 +35,7 @@ import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
   claudeModelLedger,
+  claudeReportedContextWindow,
   claudeReportedContextWindows,
   claudeTokenCount,
   claudeTokenSum,
@@ -6800,7 +6801,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return (
       effectiveContextLimits.get(contextLimitsKey)?.maxTokens ??
       resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
-      reportedContextWindows.get(apiModelId) ??
+      claudeReportedContextWindow(reportedContextWindows, apiModelId) ??
       null
     );
   };

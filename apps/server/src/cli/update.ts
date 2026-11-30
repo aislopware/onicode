@@ -46,6 +46,7 @@ import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpda
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
@@ -557,7 +558,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (Option.isSome(repointed)) {
     yield* Console.log("  Run onicode to get started.\n");
   } else {
-    yield* Console.log(`  Run ${runtime.entryPath}\n`);
+    // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
+    const entry =
+      platform === "win32" ? runtime.entryPath : hostShellWord(platform, runtime.entryPath);
+    yield* Console.log(`  Run ${entry}\n`);
   }
   if (servicePlan?.handedOff === true) {
     yield* Console.log(

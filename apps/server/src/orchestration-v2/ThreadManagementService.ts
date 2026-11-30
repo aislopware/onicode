@@ -46,7 +46,7 @@ import {
 } from "@onicode/contracts";
 import { delegatedTaskProgress } from "@onicode/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
-import { latestExecutedRun } from "@onicode/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, latestUnheldRun } from "@onicode/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@onicode/shared/threadTranscript";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import {
@@ -606,7 +606,7 @@ export function isTerminalRunStatus(
   );
 }
 
-export function latestRun(
+function latestRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | undefined {
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
@@ -1224,7 +1224,7 @@ const make = Effect.gen(function* () {
         ? target.runs.find((candidate) => candidate.id === input.runId)
         : input.untilOutput === true
           ? yield* runForOutput
-          : latestRun(target);
+          : (latestUnheldRun(target.runs) ?? undefined);
     if (input.runId !== undefined && selectedRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
         threadId: input.threadId,
@@ -1307,6 +1307,13 @@ const make = Effect.gen(function* () {
           continue;
         }
         const ownerRun = confirmed.runs.find((candidate) => candidate.id === owner) ?? selected;
+        if (ownerRun.id === selected.id && input.runId === undefined) {
+          // A queued run cancelled while an earlier run works answers nothing; that run does.
+          const earlier = confirmed.runs.filter(
+            (candidate) => candidate.ordinal <= selected.ordinal,
+          );
+          return yield* pastRestarts(confirmed.runs, latestUnheldRun(earlier) ?? selected);
+        }
         if (ownerRun.id === selected.id || !isTerminalRunStatus(ownerRun.status)) {
           return yield* pastRestarts(confirmed.runs, ownerRun);
         }

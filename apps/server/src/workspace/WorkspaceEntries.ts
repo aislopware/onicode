@@ -253,9 +253,11 @@ export const make = Effect.gen(function* () {
       const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];
       for (const dirent of dirents) {
+        // A whitespace-only name cannot cross the wire: listed names are non-blank.
         if (
           !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
-          (!showHidden && dirent.name.startsWith("."))
+          (!showHidden && dirent.name.startsWith(".")) ||
+          dirent.name.trim() === ""
         ) {
           continue;
         }

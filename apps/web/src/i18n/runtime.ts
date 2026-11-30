@@ -69,7 +69,11 @@ function activateLocale(locale: string): void {
 
 function applyLanguageSetting(): void {
   // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
-  requestedLocale = resolveWebLocaleSelection(getClientSettings().language, navigator.languages);
+  requestedLocale = resolveWebLocaleSelection(
+    getClientSettings().language,
+    navigator.languages,
+    window.desktopBridge?.getPreferredSystemLanguages(),
+  );
   void whenLocaleReady();
 }
 
@@ -81,6 +85,7 @@ export function persistGTLocale(locale: string): void {
 export function startI18n(): void {
   initializeI18n(persistGTLocale);
   subscribeClientSettings(applyLanguageSetting);
+  window.addEventListener("languagechange", applyLanguageSetting);
   applyLanguageSetting();
 }
 

@@ -13708,22 +13708,48 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
-    { name: "a usage frame", compacted: false, windows: [null, 1_048_576], tokens: [9_669, 9_669] },
+    {
+      name: "a usage frame",
+      model: "gateway-model",
+      reportedAs: "gateway-model",
+      compacted: false,
+      windows: [null, 1_048_576],
+      tokens: [9_669, 9_669],
+    },
+    {
+      name: "a usage frame for a [1m] id",
+      model: "gateway-model[1m]",
+      reportedAs: "gateway-model[1m]",
+      compacted: false,
+      windows: [null, 1_048_576],
+      tokens: [9_669, 9_669],
+    },
+    // Claude Code drops `[1m]` from a Claude model id before sending it and reports usage under that id.
+    {
+      name: "a usage frame for a Claude [1m] id",
+      model: "gateway/claude-opus-5-5[1m]",
+      reportedAs: "gateway/claude-opus-5-5",
+      compacted: false,
+      windows: [null, 1_048_576],
+      tokens: [9_669, 9_669],
+    },
     // An empty start frame after the boundary must not hide the compaction count.
     {
       name: "a compaction",
+      model: "gateway-model",
+      reportedAs: "gateway-model",
       compacted: true,
       windows: [null, null, 1_048_576],
       tokens: [9_669, 400, 400],
     },
   ])(
     "measures a model outside the catalog against the window Claude reports after $name",
-    ({ compacted, windows: expectedWindows, tokens }) =>
+    ({ model, reportedAs, compacted, windows: expectedWindows, tokens }) =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const modelSelection = {
           instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
-          model: "gateway-model",
+          model,
         } satisfies ModelSelection;
         assert.strictEqual(harness.runtime.getModelContextWindow?.(modelSelection), undefined);
         yield* harness.runtime.startTurn(
@@ -13760,7 +13786,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             uuid: "00000000-0000-4000-8000-000000000680",
             result: "OK",
             modelUsage: {
-              "gateway-model": {
+              [reportedAs]: {
                 inputTokens: 9_667,
                 outputTokens: 2,
                 cacheReadInputTokens: 0,

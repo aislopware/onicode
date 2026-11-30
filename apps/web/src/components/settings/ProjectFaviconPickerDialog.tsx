@@ -15,6 +15,7 @@ import type { CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import {
+  fileMatchesQuery,
   getProjectFilePickerMatches,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "../files/ProjectFilePicker.logic";
@@ -70,10 +71,14 @@ export function ProjectFaviconPickerDialog(props: {
     typeof navigator === "undefined" ? "" : navigator.platform,
     m,
   );
-  const items: CommandPaletteActionItem[] = getProjectFilePickerMatches(
-    result.entries,
-    result.matchedQuery,
-  ).map((match) => ({
+  const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery);
+  // Rows kept from an earlier search open only while the newer query still matches them.
+  const openable = new Set(
+    matches
+      .filter((match) => !result.isPending || fileMatchesQuery(match.path, query))
+      .map((match) => `project-favicon:${match.path}`),
+  );
+  const items: CommandPaletteActionItem[] = matches.map((match) => ({
     kind: "action",
     value: `project-favicon:${match.path}`,
     searchTerms: [match.name, match.path],
@@ -89,6 +94,11 @@ export function ProjectFaviconPickerDialog(props: {
     ),
     run: async () => onSelect(match.path),
   }));
+
+  // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
+  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
+    ? highlightedItemValue
+    : (items[0]?.value ?? null);
 
   return (
     <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -151,11 +161,11 @@ export function ProjectFaviconPickerDialog(props: {
                   ? [{ value: "project-favicon-files", label: props.projectName, items }]
                   : []
               }
-              highlightedItemValue={highlightedItemValue}
+              highlightedItemValue={activeItemValue}
               isActionsOnly={false}
               keybindings={keybindings}
               onExecuteItem={(item) => {
-                if (item.kind !== "action") return;
+                if (item.kind !== "action" || !openable.has(item.value)) return;
                 props.onOpenChange(false);
                 void item.run();
               }}

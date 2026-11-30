@@ -236,7 +236,7 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;

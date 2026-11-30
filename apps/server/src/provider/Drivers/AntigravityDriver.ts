@@ -88,6 +88,7 @@ import {
 } from "@onicode/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import { withInstanceIdentity } from "@onicode/provider-core/server/instanceIdentity";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -220,6 +221,21 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
+    // The health check does not run a PATH agy, so start from the version and commands last saved.
+    const cachedStatus = yield* resolveProviderStatusCachePath({
+      cacheDir: host.paths.providerStatusCacheDir,
+      instanceId,
+    }).pipe(
+      Effect.flatMap(readProviderStatusCache),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const rememberedMetadata =
+      cachedStatus?.instanceId === instanceId &&
+      cachedStatus.driver === DRIVER &&
+      cachedStatus.auth.type === auth.authMethod
+        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        : undefined;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -748,6 +764,7 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
+      ...(rememberedMetadata ? { rememberedMetadata } : {}),
       supportsTextGeneration: Effect.succeed(true),
     }).pipe(
       Effect.mapError(

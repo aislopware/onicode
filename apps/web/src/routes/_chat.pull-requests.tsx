@@ -44,7 +44,8 @@ export const Route = createFileRoute("/_chat/pull-requests")({
     ...(SORT_OPTIONS.some((option) => option.value === raw.sort)
       ? { sort: raw.sort as PullRequestListSort }
       : {}),
-    ...(typeof raw.repository === "string" && raw.repository ? { repository: raw.repository } : {}),
+    // A key left out keeps its raw value, so a non-string one is cleared explicitly.
+    repository: typeof raw.repository === "string" && raw.repository ? raw.repository : undefined,
     ...(typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
       ? { number: raw.number }
       : {}),
@@ -54,15 +55,12 @@ export const Route = createFileRoute("/_chat/pull-requests")({
     ...(typeof raw.environmentId === "string" && raw.environmentId
       ? { environmentId: raw.environmentId as EnvironmentId }
       : {}),
-    ...(typeof raw.host === "string" && raw.host
-      ? { host: truncateSearchText(raw.host, 200) }
-      : {}),
+    host: typeof raw.host === "string" && raw.host ? truncateSearchText(raw.host, 200) : undefined,
     ...(typeof raw.selectedProjectId === "string" && raw.selectedProjectId
       ? { selectedProjectId: raw.selectedProjectId as ProjectId }
       : {}),
-    ...(typeof raw.selectedHost === "string" && raw.selectedHost
-      ? { selectedHost: raw.selectedHost }
-      : {}),
+    selectedHost:
+      typeof raw.selectedHost === "string" && raw.selectedHost ? raw.selectedHost : undefined,
     ...(typeof raw.selectedEnvironmentId === "string" && raw.selectedEnvironmentId
       ? { selectedEnvironmentId: raw.selectedEnvironmentId as EnvironmentId }
       : {}),

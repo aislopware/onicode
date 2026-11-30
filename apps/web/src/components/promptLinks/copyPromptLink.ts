@@ -15,6 +15,7 @@ import {
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   promptLinkDeepLink,
   type PromptLinkRepository,
+  sanitizeLinkedPrompt,
 } from "@onicode/shared/promptLinks";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
@@ -35,7 +36,8 @@ export function promptLinkFor(
   },
 ): string | null {
   const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
-  if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+  if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+  if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
   const link = new URL(buildNewThreadLink({ prompt: trimmed, ...context }));
   return promptLinkDeepLink(`${link.pathname}${link.search}`);
 }

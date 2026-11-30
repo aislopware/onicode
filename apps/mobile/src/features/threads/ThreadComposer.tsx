@@ -1,7 +1,6 @@
 import { threadTitleText } from "@onicode/client-runtime/operations";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { liveQueuedEditAttachments } from "../../state/queued-run-edit";
 import { alertIfSideChatStarting } from "../../state/side-chat-starts";
 import type { ComposerTextPaste } from "../../native/OniComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -18,11 +17,9 @@ import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type ChatAttachment,
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
-  type OrchestrationMessageContext,
   type RuntimeRequestId,
   type ServerConfig as OniServerConfig,
   type UsageLimitsReport,
@@ -69,6 +66,7 @@ import {
   useComposerDraftResetGeneration,
   watchComposerDraftEdits,
 } from "../../state/use-composer-drafts";
+import { keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { nativeImagePasteKey, nativeImagePastePending } from "../../state/composerDraftOperations";
@@ -209,9 +207,7 @@ export interface ThreadComposerProps {
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
   readonly queuedEdit?: {
-    readonly existingAttachments: ReadonlyArray<ChatAttachment>;
-    /** The queued message's own context, which says which of its attachments were chips. */
-    readonly context: OrchestrationMessageContext | undefined;
+    readonly edit: QueuedRunEdit;
     readonly saving: boolean;
     readonly onRemoveExistingAttachment: (attachmentId: string) => void;
   } | null;
@@ -376,7 +372,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const recallingPrompt = useComposerPromptRecallActive(composerDraftKey, draftMessage);
   const queuedEdit = props.queuedEdit ?? null;
   const queuedEditHoldsAttachments =
-    queuedEdit !== null && liveQueuedEditAttachments(queuedEdit, draftContext).length > 0;
+    queuedEdit !== null && keptQueuedEditAttachments(queuedEdit.edit, draftContext).length > 0;
   const imagesConverting = useNativeImagesConverting(composerDraftKey);
   const pendingNativeImageCount = useNativeImagesConvertingCount(composerDraftKey);
   const hasContent =
@@ -697,7 +693,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       holdsOnlyText:
         attachments.length === 0 &&
         context === undefined &&
-        (queuedEdit === null || liveQueuedEditAttachments(queuedEdit, context).length === 0),
+        (queuedEdit === null || keptQueuedEditAttachments(queuedEdit.edit, context).length === 0),
       freshSessionSupported,
       freshSessionOffered: props.onFreshSession !== undefined,
     });
@@ -848,7 +844,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const attachmentTileCount = stripAttachments.length + pendingNativeImageCount;
   const queuedEditAttachments =
-    queuedEdit === null ? [] : liveQueuedEditAttachments(queuedEdit, draftContext);
+    queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasEditingAttachments = queuedEditAttachments.length > 0 || attachmentTileCount > 0;
   // Removable attachments: inside the card, or above the focused one-row composer.
   const editingAttachments = hasEditingAttachments ? (

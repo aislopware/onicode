@@ -28,6 +28,8 @@ export interface WorkspaceFocusTarget {
   restore?: boolean;
   /** A control to return to while connected, else its replacement in `area` once that remounts. */
   returnTo?: HTMLElement;
+  /** Only lands on a control already in view, leaving every list where it is. */
+  keepScroll?: boolean;
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
@@ -210,14 +212,24 @@ export function createWorkspaceFocusController(doc: Document) {
   doc.addEventListener("focusin", remember);
   doc.addEventListener("focusout", rememberLeaving);
 
-  const focusArea = (area: HTMLElement, restore = true, nested = true, returnTo?: HTMLElement) => {
+  // Recovering from a removed row lands on a control already in view instead of scrolling the
+  // list back to its first one.
+  const focusArea = (
+    area: HTMLElement,
+    restore = true,
+    nested = true,
+    returnTo?: HTMLElement,
+    keepScroll = false,
+  ) => {
     const key = area.dataset.workspaceFocusKey ?? areaNames(area).join(" ");
     const remembered = restore ? lastFocused.get(key) : undefined;
     // The page reports a file tree's shadow host as focused; the row inside it is remembered.
     const previous = !returnTo || remembered?.host === returnTo ? remembered?.element : returnTo;
     const shadowHost = previous === remembered?.element ? remembered?.host : undefined;
     const usable = (element: HTMLElement) =>
-      isWorkspaceElementVisible(element) && !element.matches(":disabled");
+      isWorkspaceElementVisible(element) &&
+      !element.matches(":disabled") &&
+      (!keepScroll || element === area || isInScrollView(element));
     const belongs = (element: HTMLElement) => workspaceArea(element) === area && usable(element);
     // A side chat's message input sits in its own area inside the panel. Opening the
     // panel focuses it, but F6 visits that area on its own, so it moves past it here.
@@ -287,7 +299,7 @@ export function createWorkspaceFocusController(doc: Document) {
       const root = target.getRootNode();
       const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
       if (active === target || (active && target.contains(active))) {
-        if (target !== area && !isConversation) revealInScrollers(target);
+        if (target !== area && !isConversation && !keepScroll) revealInScrollers(target);
         // Focusing the already focused area fires no focusin, as when F6 has nowhere else to go.
         if (standsInFor(target, area)) markKeyboardArea(target);
         return true;
@@ -296,7 +308,7 @@ export function createWorkspaceFocusController(doc: Document) {
     return false;
   };
   const focusTarget = (target: WorkspaceFocusTarget) => {
-    const { selector, restore = true, returnTo } = target;
+    const { selector, restore = true, returnTo, keepScroll = false } = target;
     if (returnTo?.isConnected && !workspaceArea(returnTo)) {
       if (!isWorkspaceElementVisible(returnTo) || returnTo.matches(":disabled")) return false;
       returnTo.focus({ preventScroll: true });
@@ -315,7 +327,7 @@ export function createWorkspaceFocusController(doc: Document) {
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
     }
-    return focusArea(area, restore, true, returnTo);
+    return focusArea(area, restore, true, returnTo, keepScroll);
   };
   const focus = (name: string, restore = true, selector?: string) =>
     focusTarget({ area: name, restore, ...(selector ? { selector } : {}) });
@@ -384,6 +396,9 @@ export function createWorkspaceFocusController(doc: Document) {
     const areaName = names.at(-1);
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     const label = lost.getAttribute("aria-label");
+    // Removal fires focusout while the row is still laid out, so its list and place are known.
+    const list = scrollingAncestors(lost)[0];
+    const lostTop = lost.getBoundingClientRect().top;
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -402,8 +417,28 @@ export function createWorkspaceFocusController(doc: Document) {
           isWorkspaceElementVisible(element) &&
           !element.matches(":disabled"),
       );
+      const distance = (element: HTMLElement) =>
+        Math.abs(element.getBoundingClientRect().top - lostTop);
+      const neighbour =
+        !lost.isConnected && list?.isConnected && recoveryArea === areaName
+          ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+              .filter(
+                (element) =>
+                  element.tabIndex >= 0 &&
+                  isWorkspaceElementVisible(element) &&
+                  isInScrollView(element),
+              )
+              .reduce<HTMLElement | undefined>(
+                (best, element) => (!best || distance(element) < distance(best) ? element : best),
+                undefined,
+              )
+          : undefined;
       if (remounted) remounted.focus({ preventScroll: true });
-      else if (!recoveryArea || !focusTarget({ area: recoveryArea, within: names.slice(0, -1) }))
+      else if (neighbour) neighbour.focus({ preventScroll: true });
+      else if (
+        !recoveryArea ||
+        !focusTarget({ area: recoveryArea, within: names.slice(0, -1), keepScroll: true })
+      )
         focus("content");
     });
   };

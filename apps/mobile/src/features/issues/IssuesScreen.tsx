@@ -54,7 +54,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { issueParamsKey } from "./issueParams";
+import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
 import { issueListFiltersAtom, issueSearchQuery } from "./issueListFilters";
@@ -353,7 +353,7 @@ export function IssuesScreen(
           <IssueListRow
             item={item}
             onSelect={selectIssue}
-            selected={selectedKey === rowKey(item)}
+            selected={isSelectedIssueRow(selectedKey, item)}
             sidebar={sidebar}
           />
         )}

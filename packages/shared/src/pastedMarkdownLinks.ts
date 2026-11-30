@@ -9,10 +9,10 @@ export interface PastedTextRun {
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, brackets, and emphasis or strikethrough runs (user remark-gfm sets singleTilde: false).
-// `\[…\]` reads as display math, so a closing bracket stays bare and a label's brackets go out as
-// character references.
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|\*+|_+|~{2,}/g;
+// backticks, brackets, tag or autolink starts, and emphasis or strikethrough runs (user remark-gfm
+// sets singleTilde: false). `\[…\]` reads as display math, so a closing bracket stays bare and a
+// label's brackets go out as character references.
+const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|<(?=[A-Za-z/!?])|\*+|_+|~{2,}/g;
 
 // A drive path shows backslash escapes as written, and `\[` there still reads as math.
 const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;

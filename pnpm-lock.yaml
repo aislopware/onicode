@@ -373,7 +373,7 @@ patchedDependencies:
   '@expo/ui@58.0.30': 7d96dca3621b6a757f4fbf854cf85948e00dd4070398f4d9dc94ebb37cdf33aa
   '@ff-labs/fff-node@0.11.0': febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0
   '@generaltranslation/format@0.1.11': aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db
-  '@generaltranslation/icu@0.1.2': 7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc
+  '@generaltranslation/icu@0.1.2': 384ce100472165469816a7a1e15a5529aa05479ac500bf36eac6b6b1eb948b1c
   '@legendapp/list@3.9.2': 7341d666e474216fe98bdf6fde992804559cb352bacfe0de5016e077fdafac5d
   '@pierre/diffs@1.7.2': 2ebea690922d45d6e5dd60d075f4e8e46a34b0452da10fed3070693a3eeae68a
   '@react-native-menu/menu@2.3.6': b3a924147fbfee4cf4d38ce578480249afe4b7b0162185cd6545d95b7bc8368b
@@ -13805,9 +13805,9 @@ snapshots:
 
   '@generaltranslation/format@0.1.11(patch_hash=aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db)':
     dependencies:
-      '@generaltranslation/icu': 0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)
+      '@generaltranslation/icu': 0.1.2(patch_hash=384ce100472165469816a7a1e15a5529aa05479ac500bf36eac6b6b1eb948b1c)
 
-  '@generaltranslation/icu@0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)': {}
+  '@generaltranslation/icu@0.1.2(patch_hash=384ce100472165469816a7a1e15a5529aa05479ac500bf36eac6b6b1eb948b1c)': {}
 
   '@generaltranslation/python-extractor@0.2.68':
     dependencies:
@@ -18270,7 +18270,7 @@ snapshots:
     dependencies:
       '@generaltranslation/api': 0.6.0
       '@generaltranslation/format': 0.1.11(patch_hash=aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db)
-      '@generaltranslation/icu': 0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)
+      '@generaltranslation/icu': 0.1.2(patch_hash=384ce100472165469816a7a1e15a5529aa05479ac500bf36eac6b6b1eb948b1c)
       '@noble/hashes': 2.4.0
 
   gensync@1.0.0-beta.2: {}
@@ -18422,7 +18422,7 @@ snapshots:
       '@babel/types': 7.29.15
       '@clack/prompts': 1.0.0-alpha.6
       '@generaltranslation/format': 0.1.11(patch_hash=aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db)
-      '@generaltranslation/icu': 0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)
+      '@generaltranslation/icu': 0.1.2(patch_hash=384ce100472165469816a7a1e15a5529aa05479ac500bf36eac6b6b1eb948b1c)
       '@generaltranslation/python-extractor': 0.2.68
       '@generaltranslation/supported-locales': 2.1.49
       '@generaltranslation/vue-extractor': 0.1.27(supports-color@8.1.1)

@@ -535,7 +535,7 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
       yield* withoutTerminals;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode update " });
       const version = packageJson.version;
       const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
@@ -603,6 +603,8 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
         output,
         `Background service still running the version before ${version}. Run \`onicode service restart\` when you are ready to switch it to ${version}.`,
       );
+      // The home holds a space, so the printed command is quoted to paste into a shell.
+      assert.include(output, `  Run '${runtime.entryPath}'`);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),

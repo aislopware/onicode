@@ -248,16 +248,17 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
   "gid",
 );
 const HTML_TAG_END = String.raw`${HTML_TAG_ATTRIBUTES}(?:>|$)`;
+// A self-closed one, such as an SVG `<title/>`, opens no raw text, or the rest of the page would hide
+// in it and keep its comments. The slash of `data-base=/assets/>` belongs to the value.
 const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
+  String.raw`${HTML_COMMENT}|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}(?<!(?:<\1|[\s"'])\/>)[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
 );
 
+// A path in text content between tags is visible text, never an image reference.
 const findLocalImages = (html: string) => {
-  const tags = html
-    .matchAll(HTML_COMMENT_CONTEXT)
-    .filter(([source, rawText]) => !rawText && /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source));
-  let tag = tags.next().value;
+  const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
+  let context = contexts.next().value;
   return Array.from(
     // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
     html
@@ -272,9 +273,13 @@ const findLocalImages = (html: string) => {
     if (!span) return [];
     const [start, end] = span;
     const rawPath = html.slice(start, end);
-    while (tag && tag.index + tag[0].length <= start) tag = tags.next().value;
+    while (context && context.index + context[0].length <= start) context = contexts.next().value;
+    if (!context || start < context.index) return [];
+    const [source, rawText] = context;
     const path =
-      tag && start >= tag.index && end <= tag.index + tag[0].length
+      !rawText &&
+      /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source) &&
+      end <= context.index + source.length
         ? decodeHtmlAttribute(rawPath, true)
         : rawPath;
     return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];

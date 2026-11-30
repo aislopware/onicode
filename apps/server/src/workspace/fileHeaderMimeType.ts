@@ -24,15 +24,9 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
 
 const basename = (command: string) => command.slice(command.lastIndexOf("/") + 1);
 
-const ENV_OPTIONS_WITH_ARGUMENT = new Set([
-  "-u",
-  "--unset",
-  "-C",
-  "--chdir",
-  "-P",
-  "-a",
-  "--argv0",
-]);
+// A short-option group such as `-iu` takes the next word when its last option does.
+const takesArgument = (word: string) =>
+  /^-[iv0]*[uCPa]$/.test(word) || word === "--unset" || word === "--chdir" || word === "--argv0";
 
 // `env` runs the first word that is neither an option nor a `NAME=value` assignment; `-S` splits
 // its argument into more words.
@@ -49,7 +43,7 @@ function envCommand(args: string): string {
       words[index--] = splitString;
       continue;
     }
-    if (ENV_OPTIONS_WITH_ARGUMENT.has(word)) index++;
+    if (takesArgument(word)) index++;
     else if (!word.startsWith("-") && !/^[^=]+=/.test(word)) return basename(word);
   }
   return "";

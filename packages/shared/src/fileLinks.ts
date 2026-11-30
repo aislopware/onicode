@@ -40,9 +40,21 @@ export function parseFileUrlHref(
       ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
       : parsed.pathname;
     if (path.length === 0) return null;
-    return { path: stripSlashPrefixedWindowsDrive(path), hash: parsed.hash };
+    return { path: stripSlashPrefixedWindowsDrive(quoteStrayPercents(path)), hash: parsed.hash };
   } catch {
     return null;
+  }
+}
+
+// URL parsing keeps a literal `%` (`100%/`), which would stop the escapes beside it decoding.
+// A path that still cannot decode (`%FF`) keeps its original spelling for callers' fallback.
+function quoteStrayPercents(path: string): string {
+  const quoted = path.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+  try {
+    decodeURIComponent(quoted);
+    return quoted;
+  } catch {
+    return path;
   }
 }
 
@@ -79,10 +91,6 @@ function normalizePathSeparators(path: string): string {
   return path.replaceAll("\\", "/");
 }
 
-function trimTrailingPathSeparators(path: string): string {
-  return path.replace(/[\\/]+$/, "");
-}
-
 function stripRelativePrefixes(path: string): string {
   return path.replace(/^\.\/+/, "").replace(/^\/+/, "");
 }
@@ -92,21 +100,25 @@ export function formatWorkspaceRelativePath(
   workspaceRoot: string | null | undefined,
 ): string {
   const position = splitFilePathPosition(pathWithPosition);
-  const normalizedPath = stripSlashPrefixedWindowsDrive(normalizePathSeparators(position.path));
+  // A POSIX file name may contain `\`, so only Windows roots fold it into a separator.
+  const windows =
+    !workspaceRoot ||
+    isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot)) ||
+    workspaceRoot.startsWith("//");
+  const normalize = (path: string) =>
+    windows ? stripSlashPrefixedWindowsDrive(normalizePathSeparators(path)) : path;
+  const normalizedPath = normalize(position.path);
 
   let displayPath = normalizedPath;
   if (workspaceRoot) {
-    const normalizedWorkspaceRoot = stripSlashPrefixedWindowsDrive(
-      normalizePathSeparators(trimTrailingPathSeparators(workspaceRoot)),
-    );
-    const workspaceLabel = fileBasename(normalizedWorkspaceRoot);
-    const caseInsensitive = isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot));
-    const pathForCompare = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
-    const workspaceForCompare = caseInsensitive
+    const normalizedWorkspaceRoot = normalize(workspaceRoot).replace(/\/+$/, "");
+    const workspaceLabel = normalizedWorkspaceRoot.split("/").pop() ?? "";
+    const pathForCompare = windows ? normalizedPath.toLowerCase() : normalizedPath;
+    const workspaceForCompare = windows
       ? normalizedWorkspaceRoot.toLowerCase()
       : normalizedWorkspaceRoot;
     const workspaceWithSeparator = `${workspaceForCompare}/`;
-    const workspaceLabelWithSeparator = `${caseInsensitive ? workspaceLabel.toLowerCase() : workspaceLabel}/`;
+    const workspaceLabelWithSeparator = `${windows ? workspaceLabel.toLowerCase() : workspaceLabel}/`;
 
     if (pathForCompare === workspaceForCompare) {
       displayPath = workspaceLabel;

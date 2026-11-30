@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@onicode/contracts";
 
@@ -85,20 +86,21 @@ function edit(attachments: ReadonlyArray<ChatAttachment>): QueuedRunEdit {
   };
 }
 
-function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {
-  return {
+function record(attachment: ChatAttachment, index: number): ComposerContextRecord {
+  const binding = {
     version: 1,
-    records: attachmentIds.map((attachmentId, index) => ({
-      version: 1,
-      kind: "image",
-      contextId: ComposerContextId.make(`ctx-${index}`),
-      label: `${attachmentId}.png`,
-      attachmentId,
-      name: `${attachmentId}.png`,
-      mimeType: "image/png",
-      sizeBytes: 10,
-    })),
-  };
+    contextId: ComposerContextId.make(`ctx-${index}`),
+    label: attachment.name,
+    attachmentId: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  } as const;
+  return attachment.type === "image" ? { ...binding, kind: "image" } : { ...binding, kind: "file" };
+}
+
+function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {
+  return { version: 1, records: attachmentIds.map((id, index) => record(image(id), index)) };
 }
 
 describe("resolveQueuedEditPayload", () => {
@@ -115,8 +117,13 @@ describe("resolveQueuedEditPayload", () => {
 
   it("clears the queued context when the edit removed every chip", () => {
     // The server keeps a queued message's context when an edit omits it.
+    const gone = record(file("gone"), 0);
     const payload = resolveQueuedEditPayload({
-      edit: { ...edit([file("gone")]), context: context(["gone"]) },
+      edit: {
+        ...edit([file("gone")]),
+        originalText: formatComposerContextReference(gone),
+        context: { version: 1, records: [gone] },
+      },
       draftContext: undefined,
       draftAttachments: [],
       uploaded: [],
@@ -150,48 +157,27 @@ describe("resolveQueuedEditPayload", () => {
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
   });
 
-  it("drops a server file whose chip the draft removed, as a draft does", () => {
-    const fileRecord = (attachmentId: string, index: number) => ({
-      version: 1 as const,
-      kind: "file" as const,
-      contextId: ComposerContextId.make(`ctx-file-${index}`),
-      label: `${attachmentId}.txt`,
-      attachmentId,
-      name: `${attachmentId}.txt`,
-      mimeType: "text/plain",
-      sizeBytes: 10,
-    });
-    const chips = context(["kept", "image-unchipped"]);
+  it("drops a server file whose chip left the text, and keeps an image as a draft does", () => {
+    const attachments = [file("gone"), file("kept"), image("photo"), file("unchipped")];
+    const records = attachments.map(record);
+    const [gone, kept, photo] = records;
     const payload = resolveQueuedEditPayload({
       edit: {
-        ...edit([
-          image("kept"),
-          image("image-unchipped"),
-          file("file-kept"),
-          file("file-unchipped"),
-          image("plain"),
-        ]),
-        context: {
-          version: 1,
-          records: [...chips.records, fileRecord("file-kept", 0), fileRecord("file-unchipped", 1)],
-        },
+        ...edit(attachments),
+        originalText: [gone!, kept!, photo!].map(formatComposerContextReference).join(" "),
+        context: { version: 1, records },
       },
-      draftContext: { version: 1, records: [chips.records[0]!, fileRecord("file-kept", 0)] },
+      draftContext: { version: 1, records: [kept!] },
       draftAttachments: [],
       uploaded: [],
     });
 
-    // An image stays as a tile without its chip; a file goes with its chip.
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual([
       "kept",
-      "image-unchipped",
-      "file-kept",
-      "plain",
+      "photo",
+      "unchipped",
     ]);
-    expect(payload.context?.records.map((record) => record.contextId)).toEqual([
-      "ctx-0",
-      "ctx-file-0",
-    ]);
+    expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
   });
 });
 

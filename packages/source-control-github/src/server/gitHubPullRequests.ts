@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@onicode/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@onicode/contracts";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
 
 export interface NormalizedGitHubPullRequestRecord {
@@ -29,7 +29,7 @@ const GitHubPullRequestSchema = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
-  baseRefName: TrimmedNonEmptyString,
+  baseRefName: GitRefName,
   headRefName: TrimmedNonEmptyString,
   headRefOid: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),

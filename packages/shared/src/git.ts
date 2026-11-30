@@ -1,10 +1,11 @@
-import type {
-  BranchNamingOptions,
-  VcsRef,
-  VcsStatusLocalResult,
-  VcsStatusRemoteResult,
-  VcsStatusResult,
-  VcsStatusStreamEvent,
+import {
+  trimAsciiWhitespace,
+  type BranchNamingOptions,
+  type VcsRef,
+  type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
+  type VcsStatusResult,
+  type VcsStatusStreamEvent,
 } from "@onicode/contracts";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
@@ -272,14 +273,11 @@ function parseGitConfigValue(raw: string): string {
 // Git's isspace: String#trim and `\s` would also drop U+00A0 and U+2028/U+2029, and form
 // feeds and vertical tabs stay in config values.
 const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
-// A ref name cannot hold any ASCII control character.
-const REF_WHITESPACE = new Set([...GIT_WHITESPACE, "\f", "\v"]);
-
-function trimGitWhitespace(value: string, whitespace = GIT_WHITESPACE): string {
+function trimGitWhitespace(value: string): string {
   let start = 0;
   let end = value.length;
-  while (start < end && whitespace.has(value[start]!)) start += 1;
-  while (end > start && whitespace.has(value[end - 1]!)) end -= 1;
+  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
+  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
   return value.slice(start, end);
 }
 
@@ -353,7 +351,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
 export function sanitizeNewRefName(rawName: string): string {
-  return trimGitWhitespace(rawName, REF_WHITESPACE).replace(/[ \t\n\r\f\v]+/g, "-");
+  return trimAsciiWhitespace(rawName).replace(/[ \t\n\r\f\v]+/g, "-");
 }
 
 export function dedupeRemoteBranchesWithLocalMatches(

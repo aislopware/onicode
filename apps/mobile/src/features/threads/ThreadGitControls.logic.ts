@@ -1,4 +1,4 @@
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 
 function truncateMiddle(value: string, maxLength: number): string {
   if (value.length <= maxLength) {
@@ -7,8 +7,9 @@ function truncateMiddle(value: string, maxLength: number): string {
 
   const headLength = Math.ceil((maxLength - 1) / 2);
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
-  const headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
-  const tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
+  // Never cut a character apart: surrogate pairs, combining marks, flags, ZWJ emoji.
+  const headEnd = graphemeFloor(value, headLength);
+  const tailFrom = graphemeCeil(value, tailStart);
   return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }
 
