@@ -138,9 +138,11 @@ export function AppRouteModal({
       watch?.stop.abort();
       if (!watch?.returnOnUnmount) return;
       // A modal that replaced this one returns focus when it closes.
-      if (focusMovedOn(watch) || isAppModalPage(router.state.location.pathname) || !opener) return;
+      if (focusMovedOn(watch) || isAppModalPage(router.state.location.pathname)) return;
       // The opener's area may not come back (a panel closed meanwhile); the page's content takes it.
-      requestWorkspaceFocus(isWorkspaceFocusTargetShown(opener) ? opener : { area: "content" });
+      requestWorkspaceFocus(
+        opener && isWorkspaceFocusTargetShown(opener) ? opener : { area: "content" },
+      );
     },
     [opener, router],
   );
@@ -239,17 +241,18 @@ export function AppRouteModal({
               const element = opener?.returnTo;
               const keyboardClose =
                 closeType === "keyboard" || closeReasonRef.current === "imperative-action";
-              if (!keyboardClose || !element || !watch) {
+              if (!keyboardClose || !watch) {
                 stopWatch();
                 return false;
               }
               markAppModalFocusSettled();
-              if (element.isConnected && !element.closest("[inert]")) {
+              if (element?.isConnected && !element.closest("[inert]")) {
                 stopWatch();
                 return element;
               }
               // The thread behind the modal stays inert, and a page it replaced unmounted, until
-              // the route closes; input until then still counts.
+              // the route closes; input until then still counts. With no opener, the page's
+              // content takes focus then.
               watch.returnOnUnmount = true;
               return false;
             }}

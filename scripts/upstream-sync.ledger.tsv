@@ -5401,3 +5401,4 @@ e3c87b7247	take	taken as is
 19c4134abe	take	taken as is
 41d873c1f1	take	taken as is
 29a7f18eb6	take	tests only; kept Onicode's a402589ad1: same server fix, and multi-file changes stay complete patches on web so upstream's hunk exemption is unreachable
+6d1604c048	take	kept Onicode's AppRouteModal opener/returnOnUnmount (handles an opener unmounting mid-close); adopted upstream's nothing-focused content fallback inside it and the Issues/Workflows page areas; scenarios ported
