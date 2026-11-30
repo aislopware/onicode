@@ -5242,3 +5242,4 @@ d987513d2b	skip	hosted web ChatGPT auth handoff (providerAuthDelivery.ts) remove
 4a42cada5a	take	taken as is
 dd4d42631d	take	taken; test conflict resolved keeping Onicode's extra workflow tests
 352d7546f4	take	adapted: steerNextQueuedMessage keeps Onicode's waiting-steer fallback; submitComposer keeps heldAtPress (fromShortcut passed as 5th arg); test given desktop viewport
+f176e71208	take	taken; test conflict kept both appended tests
