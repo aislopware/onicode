@@ -17054,6 +17054,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
     const deleteE: FileUpdateChange = { path: "/w/e.ts", kind: { type: "delete" }, diff: "gone" };
     const addEmptyF: FileUpdateChange = { path: "/w/f.ts", kind: { type: "add" }, diff: "" };
+    const deleteEmptyG: FileUpdateChange = { path: "/w/g.ts", kind: { type: "delete" }, diff: "" };
 
     const fileChange = (
       phase: "started" | "completed",
@@ -17258,8 +17259,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     it.effect("keeps every path of a completed multi-file patch", () =>
       Effect.gen(function* () {
         const { harness } = yield* startApprovalTurn("file-change-multi-path", [
-          fileChange("started", nativeTurnId, "patch-a", [renameC, deleteE, addA, addEmptyF]),
-          fileChange("completed", nativeTurnId, "patch-a", [renameC, deleteE, addA, addEmptyF]),
+          fileChange("started", nativeTurnId, "patch-a", [
+            renameC,
+            deleteE,
+            addA,
+            addEmptyF,
+            deleteEmptyG,
+          ]),
+          fileChange("completed", nativeTurnId, "patch-a", [
+            renameC,
+            deleteE,
+            addA,
+            addEmptyF,
+            deleteEmptyG,
+          ]),
           turnCompleted(nativeTurnId),
         ]);
         yield* harness.firstTerminal;
@@ -17276,6 +17289,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { operation: "delete", path: "/w/e.ts" },
           { operation: "add", path: "/w/a.ts" },
           { operation: "add", path: "/w/f.ts" },
+          { operation: "delete", path: "/w/g.ts" },
         ]);
         assert.equal(
           fileChanges[0]?.diffStr,
@@ -17299,6 +17313,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             'diff --git "a//w/f.ts" "b//w/f.ts"',
             "--- /dev/null",
             '+++ "b//w/f.ts"',
+            'diff --git "a//w/g.ts" "b//w/g.ts"',
+            '--- "a//w/g.ts"',
+            "+++ /dev/null",
             "",
           ].join("\n"),
         );
