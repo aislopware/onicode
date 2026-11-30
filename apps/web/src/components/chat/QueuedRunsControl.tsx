@@ -228,6 +228,8 @@ export function QueuedRunsControl({
       const next = steerTarget;
       // A row being edited has no Send now either: its saved text is about to change.
       if (!next || next.run.id === props.editingRunId) return false;
+      // Keep the chord while Stop settles, or the composer takes it as a line break.
+      if (next.stopBlocksPromotion) return true;
       if (sendNowFor(next.run.id) === null) return false;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
