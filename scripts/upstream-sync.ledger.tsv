@@ -5404,3 +5404,4 @@ e3c87b7247	take	taken as is
 6d1604c048	take	kept Onicode's AppRouteModal opener/returnOnUnmount (handles an opener unmounting mid-close); adopted upstream's nothing-focused content fallback inside it and the Issues/Workflows page areas; scenarios ported
 2c5e689b69	take	taken as is (merged cleanly beside Onicode's isImeKeyDown guard); scenario ported unchanged
 a57d9eeb39	take	kept Onicode's escape-aware MARKDOWN_LINK label part, added upstream's parenthesised title alternation; no migration (as upstream): 133 re-reads only escaped-label rows, so older parenthesised-title rows keep their stored search_text
+a2c0901b08	take	taken as is; inside an existing effect's closure, Sidebar hook order unchanged
