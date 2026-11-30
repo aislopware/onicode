@@ -14,6 +14,7 @@ export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
   readonly id: string;
   readonly languages: readonly string[];
+  readonly supportsStreaming: boolean;
   readonly benchmark?: {
     readonly accuracy: Readonly<Record<string, { readonly errorPercent: number }>>;
     readonly secondsPer30s: {
@@ -22,6 +23,26 @@ type RecommendationModel = {
     };
   };
 };
+
+const policy = recommendationPolicy;
+// `speedTradeErrorShare` more errors buy a model three times as fast.
+const waitExponent = Math.log(1 / (1 - policy.speedTradeErrorShare)) / Math.log(3);
+
+/** The recommended pick's score, lowest wins; @handy-computer/models' bestScore. */
+function bestScore(model: {
+  readonly error: number;
+  readonly worst: number;
+  readonly wait: number;
+  readonly streaming: boolean;
+}) {
+  const weight = policy.worstLanguageWeight;
+  const blended = (1 - weight) * model.error + weight * model.worst;
+  const accuracy = model.streaming ? blended * (1 - policy.streamingErrorDiscount) : blended;
+  return (
+    Math.log(accuracy + policy.errorOffsetPercent) +
+    waitExponent * Math.log(Math.max(model.wait, policy.instantWaitSeconds))
+  );
+}
 
 /** Reference accuracy/speed picks; no preference or incomplete measurements get no badge. */
 export function recommendSpeechModels(
@@ -32,7 +53,6 @@ export function recommendSpeechModels(
   const wanted = [...new Set(languages)];
   const roles = new Map<string, SpeechRecommendationRole>();
   if (wanted.length === 0 || tier === undefined) return roles;
-  const policy = recommendationPolicy;
   const scored = models.flatMap((model) => {
     if (!wanted.every((language) => model.languages.includes(language))) return [];
     const errors = wanted.map((language) => model.benchmark?.accuracy[language]?.errorPercent);
@@ -48,14 +68,10 @@ export function recommendSpeechModels(
     const error = Math.exp(
       measured.reduce((sum, value) => sum + Math.log(value), 0) / measured.length,
     );
+    const worst = Math.max(...measured);
+    const streaming = model.supportsStreaming;
     return [
-      {
-        id: model.id,
-        error,
-        worst: Math.max(...measured),
-        wait,
-        cost: error + policy.waitWeight * Math.max(0, wait - policy.freeWaitSeconds),
-      },
+      { id: model.id, error, worst, wait, score: bestScore({ error, worst, wait, streaming }) },
     ];
   });
   if (scored.length === 0) return roles;
@@ -66,13 +82,23 @@ export function recommendSpeechModels(
       (best, item) => (best === undefined || score(item) < score(best) ? item : best),
       undefined,
     );
-  const withinBudget = pool.filter((model) => model.wait <= policy.overallMaxWaitSeconds);
+  // Past the overall budget the score decides within the accurate budget, then the quickest wins.
   const best = (
     useful.length
-      ? lowest(withinBudget.length ? withinBudget : pool, (model) => model.cost)
+      ? (lowest(
+          pool.filter((model) => model.wait <= policy.overallMaxWaitSeconds),
+          (model) => model.score,
+        ) ??
+        lowest(
+          pool.filter((model) => model.wait <= policy.accurateMaxWaitSeconds),
+          (model) => model.score,
+        ) ??
+        lowest(pool, (model) => model.wait + model.error / 1000))
       : lowest(pool, (model) => model.worst + model.error / 1000)
   )!;
-  const quicker = pool.filter((model) => model.wait < best.wait);
+  // The score counts waits up to instantWaitSeconds as the same, so an instant pick has no faster.
+  const quicker =
+    best.wait > policy.instantWaitSeconds ? pool.filter((model) => model.wait < best.wait) : [];
   const fast = useful.length
     ? (lowest(
         quicker.filter((model) => model.wait <= policy.fastMaxWaitSeconds),
