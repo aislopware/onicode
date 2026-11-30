@@ -5504,3 +5504,4 @@ f58dcc2f9f	take	taken as is
 61b410af08	take	taken as is
 a8f897e644	take	CONFLICT: kept Onicode's executedModel beside inactivityOutcomeCheck; test keeps Onicode's harness options and wrapped runtime, adds steerDispatchGate to its prompt override and threadId; kept the on-steer test, added upstream's two
 e0d24d6bb9	take	taken as is (predicted test conflict gone)
+522705e07c	skip	kept Onicode's icon-row host-pressure warning: its trigger already shows the full title in a SharedTooltip; no truncated pill exists
