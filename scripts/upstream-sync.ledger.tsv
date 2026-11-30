@@ -5340,3 +5340,4 @@ df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable ide
 087ea16bc8	skip	kept Onicode's ranked-mirror apt script: per-call timeout 90 + 3 attempts already bound the wait; upstream's Blacksmith mirror action not in Onicode
 7438821b2c	take	taken as is
 3709ef490c	take	adapted: XLSX column style inheritance merged beside Onicode's Word namespace checks (docx gate kept, col attributes keep full keys); worksheet root found via children(); DocumentText VERSION already 41 in this batch
+697639bc29	take	taken as is
