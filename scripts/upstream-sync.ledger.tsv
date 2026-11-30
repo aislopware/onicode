@@ -5515,3 +5515,4 @@ b825054e88	take	applied cleanly; Sidebar.motion only
 661a9ed1a3	take	applied cleanly
 1e2b50fcae	take	applied cleanly
 6636f3482b	take	adopted upstream's in-transaction openGeneration check (EventSink onlyIf) over Onicode's replaced flag; kept sessionClosed and closeRemovedEntry
+2e10e77779	take	source clean; kept both citation tests, isMacPlatform from ~/lib/utils
