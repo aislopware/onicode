@@ -5597,3 +5597,4 @@ ed2e9d9a8f	take	taken as is
 5abb50eb36	skip	guest links only: Onicode removed the guest page
 71b92458bb	take	adopted upstream's trimAsciiWhitespace in sanitizeNewRefName and queries (retired Onicode's REF_WHITESPACE trim); kept Onicode's resolveNewBranchName for picker queries: it trims invisible Unicode edges (IME U+3000) a typed query cannot show, a tested choice from bd5eecacb1
 9a3126cae0	take	kept Onicode's createIssuePageReader (web+mobile): it already cancels an in-flight Load more when a newer first page arrives and rereads as deep as asked; ported the browser test and scenario, adapted to that depth (refresh rereads the in-flight page too); test mock records listPage in the issues mock to avoid an import wait
+38a063e5d0	take	taken; resolved the import conflict against Onicode's officeArchive import; scenario labels match Onicode
