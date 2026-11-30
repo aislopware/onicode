@@ -82,7 +82,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   fun fileHeaderCountsRight(top: Int, bottom: Int, width: Int, style: DiffStyle): Float =
     fileHeaderCheckboxRect(top, bottom, width, style).left - 10f * density
 
-  // The Viewed target stops where the +N count ends, so a tap on the count still collapses.
+  // The Viewed target stops where the counts end, so a tap on a count still collapses.
   fun fileHeaderCheckboxHitRect(top: Int, bottom: Int, width: Int, style: DiffStyle): RectF =
     RectF(
       fileHeaderCountsRight(top, bottom, width, style),

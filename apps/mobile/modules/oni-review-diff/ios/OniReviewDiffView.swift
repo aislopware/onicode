@@ -2408,7 +2408,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     let chevronRect = CGRect(x: cardRect.minX + horizontalPadding, y: centerY - 10, width: 20, height: 20)
     let iconRect = CGRect(x: chevronRect.maxX + 8, y: centerY - 10, width: 20, height: 20)
     let checkboxRect = CGRect(x: cardRect.maxX - horizontalPadding - 20, y: centerY - 10, width: 20, height: 20)
-    // The Viewed target stops where the +N count ends, so a tap on the count still collapses.
+    // The Viewed target stops where the counts end, so a tap on a count still collapses.
     let countsMaxX = checkboxRect.minX - 10
     return ReviewDiffFileHeaderInteractiveRects(
       chevron: chevronRect,
