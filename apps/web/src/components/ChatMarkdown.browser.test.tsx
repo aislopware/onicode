@@ -343,16 +343,20 @@ it("loads the <picture> source for the current theme", async () => {
 
 it("sizes a raw HTML image by width and height written with px units", async () => {
   setup();
+  // An image the test server serves: a remote one can fail, and a broken image lays out its alt text.
+  const largeImage = `${window.location.origin}/splash-logo.png`;
   await using screen = await render(
     <ChatMarkdown
       cwd={undefined}
       parseRawHtml
-      text='### PR Review in progress <img src="https://example.com/spinner.gif" alt="spinner" width="14px" height="7px" />'
+      text={`### PR Review in progress <img src="${largeImage}" alt="spinner" width="14px" height="7px" />`}
     />,
   );
   const image = screen.getByAltText("spinner");
-  await expect.element(image).toBeInTheDocument();
-  const { width, height } = image.element().getBoundingClientRect();
+  await expect.element(image).toHaveAttribute("src", largeImage);
+  const element = image.element() as HTMLImageElement;
+  await element.decode();
+  const { width, height } = element.getBoundingClientRect();
   expect({ width, height }).toEqual({ width: 14, height: 7 });
 });
 
