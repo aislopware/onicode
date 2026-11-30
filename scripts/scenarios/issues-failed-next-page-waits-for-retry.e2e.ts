@@ -117,6 +117,11 @@ test(
       await onicode.open();
       // Pull requests and issues share one tab; its title switches between them.
       await screen.getByRole("tab", "PRs").tap({ timeout: 120_000 });
+      // The filter row lays out over the title until the list settles; a loaded CI host tapped it.
+      await screen
+        .getByText("Couldn't load pull requests", { exact: true })
+        .first()
+        .waitFor({ timeout: 60_000 });
       await screen.getByLabel("Pull requests, switch list").tap();
       await screen.getByRole("button", "Issues").tap();
       await screen.getByRole("button", /Release check 60,/).waitFor({ timeout: 60_000 });
