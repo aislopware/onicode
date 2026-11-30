@@ -14,7 +14,10 @@ import {
   type SnoozePreset,
 } from "@onicode/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import { resolveThreadConnectionStatus } from "@onicode/client-runtime/state/models";
+import {
+  resolveThreadConnectionStatus,
+  resolveThreadProviderStack,
+} from "@onicode/client-runtime/state/models";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
@@ -38,6 +41,7 @@ import type { SnoozePresetSetting } from "@onicode/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
 import { hourCycleOption } from "./messageTimestamp";
+import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
@@ -51,6 +55,19 @@ import {
 } from "./threadOrder";
 
 export const threadListInboxReturns = createInboxReturnTracker();
+
+export function resolveThreadListV2ProviderStack(
+  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
+  providers: ReadonlyArray<ThreadListProvider> | undefined,
+): ReadonlyArray<ThreadListProvider> {
+  if (providers === undefined) return [];
+  const stack = resolveThreadProviderStack(thread).flatMap((instanceId) => {
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    return provider === undefined ? [] : [provider];
+  });
+  const currentInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
+}
 
 export type ThreadListV2Status =
   | "connecting"

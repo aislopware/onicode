@@ -5334,3 +5334,4 @@ aa5f34132c	take	adapted: retryStrategy added beside Onicode's accepted-message r
 dc04f35af7	take	taken as is
 8190a7f309	skip	revert of 7235d1b449; pair skipped, net zero
 8b82698456	skip	single channel via better-update; no preview/draft releases; GH_TOKEN auth already in cli/update.ts
+df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable identity); rows get the environment's providers for the earlier-provider stack

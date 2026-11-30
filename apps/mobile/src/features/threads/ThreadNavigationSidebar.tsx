@@ -447,6 +447,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               projectIconFallbacksByKey.get(scopeKey) ?? NO_PROJECT_ICON_FALLBACKS
             }
             providerInstance={resolveProviderInstance(thread)}
+            providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
               Object.keys(savedConnectionsById).length > 1
                 ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)

@@ -13,6 +13,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
+import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClockValue } from "./use-visible-second-clock";
@@ -56,7 +57,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { ProviderInstanceIcon, providerInstanceNameLabel } from "../../components/ProviderIcon";
+import {
+  ProviderIcon,
+  ProviderInstanceIcon,
+  providerInstanceNameLabel,
+} from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -88,6 +93,7 @@ import {
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
+  resolveThreadListV2ProviderStack,
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
@@ -870,6 +876,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   /** Grouped members to borrow an icon from; one stable array per project. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject>;
   readonly providerInstance: ThreadRowProviderInstance | null;
+  /** The environment's providers, for the icons of providers the thread was handed off from. */
+  readonly providers?: ReadonlyArray<ThreadListProvider>;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly rowLayout: SidebarRowLayout;
@@ -945,6 +953,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
+  const providerStack = useMemo(
+    () => resolveThreadListV2ProviderStack(thread, props.providers),
+    [thread, props.providers],
+  );
   const providerInstance = props.providerInstance;
   const providerIconUrl = providerInstance?.iconUrl;
   const providerNameLabel = providerInstance
@@ -1491,6 +1503,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           instance: providerInstance,
           iconUrl: providerIconUrl,
           nameLabel: providerNameLabel,
+          earlier: providerStack.slice(0, -1),
         }
       : null,
     subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
@@ -1820,6 +1833,8 @@ export interface ThreadRowItemContent {
     readonly instance: ThreadRowProviderInstance;
     readonly iconUrl: string | null | undefined;
     readonly nameLabel: string | null;
+    /** Providers the thread was handed off from, oldest first. */
+    readonly earlier?: ReadonlyArray<ThreadListProvider>;
   } | null;
   /** Subagents the thread is running. */
   readonly subagents: number;
@@ -1971,6 +1986,13 @@ export function threadRowItemNode(
     case "agents":
       return agents ? (
         <View className="flex-row items-center">
+          {agents.earlier?.map((provider) => (
+            // Clipped, not covered: the next logo starts 6px in, and a clip holds on any row
+            // background, including the hover one.
+            <View key={provider.instanceId} className="mr-px w-[5px] overflow-hidden opacity-30">
+              <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={12} />
+            </View>
+          ))}
           <ProviderInstanceIcon
             iconUrl={agents.iconUrl}
             provider={agents.instance.driverKind}

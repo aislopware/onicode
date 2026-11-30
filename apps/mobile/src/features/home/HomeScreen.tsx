@@ -567,6 +567,7 @@ export function HomeScreen(props: HomeScreenProps) {
           NO_PROJECT_ICON_FALLBACKS
         }
         providerInstance={resolveProviderInstance(thread)}
+        providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
           Object.keys(props.savedConnectionsById).length > 1
             ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
