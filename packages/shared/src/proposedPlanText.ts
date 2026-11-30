@@ -14,8 +14,16 @@ function findPlanTitle(lines: readonly string[]) {
   for (const node of planParser.parse(lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
-    const heading = headingText(lines[index] ?? "");
-    if (heading) return { index, text: heading };
+    const end = node.position.end.line - 1;
+    const heading =
+      end > index
+        ? lines
+            .slice(index, end)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join(" ")
+        : headingText(lines[index] ?? "");
+    if (heading) return { index, end, text: heading };
   }
   return null;
 }
@@ -29,17 +37,15 @@ export interface DisplayedPlan {
 
 /** The title and the body shown under it, from one parse: callers render on every streamed delta. */
 export function displayedPlanMarkdown(planMarkdown: string): DisplayedPlan {
-  const lines = planMarkdown
-    .replace(/^\uFEFF/, "")
-    .trimEnd()
-    .split(/\r\n?|\n/);
-  const found = findPlanTitle(lines);
+  const source = planMarkdown.replace(/^\uFEFF/, "");
+  const lines = source.trimEnd().split(/\r\n?|\n/);
+  const found = findPlanTitle(source.split(/\r\n?|\n/));
   return { title: found?.text ?? null, ...displayedPlanBody(lines, found) };
 }
 
 function displayedPlanBody(
   lines: readonly string[],
-  title: { index: number } | null,
+  title: { index: number; end: number } | null,
 ): { markdown: string; separatorLine?: number } {
   let start = 0;
   let commentStart = -1;
@@ -61,7 +67,7 @@ function displayedPlanBody(
     return { markdown: lines.slice(firstPreambleBlock.start).join("\n") };
   }
   const contentStart = start;
-  if (title) start = title.index + 1;
+  if (title) start = title.end + 1;
   while (lines[start]?.trim().length === 0) {
     start += 1;
   }

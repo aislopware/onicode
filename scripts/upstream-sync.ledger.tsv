@@ -5252,3 +5252,4 @@ d0c6ead08c	take	taken as is
 35a76344eb	take	taken; conflict resolved keeping Onicode's checksTruncated alongside the parallel auto-merge read
 23aed63cec	take	taken as is
 0f271e6c67	take	taken; kept Onicode's isBareEscape guard, gated only the Backspace/Delete clear on no modifier
+54a42b22f4	take	taken; kept Onicode's single-parse displayedPlanMarkdown, with upstream's untrimmed title source and heading end
