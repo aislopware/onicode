@@ -5238,3 +5238,4 @@ cb5f074314	skip	already fixed in Onicode by 369af5255a (same microphoneRefreshId
 9534251f46	take	taken as is
 7607864f89	take	taken as is
 3bd3d17277	take	taken as is
+d987513d2b	skip	hosted web ChatGPT auth handoff (providerAuthDelivery.ts) removed in Onicode (669d8941e2 precedent); the new i18n key would be unused
