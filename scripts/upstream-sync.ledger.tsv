@@ -5230,3 +5230,141 @@ d9098b2eca	take	taken as is
 54c4adac11	take	CONFLICT: kept Onicode's projectOverridesPatch inside upstream's acknowledged-settings write; scenario ported (desktop target via WEB)
 21d6dcb686	take	taken as is
 20c2b7bd84	take	taken as is
+e8fccd331c	take	taken as is
+63867d1ec8	take	adapted: dropped upstream's CLOUD_ONLY_LINK_PATH (T3 Connect) and its tests; kept one-argument shouldHandleAppLink
+5dfe5ca84b	skip	already in Onicode (formattingLocale.ts, locale-aware message time formatter); kept Onicode's: shared 24-hour clock store + device hour-cycle fallback upstream lacks
+cb5f074314	skip	already fixed in Onicode by 369af5255a (same microphoneRefreshId guard plus a close-time bump; covered by VoiceSettingsPanel test 'keeps a microphone plugged in while an older listing is still pending')
+5b71288c26	take	taken as is
+9534251f46	take	taken as is
+7607864f89	take	taken as is
+3bd3d17277	take	taken as is
+d987513d2b	skip	hosted web ChatGPT auth handoff (providerAuthDelivery.ts) removed in Onicode (669d8941e2 precedent); the new i18n key would be unused
+4a42cada5a	take	taken as is
+dd4d42631d	take	taken; test conflict resolved keeping Onicode's extra workflow tests
+352d7546f4	take	adapted: steerNextQueuedMessage keeps Onicode's waiting-steer fallback; submitComposer keeps heldAtPress (fromShortcut passed as 5th arg); test given desktop viewport
+f176e71208	take	taken; test conflict kept both appended tests
+517cbe5555	take	adapted: memoryAvailableShare from Onicode's existing linuxAvailableMemory over os.totalmem() (one meminfo parser); adopted upstream's host-PSI gate
+27c4aad697	take	adapted: stopTaskThere carries Onicode's cancelQueued into stopThere; kept dropsQueuedThere; adopted upstream's per-run cancel for a queued follow-up; test fake merges both run rows
+c7de676dea	take	taken as is
+d0c6ead08c	take	taken as is
+344833bc21	take	adapted test: Onicode has no BUILT_IN_THEMES; the plain draft uses ONICODE_CODE_LIGHT_THEME_COLORS
+1195af4b0d	take	adapted: kept Onicode's stage/unlisted-job/checksTruncated handling with ProviderCheck; adopted upstream's orWhenUnanswered over Onicode's orElseSucceed for trigger-job reads (auth/rate-limit/CLI-missing now reach the caller)
+35a76344eb	take	taken; conflict resolved keeping Onicode's checksTruncated alongside the parallel auto-merge read
+23aed63cec	take	taken as is
+0f271e6c67	take	taken; kept Onicode's isBareEscape guard, gated only the Backspace/Delete clear on no modifier
+54a42b22f4	take	taken; kept Onicode's single-parse displayedPlanMarkdown, with upstream's untrimmed title source and heading end
+8bfb258ac8	take	adapted test to Onicode's angle-bracket oni-thread autolinks (no hosted links); rows fail on main
+6f238caa83	skip	browser launching (launchBrowser/resolveBrowserLaunch) removed in Onicode: the server serves no UI to browsers (630de36779 precedent)
+301003aaed	take	taken; test keeps upstream's whitespace-only atom beside Onicode's singlePage-backed diffAtom (the cached atom cannot swap pages between tests)
+97e6f38fdb	take	taken as is
+35d24a9707	take	adapted: DocumentText VERSION 40->41 (extractor output changes; also covers 42a56fca46 and 3709ef490c in this batch); EPUB case merged with Onicode's heading row
+bf9e985109	take	taken as is
+e31be39eaa	take	taken; kept Onicode's longer navigation-blur comment and focus tests; added the menu test
+0303e60311	skip	kept Onicode's graphemeFloor (@onicode/shared/String, used by truncateText and sanitizeProgressText): handles whole grapheme clusters, a superset of upstream's cutText (\p{M} and lone surrogates); String.test covers it
+29ce13240f	skip	kept Onicode's held reveal in LargeFilePreview.tsx (largeFileRevealReady/holdReveal): same fix (waits for the requested line) plus abandon-on-scroll and the plain viewer; clampFileLine already stops early
+dc8b340008	take	taken as is
+9789e3a85f	take	adapted: stopBlocksPromotion on Onicode's queued runs (with nativeGoals/awaitsCompaction); resolveQueuedRunSendNow refuses the steer branch while Stop settles, so web rows, queued edit and mobile follow it; steerNext keeps the chord; adopted upstream's quiet-structure Stop trigger in threadDetail
+c15bce5193	take	tests only: kept Onicode's column-aware fence indent (already covers tab-indented examples without a second remark parse; upstream's rows pass unchanged)
+defcc4d77a	take	taken as is
+f9583b1d2e	take	adapted: filePreviewKind joins the existing @onicode/shared/filePreview import; test mocks Onicode-only imports (entities, Button, ZipArchiveView, WorkspaceMutationIdProvider)
+d46deae471	take	taken; kept Onicode's takeConnectionCatalogReset (preload, storage, ipc contract) beside the SSH tunnel claim; desktop IPC only, new fields optional
+44fd41b474	take	taken; tests adapted off the removed relay target onto Onicode's paired LAN/box routes (learned ids carry @<connection>)
+acf63121cf	take	adapted: kept Onicode's envCommand (-- , argv0, basename handling upstream lacks) and adopted upstream's quote-aware -S/--split-string= splitting; upstream's scripts added as rows in Onicode's table
+84ac0eb2d2	take	taken; selection anchoring added to Onicode's buildDiffReviewComment, keeping its splitView deletions handling
+533019332e	take	taken as is
+fe10f4b995	take	taken; test merges Onicode's server/oniFile mocks with upstream's session, repo and thread-shell mocks
+aaa69f0bad	take	taken as is
+ce39d46114	take	taken; only the operand order changed in Onicode's modelSelection (projectDefault computed separately, defaultedProviders condition left alone)
+9677111b74	take	taken as is
+6c66b44dc0	take	taken as is
+1afab281c8	take	taken as is
+605133d479	take	taken as is
+7cb8305e3a	take	taken as is
+f6acd8c116	take	taken; kept Onicode's title report throttle constant, TITLE_LIMIT replaced by the shared PREVIEW_TITLE_MAX_LENGTH
+407d2c7066	take	taken as is
+f583694914	take	taken; click stop added to Onicode's PopoverHeader-based popup
+d8f480add0	take	taken as is
+504d1240e8	take	taken as is
+a39f9b57cb	take	taken as is
+918ee368a9	take	taken as is
+3257af75e3	take	adapted: adopted upstream's shared exported MARKDOWN_LINK (angle-bracket addresses, titles) and kept Onicode's escape-aware label group; LINK_LABEL and ThreadSearch's local regex retired; no webhook token redaction here (follow-up)
+d44762945a	take	taken as is
+6ea2ee8917	take	adapted: both catchDefect hunks taken (cover editor and file-manager launches); test rewritten against launchEditor since Onicode removed launchBrowser; fails without the fix
+2c9b6062ec	take	adapted: moreFailed added beside Onicode's goal/depth reader; mobile gates auto Load more on moreFailed; scenario ported
+579b5f4ae9	take	taken as is
+521056e3a5	take	adapted: textPageStart taken; Onicode text kept (no webhook token redaction, see follow-ups)
+72d8155f77	take	taken as is
+4188cfff1b	take	taken as is
+fe42d5d59a	take	taken as is
+acd9812dca	take	adapted: metadata queue taken; listMetadata kept internal to the manager since Onicode already exposes list; storage cleanup reads terminals.list
+7a00a2bc73	take	taken as is
+219c7bed33	take	taken as is
+dfaeb82a29	take	adapted: upstream commandMode loop rewritten on Onicode's shellOptionValues (Onicode dropped the option-set constants)
+cf1f69c289	take	taken as is
+f891a3cb8c	take	adapted: kept Onicode's batched per-prefix for-each-ref (never enumerates live refs, bounded argv); upstream test taken with 65 threads to cross the 128-pattern batch
+c6186cf0dd	take	taken as is
+ec70360f12	take	taken as is
+d17aa43c82	take	taken as is
+42a56fca46	take	adapted: browser tests build the ODF with fflate (Onicode dropped JSZip); DocumentText VERSION already 41 in this batch
+1bda434b6e	take	taken as is
+6d7c454498	take	taken as is
+7c4f88239e	take	adapted: resolveWorkspaceStrategy wraps Onicode's requestedWorkspace; fire path covers webhook/workflow tasks; tests kept side by side
+e643c67c55	take	taken as is
+c63dd2fc73	take	taken as is
+7fe33cc483	take	adapted: web taken (test uses Onicode's renderWarning); upstream's HostPressurePill absent, dedupe applied in Onicode's HostPressureBanner/hostPressureTitles
+213cd2e025	take	adapted: kept Onicode's sticky-regex RTF destination checks (same fix landed earlier); only the web footnote test added, server row already covered
+c2d5c2d1c1	take	taken as is
+63f7db7327	take	adapted: acknowledgement bypasses Onicode's streaming resend windows in skipUnchangedThreadShells; field stays server-side (schema encode drops it)
+09cc6da895	take	adapted: close(reason) records the reason (backdrop clears it); Onicode's close-watch finalFocus treats imperative-action as a keyboard close
+7985efcbe7	take	adapted: kept Onicode's grapheme-based truncate (Segmenter already keeps flags); upstream's regional-indicator pairing added to the Hermes fallback, which split flags
+722a1732c7	take	taken as is
+ec111d006e	take	adapted: upstream's bare-word prefilter replaces Onicode's ASCII-only one; ASCII words use WORD_START/WORD_END instead of upstream's \b (which fails Onicode's accented/digit prefix rows)
+eeb12a1bf4	take	adapted: test moved off the removed relay target onto the LAN bearer harness with a learned tailnet route; fails without the fix
+5dd58c09c0	take	adapted: inert wrapper and disabled buttons taken; Onicode's empty-state styling kept
+4ae8e8de74	take	taken as is
+c0b79173ab	take	taken as is
+8d6ba2f2e2	take	taken as is
+6525dae995	take	taken as is
+dfb903f501	take	taken as is
+2c50ff440c	take	taken as is
+58a4e59962	take	taken as is
+feda7d48f3	take	taken as is
+aa5f34132c	take	adapted: retryStrategy added beside Onicode's accepted-message read in the retry block; ws launch handler resolves the strategy first
+7235d1b449	skip	upstream reverted in 8190a7f309; pair skipped, net zero
+dc04f35af7	take	taken as is
+8190a7f309	skip	revert of 7235d1b449; pair skipped, net zero
+8b82698456	skip	single channel via better-update; no preview/draft releases; GH_TOKEN auth already in cli/update.ts
+df2cbe3961	take	adapted: kept Onicode's cached row provider resolver (stable identity); rows get the environment's providers for the earlier-provider stack
+92ef2e3774	take	taken as is
+531c977e54	skip	kept Onicode's icon-row warning (desktop) and own mobile pill; popover already dismisses; machine named only when >1 environment
+087ea16bc8	skip	kept Onicode's ranked-mirror apt script: per-call timeout 90 + 3 attempts already bound the wait; upstream's Blacksmith mirror action not in Onicode
+7438821b2c	take	taken as is
+3709ef490c	take	adapted: XLSX column style inheritance merged beside Onicode's Word namespace checks (docx gate kept, col attributes keep full keys); worksheet root found via children(); DocumentText VERSION already 41 in this batch
+697639bc29	take	taken as is
+bf0a0cebda	take	adapted: hook-failure cleanup put on Onicode's makingBranch; it also marks the branch made so the rollback deletes it (Onicode's claim hook never fires on a failed hook); prunes gated as upstream
+e33bf3ed90	skip	only touches infra/relay (T3 Connect), removed in Onicode
+50a1a6366b	take	adapted: Android collator/date cache appended after Onicode's .js polyfill imports; overrides and patches added by hand, lock regenerated with vp i; Locale test passes Locale objects in a list (Onicode's intl-locale 5.5.2 replaces Node's Locale, which native Intl reads only from a list)
+0c0b96545a	take	adapted: Onicode's draft-only early return restructured so labels apply to every created PR (GitManager case added; a clean merge labelled drafts only); agent context budget remeasured
+4d01919e67	take	adapted: only the input inset added to Onicode's popover variant (no ring-0 there); captures in the integrated pass
+36ca39c516	take	adapted: threadImport capability beside Onicode's link capabilities; withWorkspaceModels exported; ThreadImportService mocks added to Onicode's layer stacks; budget filter adopted (hidden and linked-only tools cost agents nothing) and remeasured
+3f63afc1f8	take	adapted: handoff guard added to Onicode's planQueueStart; cancelled/failed moves restart the queue after commit; handoff_request card read through getRunCardRecords; feedback_request and guest-send contexts dropped (removed in Onicode); threadHandoff capability added so clients gate the action; tool params annotateEncoded so agents see their descriptions; server layer pipe split at 20; budget remeasured; mobile key translated
+571203911c	take	handoff menu entries ported; guest share/feedback dropped; menus gated on threadHandoff capability for old servers; movedThreadCopyKeys returns early without departed threads
+37474b44a7	take	shared presets resolve with Onicode's formatting locale and device 24h clock
+589c443725	take	taken as is
+429478e8e0	take	on-demand action mounting taken; Onicode's UI-thread scroll gate (gate.shared/useDerivedValue) kept
+c16ad0ce17	skip	Onicode already resets the audience after a customer reply (web and mobile, with a browser test); mobile also keeps the audience for text typed during the send
+05bd8e5cc0	take	taken as is
+a6c4d64014	take	taken; doc keeps 'desktop one' wording
+41e6cae2ca	skip	only gates the empty state against T3 Connect cloud rows; Onicode's environments screen has no CloudEnvironmentRows
+69f053811e	take	adapted: provider-update pill takes the row inset; host-pressure warning kept Onicode's icon-row item (not a full-width pill), so no inset there
+40e9bb30ef	take	taken as is
+9aa935930e	take	translations resolved against Onicode's renamed busy-host key
+70cb73f869	take	kept Onicode's shared terminalOutputPlainText stripper (also covers 8-bit C1 forms); added upstream's open-trailing-escape rule as a pre-pass, since the shared generic clause would leave an open CSI's parameters as text
+d7e01c3c70	take	taken as is
+628b4dc7b8	take	resolved against Onicode's queue imports and markdownMathRanges; GuestMessageName import dropped (guest links removed)
+ee52667c69	take	adapted: kept Onicode's summary read and deferred row (useLinkedIssueSummary carries assignees); test assignees moved onto Onicode's shared liveDetail fixture, cleared on completedDetail
+c6ff584e92	take	taken as is
+35eb8eaa20	take	taken as is
+4b0853e52d	take	taken as is
+bede1303c5	take	taken as is
+e903958797	take	adapted: apps/server/src/cloud/bootService.ts is apps/server/src/service/bootService.ts in Onicode; its comment updated there

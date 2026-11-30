@@ -200,6 +200,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkClientPairing: Schema.optionalKey(Schema.Boolean),
   /** The same route also mints a pairing code for a link from another environment. */
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `oni_thread_import`, for threads handed off here from a linked environment. */
+  threadImport: Schema.optionalKey(Schema.Boolean),
+  /** Answers the thread handoff RPCs, so a client offers "Continue on another machine". */
+  threadHandoff: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes only a peer link at a set level can spend. */
   peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),
   /** Server answers server.prepareTriage. */

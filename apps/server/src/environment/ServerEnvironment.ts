@@ -304,6 +304,8 @@ export const make = Effect.gen(function* () {
       linkThreadStream: true,
       linkClientPairing: true,
       linkPairingForLink: true,
+      threadImport: true,
+      threadHandoff: true,
       peerLinkPairingCodes: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,

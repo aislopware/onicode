@@ -979,9 +979,13 @@ const make = Effect.gen(function* () {
     }
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
-        yield* git
-          .pruneWorktrees({ cwd: checkout.repositoryPath })
-          .pipe(Effect.ignoreCause({ log: true }));
+        // Before layout, a missing checkout is one Git never made. A prune then could delete a
+        // concurrent `git worktree add`'s folder before Git locks it.
+        if (laidOut) {
+          yield* git
+            .pruneWorktrees({ cwd: checkout.repositoryPath })
+            .pipe(Effect.ignoreCause({ log: true }));
+        }
         return true;
       }
       const { keep, force } = yield* verdict(checkout);
@@ -1148,6 +1152,24 @@ const make = Effect.gen(function* () {
           path: worktreePath,
         },
         { progress },
+      ),
+    ).pipe(
+      // Git keeps a worktree whose post-checkout hook failed. Remove that one by its path: the
+      // rollback no longer prunes, since a prune can break a concurrent `git worktree add`.
+      Effect.onError(() =>
+        occupied(worktreePath).pipe(
+          Effect.flatMap((left) => {
+            if (!left) return Effect.void;
+            // Its `-b` made the branch, so the rollback deletes it too.
+            if (!listed) madeIn.add(repository.path);
+            return removeCheckout(
+              { repositoryPath: repository.path, worktreePath },
+              true,
+              undefined,
+            );
+          }),
+          Effect.ignoreCause({ log: true }),
+        ),
       ),
     );
     return {
@@ -1384,12 +1406,16 @@ const make = Effect.gen(function* () {
             ),
             Effect.ignoreCause({ log: true }),
             // A checkout the layout command made and this service refused was deleted as files.
+            // Only then: a prune can delete a concurrent `git worktree add`'s folder before Git
+            // locks it, failing the creation that won the branch.
             Effect.andThen(
-              Effect.forEach(
-                checkedOutFrom,
-                (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
-                { concurrency: REPOSITORY_CONCURRENCY, discard: true },
-              ),
+              layoutStarted
+                ? Effect.forEach(
+                    checkedOutFrom,
+                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    { concurrency: REPOSITORY_CONCURRENCY, discard: true },
+                  )
+                : Effect.void,
             ),
             // Only now that no checkout is registered on it; most went with their checkout.
             Effect.andThen(

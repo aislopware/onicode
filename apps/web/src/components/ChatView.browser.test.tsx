@@ -241,7 +241,11 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
       createdAt: issue.linkedAt,
       updatedAt: issue.linkedAt,
       closedAt: null,
-      assignees: [],
+      assignees: ["Alex Chen", "Jules Park", "Maya Ito", "Kit Ross"].map((name) => ({
+        login: name.split(" ")[0]!.toLowerCase(),
+        name,
+        avatarUrl: null,
+      })),
       labels: [],
       commentCount: 3,
       projectTitle: "render",
@@ -290,6 +294,7 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
       url: completed.url,
       title: completed.title,
       state: { category: "closed", closeReason: "completed", name: "Done" },
+      assignees: [],
       capabilities: { ...liveDetail.capabilities, linkedPullRequests: false },
       body: "",
       linkedPullRequests: [],
@@ -387,6 +392,17 @@ it.each([{ issueSummaries: false }, { issueSummaries: true }])(
       .getByRole("region", { name: "Linked items" })
       .getByRole("link", { name: issueName });
     await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
+    await expect
+      .element(
+        issueRow.getByRole("img", {
+          name: "Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross",
+        }),
+      )
+      .toBeVisible();
+    await issueRow.getByRole("img", { name: /^Assignees:/ }).hover();
+    await expect
+      .element(page.getByText("Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross"))
+      .toBeVisible();
     await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
     await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
     await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
@@ -1994,6 +2010,54 @@ it("/clear with a still-compressing image offers to steer or queue during a runn
   // Enter waits for the image and sends `/clear` with it to the agent, not as a local command.
   await expect.element(page.getByRole("button", { name: /^(Steer|Queue) message$/ })).toBeVisible();
   compressed.resolve();
+});
+
+it("the alternate steer shortcut sends the first queued message from an empty composer", async () => {
+  await page.viewport(1400, 900);
+  const history = threadWithHistory("steer-first-queued", 3);
+  const [active, first, second] = history.runs;
+  const thread = {
+    ...history,
+    runs: [
+      { ...active!, status: "starting" as const, startedAt: null, completedAt: null },
+      ...[first!, second!].map((run) => ({
+        ...run,
+        status: "queued" as const,
+        startedAt: null,
+        completedAt: null,
+      })),
+    ],
+    items: history.items.filter((item) => item.type === "user_message"),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    followUpBehavior: "queue",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByRole("button", { name: "Send now" }).first()).toBeEnabled();
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().filter((command) => command.type === "queued-message.promote-to-steer"),
+    ).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        queuedRunId: first!.id,
+        targetRunId: active!.id,
+      }),
+    ]);
+  });
 });
 
 it("a queued-message edit neither offers, shows nor saves /clear", async () => {

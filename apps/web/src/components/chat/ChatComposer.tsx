@@ -523,6 +523,7 @@ export interface ChatComposerProps {
     submissionIntent?: ComposerSubmissionIntent,
     atPress?: SendAtPress,
   ) => void;
+  onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -642,6 +643,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollRelease,
     onCompactContext,
     onSend,
+    onSteerNextQueuedMessage,
     captureDetachedSend,
     onResume,
     onInterrupt,
@@ -2444,7 +2446,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
     heldAtPress?: SendAtPress,
-    options?: { readonly afterDictation?: boolean },
+    options?: { readonly afterDictation?: boolean; readonly fromShortcut?: boolean },
   ) => {
     // A send that waits below keeps this press's intent, approvals, mode and model.
     const modeAtPress =
@@ -2569,6 +2571,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             : gt("Send again once its chip resolves."),
       });
       return false;
+    }
+    if (
+      options?.fromShortcut &&
+      submissionIntent === "alternate" &&
+      dispatchMode === "steer" &&
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      promptRef.current.trim().length === 0 &&
+      !composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) &&
+      countPreparingComposerImages(attachmentTargetKey) === 0 &&
+      onSteerNextQueuedMessage()
+    ) {
+      return true;
     }
     // An empty draft has nothing to send; Enter does what the Resume thread button does.
     if (showResumeAction && !activePendingProgress && promptRef.current.trim().length === 0) {
@@ -2769,7 +2784,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       resolveActiveComposerTrigger,
       readComposerSnapshot,
       applyPromptReplacement,
-      submitComposer,
+      submitComposer: (event, mode, intent) =>
+        submitComposer(event, mode, intent, undefined, { fromShortcut: true }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
     })(key, event, isTaskItem);

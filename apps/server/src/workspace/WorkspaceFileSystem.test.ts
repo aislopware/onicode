@@ -193,6 +193,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             "#!/usr/bin/env -i -u NODE_OPTIONS PYTHONHOME=/opt/python ruby -w\nputs 1\n",
             "text/x-ruby",
           ],
+          [
+            "#!/usr/bin/env -S LABEL='python script' node --conditions=python\nconsole.log('hello')\n",
+            "text/javascript",
+          ],
+          ["#!/usr/bin/env --split-string=node\nconsole.log('hello')\n", "text/javascript"],
+          ["#!/usr/bin/env -u FOO node\nconsole.log('hello')\n", "text/javascript"],
         ] as const;
         const scriptPaths = scripts.map((_, index) => path.join(cwd, `run-${index}`));
         for (const [index, [script]] of scripts.entries()) {

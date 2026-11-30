@@ -279,6 +279,7 @@ catalogs:
 
 overrides:
   react-native-image-viewing: 0.2.2
+  '@react-native/normalize-colors': 0.88.1
   '@exodus/bytes': 1.16.0
   mdast-util-math: 3.0.0
   micromark: 4.0.3
@@ -372,9 +373,11 @@ patchedDependencies:
   '@expo/ui@58.0.30': 7d96dca3621b6a757f4fbf854cf85948e00dd4070398f4d9dc94ebb37cdf33aa
   '@ff-labs/fff-node@0.11.0': febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0
   '@generaltranslation/format@0.1.11': aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db
+  '@generaltranslation/icu@0.1.2': 7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc
   '@legendapp/list@3.9.2': 7341d666e474216fe98bdf6fde992804559cb352bacfe0de5016e077fdafac5d
   '@pierre/diffs@1.7.2': 2ebea690922d45d6e5dd60d075f4e8e46a34b0452da10fed3070693a3eeae68a
   '@react-native-menu/menu@2.3.4': a94c04829e4b09cb8ae837ddb51e598ac72edbf5e28a89b9f1f1c25cce442d94
+  '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.1': 9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae
   '@vitest/browser@5.1.1': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.0': cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36
@@ -13516,7 +13519,7 @@ snapshots:
       '@expo/config-types': 58.0.3
       '@expo/image-utils': 0.12.7(supports-color@8.1.1)(typescript@7.0.2)
       '@expo/json-file': 11.2.1
-      '@react-native/normalize-colors': 0.88.1
+      '@react-native/normalize-colors': 0.88.1(patch_hash=0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928)
       debug: 4.4.3(supports-color@8.1.1)
       expo-modules-autolinking: 58.1.0(supports-color@8.1.1)(typescript@7.0.2)
       resolve-from: 5.0.0
@@ -13752,9 +13755,9 @@ snapshots:
 
   '@generaltranslation/format@0.1.11(patch_hash=aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db)':
     dependencies:
-      '@generaltranslation/icu': 0.1.2
+      '@generaltranslation/icu': 0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)
 
-  '@generaltranslation/icu@0.1.2': {}
+  '@generaltranslation/icu@0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)': {}
 
   '@generaltranslation/python-extractor@0.2.68':
     dependencies:
@@ -15240,7 +15243,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@react-native/normalize-colors@0.88.1': {}
+  '@react-native/normalize-colors@0.88.1(patch_hash=0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928)': {}
 
   '@react-native/virtualized-lists@0.88.1(@types/react@19.3.0)(react-native@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
@@ -18167,7 +18170,7 @@ snapshots:
     dependencies:
       '@generaltranslation/api': 0.6.0
       '@generaltranslation/format': 0.1.11(patch_hash=aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db)
-      '@generaltranslation/icu': 0.1.2
+      '@generaltranslation/icu': 0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)
       '@noble/hashes': 2.4.0
 
   gensync@1.0.0-beta.2: {}
@@ -18319,7 +18322,7 @@ snapshots:
       '@babel/types': 7.29.15
       '@clack/prompts': 1.0.0-alpha.6
       '@generaltranslation/format': 0.1.11(patch_hash=aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db)
-      '@generaltranslation/icu': 0.1.2
+      '@generaltranslation/icu': 0.1.2(patch_hash=7103a98842e074d2907b2738e983481bb3360bbf801bd269f0d8b70f66e90fdc)
       '@generaltranslation/python-extractor': 0.2.68
       '@generaltranslation/supported-locales': 2.1.49
       '@generaltranslation/vue-extractor': 0.1.27(supports-color@8.1.1)
@@ -20810,7 +20813,7 @@ snapshots:
       '@react-native/codegen': 0.88.1(@babel/core@7.29.13(supports-color@8.1.1))
       '@react-native/community-cli-plugin': 0.88.1(@react-native/metro-config@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(supports-color@8.1.1)
       '@react-native/gradle-plugin': 0.88.1
-      '@react-native/normalize-colors': 0.88.1
+      '@react-native/normalize-colors': 0.88.1(patch_hash=0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928)
       '@react-native/virtualized-lists': 0.88.1(@types/react@19.3.0)(react-native@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.13(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       anser: 1.4.10
       ansi-regex: 5.0.1

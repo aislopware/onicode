@@ -27,6 +27,7 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import { videoMimeType } from "@onicode/shared/video";
 import {
+  filePreviewKind,
   hostPreviewMimeTypeFromExtension,
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -45,7 +46,6 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { isPdfFile } from "../../lib/filePreview";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -1139,7 +1139,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             onPress: () => copyTextWithHaptic(fileContents),
           } as const)
         : null,
-      isPdfFile({ name: relativePath }) && previewUri !== null
+      // A workspace path is literal: # and ? belong to the file name, not to a URL.
+      filePreviewKind({ name: relativePath }) === "pdf" && previewUri !== null
         ? ({
             id: "open-pdf",
             title: gt("Open PDF"),

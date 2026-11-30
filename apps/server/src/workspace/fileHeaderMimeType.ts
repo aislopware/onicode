@@ -37,10 +37,18 @@ const ENV_OPTIONS_WITH_ARGUMENT = new Set([
 // `env` runs the first word that is neither an option nor a `NAME=value` assignment; `-S` splits
 // its argument into more words.
 function envCommand(args: string): string {
-  const words = args.split(/[ \t]+/).filter(Boolean);
+  // `-S`/`--split-string=` values hold more words, split at unquoted whitespace.
+  const words = (args.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((word) =>
+    word.replace(/["']/g, ""),
+  );
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
     if (word === "--") return basename(words[index + 1] ?? "");
+    const splitString = /^(?:-S|--split-string=)(.+)$/.exec(word)?.[1];
+    if (splitString) {
+      words[index--] = splitString;
+      continue;
+    }
     if (ENV_OPTIONS_WITH_ARGUMENT.has(word)) index++;
     else if (!word.startsWith("-") && !/^[^=]+=/.test(word)) return basename(word);
   }

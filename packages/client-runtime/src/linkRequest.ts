@@ -25,6 +25,12 @@ export const offersLinkedEnvironments = (
 ): boolean =>
   config?.environment.capabilities.peerLinks === true && config.settings.linkedEnvironmentsEnabled;
 
+/** Whether an environment offers links and can move its threads over one; older servers cannot. */
+export const offersThreadHandoff = (
+  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
+): boolean =>
+  offersLinkedEnvironments(config) && config?.environment.capabilities.threadHandoff === true;
+
 /**
  * Which RPC names an environment's links: `names`, with thread read access, or the full `list` on
  * servers from before it, which answer only that. Null while it offers no links.

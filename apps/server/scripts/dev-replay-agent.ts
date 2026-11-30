@@ -383,7 +383,20 @@ function runAgent(): void {
     }
     const id = message.id;
     handleRequest(message).then(
-      (result) => send({ id, result }),
+      (result) => {
+        send({ id, result });
+        // Onicode's probe waits a few seconds for commands an agent never advertises.
+        if (message.method === "session/new") {
+          const { sessionId } = result as { sessionId: string };
+          send({
+            method: "session/update",
+            params: {
+              sessionId,
+              update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+            },
+          });
+        }
+      },
       (error: Error & { code?: number }) =>
         send({ id, error: { code: error.code ?? -32603, message: error.message } }),
     );

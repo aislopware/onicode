@@ -20,7 +20,7 @@ const inputGroupVariants = cva(
         default:
           "border-input bg-card has-[input:focus-visible,textarea:focus-visible]:outline-ring-inset",
         popover:
-          "dropdown-glass rounded-2xl has-[input:focus-visible,textarea:focus-visible]:border-[color-mix(in_srgb,var(--contrast-foreground)_18%,transparent)]",
+          "dropdown-glass rounded-2xl **:[input]:ps-[calc(var(--radius-2xl)-1px)] has-[input:focus-visible,textarea:focus-visible]:border-[color-mix(in_srgb,var(--contrast-foreground)_18%,transparent)]",
         ghost:
           "border-transparent bg-transparent hover:bg-secondary has-[input:focus-visible,textarea:focus-visible]:bg-card has-[input:focus-visible,textarea:focus-visible]:outline-ring-inset",
       },

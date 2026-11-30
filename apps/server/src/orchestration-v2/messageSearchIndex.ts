@@ -51,12 +51,11 @@ const foldApostrophes = (text: string) => `replace(replace(${text}, '’', '''')
 const readableText = (row: string) =>
   `COALESCE(${row}.search_text, json_extract(${row}.payload_json, '$.text'))`;
 
-// A file mention stores `__init__.py` as `[\_\_init\_\_.py](...)`; the index holds
-// such a link as its label reads, so search finds the name as typed. Links are read as
-// ThreadSearch's MARKDOWN_LINK reads them: an unescaped `[` must close, and an address
-// may hold balanced or backslash-escaped parentheses.
-const LINK_LABEL =
-  /!?\[((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\)/g;
+// The index holds a link as its label reads (`[\_\_init\_\_.py](...)` as `__init__.py`), as
+// ThreadSearch matches it. Per CommonMark a label may hold balanced brackets and escapes, and an
+// address balanced or escaped parentheses, spaces inside <...>, and a "title".
+export const MARKDOWN_LINK =
+  /(!?\[)((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))/g;
 // Sent file mentions write a label's brackets as &#91; and &#93;; older ones escaped them.
 const MARKDOWN_ESCAPE = /\\([!-/:-@[-`{-~])|&#9(1|3);/g;
 
@@ -67,8 +66,8 @@ const MARKDOWN_ESCAPE = /\\([!-/:-@[-`{-~])|&#9(1|3);/g;
  */
 export const readableSearchText = (text: string) => {
   const readable = assistantCitationsToPlainText(text).replace(
-    LINK_LABEL,
-    (link, label: string) => {
+    MARKDOWN_LINK,
+    (link, _open: string, label: string) => {
       const decoded = label.replace(
         MARKDOWN_ESCAPE,
         (_escape, char: string | undefined, code: string | undefined) =>

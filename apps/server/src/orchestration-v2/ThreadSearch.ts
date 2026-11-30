@@ -38,6 +38,7 @@ import { threadSearchPullRequests } from "@onicode/shared/threadPullRequests";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
+  MARKDOWN_LINK,
   messageSearchText,
   nonPlaceholderMessageCondition,
 } from "./messageSearchIndex.ts";
@@ -193,12 +194,10 @@ function buildMessageSearch(
   };
 }
 
-// A thread shows a link as its text, so in-thread find cannot reach a match
-// in the address; messages are matched as they read. A label may hold balanced
-// brackets and an address balanced or backslash-escaped parentheses, as CommonMark allows.
-const MARKDOWN_LINK =
-  /!?\[((?:\\.|[^\\[\]\n]|\[(?:\\.|[^\\[\]\n])*\])*)\]\((?:\\\S|[^()\s\\]|\([^()\s]*\))*\)/g;
-const linkText = (_link: string, label: string) => label.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+// A thread shows a link as its text, so in-thread find cannot reach a match in the address;
+// messages are matched as they read.
+const linkText = (_link: string, _open: string, label: string) =>
+  label.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
@@ -399,9 +398,9 @@ export class ThreadSearch extends Context.Service<
   }
 >()("onicode/orchestration-v2/ThreadSearch") {}
 
-// Rows a client gets per search: enough for the shown results without sending every match.
+// Title rows a client gets per search: the best ones, since a common word can match every thread.
+// Each message hit gets its row: lists show every hit, and the search already caps the hits.
 const OLDER_SETTLED_TITLE_ROWS = 15;
-const OLDER_SETTLED_MESSAGE_ROWS = 5;
 
 // Only the fields the palette scorer reads, so an interactive search does not decode payloads.
 const OlderSettledTitleRow = Schema.Struct({
@@ -747,10 +746,7 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
-    return [
-      ...titleIds,
-      ...messageCandidates.filter((id) => older.has(id)).slice(0, OLDER_SETTLED_MESSAGE_ROWS),
-    ];
+    return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
   });
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled });

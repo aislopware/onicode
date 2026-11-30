@@ -61,6 +61,8 @@ import {
   type EnvironmentMachineKind,
   type FilesystemBrowseEntry,
   ProjectId,
+  type ScopedThreadRef,
+  type TurnItemId,
   resolveEnvironmentMachineKind,
   SourceControlProviderKind,
 } from "@onicode/contracts";
@@ -84,6 +86,10 @@ import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
+import { waitForHandoffClone } from "../../state/projectClones";
+import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
@@ -1665,8 +1671,11 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
+  readonly handoff?: (ScopedThreadRef & { readonly turnItemId?: TurnItemId }) | undefined;
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
+  const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
@@ -1713,6 +1722,36 @@ export function AddProjectDestinationScreen(props: {
       return;
     }
     setError(null);
+    const handoff = props.handoff;
+    const targetId = environment.environmentId;
+    const move = async (projectId: ProjectId) => {
+      if (!handoff || !navigation.isFocused()) return;
+      if (threadHasQueuedMessages(scopedThreadKey(handoff.environmentId, handoff.threadId))) {
+        setError(
+          gt("A message is still waiting to send from this device. Send or discard it first."),
+        );
+        return;
+      }
+      const result = await startHandoff({
+        environmentId: handoff.environmentId,
+        input: {
+          threadId: handoff.threadId,
+          environmentId: targetId,
+          projectId,
+          ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+        },
+      });
+      if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause)));
+      else if (navigation.isFocused()) {
+        navigation.dispatch(StackActions.pop(handoff.turnItemId === undefined ? 2 : 1));
+      }
+    };
+    if (clonedProject !== null) {
+      setIsSubmitting(true);
+      await move(clonedProject);
+      setIsSubmitting(false);
+      return;
+    }
     const resolved = resolveAddProjectPath(
       {
         rawPath: pathInput,
@@ -1729,10 +1768,11 @@ export function AddProjectDestinationScreen(props: {
     const originRoute = getActiveRoute(navigation);
     setIsSubmitting(true);
     if (
-      await openExistingProject(await resolveHomePath(resolved.path), originRoute, {
+      !handoff &&
+      (await openExistingProject(await resolveHomePath(resolved.path), originRoute, {
         remoteUrl,
         prompt: prompt ?? null,
-      })
+      }))
     ) {
       setIsSubmitting(false);
       return;
@@ -1753,6 +1793,17 @@ export function AddProjectDestinationScreen(props: {
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
+      if (handoff) {
+        const clone = await waitForHandoffClone(environment.environmentId, projectId);
+        if (clone?.phase === "done") {
+          setClonedProject(projectId);
+          await move(projectId);
+        } else {
+          setError(clone?.error ?? gt("Could not start the clone."));
+        }
+        setIsSubmitting(false);
+        return;
+      }
       // Wait for the create event; the client store otherwise falls back to the project picker and loses clone controls.
       const project = await waitForProject(
         { environmentId: environment.environmentId, projectId },
@@ -1802,7 +1853,13 @@ export function AddProjectDestinationScreen(props: {
         <>
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
-            label={gt("Clone project")}
+            label={
+              clonedProject
+                ? gt("Move")
+                : props.handoff
+                  ? gt("Add project and move")
+                  : gt("Clone project")
+            }
             disabled={!canCloneProject || isBrowseNavigating || isSubmitting || !remoteUrl}
             onPress={submitPath}
             loading={isSubmitting}

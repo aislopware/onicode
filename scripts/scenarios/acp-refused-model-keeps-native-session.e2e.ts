@@ -45,6 +45,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     respond(id, { protocolVersion: 1, agentInfo: { name: "refusing-agent", version: "1.0.0" }, agentCapabilities: {}, authMethods: [] });
   } else if (method === "session/new") {
     respond(id, { sessionId, configOptions: [modelOption(true)] });
+    // Without it Onicode's probe waits seconds for commands, and the start finds no model-a yet.
+    update({ sessionUpdate: "available_commands_update", availableCommands: [] });
   } else if (method === "session/set_config_option") {
     respond(id, { configOptions: [modelOption(true)] });
   } else if (method === "session/prompt") {

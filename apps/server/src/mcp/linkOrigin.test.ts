@@ -16,6 +16,7 @@ import {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -48,6 +49,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
 // A linked environment's session drives this one's real orchestrator through
@@ -180,6 +182,8 @@ const layerTools = Layer.mergeAll(
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(PeerForwarding.PeerForwarding)({}),
       Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+      HandoffTestkit.layerUnused,
+      Layer.mock(ThreadImportService.ThreadImportService)({}),
       Layer.mock(PeerLinks.PeerLinks)({}),
       Layer.mock(ThreadSearch.ThreadSearch)({}),
       Layer.mock(RemoteDelegation.RemoteDelegation)({}),

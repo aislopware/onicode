@@ -202,7 +202,12 @@ export function PullRequestChecksPopover({
           <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}
       </PopoverTrigger>
-      <PopoverPopup align="start" width="md" side="bottom">
+      <PopoverPopup
+        align="start"
+        width="md"
+        side="bottom"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="mb-2">
           <PopoverHeader>
             <PopoverTitle>{presentation.label}</PopoverTitle>

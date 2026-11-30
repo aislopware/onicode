@@ -1,7 +1,10 @@
 import type { OlderSettledScope } from "@onicode/client-runtime/state/threads";
 import type { EnvironmentId } from "@onicode/contracts";
+import type { SnoozePresetSetting } from "@onicode/contracts/settings";
+import { useMessages } from "gt-react-native";
 import { useMemo, useSyncExternalStore } from "react";
 
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { keepMarked } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
@@ -10,10 +13,12 @@ import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
+  resolveThreadListV2SnoozePresetsByEnvironment,
   threadListInboxReturns,
   threadListV2LayoutTime,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
+import { useSystem24HourClock } from "./useMessageTimeFormatter";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -25,6 +30,26 @@ function useKeySet(newlineSeparatedKeys: string): ReadonlySet<string> {
     () => new Set(newlineSeparatedKeys.length === 0 ? [] : newlineSeparatedKeys.split("\n")),
     [newlineSeparatedKeys],
   );
+}
+
+export function useThreadListV2SnoozePresets(
+  settings: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
+  now: string,
+) {
+  const resolve = useMessages();
+  const locale = useFormattingLocale();
+  const is24Hour = useSystem24HourClock();
+  const minute = threadListMinute(now);
+  const presetsByEnvironment = useMemo(
+    () =>
+      resolveThreadListV2SnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
+    [settings, minute, resolve, locale, is24Hour],
+  );
+  return { locale, is24Hour, presetsByEnvironment };
+}
+
+function threadListMinute(now: string) {
+  return `${now.slice(0, 16)}:00.000Z`;
 }
 
 type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
@@ -224,7 +249,7 @@ export function useThreadListV2(input: {
         settledCount: layout.settledCount,
         settledShelfExpanded: input.settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
-        snoozeLabelNow: `${input.now.slice(0, 16)}:00.000Z`,
+        snoozeLabelNow: threadListMinute(input.now),
         snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,

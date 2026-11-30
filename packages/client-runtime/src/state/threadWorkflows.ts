@@ -7,6 +7,7 @@ import {
   type ProviderInstanceId,
 } from "@onicode/contracts";
 import { copySorted } from "@onicode/shared/Array";
+import { isSlashCommand } from "@onicode/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -32,6 +33,8 @@ export interface QueuedThreadRun {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
   readonly context?: Message["context"];
+  /** After Stop the server still moves a queued command first, but rejects a steer. */
+  readonly stopBlocksPromotion: boolean;
   /** Carries the attribution a sent message shows: automation or agent sender. */
   readonly message?: Message;
   /**
@@ -263,6 +266,7 @@ export function deriveThreadQueueWorkflowState(
     session === null || capabilities?.supportsNativeGoals === undefined
       ? undefined
       : { instanceId: session.providerInstanceId, supported: capabilities.supportsNativeGoals };
+  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const queuedRuns = copySorted(getUserQueuedThreadRuns(projection), compareQueuedRuns).map(
     (run) => {
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
@@ -291,6 +295,7 @@ export function deriveThreadQueueWorkflowState(
         text: message?.text ?? resolve(msg("Queued message")),
         attachments: message?.attachments ?? [],
         messageId: run.userMessageId,
+        stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
         ...(message?.context ? { context: message.context } : {}),
         ...(message ? { message } : {}),
       };
@@ -358,6 +363,7 @@ export function resolveQueuedRunSendNow(
   }
   const nativeGoal =
     !workflow.promoteSkipsCompaction && nativeGoals === true && parseGoalCommand(message) !== null;
+  if (queued.stopBlocksPromotion) return null;
   return canPromoteQueuedRun(
     nativeGoal ? { ...workflow, canPromoteToSteer: true } : workflow,
     queued.run,

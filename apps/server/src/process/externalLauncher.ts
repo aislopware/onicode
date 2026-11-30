@@ -850,7 +850,10 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   });
 
   if (launch.waitForExit) {
-    const exitCode = yield* spawner.exitCode(command).pipe(Effect.mapError(onError));
+    const exitCode = yield* spawner.exitCode(command).pipe(
+      Effect.mapError(onError),
+      Effect.catchDefect((cause) => Effect.fail(onError(cause))),
+    );
     if (exitCode !== 0) {
       return yield* onError(new Error(`${launch.command} exited with status ${exitCode}`));
     }
@@ -862,6 +865,8 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
     Effect.asVoid,
     Effect.scoped,
     Effect.mapError(onError),
+    // Node throws a missing command's ENOTDIR (PATH ending in a file) synchronously, as a defect.
+    Effect.catchDefect((cause) => Effect.fail(onError(cause))),
   );
 });
 

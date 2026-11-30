@@ -6077,6 +6077,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         body: "Body",
       });
       expect(ready.status).toBe("created");
+
+      // Labels go on a ready PR too, not only on a draft.
+      const labelled: Array<unknown> = [];
+      const withLabels = yield* makeManager({
+        providerScenario: { prListSequence: [[], [open]] },
+        pullRequests: {
+          setLabels: (input) => Effect.sync(() => void labelled.push(input)),
+        },
+      });
+      const labelledPr = yield* withLabels.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["bug"],
+      });
+      expect(labelledPr.labelsAdded).toBe(true);
+      expect(labelled).toMatchObject([{ number: 7, labels: ["bug"], applied: true }]);
     }),
   );
 
