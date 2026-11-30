@@ -5595,3 +5595,4 @@ de850b8a73	take	taken as is
 ed2e9d9a8f	take	taken as is
 65bd4737cf	skip	T3 Connect only: Onicode has no cloud link row (CloudLinkRow)
 5abb50eb36	skip	guest links only: Onicode removed the guest page
+71b92458bb	take	adopted upstream's trimAsciiWhitespace in sanitizeNewRefName and queries (retired Onicode's REF_WHITESPACE trim); kept Onicode's resolveNewBranchName for picker queries: it trims invisible Unicode edges (IME U+3000) a typed query cannot show, a tested choice from bd5eecacb1
