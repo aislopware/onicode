@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   type AuthMcpClientAccess,
   type ExecutionEnvironmentDescriptor,
+  type PushActivityRelayRequest,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -32,6 +33,7 @@ import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as PushNotifications from "../push/PushNotifications.ts";
 import * as PeerHttp from "./http.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -95,6 +97,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const wake = yield* Deferred.make<void>();
     const requested = yield* Ref.make<ReadonlyArray<string>>([]);
     const served = yield* Queue.unbounded<string>();
+    const relayed = yield* Ref.make<ReadonlyArray<PushActivityRelayRequest>>([]);
     const layerEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Ref.get(descriptor).pipe(Effect.map((current) => current.environmentId)),
       getDescriptor: Ref.get(descriptor),
@@ -127,7 +130,21 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const layerRoutes = Layer.mergeAll(
       HttpApiBuilder.layer(PeerTestApi).pipe(
         Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
-        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+        Layer.provide(
+          PeerHttp.layer.pipe(
+            Layer.provide(PeerClientPairing.layerIssuer),
+            // Every device chose this environment's card.
+            Layer.provide(
+              Layer.mock(PushNotifications.PushNotifications)({
+                registrationInfo: { environmentKey: "", gatewayUrls: [] },
+                acceptRelay: ({ request }) =>
+                  Ref.update(relayed, (seen) => [...seen, request]).pipe(
+                    Effect.as(request.deviceIds),
+                  ),
+              }),
+            ),
+          ),
+        ),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
         Layer.provide(TailnetAccess.layerUnavailable),
@@ -178,6 +195,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       requested,
       /** The path of each request once its handler finished. */
       served,
+      /** What linked environments asked its card to show. */
+      relayed,
       /** The sessions linking created there, which its Connections lists. */
       linkedSessions: auth
         .listSessions()

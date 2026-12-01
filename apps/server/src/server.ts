@@ -96,6 +96,7 @@ import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
+import * as PushActivityRelay from "./peer/PushActivityRelay.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
@@ -776,6 +777,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provideMerge(PushNotifications.layer),
+    // The same links the routes below use, by layer memoization.
+    Layer.provide(PushActivityRelay.layer.pipe(Layer.provide(PeerLinks.layer))),
     Layer.provide(PushGatewayClient.layer),
     Layer.provide(PushSigningKey.layer),
     Layer.provide(PushDevices.layer),

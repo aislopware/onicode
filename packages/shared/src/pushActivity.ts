@@ -104,21 +104,28 @@ const displayOrder = (a: AgentAwarenessState, b: AgentAwarenessState) =>
  * One environment's agents as a phone shows them, or null when there is nothing worth showing.
  * `expiresAt` is when finished work stops being worth showing with nothing running.
  */
+/** The threads a card shows: work under way, and results nobody has opened yet. */
+export function pushActivityShownStates(
+  states: ReadonlyArray<AgentAwarenessState>,
+  nowMs: number,
+): Array<AgentAwarenessState> {
+  return states
+    .filter(
+      (state) =>
+        !isTerminal(state.phase) ||
+        (!state.seen && nowMs - Date.parse(state.updatedAt) <= PUSH_TERMINAL_DISPLAY_MS),
+    )
+    .sort(displayOrder);
+}
+
 export function pushActivityState(input: {
   readonly title: string;
   readonly states: ReadonlyArray<AgentAwarenessState>;
   readonly nowMs: number;
 }): { readonly state: PushActivityState; readonly expiresAt: number | undefined } | null {
-  const active = input.states.filter((state) => !isTerminal(state.phase));
-  const finished = input.states
-    .filter(
-      (state) =>
-        isTerminal(state.phase) &&
-        !state.seen &&
-        input.nowMs - Date.parse(state.updatedAt) <= PUSH_TERMINAL_DISPLAY_MS,
-    )
-    .sort(newestFirst);
-  const shown = [...active, ...finished].sort(displayOrder);
+  const shown = pushActivityShownStates(input.states, input.nowMs);
+  const active = shown.filter((state) => !isTerminal(state.phase));
+  const finished = shown.filter((state) => isTerminal(state.phase)).sort(newestFirst);
   const newest = [...shown].sort(newestFirst)[0];
   if (newest === undefined) return null;
 

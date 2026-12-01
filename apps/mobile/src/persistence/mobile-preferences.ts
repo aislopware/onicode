@@ -139,6 +139,8 @@ const isWorkspaceSelections = Schema.is(WorkspaceSelections);
 export const AgentNotificationPreferences = Schema.Struct({
   enabled: Schema.Boolean,
   ...PushDevicePreferences.fields,
+  /** The environment whose card shows them all; absent for the first saved, null for one each. */
+  activityHub: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type AgentNotificationPreferences = typeof AgentNotificationPreferences.Type;
 const isAgentNotificationPreferences = Schema.is(AgentNotificationPreferences);

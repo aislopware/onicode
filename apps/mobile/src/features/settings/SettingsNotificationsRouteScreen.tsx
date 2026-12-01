@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { environmentCatalog } from "../../connection/catalog";
 import * as Dialog from "../../components/ui/Dialog";
 import type { MessageResolver } from "../../i18n/messages";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -23,6 +25,7 @@ import {
   sendAgentNotificationTest,
   type AgentAwarenessEnvironmentStatus,
 } from "../agent-awareness/agentAwareness";
+import { activityHubFor } from "../agent-awareness/pushRegistration";
 import {
   openAndroidLiveUpdateSettings,
   supportsAndroidLiveUpdateSettings,
@@ -152,6 +155,7 @@ export function SettingsNotificationsRouteScreen() {
   const setPermission = useAtomSet(notificationPermissionAtom);
   const status = useAtomValue(agentAwarenessStatusAtom);
   const { environments } = useEnvironments();
+  const saved = new Set(useAtomValue(environmentCatalog.catalogValueAtom).entries.keys());
 
   const ready = AsyncResult.isSuccess(preferencesResult);
   const preferences =
@@ -159,6 +163,12 @@ export function SettingsNotificationsRouteScreen() {
     DEFAULT_AGENT_NOTIFICATION_PREFERENCES;
   const available = status.unavailable === null;
   const enabled = available && preferences.enabled;
+
+  const activityHub = activityHubFor(preferences.activityHub, saved);
+  const hubChoices = [
+    ...environments.filter((environment) => saved.has(environment.environmentId)),
+    null,
+  ];
 
   const save = (patch: Partial<AgentNotificationPreferences>) =>
     savePreferences({ agentNotifications: { ...preferences, ...patch } });
@@ -229,6 +239,25 @@ export function SettingsNotificationsRouteScreen() {
             />
           ) : null}
         </SettingsSection>
+        {available && preferences.activity && saved.size > 1 ? (
+          <>
+            <SettingsSection title={gt("Show every environment on one card")}>
+              {hubChoices.map((environment, index) => (
+                <ListChoiceRow
+                  key={environment?.environmentId ?? "separate"}
+                  label={environment?.label ?? gt("One card per environment")}
+                  selected={(environment?.environmentId ?? undefined) === activityHub}
+                  separated={index > 0}
+                  disabled={!ready}
+                  onPress={() => void save({ activityHub: environment?.environmentId ?? null })}
+                />
+              ))}
+            </SettingsSection>
+            <Text className="px-2 text-sm text-foreground-muted">
+              <T>An environment joins the chosen card once it is linked to that one.</T>
+            </Text>
+          </>
+        ) : null}
         <SettingsSection title={gt("Notify me about")}>
           {KINDS.map((kind) => (
             <SettingsSwitchRow

@@ -49,8 +49,13 @@ decides what each registered device should see.
   finished for a moment between runs, so a move to finished waits five seconds for a contradiction.
   A result already seen when it is confirmed sends no alert: clients record a visit only while a
   person is at them, so someone watched it finish.
-- **One activity per environment.** The gateway cannot merge across environments, since it keeps
-  nothing, so each environment owns one Live Activity or ongoing notification on each device.
+- **One card can show every environment, through the one the device chose.** The gateway keeps
+  nothing, so it cannot merge environments, and the app cannot from the background. A device
+  names one environment (`activityHub`); every other environment linked to it hands its threads
+  over the link, and ends its own card for that device while that one says it shows them. They
+  resend every few minutes and leave the card when they go quiet, as a laptop asleep does, and
+  one that cannot reach the chosen environment shows its own card. Alerts stay with each
+  environment, which alone knows when a thread was seen.
 - **A Live Activity is started by push once per card, and again after eight hours.** A card
   stays up while it shows results, so work that comes back updates it instead of starting
   another: iOS budgets push-to-start, each start needs the app to register the new card's token,

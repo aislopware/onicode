@@ -10,6 +10,8 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as PushNotifications from "../push/PushNotifications.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 
 // The response is a credential.
@@ -29,48 +31,81 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const issuer = yield* PeerClientPairing.PeerClientPairingIssuer;
-    return handlers.handle(
-      "clientPairing",
-      Effect.fn("environment.peerLink.clientPairing")(function* (args) {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        yield* noStore;
-        // A browser never holds a link's token; refuse one before reading credentials, as `/mcp` does.
-        if (request.headers.origin !== undefined) {
-          return yield* new EnvironmentHttpForbiddenError({
-            message: "This route does not accept browser requests.",
-          });
-        }
-        const caller = yield* auth.authenticateMcpClient(request).pipe(
-          Effect.mapError((error) =>
-            EnvironmentAuth.isServerAuthCredentialError(error)
-              ? new EnvironmentHttpUnauthorizedError({
-                  message: "Only a linked environment's session is accepted here.",
-                })
-              : new EnvironmentHttpInternalServerError({
-                  message: "The session could not be checked.",
-                }),
-          ),
-        );
-        return yield* issuer.issue(caller, args.payload).pipe(
-          Effect.catchTags({
-            PeerClientPairingRefused: (error) =>
-              Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
-          }),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
-            Effect.logError("Could not mint a client pairing for a linked environment.", {
-              cause,
-            }).pipe(
-              Effect.andThen(
-                Effect.fail(
+    const push = yield* PushNotifications.PushNotifications;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    /** A linked environment's own session, as `/mcp` admits one. */
+    const linkCaller = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      // A browser never holds a link's token; refuse one before reading credentials, as `/mcp` does.
+      if (request.headers.origin !== undefined) {
+        return yield* new EnvironmentHttpForbiddenError({
+          message: "This route does not accept browser requests.",
+        });
+      }
+      return yield* auth.authenticateMcpClient(request).pipe(
+        Effect.mapError((error) =>
+          EnvironmentAuth.isServerAuthCredentialError(error)
+            ? new EnvironmentHttpUnauthorizedError({
+                message: "Only a linked environment's session is accepted here.",
+              })
+            : new EnvironmentHttpInternalServerError({
+                message: "The session could not be checked.",
+              }),
+        ),
+      );
+    });
+    return handlers
+      .handle(
+        "pushActivity",
+        Effect.fn("environment.peerLink.pushActivity")(function* (args) {
+          const caller = yield* linkCaller;
+          const enabled = yield* settings.getSettings.pipe(
+            Effect.map((current) => current.linkedEnvironmentsEnabled),
+            Effect.orElseSucceed(() => false),
+          );
+          if (!caller.peerLink || !enabled) {
+            return yield* new EnvironmentHttpForbiddenError({
+              message: "Only a linked environment's session is accepted here.",
+            });
+          }
+          const covered = yield* push
+            .acceptRelay({ sender: caller.sessionId, request: args.payload })
+            .pipe(
+              Effect.mapError(
+                () =>
                   new EnvironmentHttpInternalServerError({
-                    message: "The pairing could not be created.",
+                    message: "The devices could not be read.",
                   }),
+              ),
+            );
+          return { covered };
+        }),
+      )
+      .handle(
+        "clientPairing",
+        Effect.fn("environment.peerLink.clientPairing")(function* (args) {
+          yield* noStore;
+          const caller = yield* linkCaller;
+          return yield* issuer.issue(caller, args.payload).pipe(
+            Effect.catchTags({
+              PeerClientPairingRefused: (error) =>
+                Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+            }),
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
+              Effect.logError("Could not mint a client pairing for a linked environment.", {
+                cause,
+              }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new EnvironmentHttpInternalServerError({
+                      message: "The pairing could not be created.",
+                    }),
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-      }),
-    );
+          );
+        }),
+      );
   }),
 );

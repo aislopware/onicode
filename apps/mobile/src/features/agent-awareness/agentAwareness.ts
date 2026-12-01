@@ -41,6 +41,7 @@ import { makePushGatewayClient, pushGatewayUrl } from "./pushGateway";
 import {
   grantIsFresh,
   makePushRegistrar,
+  activityHubFor,
   planPushSync,
   type EnvironmentPushStatus,
   type PushRegistrar,
@@ -285,7 +286,9 @@ const syncAll = Effect.fn("AgentAwareness.syncAll")(function* (input: Context) {
     ),
     Effect.orElseSucceed(() => null),
   );
-  const { enabled: _enabled, ...devicePreferences } = preferences;
+  const { enabled: _enabled, activityHub: choice, ...shared } = preferences;
+  const activityHub = activityHubFor(choice, environments.saved);
+  const devicePreferences = activityHub === undefined ? shared : { ...shared, activityHub };
   for (const environmentId of plan.sync) {
     const prepared = lastPrepared.get(environmentId);
     if (!prepared) {
