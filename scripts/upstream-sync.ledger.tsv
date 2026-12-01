@@ -5671,3 +5671,4 @@ d7a0bf6323	take	adapted: kept Onicode's read-branch push source (covers upstream
 aea941a36e	take	taken as is
 18757dfdb2	take	taken as is; web-only marking (mobile renders images through its own markdown path)
 0be7a2acfc	take	fix(server): keep branch names when moving threads (#46365)
+ac7ad7c5c4	take	fix(web): terminal links drop sentence punctuation before a closing bracket (#46368)
