@@ -17,6 +17,12 @@ export type BootSplashRequest =
       readonly unit: number;
       readonly reducedMotion: boolean;
     }
+  | {
+      readonly type: "resize";
+      readonly width: number;
+      readonly height: number;
+      readonly unit: number;
+    }
   | { readonly type: "mounted" };
 export type BootSplashEvent = "painted" | "done";
 
@@ -27,17 +33,29 @@ const SETTLED_HOLD_MS = 166;
 
 const emit = (event: BootSplashEvent) => self.postMessage(event);
 let onMounted = () => {};
+let onResize = (_size: { width: number; height: number; unit: number }) => {};
 let mounted = false;
 
 function play(canvas: OffscreenCanvas, unit: number, reducedMotion: boolean) {
   const context = canvas.getContext("2d");
   if (!context) return emit("done");
-  const { width, height } = canvas;
-  const scene = createOniSplashScene({ width, height, unit });
-  const image = context.createImageData(width, height);
-  const pixels = new Uint32Array(image.data.buffer);
+  let { width, height } = canvas;
+  let scene = createOniSplashScene({ width, height, unit });
+  let image = context.createImageData(width, height);
+  let pixels = new Uint32Array(image.data.buffer);
   let drawn = false;
+  let shown = oniSplashSettled();
+  onResize = (size) => {
+    ({ width, height } = size);
+    canvas.width = width;
+    canvas.height = height;
+    scene = createOniSplashScene(size);
+    image = context.createImageData(width, height);
+    pixels = new Uint32Array(image.data.buffer);
+    if (drawn) draw(shown);
+  };
   const draw = (frame: OniSplashFrame) => {
+    shown = frame;
     for (let y = 0, i = 0; y < height; y += 1)
       for (let x = 0; x < width; x += 1, i += 1) pixels[i] = scene.pixel(x, y, frame);
     context.putImageData(image, 0, 0);
@@ -94,6 +112,7 @@ function play(canvas: OffscreenCanvas, unit: number, reducedMotion: boolean) {
 self.addEventListener("message", (event: MessageEvent<BootSplashRequest>) => {
   const request = event.data;
   if (request.type === "start") return play(request.canvas, request.unit, request.reducedMotion);
+  if (request.type === "resize") return onResize(request);
   mounted = true;
   onMounted();
 });

@@ -4,7 +4,7 @@ The brand is pixel art, and its source is code:
 
 - `packages/shared/src/oniMark.ts`: the oni and the wordmark.
 - `packages/shared/src/oniSplashScene.ts`: the splash landscape, which the desktop app draws live.
-- `scripts/lib/pixel-brand.ts`: the app icon, with hand-drawn 32, 24, and 16 px versions.
+- `scripts/lib/pixel-brand.ts`: the app icon, with simplified 64, 32, 24, and 16 px versions.
 
 `vp run icons:export` draws every tracked image from those: the desktop, iOS, and Android icons, the
 Windows ICO, the layers of the two Icon Composer projects, the mobile splash image and its scene

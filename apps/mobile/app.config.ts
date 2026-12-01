@@ -32,9 +32,9 @@ const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 // The icon's scene, with the bleed Android masks; the colour only shows if the image fails to load.
 const androidAdaptiveBackgroundImage = "./assets/android-icon-background.png";
-const ICON_SKY = "#B7014D";
+const ICON_SKY = "#E55D7E";
 // `ONI_SPLASH_COLORS.hidden`, which the in-app splash blooms out of.
-const SPLASH_BACKDROP = "#3F032C";
+const SPLASH_BACKDROP = "#C6375C";
 
 if (
   isIosPersonalTeamBuild &&

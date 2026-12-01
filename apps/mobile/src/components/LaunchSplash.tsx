@@ -222,6 +222,7 @@ export function LaunchSplash(props: {
             <OniWordmark
               color={ONI_SPLASH_COLORS.word}
               mutedColor={ONI_SPLASH_COLORS.wordMuted}
+              dotColor={ONI_SPLASH_COLORS.dot}
               unit={WORD_CELL}
             />
           </Animated.View>

@@ -48,101 +48,71 @@ export function roundCorners(source: Raster, radius: number): Raster {
 export const rasterBytes = (source: Raster) =>
   Buffer.from(source.data.buffer, source.data.byteOffset, source.data.byteLength);
 
-const hex = (value: string) =>
-  packRgb([
-    Number.parseInt(value.slice(1, 3), 16),
-    Number.parseInt(value.slice(3, 5), 16),
-    Number.parseInt(value.slice(5, 7), 16),
-  ]);
-
 const triangle = (value: number) => Math.abs((((value % 2) + 2) % 2) - 1);
-type Rgb = readonly [number, number, number];
-const mix = (from: Rgb, to: Rgb, amount: number) =>
-  packRgb([
-    Math.round(from[0] + (to[0] - from[0]) * amount),
-    Math.round(from[1] + (to[1] - from[1]) * amount),
-    Math.round(from[2] + (to[2] - from[2]) * amount),
-  ]);
 
-export const ICON_GRID = 64;
-/** Where the oni sits in the 64-px icon, and its cell size there. */
-export const ICON_ONI = { x: 18, y: 28, unit: 2 } as const;
+export const ICON_GRID = 128;
+/** Where the oni sits in the 128-px icon, and its cell size there: 62% of the tile, dead centre. */
+const ICON_ONI = { x: 24, y: 30, unit: 5 } as const;
 
-// The splash's sunset at icon size: a bright sky, so the icon holds its own beside other apps'.
-const BANDS = 7;
-const HORIZON = 46;
-const SKY_RGB = oniSkyBands(BANDS);
-const SKY = SKY_RGB.map(packRgb);
+// The landscape is drawn on a 64-cell grid, 2 px per cell at full size, so it reads finer than the
+// oni. Only low rolling hills sit behind the oni: a peak there would echo its horns and swallow it.
+const SCENE = { crest: 50, horizon: 43 } as const;
+const BANDS = 6;
+const SKY = oniSkyBands(BANDS).map(packRgb);
 const WHITE = packRgb(C.white);
 const INK = packRgb(C.ink);
-// A silhouette: the splash's red gate would be lost against the orange horizon at this size.
-const GATE = hex("#550436");
-const RIDGE = packRgb(C.ridge);
-const HAZE = mix(C.ridge, SKY_RGB[BANDS - 1]!, 0.4);
-const RIDGE_FAR = packRgb(C.ridgeFar);
+const HILLS = packRgb(C.mountain[0]);
+const HILLS_EDGE = packRgb(C.snow[1]);
+const RIDGE = packRgb(C.ridgeFar);
 const HILL = packRgb(C.hill);
 const RIM = packRgb(C.rim);
-const MOUNTAIN = C.mountain.map(packRgb);
-const SNOW = C.snow.map(packRgb);
-const PEAK = { x: 47, y: 11, slope: 36 / 30 ** 0.85 } as const;
-const SNOW_TONGUES = [0, 1, 3, 2, 0, 2, 4, 1];
-const TORII = [
-  "#########",
-  ".#######.",
-  "..#...#..",
-  ".#######.",
-  "..#...#..",
-  "..#...#..",
-  "..#...#..",
-];
+const SUN = packRgb(C.sun);
+const HALO = packRgb(C.halo);
+const ICON_SUN = { x: 12, y: 13.5, r: 5.7 } as const;
 
-const nearY = (x: number) => 56 + Math.round(((x - 34) / 32) ** 2 * 6);
-const ridgeFarY = (x: number) =>
-  52 - Math.round(3.5 * triangle(x * 0.045 + 1.3) + triangle(x * 0.13));
+const groundY = (x: number) => SCENE.crest + Math.round(((x + 0.5 - 32) / 32) ** 2 * 6);
 const ridgeY = (x: number) =>
-  47 - Math.round(5 * triangle(x * 0.03 + 0.25) + 2 * triangle(x * 0.09 + 0.9));
-const peakY = (x: number) =>
-  PEAK.y + Math.round(PEAK.slope * Math.max(0, Math.abs(x - PEAK.x) - 1) ** 0.85);
-const TORII_X = 5;
-const TORII_Y = ridgeFarY(9) - TORII.length + 1;
+  SCENE.crest - 4 - Math.round(3.5 * triangle(x * 0.057 + 0.3) + 1.2 * triangle(x * 0.155));
+const hillsY = (x: number) =>
+  SCENE.horizon -
+  5 -
+  Math.round(5 * triangle((x + 0.5) / 29 + 0.55) + 2 * triangle(x * 0.17 + 0.4));
 
-/** The oni alone on the icon's grid; clear elsewhere. */
-export function iconOniPixel(x: number, y: number) {
-  const cellX = Math.floor((x - ICON_ONI.x) / ICON_ONI.unit);
-  const cellY = Math.floor((y - ICON_ONI.y) / ICON_ONI.unit);
-  const cell = ONI_MARK_ROWS[cellY]?.[cellX];
-  return cell === "#" ? WHITE : cell === "e" ? INK : 0;
-}
-
-/**
- * The icon's landscape. It is defined past the 64-px tile too, which is the bleed Android's
- * adaptive icon needs around the part it shows.
- */
-export function iconScenePixel(x: number, y: number) {
-  const ground = nearY(x);
-  if (y >= ground) return y === ground ? RIM : HILL;
-  if (TORII[y - TORII_Y]?.[x - TORII_X] === "#") return GATE;
-  if (y >= ridgeFarY(x)) return RIDGE_FAR;
-  const ridge = ridgeY(x);
-  if (y >= ridge) return y - ridge > 1 && oniBayer(x, y) < (y - ridge - 1) / 7 ? HAZE : RIDGE;
-  const slope = peakY(x);
-  if (y >= slope) {
-    const depth = y - PEAK.y;
-    const lit = x < PEAK.x - depth * 0.12 ? 0 : 1;
-    const tongue = SNOW_TONGUES[x & 7]!;
-    return y - slope < 3 + tongue && depth < 10 + tongue ? SNOW[lit]! : MOUNTAIN[lit]!;
-  }
-  const position = Math.max(0, Math.min(0.999, y / HORIZON)) * BANDS;
+function skyPixel(x: number, y: number, horizon: number) {
+  const position = Math.max(0, Math.min(0.999, y / horizon)) * BANDS;
   const index = Math.floor(position);
   const blend = position - index;
   return SKY[
-    Math.min(BANDS - 1, index + (blend > 0.6 && oniBayer(x, y) < (blend - 0.6) / 0.4 ? 1 : 0))
+    Math.min(BANDS - 1, index + (blend > 0.65 && oniBayer(x, y) < (blend - 0.65) / 0.35 ? 1 : 0))
   ]!;
 }
 
+function oniPixel(x: number, y: number, left: number, top: number, unit: number) {
+  if (x < left || y < top) return 0;
+  const cell = ONI_MARK_ROWS[Math.floor((y - top) / unit)]?.[Math.floor((x - left) / unit)];
+  return cell === "#" ? WHITE : cell === "e" ? INK : 0;
+}
+
+/** The landscape on its 64-cell grid. It is defined past the tile, for Android's adaptive bleed. */
+function sceneCell(x: number, y: number) {
+  const ground = groundY(x);
+  if (y >= ground) return y === ground ? RIM : HILL;
+  if (y >= ridgeY(x)) return RIDGE;
+  const hills = hillsY(x);
+  if (y >= hills) return y === hills ? HILLS_EDGE : HILLS;
+  const fromSun = Math.hypot(x + 0.5 - ICON_SUN.x, y + 0.5 - ICON_SUN.y);
+  if (fromSun <= ICON_SUN.r) return SUN;
+  if (fromSun <= ICON_SUN.r + 2.5 && oniBayer(x, y) < 0.5) return HALO;
+  return skyPixel(x, y, SCENE.horizon);
+}
+
+/** The oni alone on the icon's grid; clear elsewhere. */
+export const iconOniPixel = (x: number, y: number) =>
+  oniPixel(x, y, ICON_ONI.x, ICON_ONI.y, ICON_ONI.unit);
+export const iconScenePixel = (x: number, y: number) => sceneCell(x >> 1, y >> 1);
 export const iconPixel = (x: number, y: number) => iconOniPixel(x, y) || iconScenePixel(x, y);
 
-/** The 64-px icon as an SVG: one path of horizontal runs per colour. */
+/** The icon as an SVG: one path of horizontal runs per colour. */
 export function iconSvg() {
   const paths = new Map<number, string>();
   for (let y = 0; y < ICON_GRID; y += 1) {
@@ -164,57 +134,39 @@ export function iconSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ICON_GRID} ${ICON_GRID}" shape-rendering="crispEdges">${body}</svg>`;
 }
 
-// Below 64 px the scene turns to noise, so the two small sizes are drawn by hand: the sky's bands,
-// a strip of ground, and the oni as large as it fits.
-const ICON_32_COLORS: Record<string, number> = {
-  a: SKY[0]!,
-  b: SKY[1]!,
-  c: SKY[3]!,
-  d: WHITE,
-  e: SKY[5]!,
-  f: INK,
-  g: RIDGE,
-  h: RIM,
-  i: HILL,
-};
-const ICON_32_ROWS = [
-  ...Array.from({ length: 5 }, () => "a".repeat(32)),
-  ...Array.from({ length: 5 }, () => "b".repeat(32)),
-  "cccccccccccccccccccccccccccccccc",
-  "cccccccccccccccccccccccccccccccc",
-  "cccccccccccccdccccdccccccccccccc",
-  "ccccccccccccddccccddcccccccccccc",
-  "cccccccccccddddddddddccccccccccc",
-  "eeeeeeeeeeddddddddddddeeeeeeeeee",
-  "eeeeeeeeeddddddddddddddeeeeeeeee",
-  "eeeeeeeeddddddddddddddddeeeeeeee",
-  "eeeeeeeedddffddddddffdddeeeeeeee",
-  "eeeeeeeeddfddfddddfddfddeeeeeeee",
-  "ggggggggddddddddddddddddgggggggg",
-  "ggggggggddddddddddddddddgggggggg",
-  "gggggggggddddddddddddddggggggggg",
-  "gggggggggddddddddddddddggggggggg",
-  "ggggggggggddddddddddddgggggggggg",
-  "ggggggggggggddddddddgggggggggggg",
-  "gggggggggghhhhhhhhhhhhhggggggggg",
-  "ggggghhhhhiiiiiiiiiiiiihhhhhgggg",
-  "gghhhiiiiiiiiiiiiiiiiiiiiiiihhhg",
-  "hhiiiiiiiiiiiiiiiiiiiiiiiiiiiiih",
-  "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
-  "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
-];
-export const icon32 = () => raster(32, 32, (x, y) => ICON_32_COLORS[ICON_32_ROWS[y]![x]!]!);
+/** 64 px: the landscape at 1 px per cell and the oni at 2. */
+export const icon64 = () =>
+  raster(64, 64, (x, y) => oniPixel(x, y, 16, SCENE.crest - 28, 2) || sceneCell(x, y));
 
-// 24 px: the 32-px drawing's bands and ground, four rows each, behind the full mark.
-const ICON_24_BANDS = ["a", "b", "c", "e", "g"].map((key) => ICON_32_COLORS[key]!);
-export const icon24 = () =>
-  raster(24, 24, (x, y) => {
-    const cell = ONI_MARK_ROWS[y - 7]?.[x - 4];
+// Below 64 px the hills turn to noise, so the small sizes keep the sky's bands, a strip of ground,
+// a dot of sun where there is room, and the oni as large as it fits.
+function smallIcon(
+  size: number,
+  oni: { readonly rows: ReadonlyArray<string>; readonly x: number; readonly y: number },
+  crest: number,
+  sun: ReadonlyArray<readonly [number, number]>,
+) {
+  const bands = [SKY[0]!, SKY[2]!, SKY[3]!, SKY[5]!];
+  return raster(size, size, (x, y) => {
+    const cell = oni.rows[y - oni.y]?.[x - oni.x];
     if (cell === "#") return WHITE;
-    if (cell === "e") return ICON_32_COLORS.f!;
-    if (y >= 21) return ICON_32_COLORS[y === 21 ? "h" : "i"]!;
-    return ICON_24_BANDS[Math.min(4, y >> 2)]!;
+    if (cell === "e") return INK;
+    if (y >= crest) return y === crest ? RIM : HILL;
+    if (y === crest - 1) return RIDGE;
+    if (sun.some(([sunX, sunY]) => sunX === x && sunY === y)) return SUN;
+    return bands[Math.min(3, Math.floor((y / (crest - 1)) * 4))]!;
   });
+}
+
+const SMALL_SUN = [
+  [5, 4],
+  [4, 5],
+  [5, 5],
+  [6, 5],
+  [5, 6],
+] as const;
+export const icon32 = () => smallIcon(32, { rows: ONI_MARK_ROWS, x: 8, y: 9 }, 23, SMALL_SUN);
+export const icon24 = () => smallIcon(24, { rows: ONI_MARK_ROWS, x: 4, y: 6 }, 20, []);
 
 // 12 wide: closed-arc eyes do not survive under 16 px, bar eyes do.
 const MICRO_ROWS = [
@@ -229,15 +181,7 @@ const MICRO_ROWS = [
   ".##########.",
   "..########..",
 ];
-const ICON_16_BANDS = [SKY[0]!, SKY[2]!, SKY[4]!, RIDGE];
-export const icon16 = () =>
-  raster(16, 16, (x, y) => {
-    const cell = MICRO_ROWS[y - 4]?.[x - 2];
-    if (cell === "#") return WHITE;
-    if (cell === "e") return INK;
-    if (y >= 14) return HILL;
-    return ICON_16_BANDS[y < 5 ? 0 : y < 8 ? 1 : y < 11 ? 2 : 3]!;
-  });
+export const icon16 = () => smallIcon(16, { rows: MICRO_ROWS, x: 2, y: 4 }, 14, []);
 
 /** The mark on a clear canvas, `unit` pixels per cell, centred. Eyes are inked or left as holes. */
 export function markRaster(size: number, unit: number, eyes: "ink" | "hole", body = WHITE) {

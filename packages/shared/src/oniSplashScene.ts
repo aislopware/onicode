@@ -58,13 +58,14 @@ function oniHash(x: number, y: number) {
 }
 const triangle = (value: number) => Math.abs((((value % 2) + 2) % 2) - 1);
 
-// Hues keep rising past 360 so a blend between two keys never crosses green or blue.
+// A high-key sunset, coral to apricot. The sky stays mid-light where the white oni stands in front
+// of it: a pale horizon would swallow the mark.
 const SKY_KEYS: ReadonlyArray<Oklch> = [
-  [0.5, 0.2, 368],
-  [0.6, 0.23, 378],
-  [0.68, 0.21, 392],
-  [0.75, 0.18, 410],
-  [0.82, 0.16, 428],
+  [0.66, 0.17, 8],
+  [0.71, 0.16, 22],
+  [0.76, 0.15, 38],
+  [0.81, 0.13, 55],
+  [0.86, 0.11, 72],
 ];
 
 export function oniSkyBands(count: number): Rgb[] {
@@ -83,19 +84,21 @@ export function oniSkyBands(count: number): Rgb[] {
 }
 
 export const ONI_SCENE_COLORS = {
-  red: [255, 45, 85],
   white: [255, 255, 255],
-  ink: oklchToRgb([0.2, 0.06, 340]),
-  ridge: oklchToRgb([0.47, 0.19, 372]),
-  ridgeFar: oklchToRgb([0.36, 0.15, 358]),
-  hill: oklchToRgb([0.25, 0.1, 345]),
-  rim: oklchToRgb([0.36, 0.13, 350]),
-  mountain: [oklchToRgb([0.44, 0.15, 345]), oklchToRgb([0.31, 0.12, 318])],
-  snow: [oklchToRgb([0.96, 0.03, 80]), oklchToRgb([0.8, 0.08, 40])],
+  ink: oklchToRgb([0.25, 0.06, 340]),
+  torii: oklchToRgb([0.6, 0.22, 20]),
+  ridge: oklchToRgb([0.71, 0.11, 348]),
+  ridgeFar: oklchToRgb([0.64, 0.15, 2]),
+  hill: oklchToRgb([0.56, 0.18, 10]),
+  rim: oklchToRgb([0.66, 0.17, 15]),
+  mountain: [oklchToRgb([0.75, 0.08, 338]), oklchToRgb([0.66, 0.1, 312])],
+  snow: [oklchToRgb([0.99, 0.01, 90]), oklchToRgb([0.92, 0.04, 40])],
+  sun: oklchToRgb([0.98, 0.05, 95]),
+  halo: oklchToRgb([0.92, 0.1, 85]),
 } as const satisfies Record<string, Rgb | ReadonlyArray<Rgb>>;
 
 const C = ONI_SCENE_COLORS;
-const RED = packRgb(C.red);
+const TORII_COLOR = packRgb(C.torii);
 const WHITE = packRgb(C.white);
 const INK = packRgb(C.ink);
 const RIDGE = packRgb(C.ridge);
@@ -104,21 +107,27 @@ const HILL = packRgb(C.hill);
 const RIM = packRgb(C.rim);
 const MOUNTAIN = C.mountain.map(packRgb);
 const SNOW = C.snow.map(packRgb);
-const FOREGROUND = [0.025, 0.05, 0.075].map((drop) => color([0.25 - drop * 1.6, 0.09, 345]));
-const FAR_PEAK = color([0.52, 0.18, 358]);
-const SUN = color([0.97, 0.07, 95]);
-const HALO = color([0.88, 0.15, 75]);
-const MIST = [color([0.8, 0.15, 45]), color([0.7, 0.19, 25])];
-const FIREFLY = color([0.92, 0.13, 98]);
-const FIREFLY_DIM = color([0.5, 0.1, 80]);
-const CREAM_RGB = oklchToRgb([0.96, 0.03, 70]);
+const FOREGROUND = [0, 1, 2].map((step) =>
+  color([0.52 - step * 0.03, 0.17 - step * 0.01, 8 - step * 2]),
+);
+const FAR_PEAK = color([0.76, 0.1, 350]);
+const SUN = packRgb(C.sun);
+const HALO = packRgb(C.halo);
+const MIST = [color([0.9, 0.07, 60]), color([0.84, 0.1, 40])];
+const FIREFLY = color([0.97, 0.1, 98]);
+const FIREFLY_DIM = color([0.75, 0.1, 60]);
+const CREAM_RGB = oklchToRgb([0.99, 0.01, 90]);
 const CREAM = packRgb(CREAM_RGB);
-const MUTED = packRgb(mixRgb(CREAM_RGB, C.hill, 0.46));
+const MUTED_RGB = oklchToRgb([0.84, 0.06, 20]);
+const MUTED = packRgb(MUTED_RGB);
+// The i's dot takes the sun's yellow here: brand red vanishes into the red hill under the word.
+const DOT_RGB = oklchToRgb([0.93, 0.15, 92]);
+const DOT = packRgb(DOT_RGB);
 
 const hex = (rgb: Rgb) => `#${rgb.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
 
 // What the scene blooms out of, and so the first frame every surface paints before it: the hill's
-// wine. A dark colour of the scene's own reads as a held breath, where brand red read as loud.
+// colour. A colour of the scene's own reads as a held breath, where brand red read as loud.
 const HIDDEN_RGB = C.hill;
 const HIDDEN = packRgb(HIDDEN_RGB);
 
@@ -127,7 +136,8 @@ export const ONI_SPLASH_COLORS = {
   hidden: hex(HIDDEN_RGB),
   eye: hex(C.ink),
   word: hex(CREAM_RGB),
-  wordMuted: hex(mixRgb(CREAM_RGB, C.hill, 0.46)),
+  wordMuted: hex(MUTED_RGB),
+  dot: hex(DOT_RGB),
 } as const;
 
 const TORII = [
@@ -322,7 +332,7 @@ export function createOniSplashScene(input: {
     if (y >= groundY) return y === groundY ? RIM : HILL;
     const cellX = Math.floor((x - toriiX) / u);
     const cellY = Math.floor((y - toriiY - s.near) / u);
-    if (x >= toriiX && y >= toriiY + s.near && TORII[cellY]?.[cellX] === "#") return RED;
+    if (x >= toriiX && y >= toriiY + s.near && TORII[cellY]?.[cellX] === "#") return TORII_COLOR;
     return 0;
   }
 
@@ -383,7 +393,7 @@ export function createOniSplashScene(input: {
     const cellY = Math.floor((y - wordY) / wordUnit);
     if (cellY >= word.length || cellX >= wordWidth || cellX >= s.wordColumns) return 0;
     const cell = word[cellY]![cellX];
-    return cell === "#" ? CREAM : cell === "m" ? MUTED : cell === "d" ? RED : 0;
+    return cell === "#" ? CREAM : cell === "m" ? MUTED : cell === "d" ? DOT : 0;
   }
 
   // The reveal and the dissolve step in 2-px cells so they read as one material with the mark.
