@@ -5675,3 +5675,4 @@ ac7ad7c5c4	take	fix(web): terminal links drop sentence punctuation before a clos
 d09e11ab9e	take	test moved to settingsScopeNavigation.browser.test.ts
 c8b4d90391	take	fix(server): a symlink loop in an Antigravity skills folder no longer fails skill discovery (#46375)
 c4afcda4a5	take	test conflict: merged imports; queuedEditInput(target, promptRef) -> stashInput since Onicode's helper takes the queued message
+ca38eab688	take	kept Onicode's watchDirectoryPath (no per-path 1s probe, as in 69f1d31f80/2aec607976): the folder watch recovers through pollUnreportedChanges on the folder and definition-file identity, which re-registers the watches and rescans; a failed watch rescans once; dropped upstream's directoryMissing Ref (a missing folder reads as its own identity); upstream's tests taken unchanged

@@ -32,6 +32,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { pollUnreportedChanges, watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text } from "./labels.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
@@ -352,6 +353,32 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     if (!(yield* fileSystem.exists(directory))) return [];
     return (yield* fileSystem.readDirectory(directory)).toSorted();
   });
+  const statIdentity = (entry: string) =>
+    Effect.map(
+      fileSystem.stat(entry),
+      (info) =>
+        `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`,
+    );
+  /** The folder and each definition file in it, which the poll compares with the last read. */
+  const folderIdentity = Effect.gen(function* () {
+    const folder = yield* statIdentity(directory);
+    const names = single
+      ? [path.basename(target)]
+      : (yield* fileSystem.readDirectory(directory))
+          .filter((name) => DEFINITION_FILE.test(name))
+          .toSorted();
+    const files = yield* Effect.forEach(
+      names,
+      (name) =>
+        statIdentity(path.join(directory, name)).pipe(
+          Effect.map((identity) => `${name}:${identity}`),
+          Effect.orElseSucceed(() => name),
+        ),
+      { concurrency: 8 },
+    );
+    return [folder, ...files].join("\n");
+  }).pipe(Effect.orElseSucceed(() => "missing"));
+  const readIdentity = yield* SubscriptionRef.make(yield* folderIdentity);
   const definitionNames = (all: ReadonlyArray<string>) =>
     all.filter((entry) => DEFINITION_FILE.test(entry));
   const names = Effect.map(entries, definitionNames);
@@ -435,6 +462,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let retryLater: Effect.Effect<void> = Effect.void;
   /** Take in what changed in the folder, and run the result unless something is wrong with it. */
   const reload = Effect.fn("WorkflowRuntime.reload")(function* () {
+    yield* SubscriptionRef.set(readIdentity, yield* folderIdentity);
     const listed = yield* Effect.option(entries);
     if (Option.isNone(listed)) {
       yield* Effect.logWarning(
@@ -563,7 +591,36 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
-  yield* fileSystem.watch(directory).pipe(
+  // A watch that fails ends after one rescan; the poll below opens it again.
+  const watchFolder = Stream.unwrap(
+    Effect.gen(function* () {
+      const watching = yield* Deferred.make<void>();
+      const markReady = () => Deferred.doneUnsafe(watching, Exit.void);
+      const events = fileSystem.watch(directory, { onReady: markReady }).pipe(
+        Stream.as(undefined),
+        Stream.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Stream.empty
+            : Stream.fromEffectDrain(
+                Effect.logWarning(
+                  "Workflow definitions are not watched for changes",
+                  Cause.pretty(cause),
+                ),
+              ),
+        ),
+        Stream.ensuring(Effect.sync(markReady)),
+      );
+      return Stream.merge(events, Stream.fromEffect(Deferred.await(watching)));
+    }),
+  );
+  // A change no watch reported means one failed, missed its start, or sits on a replaced folder,
+  // so each registers them all again and rescans.
+  yield* Stream.make(false).pipe(
+    Stream.concat(pollUnreportedChanges(folderIdentity, readIdentity).pipe(Stream.as(true))),
+    Stream.switchMap((missed) => {
+      const watched = watchDirectoryPath(directory, watchFolder);
+      return missed ? Stream.concat(Stream.make(undefined), watched) : watched;
+    }),
     Stream.debounce(RELOAD_SETTLE),
     Stream.runForEach(() =>
       lock
@@ -573,9 +630,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
             Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
           ),
         ),
-    ),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Workflow definitions are not watched for changes", Cause.pretty(cause)),
     ),
     Effect.forkIn(outer),
   );
