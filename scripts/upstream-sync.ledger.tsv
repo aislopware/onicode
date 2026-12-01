@@ -5674,3 +5674,4 @@ aea941a36e	take	taken as is
 ac7ad7c5c4	take	fix(web): terminal links drop sentence punctuation before a closing bracket (#46368)
 d09e11ab9e	take	test moved to settingsScopeNavigation.browser.test.ts
 c8b4d90391	take	fix(server): a symlink loop in an Antigravity skills folder no longer fails skill discovery (#46375)
+c4afcda4a5	take	test conflict: merged imports; queuedEditInput(target, promptRef) -> stashInput since Onicode's helper takes the queued message
