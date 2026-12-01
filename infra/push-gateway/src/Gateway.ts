@@ -486,13 +486,19 @@ export const layer = Layer.effect(
               nowSeconds,
             });
           } else {
+            const expiresAt = message.activity?.expiresAt;
+            // Results that carry an expiry keep the card up until then, so work that comes back
+            // updates it. Without one, nothing left running ends it after showing the final rows.
+            const lingers = state !== null && expiresAt !== undefined;
             apnsRequest = apnsLiveActivityRequest({
-              // Nothing left running: show the final rows briefly, then let the card go.
-              event: state === null || state.activeCount === 0 ? "end" : "update",
+              event: state === null || (state.activeCount === 0 && !lingers) ? "end" : "update",
               environmentId: message.environmentId,
               state,
               alert,
               urgent: message.activity?.urgent === true,
+              ...(lingers && state.activeCount === 0
+                ? { staleAtSeconds: Math.ceil(expiresAt / 1000) }
+                : {}),
               nowSeconds,
             });
           }

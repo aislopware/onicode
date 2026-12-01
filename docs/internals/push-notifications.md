@@ -47,11 +47,16 @@ decides what each registered device should see.
   start, so revoking a phone's session is also how to stop its notifications from another client.
 - **Finishing is confirmed before it is announced.** A thread that still has queued work looks
   finished for a moment between runs, so a move to finished waits five seconds for a contradiction.
+  A result already seen when it is confirmed sends no alert: clients record a visit only while a
+  person is at them, so someone watched it finish.
 - **One activity per environment.** The gateway cannot merge across environments, since it keeps
   nothing, so each environment owns one Live Activity or ongoing notification on each device.
-- **A Live Activity is started by push once per stretch of work, and again after eight hours.**
-  iOS budgets push-to-start, and an activity the person swiped away should stay gone until all
-  work has stopped and new work begins. But iOS ends every activity eight hours after its start,
+- **A Live Activity is started by push once per card, and again after eight hours.** A card
+  stays up while it shows results, so work that comes back updates it instead of starting
+  another: iOS budgets push-to-start, each start needs the app to register the new card's token,
+  which it often cannot do from the background, and a quiet environment with one thread would
+  otherwise start a card per message. An activity the person swiped away stays gone until the
+  card would have had nothing left to show and new work begins. But iOS ends every activity eight hours after its start,
   and an environment with a thread always waiting on someone never stops all work, so a start
   holds back the next one for those eight hours only. APNs is the only witness to a swipe or an
   ended card, and a late one: it keeps accepting updates for a card that is gone, then answers

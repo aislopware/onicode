@@ -462,7 +462,7 @@ describe("PushNotifications", () => {
   );
 
   it.effect(
-    "starts one Live Activity per stretch of work and updates it through its own grant",
+    "starts one Live Activity, keeps it up with results, and updates it through its own grant",
     () =>
       Effect.gen(function* () {
         let updateOutcome: "delivered" | "unreachable" = "delivered";
@@ -518,8 +518,22 @@ describe("PushNotifications", () => {
         yield* TestClock.adjust("1 minute");
         yield* push.drain;
         assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 0 }]);
+        // The result keeps the card up until it expires, so work that comes back updates it.
+        assert.isNumber(messages.at(-1)?.activity?.expiresAt);
+        yield* change({});
+        assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
+        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(9 * 60_000) });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Agent failed · onicode", active: undefined },
+          { grant: "grant_update", alert: undefined, active: 0 },
+        ]);
 
-        // The ended activity's grant is spent, so new work starts a new one.
+        // Once the result expires the card ends and its grant is spent, so new work starts one.
+        yield* TestClock.adjust("16 minutes");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_update", alert: undefined, active: null },
+        ]);
         yield* change({});
         assert.deepStrictEqual(taken(), [{ grant: "grant_start", alert: undefined, active: 1 }]);
 
@@ -782,41 +796,43 @@ describe("PushNotifications", () => {
     }),
   );
 
-  it.effect("drops finished work once someone opens it, and still alerts when they watch", () =>
-    Effect.gen(function* () {
-      const { push, change, register, taken } = yield* setup();
-      yield* register();
-      taken();
+  it.effect(
+    "drops finished work once someone opens it, and does not alert someone who watched it finish",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken } = yield* setup();
+        yield* register();
+        taken();
 
-      yield* change(finishedAt(0));
-      yield* TestClock.adjust("5 seconds");
-      yield* push.drain;
-      assert.deepStrictEqual(taken(), [
-        { grant: "grant_notification", alert: "Agent finished · onicode", active: 0 },
-      ]);
-      yield* change(
-        { ...finishedAt(0), lastVisitedAt: DateTime.makeUnsafe(0) },
-        "thread.visit-recorded",
-      );
-      assert.deepStrictEqual(taken(), [
-        { grant: "grant_notification", alert: undefined, active: null },
-      ]);
-      // Marking it unread brings the result back, and is not news a second time.
-      yield* change(finishedAt(0), "thread.marked-unread");
-      assert.deepStrictEqual(taken(), [
-        { grant: "grant_notification", alert: undefined, active: 0 },
-      ]);
+        yield* change(finishedAt(0));
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Agent finished · onicode", active: 0 },
+        ]);
+        yield* change(
+          { ...finishedAt(0), lastVisitedAt: DateTime.makeUnsafe(0) },
+          "thread.visit-recorded",
+        );
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: null },
+        ]);
+        // Marking it unread brings the result back, and is not news a second time.
+        yield* change(finishedAt(0), "thread.marked-unread");
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: 0 },
+        ]);
 
-      // A thread open on another screen is seen the moment it finishes.
-      yield* change({});
-      taken();
-      yield* change({ ...finishedAt(5_000), lastVisitedAt: DateTime.makeUnsafe(5_000) });
-      yield* TestClock.adjust("5 seconds");
-      yield* push.drain;
-      assert.deepStrictEqual(taken(), [
-        { grant: "grant_notification", alert: "Agent finished · onicode", active: null },
-      ]);
-    }),
+        // A thread open on another screen is seen the moment it finishes: the person is there.
+        yield* change({});
+        taken();
+        yield* change({ ...finishedAt(5_000), lastVisitedAt: DateTime.makeUnsafe(5_000) });
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: null },
+        ]);
+      }),
   );
 
   it.effect("forgets a grant the provider no longer knows, and a device whose session ended", () =>

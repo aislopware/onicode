@@ -106,6 +106,8 @@ export function apnsLiveActivityRequest(input: {
   } | null;
   /** An update iOS must not hold back. Each one spends the hourly budget iOS allows an app. */
   readonly urgent?: boolean;
+  /** When an update's card turns out of date, if not the usual time after the update. */
+  readonly staleAtSeconds?: number;
   readonly nowSeconds: number;
 }): ApnsRequest {
   const build = (maxLength: number, rowCount: number) => {
@@ -159,7 +161,7 @@ export function apnsLiveActivityRequest(input: {
             event: "update",
             ...contentState,
             ...alert,
-            "stale-date": timestamp + STALE_AFTER_SECONDS,
+            "stale-date": input.staleAtSeconds ?? timestamp + STALE_AFTER_SECONDS,
           },
         };
       case "start":
