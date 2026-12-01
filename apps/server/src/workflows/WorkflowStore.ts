@@ -1233,30 +1233,23 @@ export const make = Effect.gen(function* () {
             turn.turnId ?? null,
           ]),
         );
-        const closed = yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              const rows = yield* sql`
-              UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
-              WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
-                AND (
-                  (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
-                  OR (${Number(closeAgentSteps)} = 1 AND EXISTS (
-                    SELECT 1 FROM json_each(${targets}) AS target
-                    WHERE workflow_steps.name = json_extract(target.value, '$[0]')
-                      AND thread_id = json_extract(target.value, '$[1]')
-                      AND environment_id IS json_extract(target.value, '$[2]')
-                      AND turn_id IS json_extract(target.value, '$[3]')
-                  ))
-                )
-              RETURNING name
-            `;
-              return rows.length;
-            }),
-          )
-          .pipe(Effect.orDie);
-        // The sweep asks again while a stop backs off; only a step it ends tells the watchers.
-        if (closed > 0) yield* PubSub.publish(changes, runId);
+        const closed = yield* sql`
+          UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
+          WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
+            AND (
+              (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
+              OR (${Number(closeAgentSteps)} = 1 AND EXISTS (
+                SELECT 1 FROM json_each(${targets}) AS target
+                WHERE workflow_steps.name = json_extract(target.value, '$[0]')
+                  AND thread_id = json_extract(target.value, '$[1]')
+                  AND environment_id IS json_extract(target.value, '$[2]')
+                  AND turn_id IS json_extract(target.value, '$[3]')
+              ))
+            )
+          RETURNING name
+        `.pipe(Effect.orDie);
+        // A stop that did not get through is asked again; only a step it ends tells the watchers.
+        if (closed.length > 0) yield* PubSub.publish(changes, runId);
       },
     ),
     cancelStopReady: Effect.fn("WorkflowStore.cancelStopReady")(function* (runId) {
