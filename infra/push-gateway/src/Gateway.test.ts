@@ -273,13 +273,21 @@ describe("Gateway", () => {
       ]);
       yield* deliver(grants[0]!.grant, { activity: { state: activityState(1) } });
       yield* deliver(grants[1]!.grant, { activity: { state: activityState(1) } });
+      // Results with an expiry keep the card up, out of date only once they expire.
+      yield* deliver(grants[1]!.grant, {
+        activity: { state: activityState(0), expiresAt: 1_900_000_000_000 },
+      });
       yield* deliver(grants[1]!.grant, { activity: { state: activityState(0) } });
       yield* deliver(grants[1]!.grant, { activity: { state: null } });
 
       const events = apnsCalls.map(
         (call) => (call.request.payload as { aps: { event: string } }).aps.event,
       );
-      assert.deepStrictEqual(events, ["start", "update", "end", "end"]);
+      assert.deepStrictEqual(events, ["start", "update", "update", "end", "end"]);
+      assert.strictEqual(
+        (apnsCalls[2]!.request.payload as { aps: Record<string, unknown> }).aps["stale-date"],
+        1_900_000_000,
+      );
       // Work beginning is not news: the start's mandatory banner stays silent.
       assert.deepStrictEqual(
         (apnsCalls[0]!.request.payload as { aps: { alert: unknown } }).aps.alert,

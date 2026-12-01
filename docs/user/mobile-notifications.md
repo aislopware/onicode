@@ -24,8 +24,9 @@ environment gets its own. A finished result stays for up to 15 minutes, or until
 thread on any device. What a subagent asks of you, such as an approval or a secret, shows on the
 thread that started it.
 
-If you swipe one away, it stays away until that environment has finished everything and starts
-new work. iOS keeps a Live Activity for at most eight hours, so work that runs longer gets a new
+While a finished result is still shown, new work in that environment updates the same one
+instead of starting another. If you swipe one away, it stays away until it would have had
+nothing left to show and new work starts. iOS keeps a Live Activity for at most eight hours, so work that runs longer gets a new
 one then, also after a swipe. Updating the app removes its Live Activities; open the app once
 after an update and running work gets a new one. Turning the switch off stops them and leaves
 alerts on.
@@ -36,7 +37,8 @@ A thread has at most one alert on the phone: when it has more news, the new aler
 one's place. Alerts from the same environment stack together.
 
 Opening a thread in the app clears its alert, however you got there. An alert for the thread you
-are looking at in the app is not shown. A thread that finishes while snoozed sends no alert, and
+are looking at in the app is not shown, and a thread that finishes or fails while you have it
+open on any device, desktop included, sends no alert. A thread that finishes while snoozed sends no alert, and
 its result stays off the Lock Screen, as on desktop.
 
 ## What leaves your machine

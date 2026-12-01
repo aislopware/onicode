@@ -9,3 +9,7 @@ export function getAgentLiveActivities(): Array<LiveActivity<AgentActivityProps>
 export function observeAgentLiveActivityStartToken(_onToken: (token: string) => void): () => void {
   return () => undefined;
 }
+
+export function observeAgentLiveActivityStarts(_onStart: () => void): () => void {
+  return () => undefined;
+}

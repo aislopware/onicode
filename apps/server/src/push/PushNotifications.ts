@@ -474,8 +474,9 @@ const make = Effect.gen(function* () {
     const startedAt = device.liveActivityStartedAt;
     // Nothing a start put on screen outlives it, so past that age the start holds nothing back.
     const outlived = startedAt !== null && now - startedAt >= LIVE_ACTIVITY_LIFETIME_MS;
-    // The stretch of work is over, so the next one may start an activity again.
-    if (startedAt !== null && (!working || outlived)) {
+    // The card is over once it has nothing left to show, so the next work may start one again.
+    // Until then it stays up with the results, and work that comes back updates it in place.
+    if (startedAt !== null && (state === null || outlived)) {
       yield* devices.setLiveActivityStartedAt({ deviceId, at: null });
     }
     // APNs keeps accepting updates for a card iOS has ended, so its age is what says it is gone.
@@ -488,8 +489,14 @@ const make = Effect.gen(function* () {
       // APNs holds a low-priority update back, sometimes for minutes: a count would lag, and a
       // keepalive would arrive after the card had already called itself out of date.
       const urgent = overdue || delivered.get(deviceId)?.counts !== activity.counts;
+      // Results come with the time they stop being worth showing, which keeps the card up.
+      const lingers = !working && activity.expiresAt !== undefined;
       const result = yield* send(device, "liveActivityUpdate", updateGrant, {
-        activity: { state, ...(urgent ? { urgent } : {}) },
+        activity: {
+          state,
+          ...(lingers ? { expiresAt: activity.expiresAt } : {}),
+          ...(urgent ? { urgent } : {}),
+        },
       });
       if (result.outcome === "delivered") {
         delivered.set(deviceId, activity);
@@ -500,8 +507,10 @@ const make = Effect.gen(function* () {
           }
         } else {
           refreshDueAt.delete(deviceId);
-          // The gateway ended the activity, so its token is spent.
-          yield* devices.setGrant({ deviceId, kind: "liveActivityUpdate", grant: null });
+          // Unless results keep it up, the gateway ended the activity, so its token is spent.
+          if (!lingers) {
+            yield* devices.setGrant({ deviceId, kind: "liveActivityUpdate", grant: null });
+          }
         }
       } else if (result.outcome === "failed") {
         // Nothing later publishes what failed: work going on unchanged, or the end of it.
@@ -528,7 +537,7 @@ const make = Effect.gen(function* () {
       now,
     );
     if (startGrant === null) return;
-    // One start per stretch of work: the app answers with an update grant, or ends the card.
+    // One start per card: the app answers with an update grant, or ends the card.
     // It is kept in the database because a restart must not spend iOS's start budget again.
     if (startedAt !== null && !outlived) {
       // Work that goes on unchanged publishes nothing, so the end of the hold needs a wake-up.
@@ -687,7 +696,10 @@ const make = Effect.gen(function* () {
       next === null && isLive(previous) && thread?.settledOverride === "settled"
         ? yield* project({ ...thread, settledOverride: null })
         : null;
-    const news = next ?? (settled?.phase === "completed" ? settled : null);
+    // A result someone was there to see finish needs no alert: clients record a visit only
+    // while a person is at them.
+    const result = next ?? (settled?.phase === "completed" ? settled : null);
+    const news = result?.seen === true ? null : result;
     const kind =
       news === null
         ? null

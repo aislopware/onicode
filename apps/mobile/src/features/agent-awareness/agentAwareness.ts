@@ -23,7 +23,11 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentSession } from "../../state/session";
 import type { AgentActivityProps } from "../../widgets/AgentActivity";
-import { getAgentLiveActivities, observeAgentLiveActivityStartToken } from "./agentLiveActivity";
+import {
+  getAgentLiveActivities,
+  observeAgentLiveActivityStarts,
+  observeAgentLiveActivityStartToken,
+} from "./agentLiveActivity";
 import { duplicateActivityIds } from "./liveActivityDuplicates";
 import {
   clearAndroidAgentNotifications,
@@ -389,11 +393,18 @@ async function endDuplicateActivities(
   );
   const duplicates = duplicateActivityIds(described.flat());
   if (duplicates.size === 0) return activities;
+  const affected = new Set(
+    described
+      .flat()
+      .flatMap((activity) => (duplicates.has(activity.id) ? [activity.environmentId] : [])),
+  );
   await Promise.all(
     activities.filter((activity) => duplicates.has(activity.getId())).map(endActivity),
   );
-  // The environment holds one update grant, which may name a card that just ended.
-  for (const observed of observedActivities.values()) observed.grant = undefined;
+  // That environment holds one update grant, which may name a card that just ended.
+  for (const observed of observedActivities.values()) {
+    if (affected.has(observed.environmentId)) observed.grant = undefined;
+  }
   return activities.filter((activity) => !duplicates.has(activity.getId()));
 }
 
@@ -529,6 +540,8 @@ export function installAgentAwareness(): () => void {
       return () => subscription.remove();
     })(),
     reconcileLiveActivitiesPeriodically(),
+    // A card a push started has to reach its environment within the short wake-up iOS grants.
+    observeAgentLiveActivityStarts(() => void reconcile()),
   ];
   return () => {
     for (const dispose of disposers) dispose();

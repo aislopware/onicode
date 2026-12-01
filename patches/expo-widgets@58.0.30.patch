@@ -35,7 +35,7 @@ index 85f3fbd..1919b47 100644
  class CustomNotificationStub {
      getId() {
 diff --git a/build/Widgets.d.ts b/build/Widgets.d.ts
-index fb37d5d..4a7abdc 100644
+index fb37d5d..fd5a295 100644
 --- a/build/Widgets.d.ts
 +++ b/build/Widgets.d.ts
 @@ -63,6 +63,11 @@ export declare class LiveActivity<T extends object = object> {
@@ -59,8 +59,20 @@ index fb37d5d..4a7abdc 100644
  }
  /**
   * Creates a dismissal policy that removes the Live Activity at the specified time within a four-hour window.
+@@ -137,6 +144,11 @@ export declare function addUserInteractionListener(listener: ExpoWidgetsEvents['
+  * @platform ios
+  */
+ export declare function addPushToStartTokenListener(listener: ExpoWidgetsEvents['onExpoWidgetsPushToStartTokenReceived']): EventSubscription;
++/**
++ * Adds a listener called when iOS starts a Live Activity, including one a push started while the app was not running it.
++ * @platform ios
++ */
++export declare function addLiveActivityStartedListener(listener: ExpoWidgetsEvents['onExpoWidgetsLiveActivityStarted']): EventSubscription;
+ /**
+  * A directory that can be used to store shared images for widgets.
+  * The contents of this directory are accessible by both the main app and widgets.
 diff --git a/build/Widgets.js b/build/Widgets.js
-index cc1efce..d526eee 100644
+index cc1efce..cdc002b 100644
 --- a/build/Widgets.js
 +++ b/build/Widgets.js
 @@ -94,6 +94,12 @@ import ExpoWidgetsModule from './ExpoWidgets';
@@ -86,8 +98,21 @@ index cc1efce..d526eee 100644
  }
  /**
   * Creates a dismissal policy that removes the Live Activity at the specified time within a four-hour window.
+@@ -176,6 +185,12 @@ import ExpoWidgetsModule from './ExpoWidgets';
+  */ export function addPushToStartTokenListener(listener) {
+     return ExpoWidgetsModule.addListener('onExpoWidgetsPushToStartTokenReceived', listener);
+ }
++/**
++ * Adds a listener called when iOS starts a Live Activity, including one a push started while the app was not running it.
++ * @platform ios
++ */ export function addLiveActivityStartedListener(listener) {
++    return ExpoWidgetsModule.addListener('onExpoWidgetsLiveActivityStarted', listener);
++}
+ /**
+  * A directory that can be used to store shared images for widgets.
+  * The contents of this directory are accessible by both the main app and widgets.
 diff --git a/build/Widgets.types.d.ts b/build/Widgets.types.d.ts
-index 4c474bb..aab4a4b 100644
+index 4c474bb..e0e1fb7 100644
 --- a/build/Widgets.types.d.ts
 +++ b/build/Widgets.types.d.ts
 @@ -50,6 +50,12 @@ export type WidgetEnvironment<T extends object | undefined = undefined> = {
@@ -114,7 +139,18 @@ index 4c474bb..aab4a4b 100644
      /**
       * Whether the activity is displayed in a context with reduced luminance.
       * @platform iOS 16+
-@@ -307,10 +317,12 @@ export declare class NativeLiveActivityFactory extends SharedObject {
+@@ -284,6 +294,10 @@ export type ExpoWidgetsEvents = {
+      * @platform ios
+      */
+     onExpoWidgetsPushToStartTokenReceived: (event: PushToStartTokenEvent) => void;
++    /** @platform ios */
++    onExpoWidgetsLiveActivityStarted: (event: {
++        activityId: string;
++    }) => void;
+ };
+ /**
+  * @platform ios
+@@ -307,10 +321,12 @@ export declare class NativeLiveActivityFactory extends SharedObject {
      constructor(name: string, layout: string);
      start(props?: string, url?: string, staleDate?: number): NativeLiveActivity;
      getInstances(): NativeLiveActivity[];
@@ -293,10 +329,44 @@ index 4d135c4..dae4744 100644
        LiveActivityBanner(context: context, nodes: nodes)
      } else if let node = nodes["banner"] as? [String: Any] {
 diff --git a/ios/WidgetsModule.swift b/ios/WidgetsModule.swift
-index 285136b..5a8c3fe 100644
+index 285136b..0912baf 100644
 --- a/ios/WidgetsModule.swift
 +++ b/ios/WidgetsModule.swift
-@@ -97,6 +97,10 @@ public final class WidgetsModule: Module {
+@@ -7,15 +7,32 @@ let pushNotificationsEnabledKey: String = "ExpoWidgets_EnablePushNotifications"
+ let onUserInteraction = "onExpoWidgetsUserInteraction"
+ let onPushToStartTokenReceived = "onExpoWidgetsPushToStartTokenReceived"
+ let onTokenReceived = "onExpoWidgetsTokenReceived"
++let onLiveActivityStarted = "onExpoWidgetsLiveActivityStarted"
+ let onUserInteractionNotification = Notification.Name(onUserInteraction)
+ 
+ public final class WidgetsModule: Module {
+   var pushToStartTokenObserverTask: Task<Void, Never>?
++  var activityStartObserverTask: Task<Void, Never>?
+ 
+   public func definition() -> ModuleDefinition {
+     Name("ExpoWidgets")
+ 
+-    Events(onPushToStartTokenReceived, onTokenReceived, onUserInteraction)
++    Events(onPushToStartTokenReceived, onTokenReceived, onUserInteraction, onLiveActivityStarted)
++
++    // A push can start an activity while the app sleeps; iOS wakes it briefly to learn the token.
++    OnStartObserving(onLiveActivityStarted) {
++      activityStartObserverTask?.cancel()
++      activityStartObserverTask = Task { [weak self] in
++        for await activity in Activity<LiveActivityAttributes>.activityUpdates {
++          self?.sendEvent(onLiveActivityStarted, ["activityId": activity.id])
++        }
++      }
++    }
++
++    OnStopObserving(onLiveActivityStarted) {
++      activityStartObserverTask?.cancel()
++      activityStartObserverTask = nil
++    }
+ 
+     OnStartObserving(onUserInteraction) {
+       NotificationCenter.default.addObserver(
+@@ -97,6 +114,10 @@ public final class WidgetsModule: Module {
        Function("getInstances") { (liveActivity: LiveActivityFactory) in
          try liveActivity.getInstances()
        }
@@ -307,7 +377,7 @@ index 285136b..5a8c3fe 100644
      }
  
      Class("LiveActivity", LiveActivity.self) {
-@@ -115,6 +119,10 @@ public final class WidgetsModule: Module {
+@@ -115,6 +136,10 @@ public final class WidgetsModule: Module {
        AsyncFunction("getPushToken") { (instance: LiveActivity) in
          try instance.getPushToken()
        }
@@ -380,7 +450,7 @@ index db15000..34a40bf 100644
  
  class CustomNotificationStub {
 diff --git a/src/Widgets.ts b/src/Widgets.ts
-index 814b312..6ca9dfd 100644
+index 814b312..575be52 100644
 --- a/src/Widgets.ts
 +++ b/src/Widgets.ts
 @@ -155,6 +155,14 @@ export class LiveActivity<T extends object = object> {
@@ -410,8 +480,25 @@ index 814b312..6ca9dfd 100644
  }
  
  /**
+@@ -278,6 +291,16 @@ export function addPushToStartTokenListener(
+   return ExpoWidgetsModule.addListener('onExpoWidgetsPushToStartTokenReceived', listener);
+ }
+ 
++/**
++ * Adds a listener called when iOS starts a Live Activity, including one a push started while the app was not running it.
++ * @platform ios
++ */
++export function addLiveActivityStartedListener(
++  listener: ExpoWidgetsEvents['onExpoWidgetsLiveActivityStarted']
++): EventSubscription {
++  return ExpoWidgetsModule.addListener('onExpoWidgetsLiveActivityStarted', listener);
++}
++
+ /**
+  * A directory that can be used to store shared images for widgets.
+  * The contents of this directory are accessible by both the main app and widgets.
 diff --git a/src/Widgets.types.ts b/src/Widgets.types.ts
-index 690d069..9551e5f 100644
+index 690d069..a2ef454 100644
 --- a/src/Widgets.types.ts
 +++ b/src/Widgets.types.ts
 @@ -63,6 +63,12 @@ export type WidgetEnvironment<T extends object | undefined = undefined> = {
@@ -438,7 +525,16 @@ index 690d069..9551e5f 100644
    /**
     * Whether the activity is displayed in a context with reduced luminance.
     * @platform iOS 16+
-@@ -337,6 +347,7 @@ export declare class NativeLiveActivityFactory extends SharedObject {
+@@ -311,6 +321,8 @@ export type ExpoWidgetsEvents = {
+    * @platform ios
+    */
+   onExpoWidgetsPushToStartTokenReceived: (event: PushToStartTokenEvent) => void;
++  /** @platform ios */
++  onExpoWidgetsLiveActivityStarted: (event: { activityId: string }) => void;
+ };
+ 
+ /**
+@@ -337,6 +349,7 @@ export declare class NativeLiveActivityFactory extends SharedObject {
    constructor(name: string, layout: string);
    start(props?: string, url?: string, staleDate?: number): NativeLiveActivity;
    getInstances(): NativeLiveActivity[];
@@ -446,7 +542,7 @@ index 690d069..9551e5f 100644
  }
  
  export declare class NativeLiveActivity extends SharedObject<LiveActivityEvents> {
-@@ -349,4 +360,5 @@ export declare class NativeLiveActivity extends SharedObject<LiveActivityEvents>
+@@ -349,4 +362,5 @@ export declare class NativeLiveActivity extends SharedObject<LiveActivityEvents>
      contentDate?: number
    ): Promise<void>;
    getPushToken(): Promise<string | null>;
