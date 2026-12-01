@@ -86,7 +86,8 @@ export function oniSkyBands(count: number): Rgb[] {
 export const ONI_SCENE_COLORS = {
   white: [255, 255, 255],
   ink: oklchToRgb([0.25, 0.06, 340]),
-  torii: oklchToRgb([0.6, 0.22, 20]),
+  // A backlit silhouette: any red gate sinks into the red hill it stands on.
+  torii: oklchToRgb([0.33, 0.1, 355]),
   ridge: oklchToRgb([0.71, 0.11, 348]),
   ridgeFar: oklchToRgb([0.64, 0.15, 2]),
   hill: oklchToRgb([0.56, 0.18, 10]),
