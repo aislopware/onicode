@@ -582,8 +582,9 @@
     <script>
       // Sizes the splash before first paint: one scene pixel is a whole number of device pixels,
       // at least 224 of them across and 140 down a wide window (120 and 200 for a tall one), so
-      // a short window never cuts the wordmark off. src/bootSplash.ts draws the scene on the
-      // same grid. A reload in the same window skips the splash.
+      // a short window never cuts the wordmark off. It sizes it again on every resize, since the
+      // desktop shell may maximize the window after this ran; src/bootSplash.ts follows. A reload
+      // in the same window skips the splash.
       (() => {
         const splash = document.getElementById("boot-splash");
         const SEEN_KEY = "onicode:boot-splash-seen";
@@ -593,22 +594,27 @@
         } catch {
           // No session storage: the splash plays on every load.
         }
-        const width = window.innerWidth || 1;
-        const height = window.innerHeight || 1;
-        const scale = window.devicePixelRatio || 1;
-        const wide = width >= height;
-        const unit = wide ? 3 : 2;
-        const fit = wide
-          ? Math.min(width / 224, height / 140)
-          : Math.min(width / 120, height / 200);
-        const pixel = Math.max(1, Math.floor(fit * scale)) / scale;
-        const snap = (value) => Math.round(value * scale) / scale;
-        const x = snap(width / 2 - 8 * unit * pixel);
-        const y = snap(height / 2 - 7 * unit * pixel);
-        Object.assign(splash.dataset, { unit, pixel, x, y });
-        splash.style.setProperty("--boot-splash-cell", `${unit * pixel}px`);
-        splash.style.setProperty("--boot-splash-x", `${x}px`);
-        splash.style.setProperty("--boot-splash-y", `${y}px`);
+        const layout = () => {
+          if (!splash.isConnected) return removeEventListener("resize", layout);
+          const width = window.innerWidth || 1;
+          const height = window.innerHeight || 1;
+          const scale = window.devicePixelRatio || 1;
+          const wide = width >= height;
+          const unit = wide ? 3 : 2;
+          const fit = wide
+            ? Math.min(width / 224, height / 140)
+            : Math.min(width / 120, height / 200);
+          const pixel = Math.max(1, Math.floor(fit * scale)) / scale;
+          const snap = (value) => Math.round(value * scale) / scale;
+          const x = snap(width / 2 - 8 * unit * pixel);
+          const y = snap(height / 2 - 7 * unit * pixel);
+          Object.assign(splash.dataset, { unit, pixel, x, y });
+          splash.style.setProperty("--boot-splash-cell", `${unit * pixel}px`);
+          splash.style.setProperty("--boot-splash-x", `${x}px`);
+          splash.style.setProperty("--boot-splash-y", `${y}px`);
+        };
+        layout();
+        addEventListener("resize", layout);
       })();
     </script>
     <script>

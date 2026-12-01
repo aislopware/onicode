@@ -10,29 +10,37 @@ import type { BootSplashEvent, BootSplashRequest } from "./bootSplash.worker";
  * of the intro and would drop its frames.
  */
 function playBootSplash(splash: HTMLElement, canvas: HTMLCanvasElement) {
-  const unit = Number(splash.dataset.unit);
-  const pixel = Number(splash.dataset.pixel);
-  if (!unit || !pixel || !("transferControlToOffscreen" in canvas)) return splash.remove();
+  if (!Number(splash.dataset.pixel) || !("transferControlToOffscreen" in canvas))
+    return splash.remove();
 
-  // Even sizes keep the scene's centre, where the oni stands, on the first frame's oni.
-  const width = 2 * Math.ceil((window.innerWidth / pixel + 1) / 2);
-  const height = 2 * Math.ceil((window.innerHeight / pixel + 1) / 2);
-  const { layout } = createOniSplashScene({ width, height, unit });
-  canvas.width = width;
-  canvas.height = height;
-  Object.assign(canvas.style, {
-    width: `${width * pixel}px`,
-    height: `${height * pixel}px`,
-    left: `${Number(splash.dataset.x) - layout.oniX * pixel}px`,
-    top: `${Number(splash.dataset.y) - (layout.crest - ONI_MARK_HEIGHT * unit) * pixel}px`,
-  });
+  // Covers the window from the layout index.html wrote into the splash's dataset. Even sizes keep
+  // the scene's centre, where the oni stands, on the first frame's oni.
+  const measure = () => {
+    const unit = Number(splash.dataset.unit);
+    const pixel = Number(splash.dataset.pixel);
+    const width = 2 * Math.ceil((window.innerWidth / pixel + 1) / 2);
+    const height = 2 * Math.ceil((window.innerHeight / pixel + 1) / 2);
+    const { layout } = createOniSplashScene({ width, height, unit });
+    Object.assign(canvas.style, {
+      width: `${width * pixel}px`,
+      height: `${height * pixel}px`,
+      left: `${Number(splash.dataset.x) - layout.oniX * pixel}px`,
+      top: `${Number(splash.dataset.y) - (layout.crest - ONI_MARK_HEIGHT * unit) * pixel}px`,
+    });
+    return { width, height, unit };
+  };
+  const size = measure();
 
   const worker = new Worker(new URL("./bootSplash.worker.ts", import.meta.url), {
     type: "module",
   });
   const send = (request: BootSplashRequest, transfer: Transferable[] = []) =>
     worker.postMessage(request, transfer);
+  // The desktop shell maximizes a window it restores as maximized only after this has laid out.
+  const resize = () => send({ type: "resize", ...measure() });
+  window.addEventListener("resize", resize);
   const finish = () => {
+    window.removeEventListener("resize", resize);
     observer.disconnect();
     worker.terminate();
     splash.remove();
@@ -60,12 +68,14 @@ function playBootSplash(splash: HTMLElement, canvas: HTMLCanvasElement) {
     document.getElementById("boot-splash-mark")?.remove();
   });
 
+  canvas.width = size.width;
+  canvas.height = size.height;
   const offscreen = canvas.transferControlToOffscreen();
   send(
     {
       type: "start",
       canvas: offscreen,
-      unit,
+      unit: size.unit,
       reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     },
     [offscreen],

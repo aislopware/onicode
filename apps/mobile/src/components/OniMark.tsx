@@ -52,6 +52,7 @@ function WordmarkPaths(props: {
   readonly text: OniWordmarkText;
   readonly color: ColorValue;
   readonly mutedColor?: ColorValue;
+  readonly dotColor?: ColorValue;
 }) {
   const word = ONI_WORDMARKS[props.text];
   return (
@@ -62,7 +63,7 @@ function WordmarkPaths(props: {
         fill={props.mutedColor ?? props.color}
         opacity={props.mutedColor ? 1 : MUTED_OPACITY}
       />
-      <Path d={word.dot} fill={ONI_BRAND_RED} />
+      <Path d={word.dot} fill={props.dotColor ?? ONI_BRAND_RED} />
     </>
   );
 }
@@ -73,6 +74,7 @@ export function OniWordmark(props: {
   readonly text?: OniWordmarkText;
   readonly color?: ColorValue;
   readonly mutedColor?: ColorValue;
+  readonly dotColor?: ColorValue;
 }) {
   const { themeVariables } = useAppearancePreferences();
   const text = props.text ?? "onicode";
@@ -88,6 +90,7 @@ export function OniWordmark(props: {
         text={text}
         color={props.color ?? themeVariables["--color-foreground"]}
         {...(props.mutedColor ? { mutedColor: props.mutedColor } : {})}
+        {...(props.dotColor ? { dotColor: props.dotColor } : {})}
       />
     </Svg>
   );
