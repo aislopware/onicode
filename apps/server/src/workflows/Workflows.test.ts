@@ -2571,7 +2571,7 @@ it.effect("cancelling a run stops its agent, and a turn a person stopped is not 
         const [held] = (yield* workflows.get(refused.runId)).steps;
         assert.equal(held?.status, "running");
         agents.refuseStops(0);
-        // The sweep tries it again once the stop's rest is over.
+        // The recovery sweep tries it again.
         yield* workflows.watch.pipe(
           Stream.mapEffect(() => workflows.get(refused.runId)),
           Stream.filter((run) => run.steps[0]?.status === "failed"),
