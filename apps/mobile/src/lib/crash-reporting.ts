@@ -1,4 +1,5 @@
 import * as Application from "expo-application";
+import type { ClientDiagnosticEvent } from "@onicode/client-runtime/platform";
 import Constants from "expo-constants";
 import type { GestureResponderEvent } from "react-native";
 
@@ -59,6 +60,10 @@ export function reportRenderError(
   componentStack: string | undefined,
 ): string | undefined {
   return reporter?.captureRenderError(error, componentStack);
+}
+
+export function reportDiagnostic(event: ClientDiagnosticEvent): void {
+  reporter?.captureDiagnostic(event);
 }
 
 /** Ends the app start span once the splash screen hides. */

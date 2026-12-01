@@ -27,6 +27,7 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { type ClientDiagnosticEvent, ClientDiagnostics } from "../platform/diagnostics.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -1263,9 +1264,10 @@ describe("environment shell cold start", () => {
     const prepared = yield* SubscriptionRef.make(
       Option.some(early === undefined ? PREPARED : { ...PREPARED, descriptor: FAMILY_DESCRIPTOR }),
     );
+    const connectionState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
     const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
       target: TARGET,
-      state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+      state: connectionState,
       session: activeSession,
       prepared,
       connect: Effect.void,
@@ -1313,10 +1315,14 @@ describe("environment shell cold start", () => {
           ),
         ),
     });
+    const reports = yield* Queue.unbounded<ClientDiagnosticEvent>();
     const shellState = yield* makeEnvironmentShellState().pipe(
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(Persistence.EnvironmentCacheStore, cache),
       Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+      Effect.provideService(ClientDiagnostics, {
+        report: (event) => Queue.offerUnsafe(reports, event),
+      }),
     );
     const nextConnection = Effect.suspend(() =>
       SubscriptionRef.set(
@@ -1327,6 +1333,13 @@ describe("environment shell cold start", () => {
     return {
       shellState,
       subscriptions,
+      reports,
+      markConnected: SubscriptionRef.set(connectionState, {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        network: "online" as const,
+        phase: "connected" as const,
+      }),
       saved,
       httpLoads,
       loadOptions,
@@ -1721,6 +1734,32 @@ describe("environment shell cold start", () => {
 
       yield* Queue.offer(first.events, { kind: "synchronized" });
       yield* h.liveAt(HTTP_SEQUENCE);
+    }),
+  );
+
+  it.effect("resubscribes a connected shell whose completion marker never arrives", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(RECENT_ORIGIN);
+      const lost = yield* Queue.take(h.subscriptions);
+      expect(lost.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+
+      // Still connecting: the supervisor owns that wait.
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Queue.size(h.subscriptions)).toBe(0);
+
+      yield* h.markConnected;
+      yield* TestClock.adjust("30 seconds");
+      const retried = yield* Queue.poll(h.subscriptions);
+      expect(Option.isSome(retried)).toBe(true);
+      expect(yield* Queue.take(h.reports)).toMatchObject({
+        name: "environment_shell_stalled",
+        attributes: { stalls: 1, awaiting_completion: true, has_snapshot: true },
+      });
+
+      yield* Queue.offer(Option.getOrThrow(retried).events, { kind: "synchronized" });
+      yield* h.liveAt(CACHED_SEQUENCE);
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.size(h.subscriptions)).toBe(0);
     }),
   );
 

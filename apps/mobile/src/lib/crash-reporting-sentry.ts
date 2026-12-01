@@ -1,3 +1,4 @@
+import type { ClientDiagnosticEvent } from "@onicode/client-runtime/platform";
 import { scrubSentryPayload } from "@onicode/shared/sentryScrub";
 import * as Sentry from "@sentry/react-native";
 import {
@@ -25,6 +26,7 @@ export interface BugReportScreenshot {
 
 export interface SentryReporter {
   readonly captureRenderError: (error: unknown, componentStack: string | undefined) => string;
+  readonly captureDiagnostic: (event: ClientDiagnosticEvent) => void;
   readonly appLoaded: () => void;
   readonly registerNavigationContainer: (container: unknown) => void;
   /** Sends the replay buffered before the sheet opened, resolving to its id. */
@@ -84,6 +86,12 @@ export function startSentry(options: {
         captureContext: { contexts: { react: { componentStack: componentStack ?? null } } },
         mechanism: { type: "auto.function.react.error_boundary", handled: true },
       }),
+    captureDiagnostic: (event) => {
+      Sentry.captureMessage(event.name, {
+        level: "warning",
+        contexts: { diagnostic: event.attributes },
+      });
+    },
     appLoaded: () => Sentry.appLoaded(),
     registerNavigationContainer: (container) => navigation.registerNavigationContainer(container),
     // One at a time: each sends the buffer, which the next one must not read before it restarts.

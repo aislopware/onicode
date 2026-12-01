@@ -1,4 +1,5 @@
 import { Connection } from "@onicode/client-runtime/connection";
+import { ClientDiagnostics } from "@onicode/client-runtime/platform";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@onicode/client-runtime/state/pull-requests";
 import {
@@ -9,6 +10,7 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
+import { reportDiagnostic } from "../lib/crash-reporting";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -18,6 +20,8 @@ import * as ConnectionPlatform from "./platform";
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
+
+const layerDiagnostics = Layer.succeed(ClientDiagnostics, { report: reportDiagnostic });
 
 const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
@@ -32,6 +36,7 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivity.layerObserver
+  | typeof layerDiagnostics
   | typeof BackgroundActivity.layerReporter;
 
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
@@ -55,6 +60,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivity.layerObserver,
+      layerDiagnostics,
     ),
   ),
 );

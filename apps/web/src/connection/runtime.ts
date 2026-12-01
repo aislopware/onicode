@@ -1,4 +1,5 @@
 import { Connection } from "@onicode/client-runtime/connection";
+import { ClientDiagnostics } from "@onicode/client-runtime/platform";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
@@ -10,9 +11,12 @@ import { Atom } from "effect/reactivity";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
+import { reportDiagnostic } from "../observability/crashReportingStartup";
 import * as ConnectionPlatform from "./platform";
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
+
+const layerDiagnostics = Layer.succeed(ClientDiagnostics, { report: reportDiagnostic });
 
 const layerSnapshotLoader = Layer.mergeAll(
   BoundedThreadSnapshotLoader.layer,
@@ -27,6 +31,7 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivityReporter.layerObserver
+  | typeof layerDiagnostics
   | typeof BackgroundActivityReporter.layer;
 
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
@@ -43,6 +48,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivityReporter.layerObserver,
+      layerDiagnostics,
     ),
   ),
 );
