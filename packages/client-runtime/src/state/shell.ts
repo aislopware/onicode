@@ -33,6 +33,7 @@ import { connectionProjectionPhase, type PreparedConnection } from "../connectio
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
+import { ClientDiagnostics } from "../platform/diagnostics.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
@@ -123,6 +124,10 @@ function withoutDeferredPullRequests(value: DeferredShellSnapshot): Orchestratio
   const { loadPullRequests: _deferred, ...snapshot } = value;
   return snapshot;
 }
+
+// Longer than a cold snapshot over a slow mobile link; the check backs off when it repeats.
+const SHELL_STALL_AFTER_MILLIS = 30_000;
+const SHELL_STALL_MAX_DELAY_MILLIS = 4 * 60_000;
 
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = msg("Could not synchronize environment data.");
 
@@ -1009,6 +1014,59 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return setReady;
       }
     }),
+    Effect.forkScoped,
+  );
+
+  // Items a subscription dropped, or a completion marker that never came, leave a connected
+  // shell synchronizing until the app next resubscribes; ask again instead of waiting for that.
+  const diagnostics = yield* ClientDiagnostics;
+  let stalls = 0;
+  const resubscribeWhileStalled = Effect.fnUntraced(function* () {
+    let delayMillis = SHELL_STALL_AFTER_MILLIS;
+    while (true) {
+      yield* Effect.sleep(delayMillis);
+      const connection = yield* SubscriptionRef.get(supervisor.state);
+      if (connectionProjectionPhase(connection) !== "ready") continue;
+      const [waiting, current, active, live] = yield* Effect.all([
+        Ref.get(awaitingCompletion),
+        SubscriptionRef.get(state),
+        Ref.get(activeSubscription),
+        SubscriptionRef.get(supervisor.session),
+      ]);
+      const verification =
+        active?.verification === undefined
+          ? Option.none()
+          : yield* pollOpeningVerification(active.verification);
+      const attributes = {
+        stalls: ++stalls,
+        stall_after_ms: delayMillis,
+        awaiting_completion: waiting,
+        has_snapshot: Option.isSome(current.snapshot),
+        has_subscription: active !== null,
+        subscription_on_live_session: active !== null && Option.getOrNull(live) === active.session,
+        verification_pending: active?.verification !== undefined && Option.isNone(verification),
+        verification_rejected: Option.exists(
+          verification,
+          (settled) => settled.kind === "rejected",
+        ),
+        synchronized_live_session:
+          Option.isSome(live) && current.commandHistory?.synchronizedSession === live.value,
+      };
+      yield* Effect.logWarning("Environment shell stalled while connected; resubscribing.").pipe(
+        Effect.annotateLogs({ environmentId, ...attributes }),
+      );
+      diagnostics.report({ name: "environment_shell_stalled", attributes });
+      yield* Queue.offer(reloadRequests, undefined);
+      delayMillis = Math.min(delayMillis * 2, SHELL_STALL_MAX_DELAY_MILLIS);
+    }
+  });
+  yield* SubscriptionRef.changes(state).pipe(
+    Stream.map((current) => current.status === "synchronizing"),
+    Stream.changes,
+    Stream.switchMap((synchronizing) =>
+      synchronizing ? Stream.fromEffectDrain(resubscribeWhileStalled()) : Stream.empty,
+    ),
+    Stream.runDrain,
     Effect.forkScoped,
   );
 

@@ -1,3 +1,4 @@
+import type { ClientDiagnosticEvent } from "@onicode/client-runtime/platform";
 import type { RootOptions } from "react-dom/client";
 
 import type { BugReport } from "./crashReporting";
@@ -55,6 +56,10 @@ export function beginBugReport(): Promise<string | undefined> {
 export async function sendBugReport(report: BugReport): Promise<void> {
   if (crashReporting === undefined) throw new Error("Error reports are off in this window.");
   await crashReporting.sendBugReport(report);
+}
+
+export function reportDiagnostic(event: ClientDiagnosticEvent): void {
+  crashReporting?.captureDiagnostic(event);
 }
 
 /** The Sentry event an error screen's error was reported as, so a report about it links to it. */

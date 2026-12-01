@@ -1,4 +1,5 @@
 import { privateDataCollection, TRACES_SAMPLE_RATE } from "@onicode/shared/sentry";
+import type { ClientDiagnosticEvent } from "@onicode/client-runtime/platform";
 import { scrubSentryPayload } from "@onicode/shared/sentryScrub";
 import * as Sentry from "@sentry/electron/renderer";
 import { init as reactInit, reactErrorHandler } from "@sentry/react";
@@ -163,6 +164,13 @@ export function sendBugReport(report: BugReport): Promise<void> {
     );
   });
   return answered;
+}
+
+export function captureDiagnostic(event: ClientDiagnosticEvent): void {
+  Sentry.captureMessage(event.name, {
+    level: "warning",
+    contexts: { diagnostic: event.attributes },
+  });
 }
 
 /** The Sentry event an error boundary's error was reported as. */
