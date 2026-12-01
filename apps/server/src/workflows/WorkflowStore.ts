@@ -72,6 +72,16 @@ export interface RunSummaryRow {
 export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
+
+interface RunningThread {
+  readonly name: string;
+  readonly turn: {
+    readonly threadId: string;
+    readonly environment?: string;
+    readonly turnId?: string;
+  };
+}
+
 export interface StepRow {
   readonly name: string;
   readonly kind: WorkflowStep["kind"];
@@ -328,15 +338,15 @@ export class WorkflowStore extends Context.Service<
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
     /** The runs this one invoked that have not ended. */
     readonly children: (runId: string) => Effect.Effect<ReadonlyArray<RunRow>>;
-    /**
-     * The steps a cancelled run left in flight are over: nothing will end them. An agent step is
-     * over only once its agent is stopped, so only those in `stopped` are.
-     */
+    /** Close steps with no agent turn to stop, and steps whose turn is already stopped or ended. */
     readonly stepsCancelled: (
       runId: string,
       except: string,
-      stopped: ReadonlyArray<string>,
+      stopped: ReadonlyArray<RunningThread>,
+      closeAgentSteps: boolean,
     ) => Effect.Effect<void>;
+    /** Whether cleanup can start: every agent step is stopped, gone, or let go. */
+    readonly cancelStopReady: (runId: string) => Effect.Effect<boolean>;
     /** Cancelled runs whose `onEnd` has not completed and may still be tried, with its tries. */
     readonly runsToEnd: (
       step: string,
@@ -349,7 +359,7 @@ export class WorkflowStore extends Context.Service<
         }
       >
     >;
-    /** Cancelled runs with a step other than `except` still going: their cancel was cut short. */
+    /** Cancelled runs whose steps, apart from `except`, still need to be stopped or closed. */
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
@@ -361,14 +371,7 @@ export class WorkflowStore extends Context.Service<
       turnId: string,
     ) => Effect.Effect<void>;
     /** The threads of agent steps still running in this run, with each step's own turn. */
-    readonly runningThreads: (runId: string) => Effect.Effect<
-      ReadonlyArray<{
-        readonly name: string;
-        readonly threadId: string;
-        readonly environment?: string;
-        readonly turnId?: string;
-      }>
-    >;
+    readonly runningThreads: (runId: string) => Effect.Effect<ReadonlyArray<RunningThread>>;
     readonly waitAt: (address: SignalAddress) => Effect.Effect<WaitRow | undefined>;
     /** Every open wait on `key`, in one workflow or in all of them. */
     readonly waitsOn: (
@@ -1219,17 +1222,53 @@ export const make = Effect.gen(function* () {
         SELECT * FROM workflow_runs WHERE parent_run_id = ${runId} AND ended_at IS NULL
       `.pipe(Effect.orDie);
     }),
-    stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(function* (runId, except, stopped) {
-      const at = yield* now;
-      const named = stopped.length === 0 ? sql`` : sql`OR name IN ${sql.in(stopped)}`;
-      // The sweep asks again while a stop backs off; only a step it ends tells the watchers.
-      const ended = yield* sql`
-          UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
-          WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
-            AND (thread_id IS NULL ${named})
-          RETURNING name
-        `.pipe(Effect.orDie);
-      if (ended.length > 0) yield* PubSub.publish(changes, runId);
+    stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
+      function* (runId, except, stopped, closeAgentSteps) {
+        const at = yield* now;
+        const targets = jsonText(
+          stopped.map(({ name, turn }) => [
+            name,
+            turn.threadId,
+            turn.environment ?? null,
+            turn.turnId ?? null,
+          ]),
+        );
+        const closed = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql`
+              UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
+              WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
+                AND (
+                  (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeAgentSteps)} = 1))
+                  OR (${Number(closeAgentSteps)} = 1 AND EXISTS (
+                    SELECT 1 FROM json_each(${targets}) AS target
+                    WHERE workflow_steps.name = json_extract(target.value, '$[0]')
+                      AND thread_id = json_extract(target.value, '$[1]')
+                      AND environment_id IS json_extract(target.value, '$[2]')
+                      AND turn_id IS json_extract(target.value, '$[3]')
+                  ))
+                )
+              RETURNING name
+            `;
+              return rows.length;
+            }),
+          )
+          .pipe(Effect.orDie);
+        // The sweep asks again while a stop backs off; only a step it ends tells the watchers.
+        if (closed > 0) yield* PubSub.publish(changes, runId);
+      },
+    ),
+    cancelStopReady: Effect.fn("WorkflowStore.cancelStopReady")(function* (runId) {
+      // An agent its cancel has not stopped yet would race the cleanup, and after a restart only
+      // the store knows of it.
+      const rows = yield* sql`
+        SELECT 1 WHERE NOT EXISTS (
+          SELECT 1 FROM workflow_steps
+          WHERE run_id = ${runId} AND kind = 'agent' AND status = 'running'
+        )
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
     }),
     runsToEnd: Effect.fn("WorkflowStore.runsToEnd")(function* (step, tries) {
       return yield* sql<
@@ -1281,9 +1320,11 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return rows.map((row) => ({
         name: row.name,
-        threadId: row.thread_id,
-        ...(row.environment_id === null ? {} : { environment: row.environment_id }),
-        ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
+        turn: {
+          threadId: row.thread_id,
+          ...(row.environment_id === null ? {} : { environment: row.environment_id }),
+          ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
+        },
       }));
     }),
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {

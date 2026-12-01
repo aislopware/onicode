@@ -46,7 +46,11 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "invalid_request";
 
 // The other machine asleep or a dropped route is worth a few more tries before the run pauses.
-const retried = { schedule: Schedule.exponential("2 seconds"), times: 5 };
+const retried = {
+  schedule: Schedule.exponential("2 seconds"),
+  times: 5,
+  while: (error: OrchestratorMcpFailure) => !isFinal(error),
+};
 
 type Service = WorkflowAgents["Service"];
 
@@ -61,30 +65,35 @@ export const make = Effect.gen(function* () {
     interactionMode: "default",
   } as const;
 
-  const ask = <S extends Schema.Decoder<unknown>>(
+  const callPeer = <S extends Schema.Decoder<unknown>>(
     environment: string,
     tool: string,
     success: S,
     args: Record<string, unknown>,
   ) =>
-    peers
-      .call({
-        environmentId: environment as EnvironmentId,
-        tool,
-        arguments: args,
-        limits,
-        success,
-      })
-      .pipe(Effect.retry({ ...retried, while: (error) => !isFinal(error) }));
+    peers.call({
+      environmentId: environment as EnvironmentId,
+      tool,
+      arguments: args,
+      limits,
+      success,
+    });
+
+  const ask = <S extends Schema.Decoder<unknown>>(
+    environment: string,
+    tool: string,
+    success: S,
+    args: Record<string, unknown>,
+  ) => callPeer(environment, tool, success, args).pipe(Effect.retry(retried));
+
+  const refusal = (environment: string, tool: string, error: OrchestratorMcpFailure) =>
+    new WorkflowAgentError({
+      reason: `Environment ${environment} refused ${tool}: ${error.message}`,
+      final: isFinal(error),
+    });
 
   const refused = (environment: string, tool: string) =>
-    Effect.mapError(
-      (error: OrchestratorMcpFailure) =>
-        new WorkflowAgentError({
-          reason: `Environment ${environment} refused ${tool}: ${error.message}`,
-          ...(isFinal(error) ? { final: true } : {}),
-        }),
-    );
+    Effect.mapError((error: OrchestratorMcpFailure) => refusal(environment, tool, error));
 
   const call = <S extends Schema.Decoder<unknown>>(
     environment: string,
@@ -358,16 +367,29 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const interrupt = (threadId: string, environment: string, runId?: string) =>
-    Effect.map(
-      call(environment, "oni_thread_interrupt", OrchestratorMcpThreadInterruptResult, {
-        threadId,
-        ...(runId === undefined ? {} : { runId }),
-        reason: "Its workflow run was cancelled",
-      }),
-      (stopped): "stopped" | "ended" =>
+  const interrupt = (
+    threadId: string,
+    environment: string,
+    runId?: string,
+    options?: Parameters<Service["interrupt"]>[1],
+  ) => {
+    const tool = "oni_thread_interrupt";
+    const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+      threadId,
+      ...(runId === undefined ? {} : { runId }),
+      reason: "Its workflow run was cancelled",
+    });
+    return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
+      Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",
+      ),
+      Effect.catch((error) =>
+        error.code === "thread_not_found" || error.code === "run_not_found"
+          ? Effect.succeed("ended" as const)
+          : Effect.fail(refusal(environment, tool, error)),
+      ),
     );
+  };
 
   return { start, result, interrupt };
 });
