@@ -548,6 +548,19 @@ export function makePushRegistrar(input: {
 export type PushRegistrar = Effect.Success<ReturnType<typeof makePushRegistrar>>;
 
 /**
+ * The environment whose card shows every environment's agents: the one chosen while it is saved,
+ * otherwise the first saved. A null choice keeps one card per environment.
+ */
+export function activityHubFor(
+  choice: string | null | undefined,
+  saved: ReadonlySet<EnvironmentId>,
+): EnvironmentId | undefined {
+  if (choice === null) return undefined;
+  const ids = [...saved];
+  return ids.find((id) => id === choice) ?? ids[0];
+}
+
+/**
  * Which environments to register and which to drop. Disabled connections keep their
  * registration; only removed ones, or every one after opting out, are dropped.
  */

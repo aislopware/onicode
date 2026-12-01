@@ -3,10 +3,12 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type AuthSessionId,
+  type EnvironmentId,
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
   type PushDevice,
   type PushDeviceId,
+  type PushActivityRelayRequest,
   type PushGrant,
   type PushRegisterDeviceRequest,
   type PushRegistrationInfo,
@@ -33,6 +35,7 @@ import {
   PUSH_ANDROID_ACTIVITY_KEEPALIVE_MS,
   pushActivityIdentity,
   pushActivityCounts,
+  pushActivityShownStates,
   pushActivityState,
   pushAlertAllowed,
   type PushAlertKind,
@@ -45,6 +48,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -59,6 +63,7 @@ import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.t
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as PushActivityRelay from "../peer/PushActivityRelay.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PushDevices from "./PushDevices.ts";
 import * as PushGatewayClient from "./PushGatewayClient.ts";
@@ -70,6 +75,11 @@ const CONFIRM_DELAY_MS = 5_000;
 // take the gateway's five minutes to reach the phone, and a replacement that arrived before the
 // old card ended would make two live ones.
 const LIVE_ACTIVITY_LIFETIME_MS = 8 * 60 * 60_000 + 5 * 60_000;
+// An environment that shows its agents on another's card resends them this often while it has
+// any, and they leave that card once it has been silent for longer than the lease.
+const RELAY_REFRESH_MS = 4 * 60_000;
+const RELAY_LEASE_MS = 10 * 60_000;
+const RELAY_MAX_THREADS = 200;
 
 export class PushGatewayNotAllowedError extends Schema.TaggedError<PushGatewayNotAllowedError>()(
   "PushGatewayNotAllowedError",
@@ -141,6 +151,14 @@ export class PushNotifications extends Context.Service<
       PushTestResult,
       PushDeviceNotFoundError | PushDeviceNotOwnedError | PushDevices.PushDevicesError
     >;
+    /**
+     * Shows a linked environment's agents on this environment's card, for the devices that chose
+     * it. Returns those devices. `sender` keeps one linked environment's threads apart.
+     */
+    readonly acceptRelay: (input: {
+      readonly sender: AuthSessionId;
+      readonly request: PushActivityRelayRequest;
+    }) => Effect.Effect<ReadonlyArray<PushDeviceId>, PushDevices.PushDevicesError>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     /** Resolves once every queued change has been delivered or given up on. */
     readonly drain: Effect.Effect<void>;
@@ -229,6 +247,52 @@ interface Activity {
   readonly counts: string;
 }
 
+const NO_ACTIVITY: Activity = {
+  state: null,
+  expiresAt: undefined,
+  identity: pushActivityIdentity(null),
+  counts: pushActivityCounts(null),
+};
+
+/** The environment whose card shows this device every linked environment's agents, if one. */
+const hubOf = (device: PushDevices.PushDeviceRecord) =>
+  device.preferences.activity ? device.preferences.activityHub : undefined;
+
+/** A linked environment whose card some devices here chose. */
+interface Hub {
+  /** The devices it shows this environment's threads for; null until it first answers. */
+  covered: ReadonlySet<PushDeviceId> | null;
+  /** What it was last sent, without what moves on every step. */
+  sent: string;
+  sentAt: number;
+  inFlight: boolean;
+  /** Something changed while a report was on its way. */
+  again: boolean;
+}
+
+/** A linked environment's threads this environment's card shows. */
+interface Relayed {
+  readonly label: string;
+  readonly threads: ReadonlyArray<AgentAwarenessState>;
+  readonly devices: ReadonlySet<PushDeviceId>;
+  readonly expiresAt: number;
+}
+
+/** What a hub was sent, without what moves on every step of a working thread. */
+const relayKey = (
+  label: string,
+  deviceIds: ReadonlyArray<PushDeviceId>,
+  threads: ReadonlyArray<AgentAwarenessState>,
+) =>
+  JSON.stringify({
+    label,
+    deviceIds,
+    threads: threads.map((thread) => (isLive(thread) ? { ...thread, updatedAt: "" } : thread)),
+  });
+
+const sameDevices = (a: ReadonlySet<PushDeviceId>, b: ReadonlySet<PushDeviceId>) =>
+  a.size === b.size && [...a].every((deviceId) => b.has(deviceId));
+
 const make = Effect.gen(function* () {
   const devices = yield* PushDevices.PushDevices;
   const gateway = yield* PushGatewayClient.PushGatewayClient;
@@ -236,6 +300,7 @@ const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const relay = yield* PushActivityRelay.PushActivityRelay;
   const scope = yield* Effect.scope;
   const environmentId = yield* serverEnvironment.getEnvironmentId;
   const gatewayUrls = (yield* Config.String("ONICODE_PUSH_GATEWAY_URLS").pipe(
@@ -264,6 +329,12 @@ const make = Effect.gen(function* () {
    * its card, or to send a start that had to wait.
    */
   const refreshDueAt = new Map<PushDeviceId, number>();
+  const hubs = new Map<EnvironmentId, Hub>();
+  const relays = yield* FiberSet.make<void>();
+  /** By the link session that sent them. */
+  const relayed = new Map<AuthSessionId, Relayed>();
+  /** When a hub is next due the threads it shows, though nothing changed. */
+  let relayDueAt: number | undefined;
   /** Set while thread changes wait for the queue to empty before the activity is published. */
   let activityStale = false;
   let expiry: Fiber.Fiber<void> | undefined;
@@ -347,6 +418,9 @@ const make = Effect.gen(function* () {
     childRequests.clear();
     delivered.clear();
     refreshDueAt.clear();
+    hubs.clear();
+    relayed.clear();
+    relayDueAt = undefined;
     activityStale = false;
   });
 
@@ -586,25 +660,129 @@ const make = Effect.gen(function* () {
 
   let enqueue: (work: Work) => Effect.Effect<void> = () => Effect.void;
 
-  const currentActivity = Effect.fn("PushNotifications.currentActivity")(function* (now: number) {
-    const { label } = yield* serverEnvironment.getDescriptor;
-    const shown = pushActivityState({ title: label, states: [...states.values()], nowMs: now });
+  const toActivity = (shown: ReturnType<typeof pushActivityState>): Activity => {
     const state = shown?.state ?? null;
-
-    if (expiry !== undefined) yield* Fiber.interrupt(expiry);
-    expiry =
-      shown?.expiresAt === undefined
-        ? undefined
-        : yield* Effect.sleep(Math.max(0, shown.expiresAt - now) + 1_000).pipe(
-            Effect.andThen(Effect.suspend(() => enqueue({ _tag: "refresh" }))),
-            Effect.forkIn(scope),
-          );
     return {
       state,
       expiresAt: shown?.expiresAt,
       identity: pushActivityIdentity(state),
       counts: pushActivityCounts(state),
-    } satisfies Activity;
+    };
+  };
+
+  const currentActivity = Effect.fn("PushNotifications.currentActivity")(function* (
+    registered: ReadonlyArray<PushDevices.PushDeviceRecord>,
+    now: number,
+  ) {
+    const { label } = yield* serverEnvironment.getDescriptor;
+    const own = [...states.values()];
+    const shown = pushActivityState({ title: label, states: own, nowMs: now });
+    for (const [sender, entry] of relayed) {
+      if (entry.expiresAt <= now) relayed.delete(sender);
+    }
+    let soonest = shown?.expiresAt ?? Infinity;
+    const merged = new Map<string, Activity>();
+    /** What a device that chose this environment's card sees: every environment it was sent. */
+    const forHub = (deviceId: PushDeviceId) => {
+      const sources = [
+        { label, threads: own },
+        ...[...relayed.values()].filter((entry) => entry.devices.has(deviceId)),
+      ].filter((source) => pushActivityShownStates(source.threads, now).length > 0);
+      if (sources.every((source) => source.threads === own)) return toActivity(shown);
+      const key = sources.map((source) => source.label).join("\n");
+      const known = merged.get(key);
+      if (known !== undefined) return known;
+      const combined = pushActivityState({
+        title: sources.map((source) => source.label).join(" · "),
+        states: sources.flatMap((source) => source.threads),
+        nowMs: now,
+      });
+      soonest = Math.min(soonest, combined?.expiresAt ?? Infinity);
+      const activity = toActivity(combined);
+      merged.set(key, activity);
+      return activity;
+    };
+    const hubActivity = new Map(
+      registered
+        .filter((device) => hubOf(device) === environmentId)
+        .map((device) => [device.deviceId, forHub(device.deviceId)]),
+    );
+
+    if (expiry !== undefined) yield* Fiber.interrupt(expiry);
+    expiry = Number.isFinite(soonest)
+      ? yield* Effect.sleep(Math.max(0, soonest - now) + 1_000).pipe(
+          Effect.andThen(Effect.suspend(() => enqueue({ _tag: "refresh" }))),
+          Effect.forkIn(scope),
+        )
+      : undefined;
+    return {
+      own: toActivity(shown),
+      hubActivity,
+      /** What this environment would show on its own card, to show on another's. */
+      shown: pushActivityShownStates(own, now),
+    };
+  });
+
+  /** Hands this environment's threads to each linked environment whose card a device chose. */
+  const relayActivity = Effect.fn("PushNotifications.relayActivity")(function* (
+    registered: ReadonlyArray<PushDevices.PushDeviceRecord>,
+    shown: ReadonlyArray<AgentAwarenessState>,
+    now: number,
+  ) {
+    const wanted = new Map<EnvironmentId, Array<PushDeviceId>>();
+    for (const device of registered) {
+      const hub = hubOf(device);
+      if (hub === undefined || hub === environmentId) continue;
+      wanted.set(hub, [...(wanted.get(hub) ?? []), device.deviceId]);
+    }
+    for (const hub of hubs.keys()) {
+      if (!wanted.has(hub)) hubs.delete(hub);
+    }
+    relayDueAt = undefined;
+    if (wanted.size === 0) return;
+    const { label } = yield* serverEnvironment.getDescriptor;
+    const threads = shown.slice(0, RELAY_MAX_THREADS).map(({ seen: _seen, ...thread }) => thread);
+    for (const [hubId, deviceIds] of wanted) {
+      deviceIds.sort();
+      const sent = relayKey(label, deviceIds, threads);
+      let hub = hubs.get(hubId);
+      if (hub === undefined) {
+        hub = { covered: null, sent: "", sentAt: 0, inFlight: false, again: false };
+        hubs.set(hubId, hub);
+      }
+      const due = sent !== hub.sent || (threads.length > 0 && now >= hub.sentAt + RELAY_REFRESH_MS);
+      if (due && hub.inFlight) hub.again = true;
+      else if (due) {
+        const current = hub;
+        current.inFlight = true;
+        current.sent = sent;
+        current.sentAt = now;
+        yield* relay.report(hubId, { label, deviceIds, threads }).pipe(
+          Effect.map((covered) => new Set(covered)),
+          Effect.catch((error) =>
+            Effect.logDebug("push activity could not be shown on a linked environment's card", {
+              hub: hubId,
+              reason: error.reason,
+            }).pipe(Effect.as(new Set<PushDeviceId>())),
+          ),
+          Effect.flatMap((covered) =>
+            Effect.suspend(() => {
+              if (hubs.get(hubId) !== current) return Effect.void;
+              const changed = current.covered === null || !sameDevices(current.covered, covered);
+              const again = current.again;
+              current.covered = covered;
+              current.inFlight = false;
+              current.again = false;
+              return changed || again ? enqueue({ _tag: "refresh" }) : Effect.void;
+            }),
+          ),
+          FiberSet.run(relays),
+        );
+      }
+      if (threads.length > 0) {
+        relayDueAt = Math.min(relayDueAt ?? Infinity, hub.sentAt + RELAY_REFRESH_MS);
+      }
+    }
   });
 
   /** Sends an alert, and the activity too unless `alertOnly` leaves it for a later publish. */
@@ -618,8 +796,21 @@ const make = Effect.gen(function* () {
       yield* stopTracking;
       return;
     }
-    const activity = alertOnly ? undefined : yield* currentActivity(now);
-    if (!alertOnly) activityStale = false;
+    const current = alertOnly ? undefined : yield* currentActivity(registered, now);
+    if (current !== undefined) {
+      activityStale = false;
+      yield* relayActivity(registered, current.shown, now);
+    }
+    const activityFor = (device: PushDevices.PushDeviceRecord) => {
+      if (current === undefined) return undefined;
+      const hub = hubOf(device);
+      if (hub === undefined) return current.own;
+      if (hub === environmentId) return current.hubActivity.get(device.deviceId) ?? current.own;
+      const covered = hubs.get(hub)?.covered;
+      // Until the card chosen answers, a card here might only have to end again.
+      if (covered === null) return undefined;
+      return covered?.has(device.deviceId) ? NO_ACTIVITY : current.own;
+    };
     // A device whose session ended is no longer listed, and must not keep the keepalive awake.
     const known = new Set(registered.map((device) => device.deviceId));
     for (const deviceId of [...refreshDueAt.keys(), ...delivered.keys()]) {
@@ -631,7 +822,7 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       registered,
       (device) =>
-        deliverTo(device, { alert, activity, now }).pipe(
+        deliverTo(device, { alert, activity: activityFor(device), now }).pipe(
           // One device's failure must not cost the others their push.
           Effect.catch((error) =>
             Effect.logWarning("push device state could not be saved", {
@@ -645,17 +836,20 @@ const make = Effect.gen(function* () {
 
     // A phone calls a card out of date, or drops it, when nothing reaches it while agents work.
     if (keepalive !== undefined) yield* Fiber.interrupt(keepalive);
-    const nextRefresh = Math.min(...refreshDueAt.values());
-    keepalive =
-      refreshDueAt.size === 0
-        ? undefined
-        : yield* Effect.sleep(
-            // A delivery that keeps failing must not turn this into a tight loop.
-            Math.max(PUSH_ACTIVITY_KEEPALIVE_RETRY_MS, nextRefresh - now),
-          ).pipe(
-            Effect.andThen(Effect.suspend(() => enqueue({ _tag: "refresh" }))),
-            Effect.forkIn(scope),
-          );
+    const nextRefresh = Math.min(
+      ...refreshDueAt.values(),
+      relayDueAt ?? Infinity,
+      ...[...relayed.values()].map((entry) => entry.expiresAt),
+    );
+    keepalive = !Number.isFinite(nextRefresh)
+      ? undefined
+      : yield* Effect.sleep(
+          // A delivery that keeps failing must not turn this into a tight loop.
+          Math.max(PUSH_ACTIVITY_KEEPALIVE_RETRY_MS, nextRefresh - now),
+        ).pipe(
+          Effect.andThen(Effect.suspend(() => enqueue({ _tag: "refresh" }))),
+          Effect.forkIn(scope),
+        );
   });
 
   const processThread = Effect.fn("PushNotifications.processThread")(function* (changed: ThreadId) {
@@ -896,6 +1090,27 @@ const make = Effect.gen(function* () {
       });
     }),
 
+    acceptRelay: Effect.fn("PushNotifications.acceptRelay")(function* ({ sender, request }) {
+      const now = yield* Clock.currentTimeMillis;
+      const chose = new Set(
+        (yield* devices.list(yield* nowIso))
+          .filter((device) => hubOf(device) === environmentId)
+          .map((device) => device.deviceId),
+      );
+      const covered = request.deviceIds.filter((deviceId) => chose.has(deviceId));
+      if (covered.length === 0 || request.threads.length === 0) relayed.delete(sender);
+      else {
+        relayed.set(sender, {
+          label: request.label,
+          threads: request.threads,
+          devices: new Set(covered),
+          expiresAt: now + RELAY_LEASE_MS,
+        });
+      }
+      yield* enqueue({ _tag: "refresh" });
+      return covered;
+    }),
+
     start: Effect.fn("PushNotifications.start")(function* () {
       yield* forkParked(
         Stream.runForEach(threads.streamDomainEvents, (event) =>
@@ -919,7 +1134,14 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    drain: worker.drain,
+    drain: Effect.gen(function* () {
+      yield* worker.drain;
+      // What a linked environment answers is queued as more work.
+      while ((yield* FiberSet.size(relays)) > 0) {
+        yield* FiberSet.awaitEmpty(relays);
+        yield* worker.drain;
+      }
+    }),
   });
 });
 

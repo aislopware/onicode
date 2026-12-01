@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { PushEnvironmentKey, PushPlatform, PushSealedToken } from "./pushGateway.ts";
+import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
+import {
+  PushActivityPhase,
+  PushEnvironmentKey,
+  PushPlatform,
+  PushSealedToken,
+} from "./pushGateway.ts";
 
 /** The installation id a mobile client generates once and keeps. */
 export const PushDeviceId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{8,128}$/));
@@ -22,6 +28,11 @@ export const PushDevicePreferences = Schema.Struct({
   notifyOnFailure: Schema.Boolean,
   /** The Live Activity on iOS, the ongoing notification on Android. */
   activity: Schema.Boolean,
+  /**
+   * The environment whose card shows every linked environment's agents on this device. Absent
+   * for one card per environment.
+   */
+  activityHub: Schema.optionalKey(EnvironmentId),
 });
 export type PushDevicePreferences = typeof PushDevicePreferences.Type;
 
@@ -75,3 +86,36 @@ export const PushTestResult = Schema.Struct({
   detail: Schema.optionalKey(Schema.String),
 });
 export type PushTestResult = typeof PushTestResult.Type;
+
+const relayText = (maxLength: number) => Schema.String.check(Schema.isMaxLength(maxLength));
+
+/** A thread a linked environment's card shows for this one. */
+export const PushRelayedThread = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  projectTitle: relayText(512),
+  threadTitle: relayText(512),
+  phase: PushActivityPhase,
+  headline: relayText(512),
+  detail: Schema.optionalKey(relayText(2048)),
+  modelTitle: relayText(512),
+  updatedAt: relayText(40),
+  deepLink: relayText(1024),
+});
+export type PushRelayedThread = typeof PushRelayedThread.Type;
+
+/** An environment's agents, handed over its link to the environment its devices show them on. */
+export const PushActivityRelayRequest = Schema.Struct({
+  label: relayText(120),
+  /** The devices that chose the receiving environment for their card. */
+  deviceIds: Schema.Array(PushDeviceId).check(Schema.isMaxLength(32)),
+  /** What the sender's own card would show; empty when it has nothing. */
+  threads: Schema.Array(PushRelayedThread).check(Schema.isMaxLength(200)),
+});
+export type PushActivityRelayRequest = typeof PushActivityRelayRequest.Type;
+
+export const PushActivityRelayResult = Schema.Struct({
+  /** The devices whose card now shows the sender's threads; the sender shows its own on the rest. */
+  covered: Schema.Array(PushDeviceId),
+});
+export type PushActivityRelayResult = typeof PushActivityRelayResult.Type;

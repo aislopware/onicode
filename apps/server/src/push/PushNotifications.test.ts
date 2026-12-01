@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   AuthSessionId,
   EnvironmentId,
+  type PushActivityRelayRequest,
   isListedThreadLineage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
@@ -31,6 +32,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as PushActivityRelay from "../peer/PushActivityRelay.ts";
 import * as PushDevices from "./PushDevices.ts";
 import * as PushGatewayClient from "./PushGatewayClient.ts";
 import * as PushNotifications from "./PushNotifications.ts";
@@ -155,8 +157,11 @@ const setup = Effect.fn(function* (options?: {
   readonly onDeliver?: Effect.Effect<void>;
   /** Runs after the snapshot of every thread is read and before the service sees it. */
   readonly onSnapshot?: Effect.Effect<void>;
+  /** The devices a linked environment's card takes; absent when it cannot be reached. */
+  readonly hubCovers?: () => ReadonlyArray<PushDeviceId> | undefined;
 }) {
   const deliveries: Array<Delivery> = [];
+  const reports: Array<{ hub: EnvironmentId; request: PushActivityRelayRequest }> = [];
   const messages: Array<PushMessage> = [];
   const threads = new Map<ThreadId, OrchestrationV2ThreadShell>([[THREAD, shell()]]);
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
@@ -199,6 +204,24 @@ const setup = Effect.fn(function* (options?: {
               detail: "The provider is down.",
             });
           }),
+        }),
+      ),
+      Layer.succeed(
+        PushActivityRelay.PushActivityRelay,
+        PushActivityRelay.PushActivityRelay.of({
+          report: (hub, request) =>
+            Effect.suspend(() => {
+              reports.push({ hub, request });
+              const covered = options?.hubCovers?.();
+              return covered === undefined
+                ? Effect.fail(
+                    new PushActivityRelay.PushActivityRelayError({
+                      environmentId: hub,
+                      reason: "unreachable",
+                    }),
+                  )
+                : Effect.succeed(covered);
+            }),
         }),
       ),
       Layer.succeed(
@@ -330,7 +353,7 @@ const setup = Effect.fn(function* (options?: {
   /** What was delivered since the last call. */
   const taken = () => deliveries.splice(0);
 
-  return { push, devices, sql, emit, change, register, restart, taken, messages };
+  return { push, devices, sql, emit, change, register, restart, taken, messages, reports };
 });
 
 const finishedAt = (millis: number) => ({
@@ -680,6 +703,98 @@ describe("PushNotifications", () => {
       assert.deepStrictEqual(taken(), started);
       yield* register(ios(true));
       assert.deepStrictEqual(taken(), started);
+    }),
+  );
+
+  it.effect(
+    "hands its agents to the card a device chose, and shows them itself when it cannot",
+    () =>
+      Effect.gen(function* () {
+        let covers: ReadonlyArray<PushDeviceId> | undefined = [PHONE];
+        const { change, register, taken, reports } = yield* setup({ hubCovers: () => covers });
+        const hub = EnvironmentId.make("env-hub");
+        yield* register(
+          registration({ preferences: { ...registration().preferences, activityHub: hub } }),
+        );
+        // Its own card waits for the answer, and then has nothing to show.
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: null },
+        ]);
+        assert.strictEqual(reports[0]?.hub, hub);
+        assert.deepStrictEqual(reports[0]?.request.deviceIds, [PHONE]);
+        assert.deepStrictEqual(
+          reports[0]?.request.threads.map((thread) => [thread.threadId, thread.phase]),
+          [[THREAD, "running"]],
+        );
+
+        // Steps of the same work are not news to the card that shows it.
+        yield* change({ itemCount: 3 });
+        assert.strictEqual(reports.length, 1);
+
+        // A card that cannot be reached leaves the work to this environment's own.
+        covers = undefined;
+        yield* change({ title: "Fix the tests" });
+        assert.strictEqual(reports.length, 2);
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: 1 },
+        ]);
+
+        // Alerts are always this environment's own.
+        covers = [PHONE];
+        yield* change({ title: "Fix the tests", pendingRuntimeRequest: approval });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: null },
+        ]);
+      }),
+  );
+
+  it.effect("shows a linked environment's agents on its card until that one goes quiet", () =>
+    Effect.gen(function* () {
+      const { push, register, taken, messages } = yield* setup();
+      const here = EnvironmentId.make("env-1");
+      yield* register(
+        registration({ preferences: { ...registration().preferences, activityHub: here } }),
+      );
+      taken();
+      const linked = EnvironmentId.make("env-laptop");
+      const thread = {
+        environmentId: linked,
+        threadId: ThreadId.make("laptop-thread"),
+        projectTitle: "site",
+        threadTitle: "Ship it",
+        phase: "running" as const,
+        headline: "Working",
+        modelTitle: "Claude",
+        updatedAt: EPOCH,
+        deepLink: "/threads/env-laptop/laptop-thread",
+      };
+      const covered = yield* push.acceptRelay({
+        sender: AuthSessionId.make("session-laptop-link"),
+        request: {
+          label: "MacBook Pro",
+          deviceIds: [PHONE, "device-elsewhere-1" as PushDeviceId],
+          threads: [thread],
+        },
+      });
+      // Only a device that chose this card is shown another environment's agents.
+      assert.deepStrictEqual(covered, [PHONE]);
+      yield* push.drain;
+      assert.deepStrictEqual(taken(), [
+        { grant: "grant_notification", alert: undefined, active: 2 },
+      ]);
+      const state = messages.at(-1)?.activity?.state;
+      assert.strictEqual(state?.title, "mac-mini · MacBook Pro");
+      assert.includeMembers(state?.activities.map((row) => row.deepLink) ?? [], [
+        "/threads/env-laptop/laptop-thread",
+      ]);
+
+      // A linked environment that stops reporting, as a laptop asleep, leaves the card.
+      yield* TestClock.adjust("11 minutes");
+      yield* push.drain;
+      assert.deepStrictEqual(taken(), [
+        { grant: "grant_notification", alert: undefined, active: 1 },
+      ]);
+      assert.strictEqual(messages.at(-1)?.activity?.state?.title, "mac-mini");
     }),
   );
 

@@ -19,8 +19,7 @@ does not need to reach it at that moment.
 
 **Live Activity** on iOS, **Live Updates** on Android 16 and newer, and **Ongoing notification**
 on older Android show an environment's agents in the order they matter to you: the ones waiting
-for you, then ones that failed, then ones still working, then ones that finished. Each
-environment gets its own. A finished result stays for up to 15 minutes, or until you open its
+for you, then ones that failed, then ones still working, then ones that finished. A finished result stays for up to 15 minutes, or until you open its
 thread on any device. What a subagent asks of you, such as an approval or a secret, shows on the
 thread that started it.
 
@@ -30,6 +29,13 @@ nothing left to show and new work starts. iOS keeps a Live Activity for at most 
 one then, also after a swipe. Updating the app removes its Live Activities; open the app once
 after an update and running work gets a new one. Turning the switch off stops them and leaves
 alerts on.
+
+With more than one environment, **Show every environment on one card** picks the environment
+whose card shows them all; the first one you added is chosen until you pick another. An
+environment joins that card only once it is
+[linked](./remote-access.md#link-another-environment) to the chosen one, and shows its own card whenever it cannot
+reach it, as while the chosen machine is asleep. Choose **One card per environment** to give
+each its own. Alerts still come from each environment.
 
 ## Alerts
 

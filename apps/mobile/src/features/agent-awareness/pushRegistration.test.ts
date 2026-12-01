@@ -18,6 +18,7 @@ import {
   EMPTY_PUSH_REGISTRATION_STATE,
   grantIsFresh,
   makePushRegistrar,
+  activityHubFor,
   planPushSync,
   PushEnvironmentRequestError,
   type PushDeviceKeys,
@@ -193,6 +194,18 @@ describe("grantIsFresh", () => {
     expect(grantIsFresh(grant, "t", 61)).toBe(false);
     expect(grantIsFresh(grant, "other", 0)).toBe(false);
     expect(grantIsFresh(undefined, "t", 0)).toBe(false);
+  });
+});
+
+describe("activityHubFor", () => {
+  const saved = new Set(["first", "second"].map((value) => EnvironmentId.make(value)));
+  it.each([
+    ["second", "second"],
+    [undefined, "first"],
+    ["removed", "first"],
+    [null, undefined],
+  ] as const)("chooses %s as %s", (choice, hub) => {
+    expect(activityHubFor(choice, saved)).toBe(hub);
   });
 });
 
