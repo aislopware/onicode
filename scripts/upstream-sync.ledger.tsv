@@ -5787,3 +5787,4 @@ a269a67418	take	restored patches/@cursor__sdk@1.5.3.patch verbatim from upstream
 2c8b5d1b83	take	clean port
 b3a0a027ae	take	kept Onicode's resilient decodeListedThreadPayload + Option.match in ProjectionStore.ts while adding handoff
 789784b810	take	clean port
+d3293dde7e	take	kept Onicode's tab.nudging cleanup in DesktopBrowserHost.ts alongside setViewerSize(tab, null); kept Onicode's useViewportValue + hiddenFitScale in HostedBrowserWebview.tsx composing watchedSize inside hiddenSizeIn
