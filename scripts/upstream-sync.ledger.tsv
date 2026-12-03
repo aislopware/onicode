@@ -6114,3 +6114,4 @@ e846e1f127	take	kept findMath parameter in composerInlineTokens.ts and merged tr
 837e80a2f9	take	kept ~/icons in IssueThreadLinks.tsx, swapped IssueThreadLinks stub for useEnvironmentScope mock, and used Unicode ellipsis in IssueDetailPanel.browser.test.tsx
 91dc3c4e7c	take	kept TimelinePreviewHarness and drag/scroll tests while appending composer suggestion menu overlay test in ThreadPreviewMiniPlayer.browser.test.tsx
 abcdd69176	take	fix(preview): detect semicolon CSV when a closing quote identifies the separator (#47342)
+cdfb3c434c	take	fix(server): background pull request sync no longer delays GitLab issue and MR reads (#47351)
