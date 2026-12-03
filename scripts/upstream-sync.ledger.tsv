@@ -5969,3 +5969,4 @@ b3037c50b9	take	adapted: replaced new JSZip() with new TestArchive() in FilePrev
 2b7b085254	take	fix(web): closing the stash with Escape returns focus to where you were (#46975)
 a684090474	take	adapted: added dialog right-panel test while preserving video/audio test in useChatShortcuts.browser.test.tsx
 cb525f4802	take	adapted: preserved panelTabVariants and panel-tab-label (moved fade mask onto inner span so button::before hit target is unclipped on hover, extended before:-inset-px across 1px border, tested top padding outside PanelTabCloseButton)
+21625d3c50	take	adapted: kept graphemeCeil/graphemeFloor with SNIPPET_LEAD bound guard in ThreadSearch.ts; added search cleanup in finally in thread-search-keeps-joined-emoji.e2e.ts
