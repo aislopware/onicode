@@ -6196,3 +6196,4 @@ c2710378c8	take	fix(server): new worktrees for closed pull requests start at the
 8fce480cf2	skip	apps/marketing is removed in Onicode
 69f8c10ea7	take	fix(server): commit to main stops when the checkout moves during staging (#47526)
 a75ee02e66	take	fix(web): a slower pull request reference no longer replaces a newer click (#47467)
+72c5a9ea28	take	adapted: added try/finally cleanup for fake gt binary, failed-older-page marker, and cloned fixture dirs in scenario
