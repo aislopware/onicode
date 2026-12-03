@@ -29,6 +29,12 @@ describe("truncate", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 
+  it("keeps Thai and Lao AM vowels with their consonant", () => {
+    expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
+  });
+
   it.each([
     ["before a joiner", "👩‍💻", 1],
     ["after a joiner", "👩‍💻", 2],
@@ -47,6 +53,9 @@ describe("truncate", () => {
       expect(hermesTruncate("cafe\u0301!", 4)).toBe("caf...");
       expect(hermesTruncate("नमस्ते", 3)).toBe("नम...");
       expect(hermesTruncate("บ้านที่", 6)).toBe("บ้าน...");
+      expect(hermesTruncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+      expect(hermesTruncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+      expect(hermesTruncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
       expect(hermesTruncate("👍🏽".repeat(3), 3)).toBe("👍🏽...");
       expect(hermesTruncate("👩\u200d👩\u200d👦!", 3)).toBe("...");
       expect(hermesTruncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");

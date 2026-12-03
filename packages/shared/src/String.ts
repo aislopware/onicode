@@ -28,6 +28,9 @@ const joinsPrevious = (text: string, at: number) => {
   return (
     point === 0x200d ||
     text.charCodeAt(at - 1) === 0x200d ||
+    // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
+    point === 0x0e33 ||
+    point === 0x0eb3 ||
     (point >= 0x1f3fb && point <= 0x1f3ff) ||
     (point >= 0xe0020 && point <= 0xe007f) ||
     /\p{M}/u.test(String.fromCodePoint(point))
