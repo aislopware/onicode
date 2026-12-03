@@ -6266,3 +6266,4 @@ b429a6bc75	take	adapted: renumber migration 126 to 138 and preserve timedOut and
 2650c4ac43	take	adapted: keep isHostPath import in packages/shared/src/fileLinks.ts
 623059d5e4	take	ported cleanly; kept ~/icons imports in IssueCommentComposer.tsx
 56d114d516	take	adapted: skip removed AgentAwarenessRelay.test.ts, keep getLiveThreadRecords in ThreadManagementService, and use RunExecutionService.checkpointCaptureEffectId in runtimeLayer.test.ts
+ef8a3830b0	take	fix(client-runtime): highlight all -e scripts in multi-line osascript commands (#47646)
