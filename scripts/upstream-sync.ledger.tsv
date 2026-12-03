@@ -5851,3 +5851,4 @@ e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMc
 47e9e6bf71	take	fix(shared): render insight callouts after a leading byte-order mark (#46748)
 bdda9cec07	take	wrapped planForwardNavigation in useStableCallback to preserve Onicode's sidebar thread-switch render isolation (avoiding full-list re-render when routeThreadKey/routeRowThreadKey change); merged Sidebar.browser.test.tsx imports
 5a6bb70d53	take	kept Onicode's normalizeTrackedFolderName in trackedFolders.logic.ts while adopting resolveProjectPathForDispatch(rawPath, null, input.platform)
+57c1ddc8b2	take	kept Onicode's rounded-sm thumbnail styling in TimelineWorkEntryRow.tsx
