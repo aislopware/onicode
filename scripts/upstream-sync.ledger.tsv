@@ -5847,3 +5847,4 @@ e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMc
 8969d0bb21	take	fix(server): long pastes in the streamed browser no longer end in a broken character (#46739)
 7a9d2131fa	take	kept both Onicode settings-only reset test and upstream deleted-action refusal test in useProjectScriptSettings.browser.test.tsx
 7cf74465f2	take	fix(mobile): let Usage filter an environment whose ID is all (#46736)
+1636cca4fb	take	fix(web): let Enter exit code blocks with CRLF blank lines (#46747)
