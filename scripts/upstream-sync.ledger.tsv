@@ -6355,3 +6355,4 @@ afbb61924f	take	Acquire seedLock before writing SEEDED_DEV_DATABASE_MARKER
 c764f20bf0	take	Preserve Windows capture imports and Wave 5 ONICODE_PREPEND_PATH precedence in DesktopShellEnvironment.ts
 505b494b09	take	fix(web): keep spaces next to copied chat links (#47843)
 a45309f77f	skip	--note Already fixed on Onicode (0 [aria-invalid] selectors in apps/web/src/components/ui/)
+9b85186ca9	take	fix(pi): preserve literal whitespace in session directory overrides (#47855)
