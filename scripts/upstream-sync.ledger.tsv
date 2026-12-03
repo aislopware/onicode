@@ -6317,3 +6317,4 @@ b94204ddb3	take	fix(contracts): preserve trailing spaces in task folder reposito
 67df91f684	skip	Removed T3 release pipeline (.github/workflows/release-desktop.yml does not exist in Onicode)
 ac1ab0484f	take	fix(web): ignore inherited Object properties in settings anchor redirects (#47789)
 c383a39e60	take	fix(mobile): show active agents first in the Agents sheet (#47690)
+5f982be56b	take	fix(mobile): keep joined emoji and skin tones intact in shortened Git branch labels (kept Onicode's graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts; took upstream regression tests)
