@@ -11,6 +11,8 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { render } from "../../../test/render";
+import { RightPanelSheet } from "../RightPanelSheet";
+import { Dialog, DialogPopup } from "../ui/dialog";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -510,6 +512,38 @@ it("leaves the right panel alone while a context menu has focus", async () => {
     dismissContextMenu();
     await menu;
   }
+});
+
+it("leaves the right panel alone while a dialog is open", async () => {
+  const ran: string[] = [];
+  const view = (dialogOpen: boolean) => (
+    <>
+      <ChatWithSideChatPane ran={ran} />
+      <RightPanelSheet open={!dialogOpen} animationDurationMs={0} onClose={() => {}}>
+        <div>Panel</div>
+      </RightPanelSheet>
+      {dialogOpen ? (
+        <Dialog open>
+          <DialogPopup aria-label="Commit changes">
+            <input aria-label="Commit message" />
+          </DialogPopup>
+        </Dialog>
+      ) : null}
+    </>
+  );
+  await using screen = await render(view(true), options);
+  await expect.element(page.getByLabelText("Commit message")).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
+  await vi.waitFor(() => expect(ran).toEqual(["stop"]));
+
+  await screen.rerender(view(false));
+  await expect
+    .element(page.getByRole("dialog", { name: "Commit changes" }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
+  await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close"]));
 });
 
 it.each([
