@@ -5950,3 +5950,4 @@ aa8c7c75af	take	merged upstream QueuedMessageStashMove/changedDuringCancel/error
 6adb78e215	take	fix(voice): keep accented Latin words separate in auto dictation (#46933)
 c1cb1f6b63	take	adapted: kept Onicode a1c4ad9bb4b AntigravityChildWork fixes, avoided runtimeCallbackPermit deadlock in continuation turn, aligned trailing-drain finalize race test to runtimeCallbackPermit-serialized scheduleDeferredFinalize
 2e0b779c18	take	fix(server): long commands typed into a starting terminal are no longer cut off (#46948)
+3ea13b6118	take	adapted: preserved sendAway handoff and checked targetKey change before revision/attachment cancellation
