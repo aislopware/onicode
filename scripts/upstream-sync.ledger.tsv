@@ -6062,3 +6062,4 @@ b64cbc65f4	take	kept Onicode's stronger projectFaviconCache.ts (handles error, b
 e97a6990bb	take	fix(web): the worktree Repositories filter focuses its search field when opened from the keyboard (#47181)
 ed4188ec64	take	fix(web): open TAR archives whose headers use signed-byte checksums (#47192)
 b84f101956	take	fix(web): handle context menu rejection in side thread trigger (#46983)
+3bd2820ba6	take	preserved joinNativeImagesToDraft wrapper while adding skipImageReferencesWithoutText: true; updated threadOutboxManager.load mock to { status: 'complete' }
