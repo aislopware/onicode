@@ -5702,3 +5702,4 @@ cb97e2dc08	take	kept Onicode's shared pastedMarkdownLinks.ts split: added HTML c
 4faed2aec0	take	adapted: kept Onicode's extraWorkspaceRoots project scope in AntigravitySkills.ts and extraRoots test while adding profileDirectory/config/skills.json
 f03e5116b2	take	fix(web): Space and Shift+Space no longer skip rows in large file previews (#46434)
 a5031e5e6d	take	fix(web): keys pressed with a context menu open no longer type into the composer (#46440)
+b09e680eeb	take	adapted: updated Onicode's docs/user/thread-sidebar.md without restoring upstream heading, deleted obsolete hover-pin scenario, and regenerated web i18n catalogs
