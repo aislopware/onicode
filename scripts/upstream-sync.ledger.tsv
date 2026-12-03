@@ -6326,3 +6326,4 @@ c9e231cdf3	take	fix(contracts): preserve literal text in preview_wait_for (#4778
 0a9eee8680	skip	Removed T3 Connect/cloud surface (cli/connect.ts, cloud/CliTokenManager.{ts,test.ts})
 63130cf701	take	fix(server): restart the process launcher when its socket is deleted (added socketPath restart hunks to @effect__platform-node-shared@4.2.0.patch preserving allowHalfOpen and #403 stdio hunks; regenerated pnpm-lock.yaml hash via vp i)
 baf8956263	take	fix(provider-core): offer npm updates for a native Windows binary in a global npm install (#47850)
+fb85642e74	take	fix(contracts): keep the exact parent path in filesystem browse results (kept PositiveInt import; FilesystemBrowseResult.parentPath already NonBlankString)
