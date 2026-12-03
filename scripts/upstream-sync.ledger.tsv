@@ -5763,3 +5763,4 @@ adf6562ced	take	clean port
 ff548acc95	take	clean port
 42f4bcf63f	take	clean port
 286cd6d7ee	take	kept Onicode's graphemeFloor in GitManager.ts (Myanmar U+102B fixed in String.ts in #72); took upstream's combining mark, Myanmar, flag, and joined-emoji tests
+a1181e85c7	take	clean port
