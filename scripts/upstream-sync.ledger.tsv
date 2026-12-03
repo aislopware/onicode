@@ -5736,3 +5736,4 @@ b16c455ab2	take	clean port
 f5b0d08b54	take	clean port
 5048c80d2a	take	kept Onicode's replyContextId and !isSaving in useQueuedRunEdit.ts (already supports stashing edited queued replies); took upstream's unreferenced stale-reply assertion in useQueuedRunEdit.browser.test.tsx
 2fa9cfc810	take	guarded onlyEnabled and projectServerEntry for server.oauth in environment/handlers.ts (with tests), kept missingVariables and project-override tool docs, kept Codex reports/ONICODE_THREAD_ID test alongside gmail OAuth, updated agentContextBudget.json mcpToolListJsonBytes to 68570, appended secrets.ndjson OAuth case cleanly
+aef9eb97b4	take	clean port
