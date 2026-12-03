@@ -6113,6 +6113,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const unapproved = yield* repo.refused({ approvedDigest: null });
         expect(unapproved).toMatchObject({
           _tag: "GitPushHooksUnapprovedError",
+          cwd: repo.repoDir,
           branch: "feature/hooked",
           commands: [],
         });

@@ -161,6 +161,7 @@ interface SourceControlTextGenerationSettings {
 export class GitPushHooksUnapprovedError extends Schema.TaggedError<GitPushHooksUnapprovedError>()(
   "GitPushHooksUnapprovedError",
   {
+    cwd: Schema.optional(Schema.String),
     branch: Schema.String,
     files: Schema.Array(Schema.String),
     commands: Schema.Array(Schema.Struct({ name: Schema.String, command: Schema.String })),
@@ -1084,13 +1085,14 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (hooks !== null && hooks.digest !== policy.digest) {
-      return yield* new GitPushHooksUnapprovedError({ branch, ...hooks });
+      return yield* new GitPushHooksUnapprovedError({ cwd, branch, ...hooks });
     }
   });
   /** The driver's refusal to start a push whose hooks changed, as the caller's cue to ask again. */
-  const pushHooksUnapproved = (branch: string, cause: GitCommandError) =>
+  const pushHooksUnapproved = (cwd: string, branch: string, cause: GitCommandError) =>
     isPushHooksUnapproved(cause.cause)
       ? new GitPushHooksUnapprovedError({
+          cwd,
           branch,
           files: cause.cause.files,
           commands: cause.cause.commands,
@@ -3267,7 +3269,7 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           (cause) =>
-            pushHooksUnapproved(branch, cause) ??
+            pushHooksUnapproved(cwd, branch, cause) ??
             fail(`Could not push ${branch} to ${companion.repository}: ${cause.detail}`, cause),
         ),
         Effect.tapError((error) =>
@@ -3369,7 +3371,7 @@ export const make = Effect.gen(function* () {
       ? yield* pushCurrentBranch(input.cwd, status.branch, input.headBranch).pipe(
           Effect.mapError(
             (cause) =>
-              pushHooksUnapproved(status.branch ?? "HEAD", cause) ??
+              pushHooksUnapproved(input.cwd, status.branch ?? "HEAD", cause) ??
               new GitManagerError({
                 operation: "createPullRequest",
                 cwd: input.cwd,
