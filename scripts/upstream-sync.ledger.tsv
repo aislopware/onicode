@@ -6007,3 +6007,4 @@ b6ac305e95	take	kept Onicode's shared graphemeFloor/graphemeCeil in ThreadGitCon
 aa6c98f935	take	fix(web): assemble multi-segment JPEG ICC profiles by sequence number when detecting Display P3 (#47086)
 bf478ca81e	take	retargeted @pierre/diffs patch hunk from 1.7.0-beta.4 to 1.7.2 and regenerated pnpm-lock.yaml via vp i
 63f7006a05	take	fix(server): clip workflow source without adding a broken character (#47104)
+e9143bfe81	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
