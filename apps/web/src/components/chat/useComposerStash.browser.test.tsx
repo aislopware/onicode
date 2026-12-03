@@ -878,7 +878,7 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
     <ToastProvider timeout={0}>
       <RestoreHarness
         input={{
-          ...queuedEditInput(target, promptRef),
+          ...stashInput(target, promptRef),
           readAttachmentDraft: () => ({ images: [screenshot!], files: [] }),
         }}
       />
