@@ -6288,3 +6288,4 @@ f3e735b5cf	take	fix(web): Changes keeps where you scroll while patches are loadi
 8d845c322c	take	fix(oxlint): detect aliased Schema namespace imports (#47669)
 951f1f899a	take	fix(server): the branch picker drops branches deleted outside Onicode (added finally dataset cleanup in desktop scenario)
 eb157fa9e2	skip	Removed T3 release pipeline (scripts/resolve-previous-release-tag.{ts,test.ts} deleted in Onicode)
+7b36f05276	take	fix(server): restored worktrees recover branches published to a separate push remote (preserved Onicode's head = "HEAD" default on remoteRefContainsHead)
