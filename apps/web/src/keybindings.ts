@@ -200,6 +200,16 @@ function resolveShortcutBinding(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): ResolvedKeybindingRule | null {
+  const match = (fallback: boolean) => matchShortcutBinding(event, keybindings, options, fallback);
+  return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
+}
+
+function matchShortcutBinding(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  options: ShortcutMatchOptions | undefined,
+  allowDottedIFallback: boolean,
+): ResolvedKeybindingRule | null {
   const platform = resolvePlatform(options);
   const context = resolveContext(options);
   if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
@@ -216,6 +226,7 @@ function resolveShortcutBinding(
         shortcutForContext(binding, context),
         platform,
         options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
+        allowDottedIFallback,
       )
     )
       continue;
