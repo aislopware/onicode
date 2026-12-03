@@ -63,6 +63,28 @@ describe("native PR entry points", () => {
     ).toEqual({ ...context, host: "github.com", repository: "someone/else", number: 12 });
   });
 
+  it("uses the thread's remote-less project only when it tracks folders", () => {
+    const url = "https://github.com/org/repo/pull/12";
+    const trackedFolderProject = {
+      id: ProjectId.make("project"),
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity: null,
+      trackedFolders: [{ path: "/workspace/repo", name: "repo" }],
+    };
+    const plainFolderProject = {
+      id: ProjectId.make("project"),
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity: null,
+    };
+    expect(destination(url, context, [trackedFolderProject], () => true)).toEqual({
+      ...context,
+      host: "github.com",
+      repository: "org/repo",
+      number: 12,
+    });
+    expect(destination(url, context, [plainFolderProject], () => true)).toBeNull();
+  });
+
   it("leaves links to the external opener when the environment cannot show them", () => {
     const url = "https://github.com/org/repo/pull/12";
     expect(nativePullRequestDestination(url, context, projects, () => false)).toBeNull();

@@ -13,6 +13,7 @@ interface ChangeRequestProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  readonly trackedFolders?: ReadonlyArray<unknown> | null | undefined;
 }
 
 /** The project whose own repository holds the change request, not just one on its host. */
@@ -94,7 +95,12 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+        candidates.find(
+          (candidate) =>
+            candidate.id === projectId &&
+            !candidate.repositoryIdentity &&
+            (candidate.trackedFolders?.length ?? 0) > 0,
+        ))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
