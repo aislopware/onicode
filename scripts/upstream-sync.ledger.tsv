@@ -5992,3 +5992,4 @@ c557dab67b	take	adopted isSideChatShortcutTarget with isInSideChatPane fallback 
 f55d915110	take	dropped OpenCode2Client.ts fillCompactionRecents hunk (unneeded on @opencode-ai/sdk ^1.19.6), adapted OpenCode2Client.test.ts compaction assertion to summary, and preserved msg_oni_ prefix in OpenCode2AdapterV2.test.ts
 cd2af94304	take	adapted ThreadRelationshipsControl.tsx preserving currentSubagentModel, relationshipPopup, and AgentElapsed environmentId while resolving childThread and provider driver
 c9cfe9e2c4	take	fix(web): chat terminal toggle shortcut ignores presses while a menu or dialog is open (#47079)
+cd8961e80d	take	kept Onicode's useComposerContextImport.ts (already checks countReservedAttachments unconditionally via pastedRestores); ported regression tests
