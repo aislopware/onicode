@@ -5769,3 +5769,4 @@ a1181e85c7	take	clean port
 ae9bc1bdf0	take	kept Onicode's shortenTitle in AgentSessionScanner.ts, switching from bare Intl.Segmenter to shared graphemeFloor (fixed for Myanmar U+102B in #72) with VISIBLE_CHARACTER check; took upstream's joined-emoji test
 8adc39c567	take	clean port
 3abbeba582	take	clean port
+cd5733feec	take	stripped T3 Connect relay signer/remoteAuthorization from threadHistoryHttp.ts and threads.ts; omitted unported OrchestrationV2ThreadHistoryPage.subagents and mergeOlderSubagentsIntoProjection; kept Onicode's readSubagentModels/withSubagentModel alongside upstream's sync decode in ProjectionStore.ts; kept Onicode's inset focus ring in MessagesTimeline.tsx and setupFoldRowId/recycleItems={false} (dropping guest-pending) in ThreadFeed.tsx
