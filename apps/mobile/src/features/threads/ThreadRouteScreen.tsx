@@ -115,6 +115,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useSendQueuedRunNow } from "./ThreadQueueControl";
 import { threadErrorText } from "@onicode/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@onicode/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import {
   projectThreadContentPresentation,
@@ -1208,6 +1209,10 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
+    retryablePreparation:
+      selectedThreadDetail !== null &&
+      workspacePreparationRetryRunIds(selectedThreadDetail.runs, selectedThreadDetail.turnItems)
+        .size > 0,
     runs: selectedThreadDetail?.runs ?? [],
     followUpSent:
       composer.selectedThreadFeed.filter(
