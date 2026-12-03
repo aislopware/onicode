@@ -8,7 +8,6 @@ vi.mock("gt-react", () => ({
 vi.mock("../hooks/useSettings", () => ({
   getClientSettings: () => settings,
   subscribeClientSettings: () => () => {},
-  updateClientSettings: async () => {},
 }));
 vi.mock("./initializeI18n", () => ({ initializeI18n: () => {} }));
 vi.mock("./messages", () => ({ setActiveLocale: () => {} }));

@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatPercent, formatTokens, formatUsd } from "@onicode/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@onicode/shared/usageMerge";
@@ -62,12 +62,10 @@ export function UsageModelDialog({
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
   const stats = [
-    { label: gt("Cost"), value: costUnknown ? gt("Unpriced") : formatUsd(model.costUsd, locale) },
-    { label: gt("Tokens"), value: formatTokens(model.totalTokens) },
-    perMillion === null
-      ? null
-      : { label: gt("Per 1M tokens"), value: formatUsd(perMillion, locale) },
-    hitRate === null ? null : { label: gt("Cache hit"), value: formatPercent(hitRate) },
+    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(model.costUsd, locale) },
+    { label: gt`Tokens`, value: formatTokens(model.totalTokens) },
+    perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatUsd(perMillion, locale) },
+    hitRate === null ? null : { label: gt`Cache hit`, value: formatPercent(hitRate) },
   ].filter((stat) => stat !== null);
 
   return (
@@ -89,9 +87,7 @@ export function UsageModelDialog({
           </div>
           <DialogDescription>
             {presentation.label}
-            {costUnknown
-              ? ""
-              : ` · ${gt("{share} of cost", { share: formatPercent(model.costShare) })}`}
+            {costUnknown ? "" : ` · ${gt`${{ share: formatPercent(model.costShare) }} of cost`}`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -122,19 +118,19 @@ export function UsageModelDialog({
             <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
               {costUnknown ? null : (
                 <UsageShareBar
-                  label={gt("Cost by type")}
+                  label={gt`Cost by type`}
                   segments={costTypeSegments(usage.categoryCost)}
                   format={(value: number) => formatUsd(value, locale)}
                 />
               )}
               <UsageShareBar
-                label={gt("Tokens by type")}
+                label={gt`Tokens by type`}
                 segments={tokenTypeSegments(model.tokens)}
                 format={formatTokens}
               />
               {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
                 <UsageShareBar
-                  label={gt("Cost by speed")}
+                  label={gt`Cost by speed`}
                   segments={speedCostSegments(usage.speedCost)}
                   format={(value: number) => formatUsd(value, locale)}
                   aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
@@ -146,10 +142,7 @@ export function UsageModelDialog({
         {model.unpricedTokens > 0 ? (
           <DialogFooter variant="bare" className="items-center sm:justify-between">
             <span className="text-xs text-muted-foreground sm:flex-1">
-              {gt(
-                "{n, plural, one {{tokens} token has no known price} other {{tokens} tokens have no known price}}",
-                { n: Math.round(model.unpricedTokens), tokens: formatTokens(model.unpricedTokens) },
-              )}
+              {gt`${plural({ n: Math.round(model.unpricedTokens) }, { one: part`${{ tokens: formatTokens(model.unpricedTokens) }} token has no known price`, other: part`${{ tokens: formatTokens(model.unpricedTokens) }} tokens have no known price` })}`}
             </span>
             <Button onClick={onSetPrice}>
               <T>Set price</T>

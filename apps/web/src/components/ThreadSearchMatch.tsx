@@ -28,7 +28,7 @@ export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
   return (
     <span className="truncate text-xs text-muted-foreground">
       <span className="text-muted-foreground">
-        {gt("{label}:", { label: searchMatchHintLabel(props.hint.field, messages) })}
+        {gt`${{ label: searchMatchHintLabel(props.hint.field, messages) }}:`}
       </span>{" "}
       <HighlightedSearchText text={props.hint.text} ranges={props.hint.ranges} />
     </span>

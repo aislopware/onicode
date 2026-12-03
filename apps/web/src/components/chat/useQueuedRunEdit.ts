@@ -37,6 +37,7 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@onicode/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@onicode/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
 import type { RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -56,6 +57,7 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
@@ -347,7 +349,10 @@ export function useQueuedRunEdit(input: {
     // A reply shows above the composer while its message is edited, not as a chip in the text.
     // Only the reply the text still points at: a removed or replaced one stays behind as a record.
     const reply = records.find(isResponseContextRecord);
-    const text = reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText;
+    const text = restoreTrailingTokenSpace(
+      reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText,
+      collectComposerPromptInlineTokens,
+    );
     const store = useComposerDraftStore.getState();
     store.clearComposerContent(target);
     store.clearDraftThread(target);
@@ -428,8 +433,8 @@ export function useQueuedRunEdit(input: {
                     ? m(msg("Your unsaved edit was kept in the composer."))
                     : m(msg("Your unsaved edit was discarded."))
                   : recovery === "kept"
-                    ? m(msg("Your unsaved edit in “{title}” was kept in the composer.", { title }))
-                    : m(msg("Your unsaved edit in “{title}” was discarded.", { title })),
+                    ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                    : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
             }),
           );
         },
@@ -589,9 +594,7 @@ export function useQueuedRunEdit(input: {
       setThreadError(
         editing.threadId,
         m(
-          msg("A message can have at most {max} attachments.", {
-            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`A message can have at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
         ),
       );
       return;

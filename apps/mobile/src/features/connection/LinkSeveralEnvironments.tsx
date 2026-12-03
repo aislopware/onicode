@@ -17,7 +17,7 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import * as Result from "effect/Result";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -80,9 +80,7 @@ export function LinkSeveralEnvironmentsAction(props: {
   return (
     <View className="mt-3">
       <Button
-        label={gt("Link several machines to {environment}…", {
-          environment: props.environmentLabel,
-        })}
+        label={gt`Link several machines to ${{ environment: props.environmentLabel }}…`}
         onPress={() => onOpenChange(true)}
         fullWidth
       />
@@ -167,17 +165,12 @@ function LinkSeveralSheet(props: {
     outcomes.size === 0 || busy
       ? undefined
       : summary.failed.length === 0
-        ? gt("{linked, plural, one {Linked # machine.} other {Linked # machines.}}", {
-            linked: summary.linked,
-          })
-        : gt(
-            "Linked {linked} of {total}. The ones that failed stay selected, so you can try them again.",
-            { linked: summary.linked, total: outcomes.size },
-          );
+        ? gt`${plural({ linked: summary.linked }, { one: part`Linked ${{ linked: summary.linked }} machine.`, other: part`Linked ${{ linked: summary.linked }} machines.` })}`
+        : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`;
   const disconnectedText =
     props.sourceConnected || busy
       ? undefined
-      : gt("{environment} is not connected.", { environment: props.environmentLabel });
+      : gt`${{ environment: props.environmentLabel }} is not connected.`;
   // Live regions reach TalkBack; VoiceOver needs an explicit announcement. Each text is announced
   // when it changes, so a reconnect does not read the earlier result out again.
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- announces the result to VoiceOver through AccessibilityInfo
@@ -248,7 +241,7 @@ function LinkSeveralSheet(props: {
 
   return (
     <Sheet
-      title={gt("Link several environments")}
+      title={gt`Link several environments`}
       onClose={props.onClose}
       // A batch that lands after a close would still link.
       dismissDisabled={busy}
@@ -286,40 +279,37 @@ function LinkSeveralSheet(props: {
                   accessibilityLiveRegion="polite"
                   className="font-sans text-sm leading-5 text-danger-foreground"
                 >
-                  {gt(
-                    "Could not check which machines are already linked, so none can be picked: {error}",
-                    { error: links.error ?? "" },
-                  )}
+                  {gt`Could not check which machines are already linked, so none can be picked: ${{ error: links.error ?? "" }}`}
                 </Text>
                 <Button
-                  label={gt("Retry")}
+                  label={gt`Retry`}
                   size="compact"
                   disabled={links.isPending}
                   onPress={links.refresh}
                 />
               </View>
             ) : null}
-            <SettingsSection title={gt("Machines")}>
+            <SettingsSection title={gt`Machines`}>
               {candidates.map(({ machine, blocked, via }, index) => {
                 const id = machine.environmentId;
                 const outcome = outcomes.get(id);
                 const available = blocked === null && outcome?.kind !== "linked";
                 const checked = available && selected.has(id);
                 const status = linking.has(id)
-                  ? gt("Linking…")
+                  ? gt`Linking…`
                   : outcome?.kind === "linked"
-                    ? gt("Linked", { $context: "status of a machine that was just linked" })
+                    ? gt({ context: "status of a machine that was just linked" })`Linked`
                     : outcome?.kind === "failed"
                       ? `${linkBatchFailureLabel(outcome.failure, m)}${outcome.detail === null ? "" : `: ${outcome.detail}`}`
                       : blocked !== null
                         ? linkBatchBlockLabel(blocked, m)
                         : via === null
                           ? null
-                          : gt("{via} gets the pairing code", {
+                          : gt`${{
                               via:
                                 environments.find((known) => known.environmentId === via)?.entry
                                   .target.label ?? "",
-                            });
+                            }} gets the pairing code`;
                 return (
                   <Pressable
                     key={id}
@@ -377,7 +367,7 @@ function LinkSeveralSheet(props: {
               })}
             </SettingsSection>
             <Button
-              label={allChosen ? gt("Select none") : gt("Select all")}
+              label={allChosen ? gt`Select none` : gt`Select all`}
               tone="text"
               size="compact"
               disabled={busy || selectable.length === 0}
@@ -391,7 +381,7 @@ function LinkSeveralSheet(props: {
             />
           </>
         )}
-        <SettingsSection title={gt("What agents here may do there")}>
+        <SettingsSection title={gt`What agents here may do there`}>
           {LINK_ACCESS_CHOICES.map((choice, index) => (
             <ListChoiceRow
               key={choice.access}
@@ -423,10 +413,8 @@ function LinkSeveralSheet(props: {
         <Button
           label={
             busy
-              ? gt("Linking…")
-              : gt("{count, plural, one {Link # machine} other {Link # machines}}", {
-                  count: chosen.length,
-                })
+              ? gt`Linking…`
+              : gt`${plural({ count: chosen.length }, { one: part`Link ${{ count: chosen.length }} machine`, other: part`Link ${{ count: chosen.length }} machines` })}`
           }
           disabled={busy || chosen.length === 0 || !props.canSubmit}
           onPress={() => void submit()}
@@ -434,7 +422,7 @@ function LinkSeveralSheet(props: {
           fullWidth
         />
         <Button
-          label={outcomes.size > 0 ? gt("Done") : gt("Cancel")}
+          label={outcomes.size > 0 ? gt`Done` : gt`Cancel`}
           tone="secondary"
           disabled={busy}
           onPress={props.onClose}

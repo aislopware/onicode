@@ -90,8 +90,8 @@ function resolveEffortTraits(traits: TraitsSelectionInput, resolve: MessageResol
     ? null
     : reasoning.type === "boolean"
       ? reasoning.currentValue === true
-        ? resolve(msg("{option} On", { option: reasoning.label }))
-        : resolve(msg("{option} Off", { option: reasoning.label }))
+        ? resolve(msg`${{ option: reasoning.label }} On`)
+        : resolve(msg`${{ option: reasoning.label }} Off`)
       : ultrathink
         ? "Ultrathink"
         : (getProviderOptionCurrentLabel(
@@ -223,7 +223,7 @@ function LevelSegment(props: {
     <>
       {props.label}
       {namesDefault ? (
-        <span className="sr-only">, {gt("Default", { $context: "marks the default option" })}</span>
+        <span className="sr-only">, {gt({ context: "marks the default option" })`Default`}</span>
       ) : null}
     </>
   );
@@ -387,7 +387,7 @@ function EffortLevelName(props: {
     <>
       {props.isDefault && props.name !== "Default" ? (
         <span className="text-muted-foreground">
-          {gt("Default", { $context: "marks the default option" })}
+          {gt({ context: "marks the default option" })`Default`}
         </span>
       ) : null}
       <span
@@ -438,8 +438,8 @@ function EffortSection(props: { traits: TraitsSelectionInput }) {
   const label =
     effort?.descriptor.label ??
     (others.length > 0
-      ? gt("Options", { $context: "heading for model options" })
-      : gt("Effort", { $context: "heading for reasoning effort levels" }));
+      ? gt({ context: "heading for model options" })`Options`
+      : gt({ context: "heading for reasoning effort levels" })`Effort`);
   if (traits.modelIsUnavailable) {
     return (
       <EffortFrame label={label}>
@@ -559,9 +559,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
           <LevelSegment
             key={String(value)}
             label={
-              value
-                ? gt("On", { $context: "option state" })
-                : gt("Off", { $context: "option state" })
+              value ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`
             }
             selected={(control.descriptor.currentValue === true) === value}
             tabStop={(control.descriptor.currentValue === true) === value}
@@ -715,7 +713,7 @@ export function ComposerPickerFooter(props: {
       <div
         role="radiogroup"
         data-segmented
-        aria-label={gt("Permissions")}
+        aria-label={gt`Permissions`}
         data-composer-permissions
         className={SEGMENT_TRACK}
         onKeyDown={(event) => {

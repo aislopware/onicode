@@ -12,8 +12,8 @@ import {
 import { builtInSecretProviderDefinitions } from "@onicode/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -26,7 +26,7 @@ export type SecretRequestItem = Extract<
  */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) =>
   item.delivery === "secretRef"
     ? resolve(msg("Stored securely, never shown to the agent"))
@@ -69,7 +69,7 @@ export interface SecretRequestInput {
 
 export function secretRequestInputs(
   item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
     return [
@@ -175,7 +175,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus">,
   visibility: "local" | "inherited" | "synthetic",
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
@@ -210,18 +210,15 @@ export interface SecretRequestSource {
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 
 // Secret provider packages author this text in English; the same English, translatable here.
-const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string> = new Map([
+const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Use a 1Password reference like op://vault/item/field.",
-    msg("Use a 1Password reference like {example}.", { example: "op://vault/item/field" }),
+    msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
   ],
 ]);
 
 /** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(
-  message: string,
-  resolve: MFunctionType = mFallback,
-): string {
+export function invalidSecretReferenceText(message: string, resolve: M = mFallback): string {
   const translated = INVALID_REFERENCE_MESSAGES.get(message);
   return translated === undefined ? message : resolve(translated);
 }
@@ -239,7 +236,7 @@ const decodeConfigByKind = new Map(
 export function secretRequestSources(
   config: Pick<ServerConfig, "featureFlags" | "secretRequestReferences"> | null | undefined,
   providers: ServerSettings["secretProviders"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   if (!hasFeatureFlag(config, "secretProviders") || config?.secretRequestReferences !== true)
     return NO_SOURCES;
@@ -248,7 +245,7 @@ export function secretRequestSources(
 
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
@@ -328,7 +325,7 @@ export function secretRequestAnswerInput(
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);
 
 /** The reasons an answer can fail with, in the active language; the server sends English only. */
-function answerFailureText(failure: object, resolve: MFunctionType): string | undefined {
+function answerFailureText(failure: object, resolve: M): string | undefined {
   if (!("_tag" in failure) || failure._tag !== "SecretRequestError" || !("reason" in failure)) {
     return undefined;
   }
@@ -350,10 +347,7 @@ function answerFailureText(failure: object, resolve: MFunctionType): string | un
     case "reference_unreadable":
       return "provider" in failure && typeof failure.provider === "string"
         ? resolve(
-            msg(
-              'Could not read the secret from the secret provider "{provider}". Unlock it and try again, or enter the value.',
-              { provider: failure.provider },
-            ),
+            msg`Could not read the secret from the secret provider "${{ provider: failure.provider }}". Unlock it and try again, or enter the value.`,
           )
         : resolve(msg("Could not read the secret from the secret provider."));
     default:
@@ -365,10 +359,7 @@ function answerFailureText(failure: object, resolve: MFunctionType): string | un
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(
-  failure: unknown,
-  resolve: MFunctionType = mFallback,
-): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
   if (
     typeof failure === "object" &&
     failure !== null &&

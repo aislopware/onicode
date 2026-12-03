@@ -8,7 +8,7 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@onico
 import type { ClientSettings } from "@onicode/contracts/settings";
 import { createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, onCurrentMessagesChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -63,7 +63,7 @@ import { m } from "./i18n/messages";
 import { onUnrestoredQuestionAttachments } from "./questionAttachments";
 import { toastManager } from "./components/ui/toast";
 import { applyDiffsMessages } from "./i18n/diffsMessages";
-import { startI18n, subscribeI18n } from "./i18n/runtime";
+import { startI18n } from "./i18n/runtime";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
@@ -210,7 +210,7 @@ function startDocumentTitle(router: AppRouter): void {
   write();
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
-  subscribeI18n(write);
+  onCurrentMessagesChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
 }
@@ -250,10 +250,7 @@ function startUnrestoredQuestionAttachmentToasts(): void {
       type: "warning",
       title: m(msg("Some attachments were not restored")),
       description: m(
-        msg("{names} could not be restored: the composer is at its {limit}-attachment limit.", {
-          names: names.join(", "),
-          limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
+        msg`${{ names: names.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
       ),
     }),
   );
@@ -275,7 +272,7 @@ export function startAppServices(): AppRouter {
   startClientAppearance();
   startI18n();
   applyDiffsMessages();
-  subscribeI18n(applyDiffsMessages);
+  onCurrentMessagesChange(applyDiffsMessages);
   startDocumentTitle(router);
   startHostEnvironmentLookup();
   startDesktopAppActivationReceiver();

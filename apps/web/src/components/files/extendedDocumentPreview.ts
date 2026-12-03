@@ -61,6 +61,8 @@ async function imageData(archive: OfficeArchive, path: string | null): Promise<s
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
+// Impress saves a slide number field in a slide shape as the placeholder "<number>".
+let odfSlide = 0;
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -207,16 +209,18 @@ async function odfHtml(
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
 ): Promise<string> {
+  const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
   if (
     hidden &&
-    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
-      node.name,
-    )
+    (slideNumber ||
+      ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+        node.name,
+      ))
   )
     return "";
-  if (node.name === "#text")
+  if (node.name === "#text" || slideNumber)
     return pipe(
-      text(node),
+      slideNumber ? String(odfSlide) : text(node),
       escape,
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
@@ -606,6 +610,7 @@ export async function openDocument(
   addOdfStyles(listStyles, named, root, ["text", "paragraph"]);
   const rendered = [];
   for (const page of pages) {
+    odfSlide = kind === "odp" ? rendered.length + 1 : 0;
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
       title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,

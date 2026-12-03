@@ -1,6 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -121,13 +121,10 @@ export default function NotebookPreview(props: {
         className="border-b border-border px-3 py-2 text-xs text-muted-foreground tabular-nums"
         role="status"
       >
-        {gt("{count, plural, one {{formatted} cell} other {{formatted} cells}}", {
-          count: props.notebook.cells.length,
-          formatted: props.notebook.cells.length.toLocaleString(locale),
-        })}{" "}
+        {gt`${plural({ count: props.notebook.cells.length }, { one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`, other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells` })}`}{" "}
         · {props.notebook.language}
         {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(props.sizeBytes, locale, messages)}`
+          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, locale, messages)}`
           : ""}
       </div>
       <FileSurfaceNotice>
@@ -149,7 +146,7 @@ export default function NotebookPreview(props: {
               {props.notebook.cells.slice(0, visible).map((cell, index) => (
                 <section
                   key={index}
-                  aria-label={gt("Cell {number}", { number: String(index + 1) })}
+                  aria-label={gt`Cell ${{ number: String(index + 1) }}`}
                   className="min-w-0 overflow-hidden rounded-md border border-border"
                 >
                   <div className="border-b border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground">
@@ -187,7 +184,7 @@ export default function NotebookPreview(props: {
                           mounted ? (
                             <DocumentPages
                               html={output.text}
-                              name={gt("Cell {number} HTML output", { number: String(index + 1) })}
+                              name={gt`Cell ${{ number: String(index + 1) }} HTML output`}
                               output
                               estimatedOutputHeight={estimatedHeight}
                             />
@@ -195,7 +192,7 @@ export default function NotebookPreview(props: {
                         ) : output.kind === "image" ? (
                           <img
                             src={output.text}
-                            alt={gt("Cell {number} output", { number: String(index + 1) })}
+                            alt={gt`Cell ${{ number: String(index + 1) }} output`}
                             loading="lazy"
                             className="max-h-96 max-w-full p-4 object-contain"
                           />
@@ -219,10 +216,7 @@ export default function NotebookPreview(props: {
                       setVisible(visible + 20);
                     }}
                   >
-                    {gt(
-                      "{count, plural, one {Show more cells ({count} remaining)} other {Show more cells ({count} remaining)}}",
-                      { count: props.notebook.cells.length - visible },
-                    )}
+                    {gt`${plural({ count: props.notebook.cells.length - visible }, { one: part`Show more cells (${{ count: props.notebook.cells.length - visible }} remaining)`, other: part`Show more cells (${{ count: props.notebook.cells.length - visible }} remaining)` })}`}
                   </Button>
                 </div>
               ) : null}

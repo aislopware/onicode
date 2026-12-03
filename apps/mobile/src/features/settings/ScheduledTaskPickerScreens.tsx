@@ -34,7 +34,7 @@ import { moveDraftToThread, unbindDraftFromThread } from "./scheduledTaskDraft";
 function MissingTaskDraft() {
   const gt = useGT();
   return (
-    <SettingsScreen title={gt("Scheduled task")}>
+    <SettingsScreen title={gt`Scheduled task`}>
       <Text className="p-5 text-base text-foreground-muted">
         <T>Open a scheduled task form first.</T>
       </Text>
@@ -152,7 +152,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
 
   return (
     <BranchPickerScreen
-      title={gt("Base branch")}
+      title={gt`Base branch`}
       project={project}
       branches={visibleBranches}
       selectedBranchName={
@@ -165,7 +165,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       loading={
         query.trim() !== debouncedQuery.trim() || (branches.isPending && branches.data === null)
       }
-      error={project ? branches.error : gt("This project is no longer available.")}
+      error={project ? branches.error : gt`This project is no longer available.`}
       refreshing={branches.isFetchingNextPage}
       hasMore={branches.data?.nextCursor != null}
       onRefresh={branches.refresh}
@@ -211,8 +211,8 @@ export function ScheduledTaskThreadPickerRouteScreen() {
     value: query,
     onChangeText: setQuery,
     placeholder: m(THREAD_SEARCH_PLACEHOLDER),
-    accessibilityLabel: gt("Search threads"),
-    clearAccessibilityLabel: gt("Clear thread search"),
+    accessibilityLabel: gt`Search threads`,
+    clearAccessibilityLabel: gt`Clear thread search`,
     mode: "inline" as const,
     compactToolbar: true,
   };
@@ -254,7 +254,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   const selectedKey = threadId ?? (editor.draft.threadMode === "new_thread" ? "new-thread" : null);
 
   return (
-    <SettingsScreen title={gt("Destination")} search={search}>
+    <SettingsScreen title={gt`Destination`} search={search}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         data={rows}

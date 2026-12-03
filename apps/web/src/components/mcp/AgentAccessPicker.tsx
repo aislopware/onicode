@@ -36,14 +36,10 @@ export function useGrantableAgentAccess(environmentId: EnvironmentId, environmen
       const reason =
         remoteDenial ??
         (!canGrant
-          ? gt("This device needs the Manage access permission on {environment}.", {
-              environment: environmentLabel,
-            })
+          ? gt`This device needs the Manage access permission on ${{ environment: environmentLabel }}.`
           : session === null ||
               !mcpClientScopes(level).every((scope) => sessionGrantsScope(session, scope))
-            ? gt("This device cannot grant this on {environment}.", {
-                environment: environmentLabel,
-              })
+            ? gt`This device cannot grant this on ${{ environment: environmentLabel }}.`
             : level === "read-only"
               ? undefined
               : managedRuntimeModeDenial(policy, level, m));

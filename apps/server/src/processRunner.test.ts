@@ -322,6 +322,14 @@ describe("ProcessRunner.layer", () => {
 
         expect(ProcessLauncher.isLauncher(helper)).toBe(true);
         expect(ProcessLauncher.isServerChild(helper)).toBe(true);
+        // A helper that inherits the server's stdout or stderr shares that file, and a stalled
+        // reader then blocks the server's own writes, so the helper must open its own.
+        for (const fd of [1, 2]) {
+          const own = NodeFS.readlinkSync(`/proc/${process.pid}/fd/${fd}`);
+          // Output discarded to /dev/null matches the helper's own /dev/null, so there is no signal.
+          if (own !== "/dev/null")
+            expect(NodeFS.readlinkSync(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
+        }
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 

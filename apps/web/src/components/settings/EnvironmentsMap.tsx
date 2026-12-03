@@ -16,7 +16,7 @@ import { offersLinkThrough, type PeerLinkHealth } from "@onicode/client-runtime/
 import { AuthAccessWriteScope, type EnvironmentId } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import {
   AppWindowIcon,
   ArrowUpDownIcon,
@@ -193,7 +193,7 @@ const ROUTE_STYLES: Record<
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
     case "loopback":
-      return gt("This device");
+      return gt`This device`;
     case "lan":
       return "LAN";
     case "tailnet":
@@ -203,24 +203,24 @@ function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
     case "ssh":
       return "SSH";
     case "public":
-      return gt("Public", { $context: "kind of network route: a public internet address" });
+      return gt({ context: "kind of network route: a public internet address" })`Public`;
   }
 }
 
 function routeStateLabel(state: FleetRouteState, gt: GT): string {
   switch (state) {
     case "in-use":
-      return gt("In use");
+      return gt`In use`;
     case "standby":
-      return gt("Standby", { $context: "a network route that is saved but not carrying traffic" });
+      return gt({ context: "a network route that is saved but not carrying traffic" })`Standby`;
     case "trying":
-      return gt("Connecting");
+      return gt`Connecting`;
     case "down":
-      return gt("Not connected");
+      return gt`Not connected`;
     case "idle":
-      return gt("Not in use");
+      return gt`Not in use`;
     case "refused":
-      return gt("Sign-in refused");
+      return gt`Sign-in refused`;
   }
 }
 
@@ -294,7 +294,7 @@ function useFleetGraph() {
     };
   });
   const graph = buildFleetGraph({
-    clientLabel: gt("This device"),
+    clientLabel: gt`This device`,
     environments: inputs,
     now: DateTime.makeUnsafe(nowMinute),
   });
@@ -826,7 +826,7 @@ function FleetCanvas({
   const source =
     sources.find((node) => selection?.kind === "node" && node.id === selection.id) ??
     (sources.length === 1 ? sources[0] : undefined);
-  const selectSeveral = gt("Shift-click or Shift-drag to select several");
+  const selectSeveral = gt`Shift-click or Shift-drag to select several`;
 
   return (
     <>
@@ -841,8 +841,8 @@ function FleetCanvas({
               type="text"
               role="searchbox"
               value={query}
-              aria-label={gt("Find a machine on the map")}
-              placeholder={gt("Find a machine")}
+              aria-label={gt`Find a machine on the map`}
+              placeholder={gt`Find a machine`}
               spellCheck={false}
               autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
@@ -860,23 +860,21 @@ function FleetCanvas({
           {matches === null
             ? null
             : matchIds.length === 0
-              ? gt("No machine by that name")
-              : gt("{count, plural, one {# match} other {# matches}}", {
-                  count: matchIds.length,
-                  $context: "how many machines a search by name found",
-                })}
+              ? gt`No machine by that name`
+              : gt({
+                  context: "how many machines a search by name found",
+                })`${plural({ count: matchIds.length }, { one: part`${{ count: matchIds.length }} match`, other: part`${{ count: matchIds.length }} matches` })}`}
         </p>
         <div className="ml-auto flex items-center gap-2">
           {selected.size > 0 ? (
             <span className="flex items-center gap-1 text-2xs text-foreground">
               <span role="status" className="tabular-nums">
-                {gt("{count, plural, one {# selected} other {# selected}}", {
-                  count: selected.size,
-                  $context: "how many machines are selected on a map",
-                })}
+                {gt({
+                  context: "how many machines are selected on a map",
+                })`${plural({ count: selected.size }, { one: part`${{ count: selected.size }} selected`, other: part`${{ count: selected.size }} selected` })}`}
               </span>
               <Button size="xs" variant="ghost-muted" onClick={onClearTicked}>
-                {gt("Clear", { $context: "clears the selection of machines" })}
+                {gt({ context: "clears the selection of machines" })`Clear`}
               </Button>
             </span>
           ) : null}
@@ -884,7 +882,7 @@ function FleetCanvas({
             <SharedTooltipTrigger
               render={
                 <Button size="xs" variant="outline" onClick={() => onLinkSeveral(source.id)}>
-                  {gt("Link several…")}
+                  {gt`Link several…`}
                 </Button>
               }
               label={selectSeveral}
@@ -896,7 +894,7 @@ function FleetCanvas({
                   <MenuTrigger
                     render={
                       <Button size="xs" variant="outline">
-                        {gt("Link several…")}
+                        {gt`Link several…`}
                       </Button>
                     }
                   />
@@ -906,10 +904,9 @@ function FleetCanvas({
               <MenuPopup align="end">
                 {sources.map((node) => (
                   <MenuItem key={node.id} onClick={() => onLinkSeveral(node.id)}>
-                    {gt("From {source}", {
-                      source: node.label,
-                      $context: "menu item: link several machines from this environment",
-                    })}
+                    {gt({
+                      context: "menu item: link several machines from this environment",
+                    })`From ${{ source: node.label }}`}
                   </MenuItem>
                 ))}
               </MenuPopup>
@@ -918,21 +915,21 @@ function FleetCanvas({
           <Popover>
             <PopoverTrigger
               render={
-                <Button size="icon-xs" variant="ghost" aria-label={gt("How to use the map")}>
+                <Button size="icon-xs" variant="ghost" aria-label={gt`How to use the map`}>
                   <CircleHelpIcon />
                 </Button>
               }
             />
             <PopoverPopup align="end" width="sm" padding="compact">
               <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-                <li>{gt("Select a machine to manage it.")}</li>
+                <li>{gt`Select a machine to manage it.`}</li>
                 {sources.length === 0 ? null : (
                   <>
-                    <li>{gt("Drag a plus onto a machine to link them.")}</li>
+                    <li>{gt`Drag a plus onto a machine to link them.`}</li>
                     <li>{selectSeveral}</li>
                   </>
                 )}
-                <li>{gt("A link reaches one machine and stops there.")}</li>
+                <li>{gt`A link reaches one machine and stops there.`}</li>
               </ul>
             </PopoverPopup>
           </Popover>
@@ -996,7 +993,7 @@ function FleetCanvas({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Zoom out")}
+            aria-label={gt`Zoom out`}
             onClick={() => zoom(0.8)}
           >
             <MinusIcon />
@@ -1004,7 +1001,7 @@ function FleetCanvas({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Zoom in")}
+            aria-label={gt`Zoom in`}
             onClick={() => zoom(1.25)}
           >
             <PlusIcon />
@@ -1012,7 +1009,7 @@ function FleetCanvas({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Fit the map to view")}
+            aria-label={gt`Fit the map to view`}
             disabled={held === null}
             onClick={fit}
           >
@@ -1039,7 +1036,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
   );
   return (
     <ul
-      aria-label={gt("How to read the lines")}
+      aria-label={gt`How to read the lines`}
       className="flex min-w-0 items-center gap-x-3 overflow-clip text-2xs whitespace-nowrap text-muted-foreground"
     >
       <li className="flex items-center gap-1.5">
@@ -1052,13 +1049,13 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
       </li>
       <li className="flex items-center gap-1.5">
         {sample("down")}
-        {gt("Offline")}
+        {gt`Offline`}
       </li>
       <li className="flex items-center gap-1.5">
         <svg aria-hidden viewBox="0 0 22 6" className="h-1.5 w-5.5 text-foreground/70">
           <path d="M0 3L22 0.5V5.5Z" fill="currentColor" />
         </svg>
-        {gt("Link", { $context: "noun, in a map legend: a line joining two linked machines" })}
+        {gt({ context: "noun, in a map legend: a line joining two linked machines" })`Link`}
       </li>
       {twoWay ? (
         <li className="flex items-center gap-1.5">
@@ -1066,7 +1063,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
             <path d="M5 4H17" stroke="currentColor" strokeWidth="1.75" />
             <path d="M0 4L6 0.5V7.5ZM22 4L16 0.5V7.5Z" fill="currentColor" />
           </svg>
-          {gt("Two-way", { $context: "in a map legend: a link that goes both ways" })}
+          {gt({ context: "in a map legend: a link that goes both ways" })`Two-way`}
         </li>
       ) : null}
     </ul>
@@ -1081,24 +1078,24 @@ function connectionStateText(
   gt: GT,
 ): string {
   if (!node.enabled && node.phase !== "unsupported") {
-    return gt("Off", { $context: "environment switched off" });
+    return gt({ context: "environment switched off" })`Off`;
   }
-  if (refused) return gt("Sign-in refused");
+  if (refused) return gt`Sign-in refused`;
   switch (node.phase) {
     case "connected":
-      return gt("Connected");
+      return gt`Connected`;
     case "connecting":
-      return gt("Connecting…");
+      return gt`Connecting…`;
     case "reconnecting":
-      return gt("Reconnecting…");
+      return gt`Reconnecting…`;
     case "unsupported":
-      return gt("Client not supported");
+      return gt`Client not supported`;
     case "error":
-      return gt("Connection failed");
+      return gt`Connection failed`;
     case "offline":
-      return gt("Offline");
+      return gt`Offline`;
     case "available":
-      return gt("Not connected");
+      return gt`Not connected`;
   }
 }
 
@@ -1112,17 +1109,15 @@ function environmentStatusText(
   if (node.phase !== "connected") return connectionStateText(node, environment, refused, gt);
   switch (node.outgoing) {
     case "loading":
-      return gt("Loading links…");
+      return gt`Loading links…`;
     case "error":
-      return gt("Links could not be loaded");
+      return gt`Links could not be loaded`;
     case "off":
-      return gt("Linked environments is off");
+      return gt`Linked environments is off`;
     case "unknown":
-      return gt("Links not readable from here");
+      return gt`Links not readable from here`;
     case "loaded":
-      return gt("{count, plural, =0 {No links out} one {# link out} other {# links out}}", {
-        count: linkCount,
-      });
+      return gt`${plural({ count: linkCount }, { "=0": "No links out", one: part`${{ count: linkCount }} link out`, other: part`${{ count: linkCount }} links out` })}`;
   }
 }
 
@@ -1141,21 +1136,8 @@ function linkName(
   const source = labelOf(edge.from);
   const target = labelOf(edge.to);
   return back === undefined
-    ? gt("Link from {source} to {target}: {summary}", {
-        source,
-        target,
-        summary: linkSummary(edge, gt, m),
-      })
-    : gt(
-        "Two-way link between {source} and {target}, {access}. {source} to {target}: {forward}. {target} to {source}: {back}",
-        {
-          source,
-          target,
-          access: m(accessConfig[edge.link.access].label),
-          forward: healthLabel(edge.health, gt),
-          back: healthLabel(back.health, gt),
-        },
-      );
+    ? gt`Link from ${{ source }} to ${{ target }}: ${{ summary: linkSummary(edge, gt, m) }}`
+    : gt`Two-way link between ${{ source }} and ${{ target }}, ${{ access: m(accessConfig[edge.link.access].label) }}. ${{ source }} to ${{ target }}: ${{ forward: healthLabel(edge.health, gt) }}. ${{ target }} to ${{ source }}: ${{ back: healthLabel(back.health, gt) }}`;
 }
 
 /**
@@ -1189,8 +1171,8 @@ function OneByOneNotice({
           render={
             <Button size="xs" variant="outline">
               {dropped.needCode === dropped.machineIds.length
-                ? gt("Link one with a code…")
-                : gt("Link one…")}
+                ? gt`Link one with a code…`
+                : gt`Link one…`}
             </Button>
           }
         />
@@ -1202,7 +1184,7 @@ function OneByOneNotice({
           ))}
         </MenuPopup>
       </Menu>
-      <Button size="icon-xs" variant="ghost" aria-label={gt("Dismiss")} onClick={onDismiss}>
+      <Button size="icon-xs" variant="ghost" aria-label={gt`Dismiss`} onClick={onDismiss}>
         <XIcon />
       </Button>
     </div>
@@ -1211,57 +1193,45 @@ function OneByOneNotice({
 
 const oneByOneText = ({ machineIds, needCode }: OneByOneDrop, gt: GT) =>
   needCode === machineIds.length
-    ? gt(
-        "{count, plural, one {# machine needs a pairing code} other {# machines each need a pairing code}}",
-        { count: needCode },
-      )
-    : gt(
-        "{count, plural, =0 {Link these one at a time. None needs a pairing code.} one {Link these one at a time. # needs a pairing code.} other {Link these one at a time. # need a pairing code.}}",
-        { count: needCode },
-      );
+    ? gt`${plural({ count: needCode }, { one: part`${{ count: needCode }} machine needs a pairing code`, other: part`${{ count: needCode }} machines each need a pairing code` })}`
+    : gt`${plural({ count: needCode }, { "=0": "Link these one at a time. None needs a pairing code.", one: part`Link these one at a time. ${{ count: needCode }} needs a pairing code.`, other: part`Link these one at a time. ${{ count: needCode }} need a pairing code.` })}`;
 
 function actionText(action: FleetLinkAction | null, target: string, gt: GT): string {
-  if (action === null) return gt("Cannot link to this");
+  if (action === null) return gt`Cannot link to this`;
   if (action.kind === "one-by-one") return oneByOneText(action, gt);
   if (action.kind === "batch") {
-    return gt("{count, plural, one {Link to # machine} other {Link to # machines}}", {
-      count: action.environmentIds.length,
-    });
+    return gt`${plural({ count: action.environmentIds.length }, { one: part`Link to ${{ count: action.environmentIds.length }} machine`, other: part`Link to ${{ count: action.environmentIds.length }} machines` })}`;
   }
   const { offer } = action;
-  if (offer === null) return gt("Cannot link to this");
+  if (offer === null) return gt`Cannot link to this`;
   if (offer.path === "code-less") {
-    return offer.renews
-      ? gt("Renew link to {target}", { target })
-      : gt("Link to {target}", { target });
+    return offer.renews ? gt`Renew link to ${{ target }}` : gt`Link to ${{ target }}`;
   }
   if (offer.path === "through-link") {
-    return offer.renews
-      ? gt("Renew link to {target}", { target })
-      : gt("Link to {target}", { target });
+    return offer.renews ? gt`Renew link to ${{ target }}` : gt`Link to ${{ target }}`;
   }
   return offer.renews
-    ? gt("Renew link to {target} with a pairing code", { target })
-    : gt("Link to {target} with a pairing code", { target });
+    ? gt`Renew link to ${{ target }} with a pairing code`
+    : gt`Link to ${{ target }} with a pairing code`;
 }
 
 function foldGroupLabel(group: FleetFoldGroup, gt: GT): string {
   switch (group) {
     case "offline":
-      return gt("Offline");
+      return gt`Offline`;
     case "off":
-      return gt("Switched off", { $context: "environments the user has switched off in this app" });
+      return gt({ context: "environments the user has switched off in this app" })`Switched off`;
     case "update":
-      return gt("Need an update", {
-        $context: "environments running a version this app cannot talk to",
-      });
+      return gt({
+        context: "environments running a version this app cannot talk to",
+      })`Need an update`;
   }
 }
 
 const COLUMN_TITLES = (gt: GT): Record<FleetColumn, string> => ({
-  client: gt("This app"),
-  environments: gt("Environments"),
-  targets: gt("Linked machines"),
+  client: gt`This app`,
+  environments: gt`Environments`,
+  targets: gt`Linked machines`,
 });
 
 interface LinkDrag {
@@ -1404,7 +1374,7 @@ const FleetScene = memo(function FleetScene({
     "data-fleet-item": "",
     "data-fleet-node": target.id,
     "aria-label": selected.has(target.id)
-      ? gt("{label}, selected", { label, $context: "a machine ticked on a map" })
+      ? gt({ context: "a machine ticked on a map" })`${{ label }}, selected`
       : label,
     "aria-pressed": isSelected(target.kind, target.id),
     tabIndex: target.id === tabStop ? 0 : -1,
@@ -1504,10 +1474,8 @@ const FleetScene = memo(function FleetScene({
   return (
     <div
       role="group"
-      aria-label={gt("Map of your machines")}
-      aria-description={gt(
-        "Arrow keys move between machines. Enter opens a machine's details, with its routes and links. Space selects a machine for linking several at once. Tab from an environment reaches its link button. Plus and minus zoom, zero fits the map.",
-      )}
+      aria-label={gt`Map of your machines`}
+      aria-description={gt`Arrow keys move between machines. Enter opens a machine's details, with its routes and links. Space selects a machine for linking several at once. Tab from an environment reaches its link button. Plus and minus zoom, zero fits the map.`}
       onKeyDown={onKeyDown}
     >
       {layout.columns.map((column) => (
@@ -1750,27 +1718,16 @@ const FleetScene = memo(function FleetScene({
           group !== null
             ? range
             : stack.sources.length === 1 && only !== undefined
-              ? gt("{access}. {reachable} of {count} reachable", {
-                  access: m(accessConfig[only.access].label),
-                  reachable: stack.reachable,
-                  count,
-                })
-              : gt("{reachable} of {count} reachable, from {sources} environments", {
-                  reachable: stack.reachable,
-                  count,
-                  sources: stack.sources.length,
-                });
+              ? gt`${{ access: m(accessConfig[only.access].label) }}. ${{ reachable: stack.reachable }} of ${{ count }} reachable`
+              : gt`${{ reachable: stack.reachable }} of ${{ count }} reachable, from ${{ sources: stack.sources.length }} environments`;
         const spoken =
           group !== null
-            ? gt("{group}: {count} environments with no links, {range}", { group, count, range })
-            : gt("{range}, {count} machines linked from {sources}. {summary}", {
-                range,
-                count,
+            ? gt`${{ group }}: ${{ count }} environments with no links, ${{ range }}`
+            : gt`${{ range }}, ${{ count }} machines linked from ${{
                 sources: stack.sources
                   .map((source) => nodeById.get(source.sourceId)?.label ?? "")
                   .join(", "),
-                summary,
-              });
+              }}. ${{ summary }}`;
         const partial = fleetStackPartial(stack);
         // The room the card adds below its name when some machines do not answer.
         const partialBand = partial ? 20 : 0;
@@ -1837,9 +1794,7 @@ const FleetScene = memo(function FleetScene({
                       <AccessMeter access={only.access} className="text-foreground/70" />
                     ) : null}
                     <span className="whitespace-nowrap tabular-nums">
-                      {gt("{machines, plural, one {# machine} other {# machines}}", {
-                        machines: count,
-                      })}
+                      {gt`${plural({ machines: count }, { one: part`${{ machines: count }} machine`, other: part`${{ machines: count }} machines` })}`}
                     </span>
                   </span>
                 )}
@@ -1852,11 +1807,10 @@ const FleetScene = memo(function FleetScene({
                 >
                   <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning" />
                   <span className="shrink-0 whitespace-nowrap tabular-nums">
-                    {gt("{reachable, plural, =0 {None reachable} other {# reachable}}", {
-                      reachable: stack.reachable,
-                      $context:
+                    {gt({
+                      context:
                         "on a card for a group of linked machines: how many of them answer right now",
-                    })}
+                    })`${plural({ reachable: stack.reachable }, { "=0": "None reachable", other: part`${{ reachable: stack.reachable }} reachable` })}`}
                   </span>
                   <span className="h-1 min-w-0 flex-1 overflow-clip rounded-full bg-warning/25 forced-colors:hidden">
                     <span
@@ -1873,12 +1827,10 @@ const FleetScene = memo(function FleetScene({
               tabIndex={stack.id === tabStop ? 0 : -1}
               aria-label={
                 stack.expanded
-                  ? gt("Collapse these machines")
+                  ? gt`Collapse these machines`
                   : hidden > 0
-                    ? gt("Show the first {shown} machines on the map", {
-                        shown: stack.shownIds.length,
-                      })
-                    : gt("Show each machine on the map")
+                    ? gt`Show the first ${{ shown: stack.shownIds.length }} machines on the map`
+                    : gt`Show each machine on the map`
               }
               aria-expanded={stack.expanded}
               style={{
@@ -1906,10 +1858,9 @@ const FleetScene = memo(function FleetScene({
                 onFocus={() => setRoving(fleetMoreNodeId(stack.id))}
               >
                 <span className="truncate">
-                  {gt("and {count} more", {
-                    count: hidden,
-                    $context: "a card standing for the machines of a group that are not drawn",
-                  })}
+                  {gt({
+                    context: "a card standing for the machines of a group that are not drawn",
+                  })`and ${{ count: hidden }} more`}
                 </span>
               </button>
             )}
@@ -1953,12 +1904,10 @@ const FleetScene = memo(function FleetScene({
                 rect,
                 [
                   node.label,
-                  gt("known only through a link"),
-                  ...incoming.map((edge) =>
-                    gt("from {source}: {summary}", {
-                      source: nodeById.get(edge.from)?.label ?? "",
-                      summary: linkSummary(edge, gt, m),
-                    }),
+                  gt`known only through a link`,
+                  ...incoming.map(
+                    (edge) =>
+                      gt`from ${{ source: nodeById.get(edge.from)?.label ?? "" }}: ${{ summary: linkSummary(edge, gt, m) }}`,
                   ),
                 ].join(", "),
               )}
@@ -1991,11 +1940,10 @@ const FleetScene = memo(function FleetScene({
                     )}
                   >
                     {shown === undefined
-                      ? gt("{count, plural, one {# link in} other {# links in}}", {
-                          count: incoming.length,
-                          $context:
+                      ? gt({
+                          context:
                             "how many machines hold a link to this machine; pairs with '# links out'",
-                        })
+                        })`${plural({ count: incoming.length }, { one: part`${{ count: incoming.length }} link in`, other: part`${{ count: incoming.length }} links in` })}`
                       : first.health.kind === "reachable" && first.health.expiresInDays === null
                         ? m(accessConfig[first.link.access].label)
                         : `${m(accessConfig[first.link.access].label)} · ${healthLabel(first.health, gt)}`}
@@ -2047,9 +1995,7 @@ const FleetScene = memo(function FleetScene({
         const spoken =
           node.phase === "connected"
             ? status
-            : gt("{status}. Links unknown", {
-                status: environment ? savedBackendStatus(environment, m).text : status,
-              });
+            : gt`${{ status: environment ? savedBackendStatus(environment, m).text : status }}. Links unknown`;
         const dimmed = !node.enabled || node.phase === "unsupported";
         const handle = layout.handles.get(node.id);
         const over = linkDrag?.overId === node.id;
@@ -2113,7 +2059,7 @@ const FleetScene = memo(function FleetScene({
                 type="button"
                 data-fleet-item=""
                 tabIndex={node.id === tabStop ? 0 : -1}
-                aria-label={gt("Link {label} to another machine", { label: node.label })}
+                aria-label={gt`Link ${{ label: node.label }} to another machine`}
                 style={{ left: handle.x - 9, top: handle.y - 9 }}
                 onFocus={(event) => {
                   // Its own bounds: it straddles the card's edge, so the card can be in view
@@ -2159,7 +2105,7 @@ const FleetScene = memo(function FleetScene({
         <DragHint x={linkDrag.x} y={linkDrag.y}>
           {dragOver !== null
             ? actionText(dragAction(dragOver), nodeById.get(dragOver)?.label ?? "", gt)
-            : gt("Drop on a machine to link")}
+            : gt`Drop on a machine to link`}
         </DragHint>
       ) : null}
     </div>

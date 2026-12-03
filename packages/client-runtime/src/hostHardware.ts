@@ -8,8 +8,7 @@ import {
   type HostResourcesSnapshot,
   type ServerConfig,
 } from "@onicode/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, select, part as gtPart, type M, type Msg } from "gt-i18n";
 
 import { formatCapacity } from "./byteSize.ts";
 import { formatConjunctionList } from "./listFormat.ts";
@@ -37,25 +36,19 @@ function capitalize(text: string, locale: string | undefined): string {
   return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
 }
 
-function formatUptime(seconds: number, resolve: MFunctionType): string {
+function formatUptime(seconds: number, resolve: M): string {
   if (seconds >= 86_400) {
     return resolve(
-      msg("{count, plural, one {Up {count} day} other {Up {count} days}}", {
-        count: Math.floor(seconds / 86_400),
-      }),
+      msg`${plural({ count: Math.floor(seconds / 86_400) }, { one: gtPart`Up ${{ count: Math.floor(seconds / 86_400) }} day`, other: gtPart`Up ${{ count: Math.floor(seconds / 86_400) }} days` })}`,
     );
   }
   if (seconds >= 3_600) {
     return resolve(
-      msg("{count, plural, one {Up {count} hour} other {Up {count} hours}}", {
-        count: Math.floor(seconds / 3_600),
-      }),
+      msg`${plural({ count: Math.floor(seconds / 3_600) }, { one: gtPart`Up ${{ count: Math.floor(seconds / 3_600) }} hour`, other: gtPart`Up ${{ count: Math.floor(seconds / 3_600) }} hours` })}`,
     );
   }
   return resolve(
-    msg("{count, plural, one {Up {count} minute} other {Up {count} minutes}}", {
-      count: Math.max(1, Math.floor(seconds / 60)),
-    }),
+    msg`${plural({ count: Math.max(1, Math.floor(seconds / 60)) }, { one: gtPart`Up ${{ count: Math.max(1, Math.floor(seconds / 60)) }} minute`, other: gtPart`Up ${{ count: Math.max(1, Math.floor(seconds / 60)) }} minutes` })}`,
   );
 }
 
@@ -173,7 +166,7 @@ function usedFraction(total: number, available: number): number | null {
 
 function describeCores(
   hardware: HostHardwareSnapshot,
-  resolve: MFunctionType,
+  resolve: M,
   locale: string | undefined,
 ): string {
   const { logicalCores, physicalCores, coreGroups } = hardware.cpu;
@@ -185,14 +178,9 @@ function describeCores(
     const groups = formatConjunctionList(
       coreGroups.map((group) =>
         resolve(
-          msg(
-            "{name, select, performance {{cores} performance} efficiency {{cores} efficiency} other {{cores} {name}}}",
-            {
-              name: group.name.toLowerCase(),
-              cores: group.cores,
-              $context: "cores of one kind in a hybrid CPU, such as 10 performance",
-            },
-          ),
+          msg({
+            context: "cores of one kind in a hybrid CPU, such as 10 performance",
+          })`${select({ name: group.name.toLowerCase() }, { performance: gtPart`${{ cores: group.cores }} performance`, efficiency: gtPart`${{ cores: group.cores }} efficiency`, other: gtPart`${{ cores: group.cores }} ${{ name: group.name.toLowerCase() }}` })}`,
         ),
       ),
       locale,
@@ -200,58 +188,46 @@ function describeCores(
     );
     return usable === null
       ? resolve(
-          msg("{cores, plural, one {{cores} core ({groups})} other {{cores} cores ({groups})}}", {
-            cores,
-            groups,
-          }),
+          msg`${plural({ cores }, { one: gtPart`${{ cores }} core (${{ groups }})`, other: gtPart`${{ cores }} cores (${{ groups }})` })}`,
         )
       : resolve(
-          msg(
-            "{cores, plural, one {{cores} core ({groups}), {usable} usable} other {{cores} cores ({groups}), {usable} usable}}",
-            { cores, groups, usable, $context: "usable: CPUs this server may use" },
-          ),
+          msg({
+            context: "usable: CPUs this server may use",
+          })`${plural({ cores }, { one: gtPart`${{ cores }} core (${{ groups }}), ${{ usable }} usable`, other: gtPart`${{ cores }} cores (${{ groups }}), ${{ usable }} usable` })}`,
         );
   }
   if (physicalCores !== null && logicalCores > physicalCores) {
     return usable === null
       ? resolve(
-          msg(
-            "{cores, plural, one {{cores} core, {threads, plural, one {{threads} thread} other {{threads} threads}}} other {{cores} cores, {threads, plural, one {{threads} thread} other {{threads} threads}}}}",
-            { cores, threads: logicalCores },
-          ),
+          msg`${plural({ cores }, { one: gtPart`${{ cores }} core, ${plural({ threads: logicalCores }, { one: gtPart`${{ threads: logicalCores }} thread`, other: gtPart`${{ threads: logicalCores }} threads` })}`, other: gtPart`${{ cores }} cores, ${plural({ threads: logicalCores }, { one: gtPart`${{ threads: logicalCores }} thread`, other: gtPart`${{ threads: logicalCores }} threads` })}` })}`,
         )
       : resolve(
-          msg(
-            "{cores, plural, one {{cores} core, {threads, plural, one {{threads} thread} other {{threads} threads}}, {usable} usable} other {{cores} cores, {threads, plural, one {{threads} thread} other {{threads} threads}}, {usable} usable}}",
-            {
-              cores,
-              threads: logicalCores,
-              usable,
-              $context: "usable: CPUs this server may use",
-            },
-          ),
+          msg({
+            context: "usable: CPUs this server may use",
+          })`${plural({ cores }, { one: gtPart`${{ cores }} core, ${plural({ threads: logicalCores }, { one: gtPart`${{ threads: logicalCores }} thread`, other: gtPart`${{ threads: logicalCores }} threads` })}, ${{ usable }} usable`, other: gtPart`${{ cores }} cores, ${plural({ threads: logicalCores }, { one: gtPart`${{ threads: logicalCores }} thread`, other: gtPart`${{ threads: logicalCores }} threads` })}, ${{ usable }} usable` })}`,
         );
   }
   return usable === null
-    ? resolve(msg("{cores, plural, one {{cores} core} other {{cores} cores}}", { cores }))
+    ? resolve(
+        msg`${plural({ cores }, { one: gtPart`${{ cores }} core`, other: gtPart`${{ cores }} cores` })}`,
+      )
     : resolve(
-        msg(
-          "{cores, plural, one {{cores} core, {usable} usable} other {{cores} cores, {usable} usable}}",
-          { cores, usable, $context: "usable: CPUs this server may use" },
-        ),
+        msg({
+          context: "usable: CPUs this server may use",
+        })`${plural({ cores }, { one: gtPart`${{ cores }} core, ${{ usable }} usable`, other: gtPart`${{ cores }} cores, ${{ usable }} usable` })}`,
       );
 }
 
-const VOLUME_USE_LABELS: Record<HostHardwareVolumeUse, string> = {
-  home: msg("home", { $context: "what a disk holds: the home folder" }),
-  data: msg("Onicode data", { $context: "what a disk holds" }),
-  worktrees: msg("worktrees", { $context: "what a disk holds" }),
-  projects: msg("projects", { $context: "what a disk holds" }),
+const VOLUME_USE_LABELS: Record<HostHardwareVolumeUse, string | Msg> = {
+  home: msg({ context: "what a disk holds: the home folder" })`home`,
+  data: msg({ context: "what a disk holds" })`Onicode data`,
+  worktrees: msg({ context: "what a disk holds" })`worktrees`,
+  projects: msg({ context: "what a disk holds" })`projects`,
 };
 
 function describeVolumeUses(
   uses: ReadonlyArray<HostHardwareVolumeUse>,
-  resolve: MFunctionType,
+  resolve: M,
   locale: string | undefined,
 ): string {
   return capitalize(
@@ -272,7 +248,7 @@ function describeVolumeUses(
  */
 export function describeHostHardware(
   hardware: HostHardwareSnapshot,
-  resolve: MFunctionType,
+  resolve: M,
   locale: string | undefined,
   pressure: HostPressure | null,
 ): HostHardwareView {
@@ -304,19 +280,19 @@ export function describeHostHardware(
     {
       kind: "cpu",
       key: "cpu",
-      title: hardware.cpu.model ?? resolve(msg("Processor", { $context: "hardware gauge title" })),
+      title: hardware.cpu.model ?? resolve(msg({ context: "hardware gauge title" })`Processor`),
       detail: [
         describeCores(hardware, resolve, locale),
         load === null
           ? null
-          : resolve(msg("Load {load}", { load: formatLoad(load), $context: "CPU load average" })),
+          : resolve(msg({ context: "CPU load average" })`Load ${{ load: formatLoad(load) }}`),
       ]
         .filter((part) => part !== null)
         .join(" · "),
       value:
         usage.cpuUtilization === null
           ? null
-          : resolve(msg("{percent}% in use", { percent: Math.round(usage.cpuUtilization * 100) })),
+          : resolve(msg`${{ percent: Math.round(usage.cpuUtilization * 100) }}% in use`),
       // Busy is fine; agents and builds keep every core busy. Work queueing for them is not.
       fraction: usage.cpuUtilization,
       level: cpuLevel,
@@ -325,28 +301,21 @@ export function describeHostHardware(
       kind: "memory",
       key: "memory",
       title: resolve(
-        msg("{capacity} memory", {
-          capacity: formatCapacity(hardware.memoryBytes, locale, resolve),
-        }),
+        msg`${{ capacity: formatCapacity(hardware.memoryBytes, locale, resolve) }} memory`,
       ),
       detail:
         memoryFraction === null
           ? resolve(msg("Usage unavailable"))
           : memoryLimited
             ? resolve(
-                msg("{used} used of {usable} usable", {
-                  used: memoryUsed,
-                  usable: formatCapacity(memoryTotal, locale, resolve),
-                }),
+                msg`${{ used: memoryUsed }} used of ${{ usable: formatCapacity(memoryTotal, locale, resolve) }} usable`,
               )
-            : resolve(msg("{used} used", { used: memoryUsed })),
+            : resolve(msg`${{ used: memoryUsed }} used`),
       value:
         memoryFraction === null
           ? null
           : resolve(
-              msg("{capacity} available", {
-                capacity: formatCapacity(usage.availableMemoryBytes, locale, resolve),
-              }),
+              msg`${{ capacity: formatCapacity(usage.availableMemoryBytes, locale, resolve) }} available`,
             ),
       fraction: memoryFraction,
       level: levels.memory,
@@ -354,9 +323,7 @@ export function describeHostHardware(
     ...hardware.volumes.map((volume): HostHardwareGauge => {
       const fraction = usedFraction(volume.totalBytes, volume.availableBytes);
       const used = resolve(
-        msg("{used} used", {
-          used: formatCapacity(volume.totalBytes - volume.availableBytes, locale, resolve),
-        }),
+        msg`${{ used: formatCapacity(volume.totalBytes - volume.availableBytes, locale, resolve) }} used`,
       );
       const total = formatCapacity(volume.totalBytes, locale, resolve);
       const available = formatCapacity(volume.availableBytes, locale, resolve);
@@ -371,13 +338,13 @@ export function describeHostHardware(
       return {
         kind: "storage",
         key: `storage:${volume.mountPoint}`,
-        title: resolve(msg("{capacity} storage", { capacity: total })),
+        title: resolve(msg`${{ capacity: total }} storage`),
         // One volume needs no name; several are told apart by where they mount and what they hold.
         detail:
           hardware.volumes.length === 1
             ? used
             : `${used} · ${volume.mountPoint} · ${describeVolumeUses(volume.uses, resolve, locale)}`,
-        value: resolve(msg("{capacity} available", { capacity: available })),
+        value: resolve(msg`${{ capacity: available }} available`),
         fraction,
         level,
       };

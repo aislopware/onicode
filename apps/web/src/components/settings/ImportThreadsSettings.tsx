@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@onicode/contracts";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
 import { useProjectScans } from "../../onboarding/useProjectScans";
@@ -106,7 +106,7 @@ function ImportThreadsDialogBody({
     holdPageRef,
     onDone: async (_projectRef, importWarning, importedThreadCount = 0) => {
       if (!reportImportResult(gt, importWarning, importedThreadCount)) {
-        toastManager.add({ type: "info", title: gt("No new threads to import") });
+        toastManager.add({ type: "info", title: gt`No new threads to import` });
       }
       onClose();
       return true;
@@ -136,7 +136,7 @@ function ImportThreadsDialogBody({
           </p>
         ) : candidates.length === 0 && scan.error === null ? (
           <p className="px-2 text-sm text-muted-foreground" role="status">
-            {scan.data?.truncated ? m(SCAN_LIMIT_MESSAGE) : gt("No agent history found.")}
+            {scan.data?.truncated ? m(SCAN_LIMIT_MESSAGE) : gt`No agent history found.`}
           </p>
         ) : (
           <>
@@ -155,7 +155,7 @@ function ImportThreadsDialogBody({
                 role="alert"
                 className="flex items-center justify-between gap-3 px-2 pt-2 text-sm text-muted-foreground"
               >
-                <span>{gt("Could not check projects. {error}", { error: scan.error })}</span>
+                <span>{gt`Could not check projects. ${{ error: scan.error }}`}</span>
                 <Button variant="ghost" size="sm" onClick={scan.refresh}>
                   <T>Retry</T>
                 </Button>
@@ -176,13 +176,10 @@ function ImportThreadsDialogBody({
           onClick={() => void projectImport.runImport(selected)}
         >
           {isImporting
-            ? gt("Importing…")
+            ? gt`Importing…`
             : selected.length === 0
-              ? gt("Import")
-              : gt(
-                  "{count, plural, one {Import {count} project} other {Import {count} projects}}",
-                  { count: selected.length },
-                )}
+              ? gt`Import`
+              : gt`${plural({ count: selected.length }, { one: part`Import ${{ count: selected.length }} project`, other: part`Import ${{ count: selected.length }} projects` })}`}
         </DialogAction>
       </DialogFooter>
     </>

@@ -3276,6 +3276,17 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         yield* workflows.sweep;
         assert.isUndefined(yield* store.run(ping.runId));
         assert.isDefined(yield* store.run(hello.runId));
+        // A retry of the deleted run says so and starts nothing.
+        const before = (yield* store.runs(undefined)).length;
+        const retried = yield* workflows
+          .deliver({
+            hookId: hookId!,
+            token: token!,
+            request: { method: "POST", headers: { "x-delivery": "d1" }, query: "", body: "ping" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(retried._tag, "WorkflowInputError");
+        assert.lengthOf(yield* store.runs(undefined), before);
       }),
     ).pipe(
       Effect.provide(
@@ -4155,9 +4166,10 @@ it.effect("a run says what it is about, and is found by it", () =>
           (yield* workflows.get(onIssue.runId)).references.map((reference) => reference.kind),
           ["issue"],
         );
+        // The run that moved on from the issue still touched it, so the issue finds it too.
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: issue.url })).map((run) => run.runId),
-          [onIssue.runId],
+          [moved.runId, onIssue.runId],
         );
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: "thread-1" })).map((run) => run.runId),
@@ -4170,7 +4182,7 @@ it.effect("a run says what it is about, and is found by it", () =>
           { idempotencyKey: "f" },
         );
         const found = yield* workflows.waitFor(finder.runId, status("completed", "paused"));
-        assert.deepStrictEqual(found.result, ["started thread", "b thread", "a issue"]);
+        assert.deepStrictEqual(found.result, ["started thread", "b thread", "b thread", "a issue"]);
         assert.throws(() => subject("not an address"), /is not a web address/);
         assert.throws(() => subject({ project: "/x", url: "https://x" } as never), /subject takes/);
         // Nothing can open a bare project, so it is no subject.

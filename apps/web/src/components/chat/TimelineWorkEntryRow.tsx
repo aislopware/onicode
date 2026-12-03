@@ -370,8 +370,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const previewText =
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
-        ? gt("Thinking")
-        : gt("Thought")
+        ? gt`Thinking`
+        : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   // A notice is its message: it wraps, and a long one opens in place instead of in a panel.
@@ -395,8 +395,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : null;
     const label = warning
       ? resetTime
-        ? gt("Usage limit reached. Retry after {resetTime}.", { resetTime })
-        : gt("Usage limit reached.")
+        ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
+        : gt`Usage limit reached.`
       : workEntry.label;
     const retryRunId =
       item.runId !== null &&
@@ -568,7 +568,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     .filter(Boolean)
     .join(": ");
   const accessibleDisplayText = showFailedIndicator
-    ? gt("{label}, tool call failed", { label: accessiblePreview })
+    ? gt`${{ label: accessiblePreview }}, tool call failed`
     : accessiblePreview;
   const canToggle = isNotice ? labelCutOff || expanded : canExpandProjectedItem;
   const rowToggleProps = canToggle
@@ -598,7 +598,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         <span
           className={iconWrapperClass}
           role={showFailedIndicator ? "img" : undefined}
-          aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
+          aria-label={showFailedIndicator ? gt`Tool call failed` : undefined}
         >
           <ToolActivityIconView
             icon={entryToolIcon}
@@ -652,8 +652,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     parseRawHtml={false}
                     extensions={
                       workEntry.toolLifecycleStatus === "inProgress"
-                        ? thoughtPreviewMarkdown(gt("Thinking"))
-                        : thoughtPreviewMarkdown(gt("Thought"))
+                        ? thoughtPreviewMarkdown(gt`Thinking`)
+                        : thoughtPreviewMarkdown(gt`Thought`)
                     }
                   />
                 ) : threadLabel ? (
@@ -696,8 +696,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={
                 createdThread.title != null
-                  ? gt("Open {title}", { title: createdThread.title })
-                  : gt("Open created thread")
+                  ? gt`Open ${{ title: createdThread.title }}`
+                  : gt`Open created thread`
               }
               onClick={(event) => {
                 event.stopPropagation();
@@ -721,7 +721,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ) : null}
           {notifiedSubagentThreadId ? (
             <InlineButton
-              aria-label={gt("Open subagent thread")}
+              aria-label={gt`Open subagent thread`}
               onClick={(event) => {
                 event.stopPropagation();
                 ctx.onOpenThread(notifiedSubagentThreadId);

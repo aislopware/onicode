@@ -4,8 +4,7 @@ import {
   type PublicAccessFailure,
   type PublicAccessStatus,
 } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import { managedCapabilityDenial } from "./contractLabels.ts";
 
@@ -30,7 +29,7 @@ const FAILURE_MESSAGES: Record<PublicAccessFailure, string> = {
 /** What Funnel is doing for an environment's public access, or null while it is off. */
 export function publicAccessStatusText(
   status: PublicAccessStatus,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   switch (status._tag) {
     case "off":
@@ -38,7 +37,7 @@ export function publicAccessStatusText(
     case "starting":
       return resolve(msg("Starting Tailscale Funnel…"));
     case "on":
-      return resolve(msg("Public at {origin}", { origin: status.origin }));
+      return resolve(msg`Public at ${{ origin: status.origin }}`);
     case "failed":
       return status.reason === "policy-denied"
         ? resolve(FAILURE_MESSAGES[status.reason])
@@ -56,10 +55,10 @@ export function publicAccessSwitchDenial(
   policy: ManagedPolicySummary | undefined,
   setting: "publicWebhooksEnabled" | "publicAgentsEnabled",
   on: boolean,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | undefined {
   if (policy !== undefined && isManagedSettingPath(policy, setting)) {
-    return resolve(msg("Managed by {organization}.", { organization: policy.organization }));
+    return resolve(msg`Managed by ${{ organization: policy.organization }}.`);
   }
   if (on) return undefined;
   return (

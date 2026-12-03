@@ -175,7 +175,7 @@ function PendingSecretRequestForm(props: {
       {link !== null ? (
         <View className="gap-1.5">
           <Button
-            label={gt("Open {host}", { host: link.host })}
+            label={gt`Open ${{ host: link.host }}`}
             tone="secondary"
             fullWidth
             onPress={() => void tryOpenExternalUrl(link.href, "secret-request")}
@@ -191,7 +191,7 @@ function PendingSecretRequestForm(props: {
       {sources.length > 0 ? (
         <View className="flex-row flex-wrap gap-2">
           <Chip
-            label={gt("Value", { $context: "noun, enter the secret value directly" })}
+            label={gt({ context: "noun, enter the secret value directly" })`Value`}
             size="small"
             selected={source === null}
             disabled={submitting}
@@ -227,7 +227,7 @@ function PendingSecretRequestForm(props: {
               onMount={(handle) => {
                 inputRefs.current[index] = handle;
               }}
-              placeholder={sending === "save" ? gt("Saving…") : input.placeholder}
+              placeholder={sending === "save" ? gt`Saving…` : input.placeholder}
               value={secretRequestValue(values, input.key)}
               onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
               editable={!submitting}
@@ -257,10 +257,7 @@ function PendingSecretRequestForm(props: {
       ) : (
         <TextInput
           key={source.id}
-          accessibilityLabel={gt("{label} reference in {source}", {
-            label: item.label,
-            source: source.label,
-          })}
+          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source.label }}`}
           placeholder={source.referencePlaceholder}
           value={reference}
           onChangeText={(next) => {
@@ -288,7 +285,7 @@ function PendingSecretRequestForm(props: {
         </Text>
       ) : null}
       <Button
-        label={gt("Save securely")}
+        label={gt`Save securely`}
         tone="primary"
         fullWidth
         disabled={submitting || !canSave}
@@ -360,7 +357,7 @@ function PendingSecretRequestForm(props: {
           onPress={() => void send({ type: "decline" })}
         >
           <Text className="font-sans text-xs text-foreground-muted">
-            {gt("Decline", { $context: "verb, refuses the secret request" })}
+            {gt({ context: "verb, refuses the secret request" })`Decline`}
           </Text>
         </Pressable>
       </View>

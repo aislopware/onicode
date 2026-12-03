@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -167,7 +167,7 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(translatableError(msg("Upload rejected ({status})", { status: xhr.status })));
+        reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
       }
     });
     xhr.addEventListener("error", () => reject(translatableError(msg("Upload failed"))));
@@ -181,21 +181,21 @@ function uploadBytes(input: {
 const canOperate = (environmentId: EnvironmentId) =>
   readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
-const uploadFailureReason = (reasonMessage: string) => ({
+const uploadFailureReason = (reasonMessage: string | Msg) => ({
   reason: m(reasonMessage),
   reasonMessage,
 });
 
 /** Records the failure the composer shows, then fails the upload with it. */
 /** One marked sentence stays marked so the composer shows it in the current language. */
-function uploadFailureText(error: Error): string {
+function uploadFailureText(error: Error): string | Msg {
   const [sentence, ...rest] = errorI18nMessage(error) ?? [];
   return sentence !== undefined && rest.length === 0
     ? sentence
-    : msg("{reason}", { reason: errorDisplayMessage(error, m) ?? error.message });
+    : msg`${{ reason: errorDisplayMessage(error, m) ?? error.message }}`;
 }
 
-const failUpload = (job: UploadJob, reasonMessage: string, attachmentId?: string) =>
+const failUpload = (job: UploadJob, reasonMessage: string | Msg, attachmentId?: string) =>
   Effect.sync(() =>
     setUploadState(job.image.id, {
       status: "failed",

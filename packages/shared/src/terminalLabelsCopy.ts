@@ -1,13 +1,12 @@
 import type { TerminalSummary } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import { getTerminalLabel as getServerTerminalLabel, terminalNumber } from "./terminalLabels.ts";
 
 /** @public */
-export function getTerminalLabel(terminalId: string, resolve: MFunctionType = mFallback): string {
+export function getTerminalLabel(terminalId: string, resolve: M = mFallback): string {
   const numericSuffix = terminalNumber(terminalId);
-  return numericSuffix ? resolve(msg("Terminal {number}", { number: numericSuffix })) : terminalId;
+  return numericSuffix ? resolve(msg`Terminal ${{ number: numericSuffix }}`) : terminalId;
 }
 
 /**
@@ -18,7 +17,7 @@ export function getTerminalLabel(terminalId: string, resolve: MFunctionType = mF
 export function resolveTerminalSessionLabel(
   terminalId: string,
   summary: Pick<TerminalSummary, "label"> | null | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const trimmed = summary?.label.trim();
   return trimmed && trimmed !== getServerTerminalLabel(terminalId)

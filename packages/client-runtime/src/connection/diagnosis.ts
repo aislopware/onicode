@@ -1,7 +1,6 @@
 import * as DateTime from "effect/DateTime";
 
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import type { ConnectionAttemptError, ConnectionHop, SupervisorConnectionState } from "./model.ts";
 
@@ -61,15 +60,15 @@ function headline(
   host: string,
   located: Located,
   failure: ConnectionAttemptError | null,
-  resolve: MFunctionType,
+  resolve: M,
 ): string {
   switch (located.cause) {
     case "offline":
       return resolve(msg("This device is offline"));
     case "outdated":
-      return resolve(msg("{host} runs an older Onicode", { host }));
+      return resolve(msg`${{ host }} runs an older Onicode`);
     case "mismatch":
-      return resolve(msg("Another Onicode answers at the address of {host}", { host }));
+      return resolve(msg`Another Onicode answers at the address of ${{ host }}`);
     case null:
       break;
   }
@@ -78,10 +77,10 @@ function headline(
       return resolve(msg("This device could not prepare the connection"));
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
-        ? resolve(msg("Onicode on {host} did not accept this device", { host }))
+        ? resolve(msg`Onicode on ${{ host }} did not accept this device`)
         : failure?.reason === "configuration"
-          ? resolve(msg("Could not connect to Onicode on {host}", { host }))
-          : resolve(msg("Onicode on {host} did not answer", { host }));
+          ? resolve(msg`Could not connect to Onicode on ${{ host }}`)
+          : resolve(msg`Onicode on ${{ host }} did not answer`);
   }
 }
 
@@ -90,13 +89,13 @@ function steps(
   located: Located,
   failure: ConnectionAttemptError | null,
   primary: boolean,
-  resolve: MFunctionType,
+  resolve: M,
 ): string[] {
   switch (located.cause) {
     case "offline":
       return [resolve(msg("Connect this device to the network. Onicode reconnects on its own."))];
     case "outdated":
-      return [resolve(msg("Update Onicode on {host}.", { host }))];
+      return [resolve(msg`Update Onicode on ${{ host }}.`)];
     case "mismatch":
       return [
         resolve(
@@ -107,9 +106,7 @@ function steps(
         primary
           ? resolve(msg("Restart Onicode on this device."))
           : resolve(
-              msg("If Onicode on {host} was reinstalled, remove {host} and pair it again.", {
-                host,
-              }),
+              msg`If Onicode on ${{ host }} was reinstalled, remove ${{ host }} and pair it again.`,
             ),
       ];
     case null:
@@ -119,25 +116,20 @@ function steps(
     case "device":
       return [
         resolve(msg("Restart Onicode on this device.")),
-        resolve(
-          msg("If it keeps failing, remove {host} from this device and add it again.", { host }),
-        ),
+        resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "server":
       return failure?.reason === "authentication"
         ? [
             resolve(
-              msg(
-                "This device's sign-in to {host} expired or was revoked. Pair it again with a new pairing link from {host}.",
-                { host },
-              ),
+              msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,
             ),
           ]
         : [
             // A configuration failure comes from a host that answered, or never asked it.
             ...(failure?.reason === "configuration"
               ? []
-              : [resolve(msg("Make sure Onicode is running on {host}.", { host }))]),
+              : [resolve(msg`Make sure Onicode is running on ${{ host }}.`)]),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
           ];
   }
@@ -145,12 +137,12 @@ function steps(
 
 const HOP_ORDER: ReadonlyArray<ConnectionHop> = ["device", "server"];
 
-function hopLabel(hop: ConnectionHop, host: string, resolve: MFunctionType): string {
+function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
   switch (hop) {
     case "device":
       return resolve(msg("This device"));
     case "server":
-      return resolve(msg("Onicode on {host}", { host }));
+      return resolve(msg`Onicode on ${{ host }}`);
   }
 }
 
@@ -160,7 +152,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: MFunctionType): str
  */
 export function presentConnectionDiagnosis(
   input: ConnectionDiagnosisInput,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ConnectionDiagnosis | null {
   const located = locate(input);
   if (located === null) return null;
@@ -183,11 +175,11 @@ export function presentConnectionDiagnosis(
     if (value !== null && value !== undefined && value !== "") facts.push([label, String(value)]);
   };
   add(
-    resolve(msg("Cause", { $context: "diagnostics field label" })),
+    resolve(msg({ context: "diagnostics field label" })`Cause`),
     located.cause ?? failure?.reason,
   );
   add(
-    resolve(msg("Attempts", { $context: "diagnostics field label" })),
+    resolve(msg({ context: "diagnostics field label" })`Attempts`),
     input.state.attempt > 0 ? input.state.attempt : null,
   );
   add(
@@ -198,7 +190,7 @@ export function presentConnectionDiagnosis(
   );
   add(resolve(msg("App version")), input.clientVersion);
   add(resolve(msg("Host version")), input.serverVersion);
-  add(resolve(msg("Error", { $context: "diagnostics field label" })), failure?.detail);
+  add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 
   return {

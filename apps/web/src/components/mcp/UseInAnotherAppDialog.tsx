@@ -83,7 +83,7 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environment = useEnvironment(requested ?? primaryEnvironmentId);
   const gt = useGT();
-  const title = `${gt("Use Onicode in another app (MCP)")} · ${environment?.label ?? "Onicode"}`;
+  const title = `${gt`Use Onicode in another app (MCP)`} · ${environment?.label ?? "Onicode"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
       <WizardPopup>
@@ -116,8 +116,8 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
 }
 
 const STEPS = [
-  msg("App", { $context: "wizard step: choose the app" }),
-  msg("Connect", { $context: "wizard step: connect the app" }),
+  msg({ context: "wizard step: choose the app" })`App`,
+  msg({ context: "wizard step: connect the app" })`Connect`,
 ] as const;
 type Choice = McpApp | "other";
 
@@ -261,27 +261,22 @@ function ConnectStep({
   const approve = (
     <p className="text-sm text-muted-foreground">
       {app === null
-        ? gt(
-            "When the app opens its sign-in page, approve it in Onicode on any of your devices, and check that both show the same code.",
-          )
-        : gt(
-            "When {app} opens its sign-in page, approve it in Onicode on any of your devices, and check that both show the same code.",
-            { app: app.name },
-          )}
+        ? gt`When the app opens its sign-in page, approve it in Onicode on any of your devices, and check that both show the same code.`
+        : gt`When ${{ app: app.name }} opens its sign-in page, approve it in Onicode on any of your devices, and check that both show the same code.`}
     </p>
   );
   const publicLine =
     app?.reach !== "cloud" && publicAccess.mcpUrl !== null && publicAccess.mcpUrl !== mcpUrl ? (
-      <CopyRow label={gt("Public URL")} value={publicAccess.mcpUrl} />
+      <CopyRow label={gt`Public URL`} value={publicAccess.mcpUrl} />
     ) : null;
   if (anotherWay || app === null) {
     const message = app?.handoff.kind === "copy-message" ? app.handoff.message(mcpUrl) : null;
     return (
       <section className="space-y-4">
-        <CopyRow label={gt("URL")} value={mcpUrl} />
+        <CopyRow label={gt`URL`} value={mcpUrl} />
         {publicLine}
         {message ? (
-          <CopyRow label={gt("Message", { $context: "message to send" })} value={message} />
+          <CopyRow label={gt({ context: "message to send" })`Message`} value={message} />
         ) : null}
         <ol className="list-decimal space-y-1 ps-5 text-sm">
           {(app?.steps ?? OTHER_MCP_APP_STEPS).map((step) => (
@@ -293,7 +288,7 @@ function ConnectStep({
         <AgentToken environment={environment} mcpUrl={mcpUrl} />
         {app === null ? null : (
           <TextButton onClick={() => setAnotherWay(false)}>
-            {app.handoff.kind === "commands" ? gt("Back to commands") : gt("Back to one click")}
+            {app.handoff.kind === "commands" ? gt`Back to commands` : gt`Back to one click`}
           </TextButton>
         )}
       </section>
@@ -302,7 +297,7 @@ function ConnectStep({
   return (
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
-      <CopyRow label={gt("URL")} value={mcpUrl} />
+      <CopyRow label={gt`URL`} value={mcpUrl} />
       {publicLine}
       {approve}
       <TextButton onClick={() => setAnotherWay(true)}>
@@ -339,10 +334,10 @@ function PublicAgentsGate({
     <section className="space-y-3">
       <h3 className="text-sm font-medium">
         {httpOnly
-          ? gt("Agents sign in only over https")
+          ? gt`Agents sign in only over https`
           : app === null
-            ? gt("The app needs a public address")
-            : gt("{app} needs a public address", { app: app.name })}
+            ? gt`The app needs a public address`
+            : gt`${{ app: app.name }} needs a public address`}
       </h3>
       <p className="text-sm text-muted-foreground">
         {httpOnly ? (
@@ -436,7 +431,7 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
               .map((command) => <CommandBlock key={command} command={command} />)
           : null}
         <p className="text-xs text-muted-foreground">
-          {gt("Run these where {app} runs.", { app: app.name })}
+          {gt`Run these where ${{ app: app.name }} runs.`}
         </p>
         {note}
       </div>
@@ -452,8 +447,8 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
       if (!copied) {
         toastManager.add({
           type: "error",
-          title: gt("Could not copy"),
-          description: gt("Use Set up another way."),
+          title: gt`Could not copy`,
+          description: gt`Use Set up another way.`,
         });
         return;
       }
@@ -492,7 +487,7 @@ function AgentCode({ environment }: { readonly environment: EnvironmentPresentat
     setError(null);
     const result = await mint({
       environmentId: environment.environmentId,
-      input: { access, purpose: "agent", label: gt("Agent code") },
+      input: { access, purpose: "agent", label: gt`Agent code` },
     });
     setPending(false);
     if (result._tag === "Success") {
@@ -501,11 +496,7 @@ function AgentCode({ environment }: { readonly environment: EnvironmentPresentat
         expiresAt: DateTime.toEpochMillis(result.value.expiresAt),
       });
     } else {
-      setError(
-        gt("Could not get a code from {environment}. Try again.", {
-          environment: environment.label,
-        }),
-      );
+      setError(gt`Could not get a code from ${{ environment: environment.label }}. Try again.`);
     }
   };
   return (
@@ -518,7 +509,7 @@ function AgentCode({ environment }: { readonly environment: EnvironmentPresentat
           <T>Enter the code on the app's sign-in page. It sets what the app may do.</T>
         </p>
         <AgentAccessPicker
-          label={gt("What it may do")}
+          label={gt`What it may do`}
           value={access}
           denied={denied}
           onChange={(next) => {
@@ -529,16 +520,14 @@ function AgentCode({ environment }: { readonly environment: EnvironmentPresentat
         />
         {live ? (
           <>
-            <CopyRow label={gt("Code", { $context: "approval code" })} value={code.value} />
+            <CopyRow label={gt({ context: "approval code" })`Code`} value={code.value} />
             <p className="text-xs text-muted-foreground">
-              {gt("Expires {time} · one use", {
-                time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`,
-              })}
+              {gt`Expires ${{ time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` }} · one use`}
             </p>
           </>
         ) : (
           <Button size="sm" variant="outline" disabled={pending} onClick={() => void getCode()}>
-            {pending ? gt("Getting code…") : code === null ? gt("Get code") : gt("New code")}
+            {pending ? gt`Getting code…` : code === null ? gt`Get code` : gt`New code`}
           </Button>
         )}
         {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
@@ -593,12 +582,12 @@ function AgentToken({
             <Input
               value={label}
               onChange={(event) => setLabel(event.currentTarget.value)}
-              placeholder={gt("Name, such as Nightly triage")}
-              aria-label={gt("Token name")}
+              placeholder={gt`Name, such as Nightly triage`}
+              aria-label={gt`Token name`}
               disabled={pending}
             />
             <AgentAccessPicker
-              label={gt("What it may do")}
+              label={gt`What it may do`}
               value={access}
               denied={denied}
               onChange={setPicked}
@@ -610,14 +599,14 @@ function AgentToken({
               disabled={pending || label.trim() === ""}
               onClick={() => void create()}
             >
-              {pending ? gt("Creating…") : gt("Create token")}
+              {pending ? gt`Creating…` : gt`Create token`}
             </Button>
           </>
         ) : (
           <>
-            <CopyRow label={gt("Token")} value={token} />
-            <CopyRow label={gt("Header")} value={`Authorization: Bearer ${token}`} />
-            <CopyRow label={gt("URL")} value={mcpUrl} />
+            <CopyRow label={gt`Token`} value={token} />
+            <CopyRow label={gt`Header`} value={`Authorization: Bearer ${token}`} />
+            <CopyRow label={gt`URL`} value={mcpUrl} />
             <p className="text-xs text-muted-foreground">
               <T>Copy it now; Onicode does not show it again.</T>
             </p>
@@ -642,7 +631,7 @@ function CopyRow({ label, value }: { readonly label: string; readonly value: str
       <Button
         size="icon-xs"
         variant="ghost"
-        aria-label={gt("Copy {label}", { label })}
+        aria-label={gt`Copy ${{ label }}`}
         onClick={() => copyToClipboard(value, undefined)}
       >
         {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}

@@ -20,7 +20,8 @@ import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
+import { Marked } from "@onicode/client-runtime/errors";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 
@@ -80,7 +81,7 @@ interface ZipArchive {
 // a size limit rides along and is worded at render too.
 const ZipFailure = Schema.Struct({
   title: Schema.String,
-  detail: Schema.String,
+  detail: Marked,
   zipCode: Schema.optionalKey(Schema.Literals(ZIP_ERROR_CODES)),
   sizeLimit: Schema.optionalKey(Schema.Number),
   retry: Schema.Boolean,
@@ -94,9 +95,9 @@ const TOO_LARGE: ZipFailure = {
   retry: false,
 };
 const tooLargeDetail = (size: string) =>
-  msg("Browsing works up to {size}. Save the ZIP to open it in another app.", { size });
+  msg`Browsing works up to ${{ size }}. Save the ZIP to open it in another app.`;
 const unreadableDetail = (error: string) =>
-  msg("{error} Save the ZIP to open it in another app.", { error });
+  msg`${{ error }} Save the ZIP to open it in another app.`;
 
 const CANCELLED: ZipFailure = {
   title: msg("Download cancelled"),
@@ -308,7 +309,7 @@ function ZipTreeRowView(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={entry ? entry.path : gt("{path} folder", { path: node.path })}
+      accessibilityLabel={entry ? entry.path : gt`${{ path: node.path }} folder`}
       accessibilityState={entry ? undefined : { expanded: !props.collapsed }}
       onPress={() => (entry ? props.onOpen(entry) : props.onToggle(node.path))}
       className="mx-2 min-h-[44px] flex-row items-center gap-1.5 rounded-lg pr-2.5 active:bg-subtle android:min-h-[48px]"
@@ -341,9 +342,7 @@ function ZipTreeRowView(props: {
         {entry
           ? formatAttachmentSize(entry.sizeBytes, locale, messages)
           : props.collapsed
-            ? gt("{count, plural, one {{count} file} other {{count} files}}", {
-                count: node.fileCount,
-              })
+            ? gt`${plural({ count: node.fileCount }, { one: part`${{ count: node.fileCount }} file`, other: part`${{ count: node.fileCount }} files` })}`
             : ""}
       </Text>
     </Pressable>
@@ -381,7 +380,7 @@ function ZipArchiveHeader(props: {
       actions={[
         ...(props.chrome?.actions ?? []),
         {
-          accessibilityLabel: gt("Save ZIP"),
+          accessibilityLabel: gt`Save ZIP`,
           icon: "square.and.arrow.up",
           loading: props.saving,
           disabled: props.saving,
@@ -390,7 +389,7 @@ function ZipArchiveHeader(props: {
         ...(props.onRemove
           ? [
               {
-                accessibilityLabel: gt("Remove from draft"),
+                accessibilityLabel: gt`Remove from draft`,
                 icon: "trash" as const,
                 onPress: props.onRemove,
                 destructive: true,
@@ -430,16 +429,14 @@ function ZipArchiveProgress(props: {
       </Text>
       <Progress
         value={props.totalBytes > 0 ? props.receivedBytes / props.totalBytes : undefined}
-        label={gt("ZIP download progress")}
+        label={gt`ZIP download progress`}
       />
       <Text className="text-sm text-foreground-muted">
         {timeLeft
-          ? gt("Downloading the ZIP so its files can be listed. {timeLeft} on this connection.", {
-              timeLeft,
-            })
-          : gt("Downloading the ZIP so its files can be listed.")}
+          ? gt`Downloading the ZIP so its files can be listed. ${{ timeLeft }} on this connection.`
+          : gt`Downloading the ZIP so its files can be listed.`}
       </Text>
-      <Button label={gt("Cancel")} onPress={props.onCancel} />
+      <Button label={gt`Cancel`} onPress={props.onCancel} />
     </View>
   );
 }
@@ -470,11 +467,11 @@ function ZipArchiveFailure(props: {
         action={
           <View className="flex-row flex-wrap justify-center gap-3">
             {props.failure.retry ? (
-              <Button tone="primary" label={gt("Try again")} onPress={props.onRetry} />
+              <Button tone="primary" label={gt`Try again`} onPress={props.onRetry} />
             ) : null}
             <Button
               tone={props.failure.retry ? "secondary" : "primary"}
-              label={gt("Save ZIP")}
+              label={gt`Save ZIP`}
               loading={props.saving}
               onPress={props.onSave}
             />
@@ -524,13 +521,10 @@ function ZipArchiveList(props: {
             <View className="h-[38px] flex-row items-center gap-2 rounded-[10px] bg-subtle px-3">
               <SymbolView name="magnifyingglass" size={15} tintColorClassName="accent-icon-muted" />
               <TextInput
-                accessibilityLabel={gt("Filter files in ZIP")}
+                accessibilityLabel={gt`Filter files in ZIP`}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder={gt(
-                  "{count, plural, one {Filter {count} file} other {Filter {count} files}}",
-                  { count: fileCount },
-                )}
+                placeholder={gt`${plural({ count: fileCount }, { one: part`Filter ${{ count: fileCount }} file`, other: part`Filter ${{ count: fileCount }} files` })}`}
                 placeholderTextColorClassName="accent-placeholder"
                 cursorColorClassName="accent-focus"
                 className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
@@ -540,7 +534,7 @@ function ZipArchiveList(props: {
               {query ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Clear filter")}
+                  accessibilityLabel={gt`Clear filter`}
                   hitSlop={10}
                   onPress={() => setQuery("")}
                 >
@@ -566,15 +560,15 @@ function ZipArchiveList(props: {
           query ? (
             <EmptyState
               variant="plain"
-              title={gt("No files match “{query}”", { query: query.trim() })}
-              detail={gt("The filter checks file names and folder paths.")}
-              action={<Button label={gt("Clear filter")} onPress={() => setQuery("")} />}
+              title={gt`No files match “${{ query: query.trim() }}”`}
+              detail={gt`The filter checks file names and folder paths.`}
+              action={<Button label={gt`Clear filter`} onPress={() => setQuery("")} />}
             />
           ) : (
             <EmptyState
               variant="plain"
-              title={gt("This ZIP is empty")}
-              detail={gt("It has no files.")}
+              title={gt`This ZIP is empty`}
+              detail={gt`It has no files.`}
             />
           )
         }
@@ -619,16 +613,8 @@ export function ZipArchiveView(props: {
           subtitle={
             archive
               ? props.sizeBytes > 0
-                ? gt(
-                    "{count, plural, one {{count} file · {size}} other {{count} files · {size}}}",
-                    {
-                      count: archive.fileCount,
-                      size: formatAttachmentSize(props.sizeBytes, locale, messages),
-                    },
-                  )
-                : gt("{count, plural, one {{count} file} other {{count} files}}", {
-                    count: archive.fileCount,
-                  })
+                ? gt`${plural({ count: archive.fileCount }, { one: part`${{ count: archive.fileCount }} file · ${{ size: formatAttachmentSize(props.sizeBytes, locale, messages) }}`, other: part`${{ count: archive.fileCount }} files · ${{ size: formatAttachmentSize(props.sizeBytes, locale, messages) }}` })}`
+                : gt`${plural({ count: archive.fileCount }, { one: part`${{ count: archive.fileCount }} file`, other: part`${{ count: archive.fileCount }} files` })}`
               : props.subtitle
           }
           chrome={props.chrome}
@@ -650,7 +636,7 @@ export function ZipArchiveView(props: {
         <View className="flex-1" style={{ paddingTop: headerInset }}>
           {state.status === "loading" ? (
             props.isLocal || state.receivedBytes === 0 ? (
-              <FilePreviewLoading message={gt("Opening ZIP…")} />
+              <FilePreviewLoading message={gt`Opening ZIP…`} />
             ) : (
               <ZipArchiveProgress
                 receivedBytes={state.receivedBytes}
@@ -885,20 +871,20 @@ function ZipEntryView(props: {
         // Split view has no system back here; this one closes the entry.
         backInSplitView={
           props.chrome?.backInSplitView
-            ? { accessibilityLabel: gt("Back"), icon: "chevron.left", onPress: props.onBack }
+            ? { accessibilityLabel: gt`Back`, icon: "chevron.left", onPress: props.onBack }
             : undefined
         }
         actions={props.chrome?.actions}
         menus={[
           {
-            title: gt("File actions"),
+            title: gt`File actions`,
             icon: "ellipsis",
             items: [
               ...(renderedMode
                 ? [
                     {
                       id: "toggle-rendered",
-                      title: rendered ? gt("Show source") : gt("Show preview"),
+                      title: rendered ? gt`Show source` : gt`Show preview`,
                       icon: rendered ? "doc.text" : "eye",
                       onPress: () => setRendered((value) => !value),
                     },
@@ -908,7 +894,7 @@ function ZipEntryView(props: {
                 ? [
                     {
                       id: "add-to-chat",
-                      title: gt("Add to chat"),
+                      title: gt`Add to chat`,
                       icon: "plus.bubble",
                       disabled: busy !== null,
                       onPress: addToChat,
@@ -917,7 +903,7 @@ function ZipEntryView(props: {
                 : []),
               {
                 id: "save",
-                title: gt("Save file"),
+                title: gt`Save file`,
                 icon: "square.and.arrow.up",
                 disabled: busy !== null,
                 onPress: save,
@@ -931,19 +917,17 @@ function ZipEntryView(props: {
           <EmptyState
             variant="plain"
             title={
-              content.reason === "tooBig" ? gt("Too big to preview") : gt("Couldn't read this file")
+              content.reason === "tooBig" ? gt`Too big to preview` : gt`Couldn't read this file`
             }
             detail={
               content.reason === "tooBig"
-                ? gt("Previews stop at {size}. Save the file to open it in another app.", {
-                    size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, locale, messages),
-                  })
-                : (errorDisplayMessage(content.cause, messages) ?? gt("Could not read this file."))
+                ? gt`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, locale, messages) }}. Save the file to open it in another app.`
+                : (errorDisplayMessage(content.cause, messages) ?? gt`Could not read this file.`)
             }
             action={
               <Button
                 tone="primary"
-                label={gt("Save file")}
+                label={gt`Save file`}
                 loading={busy === "save"}
                 onPress={save}
               />
@@ -954,9 +938,9 @@ function ZipEntryView(props: {
         // Closing the viewer stays here so Save and Add to chat remain reachable.
         <View className="flex-1 items-center justify-center bg-sheet px-6">
           <EmptyState
-            title={viewerError ? gt("No preview for this file") : entry.name}
-            detail={viewerError ?? gt("Open it in the file viewer, save it, or add it to chat.")}
-            actionLabel={gt("Open in file viewer")}
+            title={viewerError ? gt`No preview for this file` : entry.name}
+            detail={viewerError ?? gt`Open it in the file viewer, save it, or add it to chat.`}
+            actionLabel={gt`Open in file viewer`}
             onAction={openViewer}
           />
         </View>

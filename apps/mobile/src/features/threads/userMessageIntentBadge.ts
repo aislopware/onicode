@@ -17,7 +17,7 @@ export function resolveUserMessageIntentBadge(
   resolve: MessageResolver = m,
 ): UserMessageIntentBadgePresentation | null {
   if (unread && (intent === "steer" || intent === "promoted_queued_to_steer")) {
-    const label = resolve(msg("Steer", { $context: "badge, message sent into the running turn" }));
+    const label = resolve(msg({ context: "badge, message sent into the running turn" })`Steer`);
     return sentNow
       ? {
           label,
@@ -35,13 +35,13 @@ export function resolveUserMessageIntentBadge(
   switch (intent) {
     case "steer":
       return {
-        label: resolve(msg("Steer", { $context: "badge, message sent into the running turn" })),
+        label: resolve(msg({ context: "badge, message sent into the running turn" })`Steer`),
         accessibilityLabel: resolve(msg("Steered the active turn")),
         state: "read",
       };
     case "promoted_queued_to_steer":
       return {
-        label: resolve(msg("Steer", { $context: "badge, message sent into the running turn" })),
+        label: resolve(msg({ context: "badge, message sent into the running turn" })`Steer`),
         accessibilityLabel: resolve(
           msg("Originally queued, then promoted to steer the active turn"),
         ),

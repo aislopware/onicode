@@ -1,8 +1,7 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@onicode/contracts";
 import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part, type M } from "gt-i18n";
 import { OTHER_FILES_STOP_SUMMARY, OTHER_FILES_STOP_TITLE } from "@onicode/shared/reviewGuideStops";
 
 export function stepTourPosition(current: number, delta: 1 | -1, stopCount: number): number {
@@ -21,25 +20,24 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
 /** A stop's heading and summary. A model writes the stops; only the server's last one is translated. */
 export function stopText(
   stop: Pick<PullRequestReviewGuideStop, "title" | "summary" | "excerpts">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): { readonly title: string; readonly summary: string } {
   return stop.title === OTHER_FILES_STOP_TITLE &&
     stop.summary === OTHER_FILES_STOP_SUMMARY &&
     stop.excerpts.length === 0
     ? {
-        title: resolve(msg("Other files", { $context: "review guide stop" })),
+        title: resolve(msg({ context: "review guide stop" })`Other files`),
         summary: resolve(msg("Changed files the tour does not otherwise cover.")),
       }
     : { title: stop.title, summary: stop.summary };
 }
 
-export function stopSubline(
-  stop: PullRequestReviewGuideStop,
-  resolve: MFunctionType = mFallback,
-): string {
+export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
   const count = stopFilePaths(stop).length;
   if (count === 0) return resolve(msg("Context, no code"));
-  return resolve(msg("{count, plural, one {{count} file} other {{count} files}}", { count }));
+  return resolve(
+    msg`${plural({ count }, { one: part`${{ count }} file`, other: part`${{ count }} files` })}`,
+  );
 }
 
 function noteMarker(index: number): string {

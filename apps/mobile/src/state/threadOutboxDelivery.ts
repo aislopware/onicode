@@ -32,7 +32,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { msg, select, plural, part } from "gt-react-native";
 import { m } from "../i18n/messages";
 
 import { createDebugLogger } from "../lib/debugLog";
@@ -484,10 +484,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         setThreadComposerError(
           threadKey,
           m(
-            msg(
-              "Remove attachments from the draft before restoring this message. Messages can contain at most {max} attachments.",
-              { max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS },
-            ),
+            msg`Remove attachments from the draft before restoring this message. Messages can contain at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
           ),
           queuedMessage.messageId,
         );
@@ -1150,10 +1147,15 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           persistedMessage,
           m(
-            msg(
-              "{term, select, mr {The MR worktree has local changes and could not update to the MR head. Resolve them before trying again.} cr {The change request worktree has local changes and could not update to the change request head. Resolve them before trying again.} other {The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.}}",
+            msg`${select(
               { term },
-            ),
+              {
+                mr: "The MR worktree has local changes and could not update to the MR head. Resolve them before trying again.",
+                cr: "The change request worktree has local changes and could not update to the change request head. Resolve them before trying again.",
+                other:
+                  "The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.",
+              },
+            )}`,
           ),
         );
       }
@@ -1612,10 +1614,7 @@ function reportThreadOutboxLoad(outcome: ThreadOutboxLoadOutcome, isActive: () =
   Dialog.alert(
     m(msg("Some queued messages are damaged")),
     m(
-      msg(
-        "{count, plural, one {{count} saved message is damaged and cannot be sent. Discard it to stop this warning.} other {{count} saved messages are damaged and cannot be sent. Discard them to stop this warning.}}",
-        { count: outcome.fileNames.length },
-      ),
+      msg`${plural({ count: outcome.fileNames.length }, { one: part`${{ count: outcome.fileNames.length }} saved message is damaged and cannot be sent. Discard it to stop this warning.`, other: part`${{ count: outcome.fileNames.length }} saved messages are damaged and cannot be sent. Discard them to stop this warning.` })}`,
     ),
     [
       { text: m(msg("Keep")), style: "cancel" },

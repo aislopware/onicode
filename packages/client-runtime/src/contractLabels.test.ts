@@ -1,12 +1,12 @@
 import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@onicode/contracts";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectCloneProgressSummary, runStopReasonLabel } from "./contractLabels.ts";
 
 it("translates Git LFS clone progress from its bytes, not the server's English detail", () => {
-  const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as MFunctionType;
+  const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
   const clone = {
     stage: "checkout",
     percent: 50,
@@ -22,7 +22,7 @@ it("translates Git LFS clone progress from its bytes, not the server's English d
 });
 
 describe("runStopReasonLabel", () => {
-  const german = ((message, options) => `de: ${mFallback(message, options)}`) as MFunctionType;
+  const german = ((message, options) => `de: ${mFallback(message, options)}`) as M;
 
   it("translates the reasons the server writes when no one gave one", () => {
     expect(runStopReasonLabel(RUN_STOPPED_BY_USER_REASON, german)).toBe("de: Stopped by user");

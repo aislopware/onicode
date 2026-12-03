@@ -37,7 +37,7 @@ export async function testLocale(language: string): Promise<TestLocale> {
     __resetClientSettingsPersistenceForTests();
     __resetI18nForTests();
     // GTProvider leaves its locale in a cookie; this sets it back to English with an empty cache.
-    initializeI18n(() => {});
+    initializeI18n();
     if (lang === null) document.documentElement.removeAttribute("lang");
     else document.documentElement.setAttribute("lang", lang);
   });

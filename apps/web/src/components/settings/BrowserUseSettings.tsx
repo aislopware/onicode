@@ -137,7 +137,7 @@ export function BrowserUseSettings() {
         resetAction={
           enabled !== DEFAULT_SERVER_SETTINGS.enableAgentBrowserUse ? (
             <SettingResetButton
-              ariaLabel={gt("Reset browser use to default")}
+              ariaLabel={gt`Reset browser use to default`}
               onClick={() =>
                 updateSettings({
                   enableAgentBrowserUse: DEFAULT_SERVER_SETTINGS.enableAgentBrowserUse,
@@ -164,7 +164,7 @@ export function BrowserUseSettings() {
           resetAction={
             target !== DEFAULT_SERVER_SETTINGS.agentBrowserUseTarget ? (
               <SettingResetButton
-                ariaLabel={gt("Reset the browser obu drives to default")}
+                ariaLabel={gt`Reset the browser obu drives to default`}
                 onClick={() =>
                   updateSettings({
                     agentBrowserUseTarget: DEFAULT_SERVER_SETTINGS.agentBrowserUseTarget,

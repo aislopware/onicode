@@ -1,5 +1,5 @@
 import type { ProjectEntry } from "@onicode/contracts";
-import { normalizeSearchQuery } from "@onicode/shared/searchRanking";
+import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@onicode/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
 
@@ -67,7 +67,7 @@ export function groupMatchRanges(
 const queryCharsOf = (rawQuery: string) =>
   Array.from(
     normalizeSearchQuery(rawQuery, {
-      trimLeadingPattern: /^[@./]+/,
+      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
     }).replaceAll(/\s/g, ""),
   );
 

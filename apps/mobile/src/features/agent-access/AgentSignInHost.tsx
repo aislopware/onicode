@@ -126,7 +126,7 @@ function AgentSignInSheet(props: {
 
   return (
     <Sheet
-      title={gt("Agent sign-in")}
+      title={gt`Agent sign-in`}
       onClose={props.onSetAside}
       // An answer that lands after a close would still apply, and would close the next sheet.
       dismissDisabled={pending !== null}
@@ -155,7 +155,7 @@ function AgentSignInSheet(props: {
           </View>
           <Text
             selectable
-            accessibilityLabel={gt("Match code {code}", { code: request.matchCode })}
+            accessibilityLabel={gt`Match code ${{ code: request.matchCode }}`}
             className="text-center font-mono text-3xl font-oni-bold tracking-widest text-foreground"
           >
             {request.matchCode}
@@ -179,11 +179,11 @@ function AgentSignInSheet(props: {
           )}
           {access === null ? (
             <Text className="text-sm text-danger-foreground">
-              {denied.get(DEFAULT_AGENT_ACCESS) ?? gt("This device cannot grant any access.")}
+              {denied.get(DEFAULT_AGENT_ACCESS) ?? gt`This device cannot grant any access.`}
             </Text>
           ) : (
             <AgentAccessChoices
-              title={gt("What it may do")}
+              title={gt`What it may do`}
               value={access}
               denied={denied}
               disabled={pending !== null}
@@ -192,8 +192,8 @@ function AgentSignInSheet(props: {
           )}
           <Text className="text-xs text-foreground-muted">
             {props.queued > 0
-              ? gt("Expires in {time} · {count} more waiting", { time, count: props.queued })
-              : gt("Expires in {time}", { time })}
+              ? gt`Expires in ${{ time }} · ${{ count: props.queued }} more waiting`
+              : gt`Expires in ${{ time }}`}
           </Text>
           {error !== null ? (
             <Text
@@ -210,7 +210,7 @@ function AgentSignInSheet(props: {
           style={{ paddingBottom: insets.bottom + 12 }}
         >
           <Button
-            label={pending === "approve" ? gt("Approving…") : gt("Approve")}
+            label={pending === "approve" ? gt`Approving…` : gt`Approve`}
             tone="primary"
             fullWidth
             disabled={pending !== null || access === null}
@@ -218,7 +218,7 @@ function AgentSignInSheet(props: {
             onPress={() => void respond("approve")}
           />
           <Button
-            label={pending === "deny" ? gt("Denying…") : gt("Deny")}
+            label={pending === "deny" ? gt`Denying…` : gt`Deny`}
             tone="secondary"
             fullWidth
             disabled={pending !== null}

@@ -336,19 +336,19 @@ function ImageAnnotationEditor(props: {
       >
         <SheetHeader
           presentation="inline"
-          title={gt("Draw", { $context: "title of the screen for drawing on an image" })}
+          title={gt({ context: "title of the screen for drawing on an image" })`Draw`}
           subtitle={props.name}
           onCancel={cancel}
-          confirm={{ label: gt("Done"), onPress: done, loading: saving, disabled: image === null }}
+          confirm={{ label: gt`Done`, onPress: done, loading: saving, disabled: image === null }}
           actions={[
             {
-              accessibilityLabel: gt("Undo"),
+              accessibilityLabel: gt`Undo`,
               icon: "arrow.uturn.backward",
               disabled: history.length === 0 || saving,
               onPress: undo,
             },
             {
-              accessibilityLabel: gt("Clear drawing"),
+              accessibilityLabel: gt`Clear drawing`,
               icon: "trash",
               disabled: strokes.length === 0 || saving,
               onPress: () => commit([]),
@@ -364,12 +364,12 @@ function ImageAnnotationEditor(props: {
         >
           {loadFailed ? (
             <Text className="px-6 text-center text-foreground-muted">
-              {gt("This image could not be loaded.")}
+              {gt`This image could not be loaded.`}
             </Text>
           ) : image && fitted ? (
             <View
               accessible
-              accessibilityLabel={gt("Draw on {name}", { name: props.name })}
+              accessibilityLabel={gt`Draw on ${{ name: props.name }}`}
               style={fitted}
               onStartShouldSetResponder={() => !saving}
               onMoveShouldSetResponder={() => !saving}
@@ -405,15 +405,13 @@ function ImageAnnotationEditor(props: {
         {saveFailed ? (
           <Text accessibilityRole="alert" className="px-4 pt-2 text-center text-danger-foreground">
             {saveFailed === "load"
-              ? gt(
-                  "The image could not be loaded, so the drawing was not saved. Try again or cancel.",
-                )
-              : gt("The drawing could not be saved. Try again or cancel.")}
+              ? gt`The image could not be loaded, so the drawing was not saved. Try again or cancel.`
+              : gt`The drawing could not be saved. Try again or cancel.`}
           </Text>
         ) : null}
         <View
           accessibilityRole="radiogroup"
-          accessibilityLabel={gt("Stroke color")}
+          accessibilityLabel={gt`Stroke color`}
           className="flex-row items-center justify-center gap-3 py-3"
         >
           {STROKE_COLORS.map((swatch) => (
@@ -469,17 +467,17 @@ export function DraftImageAnnotationEditor(props: {
 function strokeColorLabel(gt: ReturnType<typeof useGT>, swatch: string): string {
   switch (swatch) {
     case "#ef4444":
-      return gt("Red", { $context: "stroke color" });
+      return gt({ context: "stroke color" })`Red`;
     case "#f59e0b":
-      return gt("Orange", { $context: "stroke color" });
+      return gt({ context: "stroke color" })`Orange`;
     case "#22c55e":
-      return gt("Green", { $context: "stroke color" });
+      return gt({ context: "stroke color" })`Green`;
     case "#3b82f6":
-      return gt("Blue", { $context: "stroke color" });
+      return gt({ context: "stroke color" })`Blue`;
     case "#ffffff":
-      return gt("White", { $context: "stroke color" });
+      return gt({ context: "stroke color" })`White`;
     default:
-      return gt("Black", { $context: "stroke color" });
+      return gt({ context: "stroke color" })`Black`;
   }
 }
 

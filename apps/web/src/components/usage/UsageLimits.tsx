@@ -143,20 +143,11 @@ function WindowBar({
   const summary =
     timeLeft === null
       ? resetsIn
-        ? gt("{label}: {remaining}% left, {resetsIn}", { label, remaining, resetsIn })
-        : gt("{label}: {remaining}% left", { label, remaining })
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left`
       : resetsIn
-        ? gt("{label}: {remaining}% left, {timeLeft}% of the window left, {resetsIn}", {
-            label,
-            remaining,
-            timeLeft,
-            resetsIn,
-          })
-        : gt("{label}: {remaining}% left, {timeLeft}% of the window left", {
-            label,
-            remaining,
-            timeLeft,
-          });
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
 
   return (
     <SharedTooltipTrigger
@@ -171,8 +162,8 @@ function WindowBar({
       }
       label={
         timeLeft !== null
-          ? gt("{remaining}% left · {timeLeft}% of the window left", { remaining, timeLeft })
-          : gt("{remaining}% left", { remaining })
+          ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
+          : gt`${{ remaining }}% left`
       }
       description={
         timeLeft !== null || resetsAt ? (
@@ -185,8 +176,8 @@ function WindowBar({
             {resetsAt ? (
               <div>
                 {resetsIn
-                  ? gt("Resets {resetsAt} · {resetsIn}", { resetsAt, resetsIn })
-                  : gt("Resets {resetsAt}", { resetsAt })}
+                  ? gt`Resets ${{ resetsAt }} · ${{ resetsIn }}`
+                  : gt`Resets ${{ resetsAt }}`}
               </div>
             ) : null}
           </>
@@ -246,7 +237,7 @@ export function LimitWindows({
             <span className="flex min-w-0 items-center gap-2 text-xs">
               <span className="truncate text-muted-foreground">{window.label}</span>
               <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
-                {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                {gt`${{ remaining: remainingPercent(window) }}% left`}
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
@@ -366,7 +357,7 @@ export function ResetCredits({
               disabled={busy || !canManageProviders}
               onClick={() => confirm(choice)}
             >
-              {busy ? gt("Using…") : choice.actionLabel}
+              {busy ? gt`Using…` : choice.actionLabel}
             </Button>
           ) : null}
         </div>

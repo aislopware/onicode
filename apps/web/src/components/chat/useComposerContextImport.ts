@@ -87,11 +87,11 @@ async function downloadAttachmentBlob(url: string): Promise<Blob | null> {
 function reportAttachmentImportFailure(name: string, reason: string, forQuestion: boolean) {
   toastManager.add({
     type: "error",
-    title: m(msg("Couldn't bring {name} into this message", { name })),
+    title: m(msg`Couldn't bring ${{ name }} into this message`),
     // A question's attachment has no chip, before or after it moves to the thread.
     description: forQuestion
       ? reason
-      : m(msg("{reason} Remove the chip or attach the file again.", { reason })),
+      : m(msg`${{ reason }} Remove the chip or attach the file again.`),
   });
 }
 

@@ -15,7 +15,7 @@ import type {
 } from "@onicode/contracts";
 import { formatTokens } from "@onicode/shared/usageFormat";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -84,7 +84,7 @@ export function ThreadContextUsageSheet({ route }: StaticScreenProps<SessionTarg
   const usage = query.data;
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Context window")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Context window`} onClose={() => navigation.goBack()} />
       <SheetBody>
         {query.error !== null ? (
           <Text className="text-danger-foreground">{query.error}</Text>
@@ -99,7 +99,7 @@ export function ThreadContextUsageSheet({ route }: StaticScreenProps<SessionTarg
           />
         )}
         <Button
-          label={gt("Refresh")}
+          label={gt`Refresh`}
           size="compact"
           disabled={query.isPending}
           onPress={query.refresh}
@@ -139,12 +139,7 @@ function ContextBreakdown(props: {
   return (
     <View className="gap-3">
       <Muted>
-        {gt("{model} · {used} of {max} tokens ({percent}%)", {
-          model: usage.model,
-          used: formatTokens(usage.totalTokens),
-          max: formatTokens(usage.maxTokens),
-          percent: Math.round(usage.percentage),
-        })}
+        {gt`${{ model: usage.model }} · ${{ used: formatTokens(usage.totalTokens) }} of ${{ max: formatTokens(usage.maxTokens) }} tokens (${{ percent: Math.round(usage.percentage) }}%)`}
       </Muted>
       <View className="h-2 flex-row overflow-hidden rounded-full bg-subtle">
         {/* Deferred tools load on demand, so they take no room until used. */}
@@ -170,7 +165,7 @@ function ContextBreakdown(props: {
               </Text>
               <Text className="tabular-nums text-foreground-muted">
                 {category.kind === "deferred"
-                  ? gt("{tokens} on use", { tokens: formatTokens(category.tokens) })
+                  ? gt`${{ tokens: formatTokens(category.tokens) }} on use`
                   : formatTokens(category.tokens)}
               </Text>
             </View>
@@ -201,11 +196,9 @@ function ContextBreakdown(props: {
       <Muted>
         {usage.isAutoCompactEnabled
           ? usage.autoCompactThreshold !== undefined
-            ? gt("Auto-compacts at {tokens} tokens.", {
-                tokens: formatTokens(usage.autoCompactThreshold),
-              })
-            : gt("Auto-compact is on.")
-          : gt("Auto-compact is off.")}
+            ? gt`Auto-compacts at ${{ tokens: formatTokens(usage.autoCompactThreshold) }} tokens.`
+            : gt`Auto-compact is on.`
+          : gt`Auto-compact is off.`}
       </Muted>
     </View>
   );
@@ -250,13 +243,11 @@ function CategoryDetail(props: {
                 <DetailRow
                   key={server.server}
                   label={server.server}
-                  hint={gt("{count, plural, one {{count} tool} other {{count} tools}}", {
-                    count: server.tools,
-                  })}
+                  hint={gt`${plural({ count: server.tools }, { one: part`${{ count: server.tools }} tool`, other: part`${{ count: server.tools }} tools` })}`}
                   tokens={server.tokens}
                 />
               ))}
-          <Button label={gt("Manage MCP servers")} size="compact" onPress={props.onManageMcp} />
+          <Button label={gt`Manage MCP servers`} size="compact" onPress={props.onManageMcp} />
         </>
       );
     }
@@ -291,12 +282,12 @@ function CategoryDetail(props: {
   }
 }
 
-const STATUS_LABEL: Record<ProviderMcpServer["status"], string> = {
-  connected: msg("Connected", { $context: "MCP server status" }),
-  pending: msg("Connecting", { $context: "MCP server status" }),
-  "needs-auth": msg("Needs sign-in", { $context: "MCP server status" }),
-  failed: msg("Failed", { $context: "MCP server status" }),
-  disabled: msg("Disabled", { $context: "MCP server status" }),
+const STATUS_LABEL: Record<ProviderMcpServer["status"], string | Msg> = {
+  connected: msg({ context: "MCP server status" })`Connected`,
+  pending: msg({ context: "MCP server status" })`Connecting`,
+  "needs-auth": msg({ context: "MCP server status" })`Needs sign-in`,
+  failed: msg({ context: "MCP server status" })`Failed`,
+  disabled: msg({ context: "MCP server status" })`Disabled`,
 };
 
 // Servers settle within seconds; back off so a stuck one does not keep the provider busy.
@@ -334,7 +325,7 @@ export function ThreadMcpServersSheet({ route }: StaticScreenProps<SessionTarget
   };
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("MCP servers")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`MCP servers`} onClose={() => navigation.goBack()} />
       <SheetBody>
         {query.error !== null ? (
           <Text className="text-danger-foreground">{query.error}</Text>
@@ -357,7 +348,7 @@ export function ThreadMcpServersSheet({ route }: StaticScreenProps<SessionTarget
           ))
         )}
         <Button
-          label={gt("Refresh")}
+          label={gt`Refresh`}
           size="compact"
           disabled={query.isPending}
           onPress={refreshNow}
@@ -406,10 +397,7 @@ function McpServerRow(props: {
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      Dialog.alert(
-        gt("Could not update {server}", { server: server.name }),
-        failureMessage(result),
-      );
+      Dialog.alert(gt`Could not update ${{ server: server.name }}`, failureMessage(result));
       return;
     }
     if (action === "authenticate" && result.value.authUrl) {
@@ -421,13 +409,11 @@ function McpServerRow(props: {
 
   const pasteCallback = () =>
     Dialog.prompt({
-      title: gt("Finish signing in to {server}", { server: server.name }),
-      message: gt(
-        "After you approve access, the browser opens a page that fails to load. Copy that page's address and paste it here.",
-      ),
+      title: gt`Finish signing in to ${{ server: server.name }}`,
+      message: gt`After you approve access, the browser opens a page that fails to load. Copy that page's address and paste it here.`,
       placeholder: "http://localhost:…/callback?code=…",
       initialValue: "",
-      confirmText: gt("Submit"),
+      confirmText: gt`Submit`,
       onConfirm: (value) => {
         const callbackUrl = value.trim();
         if (callbackUrl.length === 0) return;
@@ -439,7 +425,7 @@ function McpServerRow(props: {
           setBusy(false);
           if (result._tag === "Failure") {
             Dialog.alert(
-              gt("Could not finish signing in to {server}", { server: server.name }),
+              gt`Could not finish signing in to ${{ server: server.name }}`,
               failureMessage(result),
             );
             return;
@@ -467,8 +453,8 @@ function McpServerRow(props: {
           <ThemedSwitch
             accessibilityLabel={
               disabled
-                ? gt("Enable {server}", { server: server.name })
-                : gt("Disable {server}", { server: server.name })
+                ? gt`Enable ${{ server: server.name }}`
+                : gt`Disable ${{ server: server.name }}`
             }
             value={!disabled}
             disabled={busy}
@@ -480,15 +466,13 @@ function McpServerRow(props: {
         <Text className="text-sm text-danger-foreground">
           {server.missingVariables === undefined
             ? server.error
-            : gt("Not started: set {variables} where Onicode runs.", {
-                variables: server.missingVariables.join(", "),
-              })}
+            : gt`Not started: set ${{ variables: server.missingVariables.join(", ") }} where Onicode runs.`}
         </Text>
       ) : null}
       <View className="flex-row flex-wrap gap-2">
         {!disabled && !leftOut ? (
           <Button
-            label={gt("Reconnect")}
+            label={gt`Reconnect`}
             size="compact"
             disabled={busy}
             onPress={() => void run("reconnect")}
@@ -497,7 +481,7 @@ function McpServerRow(props: {
         {!disabled && !leftOut && canChangeSignIn && mcpServerCanAuthenticate(server) ? (
           server.status === "connected" ? (
             <Button
-              label={gt("Sign out")}
+              label={gt`Sign out`}
               size="compact"
               tone="text"
               disabled={busy}
@@ -505,7 +489,7 @@ function McpServerRow(props: {
             />
           ) : (
             <Button
-              label={gt("Sign in")}
+              label={gt`Sign in`}
               size="compact"
               disabled={busy}
               onPress={() => void run("authenticate")}
@@ -514,7 +498,7 @@ function McpServerRow(props: {
         ) : null}
         {awaitingCallback ? (
           <Button
-            label={gt("Paste sign-in address")}
+            label={gt`Paste sign-in address`}
             size="compact"
             tone="text"
             disabled={busy}
@@ -531,12 +515,8 @@ function McpServerRow(props: {
         >
           <Muted>
             {showTools
-              ? gt("{count, plural, one {Hide {count} tool} other {Hide {count} tools}}", {
-                  count: server.tools.length,
-                })
-              : gt("{count, plural, one {Show {count} tool} other {Show {count} tools}}", {
-                  count: server.tools.length,
-                })}
+              ? gt`${plural({ count: server.tools.length }, { one: part`Hide ${{ count: server.tools.length }} tool`, other: part`Hide ${{ count: server.tools.length }} tools` })}`
+              : gt`${plural({ count: server.tools.length }, { one: part`Show ${{ count: server.tools.length }} tool`, other: part`Show ${{ count: server.tools.length }} tools` })}`}
           </Muted>
         </Pressable>
       ) : null}

@@ -1,54 +1,50 @@
-import { decodeMsg, decodeOptions, mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { isMsg, mFallback, type M, type Msg } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import { gitCommandErrorMessage } from "./git.ts";
+
+/** What `msg()` returns: plain text, or an object that carries the text's values or context. */
+export type Marked = string | Msg;
+export const Marked = Schema.Union([Schema.String, Schema.declare(isMsg)]);
+export const isMarked = Schema.is(Marked);
 
 /**
  * One or more `msg()` sentences shown together, joined by a space. Errors carry it beside
  * their English `message` so logs and English comparisons keep working.
  */
-export type MarkedText = ReadonlyArray<string>;
-export const MarkedText = Schema.Array(Schema.String);
-
-function englishSentence(marked: string): string {
-  return typeof decodeOptions(marked)?.$_source === "string" ? decodeMsg(marked) : marked;
-}
+export type MarkedText = ReadonlyArray<Marked>;
+export const MarkedText = Schema.Array(Marked);
+const isMarkedText = Schema.is(MarkedText);
 
 export function markedTextEnglish(text: MarkedText): string {
-  return text.map(englishSentence).join(" ");
+  return resolveMarkedText(text);
 }
 
-export function resolveMarkedText(text: MarkedText, resolve: MFunctionType = mFallback): string {
+export function resolveMarkedText(text: MarkedText, resolve: M = mFallback): string {
   return text.map((sentence) => resolve(sentence)).join(" ");
 }
 
-function resolveMarkedVariables(marked: string, resolve: MFunctionType): string {
-  const options = decodeOptions(marked);
-  if (typeof options?.$_source !== "string") return marked;
-  const { $_source: source, ...variables } = options;
-  return resolve(
-    source,
-    Object.fromEntries(
-      Object.entries(variables).map(([key, value]) => [
+function resolveMarkedValues(marked: Msg, resolve: M): string {
+  const entries = Object.entries(marked.values);
+  if (entries.length === 0) return resolve(marked);
+  return resolve({
+    ...marked,
+    values: Object.fromEntries(
+      entries.map(([key, value]) => [
         key,
-        typeof value === "string" && !key.startsWith("$")
-          ? resolveMarkedVariables(value, resolve)
-          : value,
+        typeof value === "object" && isMsg(value) ? resolveMarkedValues(value, resolve) : value,
       ]),
     ),
-  );
+  });
 }
 
 /**
- * Resolves a whole `msg()` string a resolver left marked, including marked variables inside it.
+ * Resolves a whole `msg()` value a resolver left marked, including marked values inside it.
  * `msg()` without options returns its plain text, so an unencoded string is resolved too: raw
- * text must arrive wrapped in a marked message. Unencoded variables stay as they are.
+ * text must arrive wrapped in a marked message. Unencoded values stay as they are.
  */
-export function resolveMarkedString(marked: string, resolve: MFunctionType = mFallback): string {
-  return typeof decodeOptions(marked)?.$_source === "string"
-    ? resolveMarkedVariables(marked, resolve)
-    : resolve(marked);
+export function resolveMarkedString(marked: Marked, resolve: M = mFallback): string {
+  return isMsg(marked) ? resolveMarkedValues(marked, resolve) : resolve(marked);
 }
 
 /** `detail` in English plus the marked text, for errors whose `message` reads `detail`. */
@@ -70,19 +66,14 @@ export function translatableMessage(...text: MarkedText): {
 export function errorI18nMessage(error: unknown): MarkedText | undefined {
   if (typeof error !== "object" || error === null || !("i18nMessage" in error)) return undefined;
   const text = error.i18nMessage;
-  return Array.isArray(text) && text.every((sentence) => typeof sentence === "string")
-    ? text
-    : undefined;
+  return isMarkedText(text) ? text : undefined;
 }
 
 /**
  * What to show for an error: its marked text in the active language when it has one,
  * otherwise its non-empty `message`, otherwise null. Git failures read as `gitCommandErrorMessage`.
  */
-export function errorDisplayMessage(
-  error: unknown,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function errorDisplayMessage(error: unknown, resolve: M = mFallback): string | null {
   const git = gitCommandErrorMessage(error, resolve);
   if (git !== null) return git.trim().length > 0 ? git : null;
   const text = errorI18nMessage(error);
@@ -98,10 +89,7 @@ export function errorDisplayMessage(
  * marked text, and null for anything that is not an `Error`. Git failures read as
  * `gitCommandErrorMessage`.
  */
-export function thrownErrorMessage(
-  error: unknown,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function thrownErrorMessage(error: unknown, resolve: M = mFallback): string | null {
   if (!(error instanceof Error)) return null;
   const git = gitCommandErrorMessage(error, resolve);
   if (git !== null) return git.trim().length > 0 ? git : error.message;

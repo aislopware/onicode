@@ -10,7 +10,7 @@ import {
 } from "@onicode/contracts";
 import * as Result from "effect/Result";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { LinkableMachine } from "./linkRequest.ts";
 
@@ -85,10 +85,7 @@ export const linkBatchCandidates = (
       : { machine, blocked: blocked === "not_connected" ? "no_access" : blocked, via: null };
   });
 
-export const linkBatchBlockLabel = (
-  blocked: LinkBatchBlock,
-  resolve: MFunctionType = mFallback,
-): string => {
+export const linkBatchBlockLabel = (blocked: LinkBatchBlock, resolve: M = mFallback): string => {
   switch (blocked) {
     case "links_unknown":
       return resolve(msg("Not known yet whether it is linked"));
@@ -164,34 +161,24 @@ export const linkBackOffer = (input: {
 export const linkBackBlockLabel = (
   blocked: LinkBackBlock,
   names: { readonly source: string; readonly target: string },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string => {
   switch (blocked) {
     case "target_links_off":
       return resolve(
-        msg("{target} cannot link back: Linked environments is off there.", {
-          target: names.target,
-        }),
+        msg`${{ target: names.target }} cannot link back: Linked environments is off there.`,
       );
     case "target_no_access":
       return resolve(
-        msg("{target} cannot link back: your session there cannot create links.", {
-          target: names.target,
-        }),
+        msg`${{ target: names.target }} cannot link back: your session there cannot create links.`,
       );
     case "source_no_access":
       return resolve(
-        msg("{target} cannot link back: your session on {source} cannot create pairing codes.", {
-          source: names.source,
-          target: names.target,
-        }),
+        msg`${{ target: names.target }} cannot link back: your session on ${{ source: names.source }} cannot create pairing codes.`,
       );
     case "source_no_address":
       return resolve(
-        msg("{target} cannot link back: this app has no address for {source} it can reach.", {
-          source: names.source,
-          target: names.target,
-        }),
+        msg`${{ target: names.target }} cannot link back: this app has no address for ${{ source: names.source }} it can reach.`,
       );
   }
 };
@@ -209,7 +196,7 @@ export type LinkBatchOutcome =
 
 export const linkBatchFailureLabel = (
   failure: LinkBatchFailure,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string => {
   switch (failure) {
     case "unreachable":

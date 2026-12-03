@@ -402,7 +402,7 @@ describe("sidebar render isolation", () => {
           </SidebarProvider>
         </I18nProvider>
       );
-      await using screen = await render(sidebar());
+      await using screen = await render(sidebar(), { locale: false });
       await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
       const rowRenders = () => vi.mocked(SortableThreadRow.type).mock.calls.length;
 
@@ -423,7 +423,7 @@ describe("sidebar render isolation", () => {
         </SidebarProvider>
       </I18nProvider>
     );
-    await using screen = await render(sidebar());
+    await using screen = await render(sidebar(), { locale: false });
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
     const rowRenders = () => vi.mocked(SortableThreadRow.type).mock.calls;
 

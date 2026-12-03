@@ -38,7 +38,7 @@ export function useFileDownload(environmentId: EnvironmentId | null, threadId: T
       key = pathKey;
       downloading.add(key);
       const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-      if (!httpBaseUrl) throw new Error(gt("Reconnect to the environment and try again."));
+      if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
       const liveThreadId =
         threadId !== null &&
         useComposerDraftStore
@@ -57,14 +57,14 @@ export function useFileDownload(environmentId: EnvironmentId | null, threadId: T
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-      if (!url) throw new Error(gt("The file could not be loaded. Try again."));
+      if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
       await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
     })()
       .catch((cause: unknown) => {
         toastManager.add({
           type: "error",
-          title: gt("Could not download file"),
-          description: thrownErrorMessage(cause, m) ?? gt("Please try again."),
+          title: gt`Could not download file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
         });
       })
       .finally(() => {

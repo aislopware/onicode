@@ -14,7 +14,7 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import * as Result from "effect/Result";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironments } from "~/state/environments";
@@ -127,27 +127,19 @@ export function LinkSeveralEnvironmentsDialog({
       ? undefined
       : `${
           summary.failed.length === 0
-            ? gt("{linked, plural, one {Linked # machine.} other {Linked # machines.}}", {
-                linked: summary.linked,
-              })
-            : gt(
-                "Linked {linked} of {total}. The ones that failed stay selected, so you can try them again.",
-                { linked: summary.linked, total: outcomes.size },
-              )
+            ? gt`${plural({ linked: summary.linked }, { one: part`Linked ${{ linked: summary.linked }} machine.`, other: part`Linked ${{ linked: summary.linked }} machines.` })}`
+            : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`
         }${
           backFailed > 0
-            ? ` ${gt(
-                "{count, plural, one {# machine could not link back.} other {# machines could not link back.}}",
-                { count: backFailed },
-              )}`
+            ? ` ${gt`${plural({ count: backFailed }, { one: part`${{ count: backFailed }} machine could not link back.`, other: part`${{ count: backFailed }} machines could not link back.` })}`}`
             : ""
         }`;
   const disconnectedText =
     sourceConnected || busy
       ? undefined
       : sourceLabel === undefined
-        ? gt("The environment is not connected.")
-        : gt("{environment} is not connected.", { environment: sourceLabel });
+        ? gt`The environment is not connected.`
+        : gt`${{ environment: sourceLabel }} is not connected.`;
   // Picked on the map, but only another machine's link names them: this app has no session there.
   const unlisted = (preset ?? []).filter(
     (id) => !candidates.some(({ machine }) => machine.environmentId === id),
@@ -228,8 +220,8 @@ export function LinkSeveralEnvironmentsDialog({
         <DialogHeader>
           <DialogTitle>
             {sourceLabel === undefined
-              ? gt("Link several environments")
-              : gt("Link several machines from {source}", { source: sourceLabel })}
+              ? gt`Link several environments`
+              : gt`Link several machines from ${{ source: sourceLabel }}`}
           </DialogTitle>
           <DialogDescription>
             <T>
@@ -276,8 +268,8 @@ export function LinkSeveralEnvironmentsDialog({
                     }
                   >
                     {chosen.length === selectable.length && selectable.length > 0
-                      ? gt("Select none")
-                      : gt("Select all")}
+                      ? gt`Select none`
+                      : gt`Select all`}
                   </Button>
                 </div>
                 {linksState === "loaded" ? null : (
@@ -290,10 +282,7 @@ export function LinkSeveralEnvironmentsDialog({
                     ) : (
                       <>
                         <span className="text-destructive">
-                          {gt(
-                            "Could not check which machines are already linked, so none can be picked: {error}",
-                            { error: links.error ?? "" },
-                          )}
+                          {gt`Could not check which machines are already linked, so none can be picked: ${{ error: links.error ?? "" }}`}
                         </span>
                         <Button
                           type="button"
@@ -315,19 +304,19 @@ export function LinkSeveralEnvironmentsDialog({
                     const available = blocked === null && outcome?.kind !== "linked";
                     const back = outcome?.kind === "linked" ? outcome.back : undefined;
                     const status = linking.has(id)
-                      ? gt("Linking…")
+                      ? gt`Linking…`
                       : outcome?.kind === "linked"
                         ? back?.kind === "linked"
-                          ? gt("Linked both ways", {
-                              $context:
+                          ? gt({
+                              context:
                                 "status of a machine that was just linked in both directions",
-                            })
+                            })`Linked both ways`
                           : back?.kind === "failed"
-                            ? gt("Linked one way", {
-                                $context:
+                            ? gt({
+                                context:
                                   "status of a machine: the link to it was made, the link back from it failed",
-                              })
-                            : gt("Linked", { $context: "status of a machine that was just linked" })
+                              })`Linked one way`
+                            : gt({ context: "status of a machine that was just linked" })`Linked`
                         : outcome?.kind === "failed"
                           ? linkBatchFailureLabel(outcome.failure, m)
                           : blocked === null
@@ -354,9 +343,7 @@ export function LinkSeveralEnvironmentsDialog({
                             ) : null}
                             {back?.kind === "failed" ? (
                               <span className="block text-xs text-destructive">
-                                {gt("Could not link back: {reason}", {
-                                  reason: back.detail ?? linkBatchFailureLabel(back.failure, m),
-                                })}
+                                {gt`Could not link back: ${{ reason: back.detail ?? linkBatchFailureLabel(back.failure, m) }}`}
                               </span>
                             ) : null}
                           </span>
@@ -380,10 +367,7 @@ export function LinkSeveralEnvironmentsDialog({
             )}
             {unlisted > 0 ? (
               <p className="text-xs text-muted-foreground">
-                {gt(
-                  "{count, plural, one {# machine needs a pairing code, so it is not listed.} other {# machines need a pairing code, so they are not listed.}}",
-                  { count: unlisted },
-                )}
+                {gt`${plural({ count: unlisted }, { one: part`${{ count: unlisted }} machine needs a pairing code, so it is not listed.`, other: part`${{ count: unlisted }} machines need a pairing code, so they are not listed.` })}`}
               </p>
             ) : null}
             {outcomeText ? <p className="text-xs text-muted-foreground">{outcomeText}</p> : null}
@@ -408,15 +392,12 @@ export function LinkSeveralEnvironmentsDialog({
                 />
                 <span className="min-w-0 space-y-0.5">
                   <span className="block font-medium text-foreground">
-                    {gt("Also link each machine back to {source}", { source: sourceLabel })}
+                    {gt`Also link each machine back to ${{ source: sourceLabel }}`}
                   </span>
                   <span className="block text-xs text-muted-foreground">
-                    {gt("Agents there can then work on {source} too.", { source: sourceLabel })}
+                    {gt`Agents there can then work on ${{ source: sourceLabel }} too.`}
                     {alsoLinkBack && oneWayOnly > 0
-                      ? ` ${gt(
-                          "{count, plural, one {# machine stays one-way.} other {# machines stay one-way.}}",
-                          { count: oneWayOnly },
-                        )}`
+                      ? ` ${gt`${plural({ count: oneWayOnly }, { one: part`${{ count: oneWayOnly }} machine stays one-way.`, other: part`${{ count: oneWayOnly }} machines stay one-way.` })}`}`
                       : null}
                   </span>
                 </span>
@@ -426,7 +407,7 @@ export function LinkSeveralEnvironmentsDialog({
         </DialogPanel>
         <DialogFooter variant="bare">
           <DialogClose disabled={busy} render={<Button variant="outline" type="button" />}>
-            {outcomes.size > 0 ? gt("Done") : gt("Cancel")}
+            {outcomes.size > 0 ? gt`Done` : gt`Cancel`}
           </DialogClose>
           {outcomes.size > 0 && !busy && chosen.length === 0 ? null : (
             <Button
@@ -435,10 +416,8 @@ export function LinkSeveralEnvironmentsDialog({
               disabled={busy || chosen.length === 0 || !sourceConnected}
             >
               {busy
-                ? gt("Linking…")
-                : gt("{count, plural, one {Link # machine} other {Link # machines}}", {
-                    count: chosen.length,
-                  })}
+                ? gt`Linking…`
+                : gt`${plural({ count: chosen.length }, { one: part`Link ${{ count: chosen.length }} machine`, other: part`Link ${{ count: chosen.length }} machines` })}`}
             </Button>
           )}
         </DialogFooter>

@@ -8,7 +8,7 @@ import {
 } from "@onicode/shared/composerContextReferences";
 
 import type { ReviewRenderableLineRow } from "./reviewModel";
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 export interface ReviewCommentTarget {
@@ -311,25 +311,22 @@ function extractReviewCommentBody(rawBody: string): {
 
 /** A stored "12 to 18", "line" or "3 lines" range label in the UI language. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
-  if (rangeLabel === "line") return resolve(msg("line", { $context: "review comment range" }));
+  if (rangeLabel === "line") return resolve(msg({ context: "review comment range" })`line`);
   const count = /^(\d+) lines$/u.exec(rangeLabel)?.[1];
   if (count !== undefined) {
     return resolve(
-      msg("{count, plural, one {{count} line} other {{count} lines}}", {
-        $context: "review comment range",
-        count: Number(count),
-      }),
+      msg({
+        context: "review comment range",
+      })`${plural({ count: Number(count) }, { one: part`${{ count: Number(count) }} line`, other: part`${{ count: Number(count) }} lines` })}`,
     );
   }
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel
     : resolve(
-        msg("{start} to {end}", {
-          $context: "a range of lines in a file or diff",
-          start: range[1]!,
-          end: range[2]!,
-        }),
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
       );
 }
 
@@ -365,7 +362,7 @@ function parseReviewInlineComment(
     sectionId,
     sectionTitle:
       attributes.sectionTitle?.trim() ||
-      resolve(msg("Review", { $context: "review comment section" })),
+      resolve(msg({ context: "review comment section" })`Review`),
     filePath,
     startIndex: Math.min(startIndex, endIndex),
     endIndex: Math.max(startIndex, endIndex),

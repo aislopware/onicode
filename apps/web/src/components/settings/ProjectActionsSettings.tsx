@@ -120,24 +120,22 @@ export function ProjectActionsSettings() {
         error:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("Failed to import action."),
+            : gt`Failed to import action.`,
       });
     }
   };
 
   return (
-    <SettingsSection id="project-actions" title={gt("Actions")}>
+    <SettingsSection id="project-actions" title={gt`Actions`}>
       <SettingsRow
         serverScoped
         settingKeys={["defaultProjectScripts"]}
         mixed={mixed}
-        title={gt("Actions")}
-        description={gt(
-          "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-        )}
+        title={gt`Actions`}
+        description={gt`Commands that run in this project's checkout or its worktree, with optional shortcuts.`}
         status={
           canWriteSettings && !canEditScripts
-            ? gt("This connection cannot change project actions.")
+            ? gt`This connection cannot change project actions.`
             : undefined
         }
         onResetOverride={() => void persist(() => null)}
@@ -200,10 +198,8 @@ export function ProjectActionsSettings() {
       />
       {mixed ? (
         <SettingsRow
-          title={gt("Different actions across checkouts")}
-          description={gt(
-            "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
-          )}
+          title={gt`Different actions across checkouts`}
+          description={gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`}
         />
       ) : (
         <ProjectActionsList
@@ -215,10 +211,8 @@ export function ProjectActionsSettings() {
       )}
       {oniFile.status === "invalid" ? (
         <SettingsRow
-          title={gt("onicode.json is invalid")}
-          description={gt(
-            "A onicode.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
-          )}
+          title={gt`onicode.json is invalid`}
+          description={gt`A onicode.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
           className="text-warning"
         />
       ) : null}

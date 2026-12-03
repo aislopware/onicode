@@ -195,18 +195,13 @@ export function useComposerAttachmentIntake(input: {
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = m(
-          msg("You can attach up to {max} files per message.", {
-            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
         );
         continue;
       }
       if (attachmentKind === "unsupported-image") {
         error = m(
-          msg(
-            "''{name}'' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
-            { name: file.name },
-          ),
+          msg`'${{ name: file.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
         );
         continue;
       }
@@ -218,7 +213,7 @@ export function useComposerAttachmentIntake(input: {
           continue;
         }
         if (file.size <= 0) {
-          error = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
+          error = m(msg`'${{ name: file.name }}' is empty or could not be read.`);
           continue;
         }
         if (file.size > fileStagingLimit) {
@@ -261,12 +256,9 @@ export function useComposerAttachmentIntake(input: {
         const attached = storedFiles[0]!;
         toastManager.add({
           type: "info",
-          title: m(msg("Large paste attached as {name}", { name: attached.name })),
+          title: m(msg`Large paste attached as ${{ name: attached.name }}`),
           description: m(
-            msg("{size} · Use {shortcut} to keep a large paste inline.", {
-              size: formatAttachmentSize(attached.sizeBytes, getFormattingLocale(), m),
-              shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V",
-            }),
+            msg`${{ size: formatAttachmentSize(attached.sizeBytes, getFormattingLocale(), m) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
           ),
           data: { hideCopyButton: true },
         });
@@ -319,12 +311,8 @@ export function useComposerAttachmentIntake(input: {
         compressionErrors.set(
           id,
           result.reason === "unreadable"
-            ? m(msg("''{name}'' could not be read as an image.", { name: file.name }))
-            : m(
-                msg("''{name}'' is too large to attach, even after compression.", {
-                  name: file.name,
-                }),
-              ),
+            ? m(msg`'${{ name: file.name }}' could not be read as an image.`)
+            : m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`),
         );
         continue;
       }
@@ -398,15 +386,10 @@ export function useComposerAttachmentIntake(input: {
       completionErrors.push(
         movedThread
           ? m(
-              msg(
-                "{names} could not be restored: the composer is at its {limit}-attachment limit.",
-                { names: rejectedImageNames.join(", "), limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS },
-              ),
+              msg`${{ names: rejectedImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
             )
           : m(
-              msg("You can attach up to {max} files per message.", {
-                max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-              }),
+              msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
             ),
       );
     }
@@ -447,10 +430,8 @@ export function useComposerAttachmentIntake(input: {
     const confirmation = requestConfirmDialog(
       image?.name != null
         ? m(
-            msg(
-              "Remove {name} from the message?\nIt is referenced in your text; removing it also removes every reference.",
-              { name: image.name },
-            ),
+            msg`Remove ${{ name: image.name }} from the message?
+It is referenced in your text; removing it also removes every reference.`,
           )
         : m(
             msg(

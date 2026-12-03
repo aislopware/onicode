@@ -35,7 +35,7 @@ function HardwareGaugeRow({ gauge }: { readonly gauge: HostHardwareGauge }) {
         gauge.level === "severe" && "text-danger-foreground",
       )}
     >
-      {gauge.value ?? gt("Usage unavailable")}
+      {gauge.value ?? gt`Usage unavailable`}
     </Text>
   );
   return (
@@ -107,7 +107,7 @@ export function EnvironmentHardwareSection(props: {
     hardware === null ? null : describeHostHardware(hardware, messages, locale, props.pressure);
 
   return (
-    <SettingsSection title={gt("Hardware")}>
+    <SettingsSection title={gt`Hardware`}>
       {view ? (
         <>
           <ListRowLayout
@@ -128,7 +128,7 @@ export function EnvironmentHardwareSection(props: {
       ) : (
         <View className="p-4">
           <Text selectable={error !== null} className="text-sm text-foreground-muted">
-            {error ?? gt("Reading hardware…")}
+            {error ?? gt`Reading hardware…`}
           </Text>
         </View>
       )}

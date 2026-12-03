@@ -1,7 +1,7 @@
 import { i18n, type DiffsMessageKey } from "@pierre/diffs";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
-import { getActiveLocale, template } from "./messages";
+import { getActiveLocale, m } from "./messages";
 
 // Pierre compiles a subset of ICU: `#` in plural branches and no arguments inside them.
 export const DIFFS_MESSAGES = {
@@ -13,26 +13,26 @@ export const DIFFS_MESSAGES = {
   acceptCurrentChange: msg("Accept current change"),
   acceptIncomingChange: msg("Accept incoming change"),
   acceptBoth: msg("Accept both"),
-  searchPlaceholder: msg("Search", { $context: "text search field placeholder" }),
-  replacePlaceholder: msg("Replace", { $context: "replacement text field placeholder" }),
+  searchPlaceholder: msg({ context: "text search field placeholder" })`Search`,
+  replacePlaceholder: msg({ context: "replacement text field placeholder" })`Replace`,
   searching: msg("Searching…"),
   searchResultCount: msg("{count, plural, one {# result} other {# results}}"),
   matchCase: msg("Match Case"),
   wholeWord: msg("Whole Word"),
-  regularExpression: msg("Regexp", { $context: "regular expression search toggle" }),
-  replaceMatch: msg("Replace", { $context: "button that replaces one search match" }),
+  regularExpression: msg({ context: "regular expression search toggle" })`Regexp`,
+  replaceMatch: msg({ context: "button that replaces one search match" })`Replace`,
   replaceAllMatches: msg("Replace All"),
-  previousMatch: msg("Previous", { $context: "previous search match" }),
-  nextMatch: msg("Next", { $context: "next search match" }),
-  closeSearch: msg("Close", { $context: "closes the search panel" }),
+  previousMatch: msg({ context: "previous search match" })`Previous`,
+  nextMatch: msg({ context: "next search match" })`Next`,
+  closeSearch: msg({ context: "closes the search panel" })`Close`,
   toggleReplace: msg("Toggle Replace"),
-} satisfies Partial<Record<DiffsMessageKey, string>>;
+} satisfies Partial<Record<DiffsMessageKey, string | Msg>>;
 
 /** Pierre keeps its strings in a module-level singleton, which every diff and code view reads. */
 export function applyDiffsMessages(): void {
   const locale = getActiveLocale();
   const messages = Object.fromEntries(
-    Object.entries(DIFFS_MESSAGES).map(([key, message]) => [key, template(message)]),
+    Object.entries(DIFFS_MESSAGES).map(([key, message]) => [key, m(message)]),
   );
   try {
     i18n.set({ locale, messages });

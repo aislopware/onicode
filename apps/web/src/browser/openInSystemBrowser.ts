@@ -77,10 +77,7 @@ export async function openInSystemBrowser(
   if (target === null) {
     throw new LoopbackUnreachableError({
       message: m(
-        msg(
-          "localhost:{port} runs on another machine, and port forwarding isn't available for it right now.",
-          { port },
-        ),
+        msg`localhost:${{ port }} runs on another machine, and port forwarding isn't available for it right now.`,
       ),
     });
   }

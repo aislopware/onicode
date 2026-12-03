@@ -31,7 +31,7 @@ export function IssueDetailGhost({
   return (
     <div
       role="status"
-      aria-label={gt("Loading issue")}
+      aria-label={gt`Loading issue`}
       className={cn(
         "scrollbar-gutter-both flex h-full min-h-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-4",
         !seed && "motion-safe:animate-skeleton",
@@ -51,7 +51,7 @@ export function IssueDetailGhost({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Open on {provider}", { provider: tracker.providerName })}
+              aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
               render={
                 <a
                   href={seed.url}

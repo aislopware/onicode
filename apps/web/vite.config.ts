@@ -1,3 +1,4 @@
+import { vite as gtCompiler } from "@generaltranslation/compiler";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -224,6 +225,8 @@ export default defineConfig(() => {
         ],
       }),
       tanstackRouter({ autoCodeSplitting: true }),
+      // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
+      { ...gtCompiler(), apply: "build" },
       react({ compiler: true }),
       tailwindcss(),
       warmBundledDevPlugin(),

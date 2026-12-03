@@ -68,7 +68,7 @@ function RestartCountdown({
     return () => window.clearTimeout(timer);
   }, [delayMs]);
   const seconds = Math.max(0, Math.ceil((restartAt - useNowSecond()) / 1000));
-  return gt("Restarting in {seconds}s", { seconds });
+  return gt`Restarting in ${{ seconds }}s`;
 }
 
 function RequiredUpdateDialogContent({
@@ -84,15 +84,15 @@ function RequiredUpdateDialogContent({
   const status =
     view.phase === "downloading" ? (
       typeof view.percent === "number" ? (
-        gt("Downloading… {percent}%", { percent: Math.floor(view.percent) })
+        gt`Downloading… ${{ percent: Math.floor(view.percent) }}%`
       ) : (
-        gt("Downloading…")
+        gt`Downloading…`
       )
     ) : view.phase === "failed" ? (
       view.retry === "install" ? (
-        gt("The update did not install.")
+        gt`The update did not install.`
       ) : (
-        gt("The update could not be downloaded.")
+        gt`The update could not be downloaded.`
       )
     ) : restartDelayMs === null ? null : (
       <RestartCountdown delayMs={restartDelayMs} onElapsed={onAction} />
@@ -102,23 +102,16 @@ function RequiredUpdateDialogContent({
     <>
       <AlertDialogHeader>
         <AlertDialogTitle>
-          {view.reason === "overdue" ? gt("Time to update") : gt("Update required")}
+          {view.reason === "overdue" ? gt`Time to update` : gt`Update required`}
         </AlertDialogTitle>
         <AlertDialogDescription>
           {view.reason === "overdue"
             ? version === null
-              ? gt("An Onicode update has been waiting for two days. Install it to keep working.")
-              : gt("Onicode {version} has been waiting for two days. Install it to keep working.", {
-                  version,
-                })
+              ? gt`An Onicode update has been waiting for two days. Install it to keep working.`
+              : gt`Onicode ${{ version }} has been waiting for two days. Install it to keep working.`
             : version === null
-              ? gt(
-                  "This version of Onicode is no longer supported. Install the update to keep working.",
-                )
-              : gt(
-                  "This version of Onicode is no longer supported. Install {version} to keep working.",
-                  { version },
-                )}{" "}
+              ? gt`This version of Onicode is no longer supported. Install the update to keep working.`
+              : gt`This version of Onicode is no longer supported. Install ${{ version }} to keep working.`}{" "}
           {note}
         </AlertDialogDescription>
       </AlertDialogHeader>
@@ -138,10 +131,10 @@ function RequiredUpdateDialogContent({
         ) : null}
         <Button disabled={pending || view.phase === "downloading"} onClick={onAction}>
           {view.phase === "failed"
-            ? gt("Try again")
+            ? gt`Try again`
             : restartDelayMs === null
-              ? gt("Restart to update")
-              : gt("Restart now")}
+              ? gt`Restart to update`
+              : gt`Restart now`}
         </Button>
       </AlertDialogFooter>
     </>

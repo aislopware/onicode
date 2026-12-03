@@ -2680,7 +2680,9 @@ it("groups a truncated preview's byte count in the app language, not the browser
     byteLength: 2_345_678,
     truncated: true,
   };
-  await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+  await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>, {
+    locale: false,
+  });
   const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
   await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
 });

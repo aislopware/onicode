@@ -63,12 +63,10 @@ function BugReportForm({ session }: { readonly session: number }) {
           </DialogTitle>
           <DialogDescription>
             {availability === "restart"
-              ? gt("Restart Onicode to send bug reports.")
+              ? gt`Restart Onicode to send bug reports.`
               : availability === "off"
-                ? gt(
-                    "Bug reports travel with error reports, which are off for this app. Turn them on in Diagnostics, then restart Onicode.",
-                  )
-                : gt("This build of Onicode does not send bug reports.")}
+                ? gt`Bug reports travel with error reports, which are off for this app. Turn them on in Diagnostics, then restart Onicode.`
+                : gt`This build of Onicode does not send bug reports.`}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter variant="bare">
@@ -107,7 +105,7 @@ function BugReportForm({ session }: { readonly session: number }) {
       return;
     }
     closeBugReport(session, true);
-    toastManager.add({ type: "success", title: gt("Bug report sent. Thank you.") });
+    toastManager.add({ type: "success", title: gt`Bug report sent. Thank you.` });
   };
 
   return (
@@ -144,7 +142,7 @@ function BugReportForm({ session }: { readonly session: number }) {
               autoFocus
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              placeholder={gt("What you did, what you expected, and what happened instead")}
+              placeholder={gt`What you did, what you expected, and what happened instead`}
               size="sm"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -167,7 +165,7 @@ function BugReportForm({ session }: { readonly session: number }) {
               size="sm"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder={gt("Only to reply about this report")}
+              placeholder={gt`Only to reply about this report`}
             />
           </div>
           {screenshotUrl ? (
@@ -185,7 +183,7 @@ function BugReportForm({ session }: { readonly session: number }) {
                 </span>
                 <img
                   src={screenshotUrl}
-                  alt={gt("Screenshot of this window")}
+                  alt={gt`Screenshot of this window`}
                   className="max-h-40 rounded-md border border-border object-contain"
                 />
               </span>

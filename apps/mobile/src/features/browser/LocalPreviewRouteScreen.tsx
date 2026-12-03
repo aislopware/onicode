@@ -55,7 +55,7 @@ export function LocalPreviewScreen(props: {
   const initialUrl = forDevice(props.url);
   const environmentLabel =
     useEnvironments().presentationById.get(environmentId)?.entry.target.label ??
-    gt("the environment", { $context: "stands in for an environment name in a sentence" });
+    gt({ context: "stands in for an environment name in a sentence" })`the environment`;
   const { themeVariables } = useAppearancePreferences();
   const webView = useRef<TunnelWebViewRef>(null);
   const [requested, setRequested] = useState(initialUrl);
@@ -120,25 +120,15 @@ export function LocalPreviewScreen(props: {
                   variant="plain"
                   title={
                     blocker === "off"
-                      ? gt("{environment} doesn't share its localhost", {
-                          environment: environmentLabel,
-                        })
-                      : gt("Can't open {environment}’s localhost pages here", {
-                          environment: environmentLabel,
-                        })
+                      ? gt`${{ environment: environmentLabel }} doesn't share its localhost`
+                      : gt`Can't open ${{ environment: environmentLabel }}’s localhost pages here`
                   }
                   detail={
                     blocker === "off"
-                      ? gt(
-                          "The preview tunnel is off there, so its local servers only open in the streamed browser.",
-                        )
+                      ? gt`The preview tunnel is off there, so its local servers only open in the streamed browser.`
                       : blocker === "update"
-                        ? gt("Update Onicode on {environment} to open them on this device.", {
-                            environment: environmentLabel,
-                          })
-                        : gt(
-                            "This connection needs the Use terminals permission. Pair again using a new link with the permissions you need.",
-                          )
+                        ? gt`Update Onicode on ${{ environment: environmentLabel }} to open them on this device.`
+                        : gt`This connection needs the Use terminals permission. Pair again using a new link with the permissions you need.`
                   }
                 />
               </View>
@@ -185,10 +175,8 @@ export function LocalPreviewScreen(props: {
                   <View className="w-full max-w-md">
                     <EmptyState
                       variant="plain"
-                      title={gt("This device can't open localhost pages")}
-                      detail={gt(
-                        "Update Android System WebView to open them here. You can still use the streamed browser for this tab.",
-                      )}
+                      title={gt`This device can't open localhost pages`}
+                      detail={gt`Update Android System WebView to open them here. You can still use the streamed browser for this tab.`}
                     />
                   </View>
                 </View>
@@ -203,42 +191,25 @@ export function LocalPreviewScreen(props: {
                       variant="plain"
                       title={
                         failure === "outdated"
-                          ? gt("Can't open {environment}’s localhost pages here", {
-                              environment: environmentLabel,
-                            })
+                          ? gt`Can't open ${{ environment: environmentLabel }}’s localhost pages here`
                           : failure === "conflict"
-                            ? gt("Another environment’s page is open")
+                            ? gt`Another environment’s page is open`
                             : failure === "environment"
-                              ? gt("Not connected to {environment}", {
-                                  environment: environmentLabel,
-                                })
-                              : gt("Can't reach {host}", { host: hostOf(current) })
+                              ? gt`Not connected to ${{ environment: environmentLabel }}`
+                              : gt`Can't reach ${{ host: hostOf(current) }}`
                       }
                       detail={
                         failure === "outdated"
-                          ? gt("Update Onicode on {environment} to open them on this device.", {
-                              environment: environmentLabel,
-                            })
+                          ? gt`Update Onicode on ${{ environment: environmentLabel }} to open them on this device.`
                           : failure === "conflict"
-                            ? gt(
-                                "This device shows one environment’s localhost pages at a time. Close the other page, then try again.",
-                              )
+                            ? gt`This device shows one environment’s localhost pages at a time. Close the other page, then try again.`
                             : failure === "address"
-                              ? gt(
-                                  "This device reaches {environment} only at localhost and 127.0.0.1. Open this address in the streamed browser instead.",
-                                  { environment: environmentLabel },
-                                )
+                              ? gt`This device reaches ${{ environment: environmentLabel }} only at localhost and 127.0.0.1. Open this address in the streamed browser instead.`
                               : failure === "environment"
-                                ? gt(
-                                    "Pages on {environment}’s localhost load through its connection. Try again once it reconnects.",
-                                    { environment: environmentLabel },
-                                  )
-                                : gt(
-                                    "Nothing is listening on port {port} on {environment}. Start the server there, then try again.",
-                                    { port: portOf(current), environment: environmentLabel },
-                                  )
+                                ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
+                                : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
                       }
-                      actionLabel={gt("Try again")}
+                      actionLabel={gt`Try again`}
                       onAction={retry}
                     />
                     {debug ? (
@@ -290,7 +261,7 @@ function TunnelPage({
       {ask ? (
         <SignInDialog
           key={ask.requestId}
-          title={gt("Sign in to {server}", { server: tunnelAuthServer(ask) })}
+          title={gt`Sign in to ${{ server: tunnelAuthServer(ask) }}`}
           message={ask.realm || undefined}
           onSignIn={(username, password) => answer(ask.requestId, username, password)}
           onCancel={() => answer(ask.requestId, null, null)}

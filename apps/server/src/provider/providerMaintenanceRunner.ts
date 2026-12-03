@@ -72,11 +72,6 @@ export interface ProviderMaintenanceRunnerShape {
   }) => Effect.Effect<ServerProviderUpdatedPayload>;
 }
 
-const updateTargetKey = (
-  provider: ProviderDriverKind,
-  instanceId: ProviderInstanceId | undefined,
-) => `instance:${instanceId ?? defaultInstanceIdForDriver(provider)}`;
-
 export class ProviderMaintenanceRunner extends Context.Service<
   ProviderMaintenanceRunner,
   ProviderMaintenanceRunnerShape
@@ -234,6 +229,20 @@ function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | 
   return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
 }
 
+function installationTargetKey(
+  provider: ProviderDriverKind,
+  capabilities: ProviderMaintenanceCapabilities,
+): string | null {
+  const lockKey = updateLockKey(capabilities);
+  if (lockKey === null) {
+    return null;
+  }
+  const update = capabilities.update;
+  return update !== null
+    ? ["installation", provider, lockKey, update.executable, ...update.args].join("\0")
+    : ["installation", provider, lockKey].join("\0");
+}
+
 const MANAGED_UPDATE_SUCCEEDED: ProviderMaintenanceCommandResult = {
   stdout: "",
   stderr: "",
@@ -333,28 +342,42 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       onProgress,
       ...(update.env ? { env: update.env } : {}),
     });
-  // Instances with other homes or accounts can still run the binary this update replaces. The
-  // lock key names the package manager location, so other drivers there keep their own package.
-  const instancesSharingInstallation = Effect.fn(
-    "ProviderMaintenanceRunner.instancesSharingInstallation",
-  )(function* (instanceId: ProviderInstanceId, provider: ProviderDriverKind, lockKey: string) {
+  const siblingInstances = Effect.fn("ProviderMaintenanceRunner.siblingInstances")(function* (
+    instanceId: ProviderInstanceId,
+    provider: ProviderDriverKind,
+    matches: (capabilities: ProviderMaintenanceCapabilities) => boolean,
+    options?: { readonly enabledOnly?: boolean },
+  ) {
     const providers = yield* providerRegistry.getProviders;
     const shared = yield* Effect.forEach(
       providers.filter(
-        (candidate) => candidate.instanceId !== instanceId && candidate.driver === provider,
+        (candidate) =>
+          candidate.instanceId !== instanceId &&
+          candidate.driver === provider &&
+          (options?.enabledOnly !== true || candidate.enabled),
       ),
       (candidate) =>
         providerRegistry
           .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, candidate.driver)
           .pipe(
-            Effect.map((capabilities) =>
-              capabilities.update?.lockKey === lockKey ? [candidate.instanceId] : [],
-            ),
+            Effect.map((capabilities) => (matches(capabilities) ? [candidate.instanceId] : [])),
           ),
       { concurrency: "unbounded" },
     );
     return [instanceId, ...shared.flat()];
   });
+  // Instances with other homes or accounts can still run the binary this update replaces. The
+  // lock key names the package manager location, so other drivers there keep their own package.
+  const instancesSharingInstallation = (
+    instanceId: ProviderInstanceId,
+    provider: ProviderDriverKind,
+    lockKey: string,
+  ) =>
+    siblingInstances(
+      instanceId,
+      provider,
+      (capabilities) => capabilities.update?.lockKey === lockKey,
+    );
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
     makeAlreadyRunningError: () =>
       new ServerProviderUpdateError({
@@ -362,6 +385,41 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         reason: "An update is already running for this provider.",
       }),
   });
+  const activeTargetKeyByInstanceRef = yield* Ref.make<
+    ReadonlyMap<ProviderInstanceId, { readonly targetKey: string }>
+  >(new Map());
+  const bindActiveTargetKey = (
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    owner: { readonly targetKey: string },
+  ) =>
+    Ref.update(activeTargetKeyByInstanceRef, (active) => {
+      const next = new Map(active);
+      for (const id of instanceIds) {
+        next.set(id, owner);
+      }
+      return next;
+    });
+  const unbindActiveTargetKey = (
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    owner: { readonly targetKey: string },
+  ) =>
+    Ref.update(activeTargetKeyByInstanceRef, (active) => {
+      let changed = false;
+      for (const id of instanceIds) {
+        if (active.get(id) === owner) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return active;
+      const next = new Map(active);
+      for (const id of instanceIds) {
+        if (next.get(id) === owner) {
+          next.delete(id);
+        }
+      }
+      return next;
+    });
 
   const verifyFromRefresh = (
     refresh: Effect.Effect<ReadonlyArray<ServerProvider>>,
@@ -429,28 +487,43 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
-    const targetKey = updateTargetKey(provider, instanceId);
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
     );
     const lockKey = updateLockKey(capabilities);
-    if (lockKey === null) {
+    const targetKey = installationTargetKey(provider, capabilities);
+    if (lockKey === null || targetKey === null) {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "This provider does not support one-click updates.",
       });
     }
+    // Enabled siblings on the same installation show this update's progress; disabled ones are
+    // not refreshed afterwards, so a mirrored state there would never clear.
+    const siblingsOnInstallation = (key: string) =>
+      siblingInstances(
+        instanceId,
+        provider,
+        (sibling) => installationTargetKey(provider, sibling) === key,
+        { enabledOnly: true },
+      );
+    const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
+    const activeOwner = { targetKey };
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
-      providerRegistry.setProviderMaintenanceActionState({
-        instanceId,
-        action: "update",
-        state,
-        targetVersion,
-      });
+      Ref.get(stateRecipientsRef).pipe(
+        Effect.flatMap((instanceIds) =>
+          providerRegistry.setProviderMaintenanceActionState({
+            instanceIds,
+            action: "update",
+            state,
+            targetVersion,
+          }),
+        ),
+      );
     const setQueuedState = setUpdateState(
       makeUpdateState({
         status: "queued",
@@ -500,6 +573,28 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   message: "Provider installation changed. Refresh and try again.",
                 }),
               );
+            }
+
+            // A fresh resolution can name another executable under the same lock, so the
+            // progress follows the installation the command will actually update.
+            const freshTargetKey = installationTargetKey(provider, fresh);
+            if (freshTargetKey !== null && freshTargetKey !== targetKey) {
+              const previous = yield* Ref.get(stateRecipientsRef);
+              const next = yield* siblingsOnInstallation(freshTargetKey);
+              const removed = previous.filter((id) => !next.includes(id));
+              const added = next.filter((id) => !previous.includes(id));
+              yield* providerRegistry.setProviderMaintenanceActionState({
+                instanceIds: removed,
+                action: "update",
+                state: null,
+              });
+              yield* Effect.uninterruptible(
+                Ref.set(stateRecipientsRef, next).pipe(
+                  Effect.andThen(unbindActiveTargetKey(removed, activeOwner)),
+                  Effect.andThen(bindActiveTargetKey(added, activeOwner)),
+                ),
+              );
+              yield* setRunningMessage("Checking for the latest version");
             }
 
             const manifest = yield* manifestService.current;
@@ -719,12 +814,22 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       .withCommandLock({
         targetKey,
         lockKey,
-        onQueued: setQueuedState,
+        onQueued: Ref.get(stateRecipientsRef).pipe(
+          Effect.flatMap((ids) => bindActiveTargetKey(ids, activeOwner)),
+          Effect.andThen(setQueuedState),
+        ),
         // Server shutdown or cancel interrupts the update; a "running" state would spin until restart.
         onInterrupt: (wasCancelled) => markUpdateInterrupted(wasCancelled).pipe(Effect.ignore),
         run: runProviderUpdate(),
       })
-      .pipe(Effect.forkIn(serviceScope));
+      .pipe(
+        Effect.ensuring(
+          Ref.get(stateRecipientsRef).pipe(
+            Effect.flatMap((ids) => unbindActiveTargetKey(ids, activeOwner)),
+          ),
+        ),
+        Effect.forkIn(serviceScope),
+      );
     return yield* Fiber.join(updateFiber).pipe(
       Effect.catchCauseIf(
         (cause) => cancelled && Cause.hasInterruptsOnly(cause),
@@ -746,7 +851,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const cancelProviderUpdate: ProviderMaintenanceRunnerShape["cancelProviderUpdate"] = Effect.fn(
     "ProviderMaintenanceRunner.cancelProviderUpdate",
   )(function* ({ provider, instanceId }) {
-    yield* commandCoordinator.cancel(updateTargetKey(provider, instanceId));
+    const resolvedId = instanceId ?? defaultInstanceIdForDriver(provider);
+    const active = (yield* Ref.get(activeTargetKeyByInstanceRef)).get(resolvedId);
+    if (active !== undefined) {
+      yield* commandCoordinator.cancel(active.targetKey);
+    }
     return { providers: yield* providerRegistry.getProviders };
   });
 

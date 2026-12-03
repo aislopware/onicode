@@ -97,8 +97,8 @@ export function EpubFilePreview(props: {
   useEffect(() => {
     webView.current?.injectJavaScript(epubPreviewTheme({ dark, background }));
   }, [dark, background]);
-  const tooLarge = () => ({ message: gt("Preview limited to files under 50 MB."), retry: false });
-  const unrendered = () => ({ message: gt("The file could not be rendered."), retry: true });
+  const tooLarge = () => ({ message: gt`Preview limited to files under 50 MB.`, retry: false });
+  const unrendered = () => ({ message: gt`The file could not be rendered.`, retry: true });
   const failureFor = (code: string | null) => {
     const message = epubFailureText(code, messages);
     return message === null ? unrendered() : { message, retry: false };
@@ -126,7 +126,7 @@ export function EpubFilePreview(props: {
       },
     );
   };
-  if (!uri) return <FilePreviewLoading message={gt("Loading file…")} />;
+  if (!uri) return <FilePreviewLoading message={gt`Loading file…`} />;
   if (!source || failure !== null) {
     return (
       <View
@@ -134,9 +134,9 @@ export function EpubFilePreview(props: {
         style={{ paddingTop: header }}
       >
         <EmptyState
-          title={gt("No preview for this file")}
-          detail={failure?.message ?? gt("The file could not be rendered.")}
-          {...(failure?.retry ? { actionLabel: gt("Try again"), onAction: props.onRetry } : {})}
+          title={gt`No preview for this file`}
+          detail={failure?.message ?? gt`The file could not be rendered.`}
+          {...(failure?.retry ? { actionLabel: gt`Try again`, onAction: props.onRetry } : {})}
         />
       </View>
     );
@@ -145,7 +145,7 @@ export function EpubFilePreview(props: {
   const chapterLabel = (chapter: number) =>
     book?.chapters[chapter]?.title ??
     (chapter === index ? page?.title : null) ??
-    gt("Chapter {number}", { number: String(chapter + 1) });
+    gt`Chapter ${{ number: String(chapter + 1) }}`;
   const options = book ? epubChapterOptions(book, chapterLabel) : [];
   const selected = epubSelectedOption(options, { index, anchor: page?.anchor ?? null });
   const previous = book?.chapters.findLastIndex((chapter, i) => i < index && chapter.linear) ?? -1;
@@ -162,7 +162,7 @@ export function EpubFilePreview(props: {
         >
           <ControlPill
             icon={previousIcon}
-            accessibilityLabel={gt("Previous chapter")}
+            accessibilityLabel={gt`Previous chapter`}
             disabled={previous < 0}
             onPress={() => go({ index: previous })}
           />
@@ -170,7 +170,7 @@ export function EpubFilePreview(props: {
             <Menu
               accessible
               accessibilityRole="button"
-              accessibilityLabel={gt("Chapter", { $context: "noun, book chapter picker" })}
+              accessibilityLabel={gt({ context: "noun, book chapter picker" })`Chapter`}
               actions={options.map((option, i) => ({
                 id: String(i),
                 title: option.title,
@@ -186,7 +186,7 @@ export function EpubFilePreview(props: {
           </View>
           <ControlPill
             icon={nextIcon}
-            accessibilityLabel={gt("Next chapter")}
+            accessibilityLabel={gt`Next chapter`}
             disabled={next < 0}
             onPress={() => go({ index: next })}
           />
@@ -196,7 +196,7 @@ export function EpubFilePreview(props: {
         <View className="flex-row items-center justify-end gap-2 border-b border-border px-3 py-2">
           <ControlPill
             icon="minus"
-            accessibilityLabel={gt("Decrease reading size")}
+            accessibilityLabel={gt`Decrease reading size`}
             disabled={zoom <= EPUB_ZOOM.min}
             onPress={() => changeZoom(zoom - EPUB_ZOOM.step)}
           />
@@ -205,13 +205,13 @@ export function EpubFilePreview(props: {
           </Text>
           <ControlPill
             icon="plus"
-            accessibilityLabel={gt("Increase reading size")}
+            accessibilityLabel={gt`Increase reading size`}
             disabled={zoom >= EPUB_ZOOM.max}
             onPress={() => changeZoom(zoom + EPUB_ZOOM.step)}
           />
           <ControlPill
             icon="arrow.counterclockwise"
-            accessibilityLabel={gt("Reset reading size")}
+            accessibilityLabel={gt`Reset reading size`}
             disabled={zoom === 1}
             onPress={() => changeZoom(1)}
           />
@@ -222,7 +222,7 @@ export function EpubFilePreview(props: {
           <ControlPill
             variant="pill"
             icon={narration.playing ? "pause" : "headphones"}
-            label={narration.playing ? gt("Pause narration") : gt("Read aloud")}
+            label={narration.playing ? gt`Pause narration` : gt`Read aloud`}
             onPress={() => call("narrate")}
           />
           {narration.failed ? (
@@ -230,7 +230,7 @@ export function EpubFilePreview(props: {
               accessibilityLiveRegion="polite"
               className="min-w-0 flex-1 text-xs text-foreground-muted"
             >
-              {gt("Could not play narration.")}
+              {gt`Could not play narration.`}
             </Text>
           ) : null}
         </View>
@@ -288,7 +288,7 @@ export function EpubFilePreview(props: {
           </View>
         ) : page === null ? (
           <View className="absolute inset-0">
-            <FilePreviewLoading message={gt("Loading file…")} />
+            <FilePreviewLoading message={gt`Loading file…`} />
           </View>
         ) : null}
       </View>

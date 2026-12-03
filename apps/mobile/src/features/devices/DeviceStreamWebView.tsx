@@ -11,7 +11,7 @@ import {
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { resolveMarkedString } from "@onicode/client-runtime/errors";
+import { resolveMarkedString, type Marked } from "@onicode/client-runtime/errors";
 import type { DeviceStreamStatus } from "@onicode/client-runtime/device/stream";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -52,8 +52,8 @@ export function DeviceStreamWebView({
     ...(props.serveSimOnly ? { serveSimOnly: true } : {}),
     colors: props.colors,
     labels: {
-      screen: props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
-      reconnectingControls: gt("Reconnecting device controls…"),
+      screen: props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`,
+      reconnectingControls: gt`Reconnecting device controls…`,
     },
   } satisfies DeviceStreamConfiguration);
   return (
@@ -109,13 +109,13 @@ function DeviceStreamDocumentView({
   const failed = useRef(false);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<DeviceStreamStatus>("connecting");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Marked | null>(null);
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
     clearTimeout(bootstrapTimer.current);
     bootstrapTimer.current = null;
   };
-  const fail = (message: string) => {
+  const fail = (message: Marked) => {
     if (!active.current || failed.current) return;
     failed.current = true;
     clearBootstrapTimer();
@@ -215,11 +215,11 @@ function DeviceStreamDocumentView({
           >
             {status === "error"
               ? error && resolveMarkedString(error, messages)
-              : gt("Connecting to device…")}
+              : gt`Connecting to device…`}
           </AppText>
           {status === "error" ? (
             <View className="items-center">
-              <Button label={gt("Reconnect")} tone="secondary" onPress={onRetry} />
+              <Button label={gt`Reconnect`} tone="secondary" onPress={onRetry} />
             </View>
           ) : null}
         </View>

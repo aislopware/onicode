@@ -102,6 +102,7 @@ import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@onicode/client-runtime/state/thread-relationships";
 import {
@@ -173,7 +174,7 @@ function ThreadRouteFallbackLayout(props: {
       header={
         inspectorHeaderShown ? undefined : (
           <AppBar
-            title={gt("Thread")}
+            title={gt`Thread`}
             {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
             onBackToList={goBack}
             hideBottomBorder
@@ -190,7 +191,7 @@ function OpeningThreadLoadingScreen() {
   const gt = useGT();
   return (
     <ThreadRouteFallbackLayout>
-      <LoadingScreen message={gt("Opening thread…")} messagePlacement="above-spinner" embedded />
+      <LoadingScreen message={gt`Opening thread…`} messagePlacement="above-spinner" embedded />
     </ThreadRouteFallbackLayout>
   );
 }
@@ -303,12 +304,12 @@ function ThreadUnavailableScreen(props: {
   if (props.reason === "unknown-environment") {
     return (
       <ThreadRouteMessage
-        title={gt("Environment not added")}
-        detail={gt("Add it to open this thread.")}
+        title={gt`Environment not added`}
+        detail={gt`Add it to open this thread.`}
       >
         <ThreadRouteButton
           tone="primary"
-          label={gt("Add environment")}
+          label={gt`Add environment`}
           onPress={props.onAddEnvironment}
         />
       </ThreadRouteMessage>
@@ -318,13 +319,13 @@ function ThreadUnavailableScreen(props: {
     // The supervisor pauses an incompatible environment, so Reconnect could not help here.
     return (
       <ThreadRouteMessage
-        title={gt("Client not supported")}
-        detail={gt("Use compatible versions of the app and server to connect.")}
+        title={gt`Client not supported`}
+        detail={gt`Use compatible versions of the app and server to connect.`}
         subtitle={environment}
       >
         <ThreadRouteButton
           tone="primary"
-          label={gt("Connections")}
+          label={gt`Connections`}
           onPress={props.onOpenConnections}
         />
       </ThreadRouteMessage>
@@ -333,26 +334,22 @@ function ThreadUnavailableScreen(props: {
   const switchedOff = props.reason === "switched-off";
   return (
     <ThreadRouteMessage
-      title={
-        switchedOff ? gt("{environment} is switched off", { environment }) : gt("Thread not found")
-      }
+      title={switchedOff ? gt`${{ environment }} is switched off` : gt`Thread not found`}
       detail={
         switchedOff
-          ? gt("Turn it on to open this thread.")
-          : gt("It may be deleted or not on {environment}.", { environment })
+          ? gt`Turn it on to open this thread.`
+          : gt`It may be deleted or not on ${{ environment }}.`
       }
       subtitle={environment}
     >
       <ThreadRouteButton
         tone="primary"
-        label={
-          switchedOff ? gt("Turn on", { $context: "switch an environment on" }) : gt("Reconnect")
-        }
+        label={switchedOff ? gt({ context: "switch an environment on" })`Turn on` : gt`Reconnect`}
         onPress={props.onReconnect}
       />
       <ThreadRouteButton
         tone="secondary"
-        label={gt("Connections")}
+        label={gt`Connections`}
         onPress={props.onOpenConnections}
       />
     </ThreadRouteMessage>
@@ -370,21 +367,21 @@ function ThreadConnectionWaitScreen(props: {
     <ThreadRouteMessage
       title={
         props.connecting
-          ? gt("Connecting to {environment}", { environment: props.environment })
-          : gt("Can't reach {environment}", { environment: props.environment })
+          ? gt`Connecting to ${{ environment: props.environment }}`
+          : gt`Can't reach ${{ environment: props.environment }}`
       }
-      detail={gt("The thread opens once it connects.")}
+      detail={gt`The thread opens once it connects.`}
       subtitle={props.environment}
     >
       <ThreadRouteButton
         tone="primary"
-        label={props.connecting ? gt("Retrying…") : gt("Retry")}
+        label={props.connecting ? gt`Retrying…` : gt`Retry`}
         busy={props.connecting}
         onPress={props.onRetry}
       />
       <ThreadRouteButton
         tone="secondary"
-        label={gt("Connections")}
+        label={gt`Connections`}
         onPress={props.onOpenConnections}
       />
     </ThreadRouteMessage>
@@ -512,7 +509,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     props.inspectorPresentation ? (
       <InspectorHeaderShownContext value>
         <ThreadInspectorHeader
-          title={selectedThread ? threadTitleText(selectedThread.title, m) : gt("Thread")}
+          title={selectedThread ? threadTitleText(selectedThread.title, m) : gt`Thread`}
           deleted={deleted}
           {...props.inspectorPresentation}
         />
@@ -583,8 +580,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (deleted) {
     return withInspectorHeader(
       <ThreadRouteMessage
-        title={gt("Thread unavailable")}
-        detail={gt("This thread was deleted or is no longer available.")}
+        title={gt`Thread unavailable`}
+        detail={gt`This thread was deleted or is no longer available.`}
       />,
     );
   }
@@ -646,7 +643,11 @@ function ThreadRouteContent(
     : null;
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
-  const composer = useThreadComposerState({ startSideChat });
+  const missingWorkspace = useMissingWorkspace(selectedThread);
+  const composer = useThreadComposerState({
+    startSideChat,
+    workspaceMissing: missingWorkspace !== null,
+  });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
@@ -755,8 +756,8 @@ function ThreadRouteContent(
     // An archived or deleted source refuses the merge, and only the server's reason says so.
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
-        gt("Could not merge back"),
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        gt`Could not merge back`,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
       );
     }
     if (result._tag !== "Success" || !pageStillShows()) return;
@@ -820,9 +821,9 @@ function ThreadRouteContent(
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
-      ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
+      ? gt`Subagent of ${{ title: delegatedFromThread?.title ?? delegatedFrom.title }}`
       : selectedThread?.linkOrigin
-        ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
+        ? gt`From ${{ origin: selectedThread.linkOrigin.label }}`
         : null,
   ]
     .filter(Boolean)
@@ -901,7 +902,7 @@ function ThreadRouteContent(
           <ThreadFileNavigatorPane
             cwd={selectedThreadCwd}
             environmentId={selectedThread.environmentId}
-            projectName={selectedThreadProject?.title ?? gt("Files")}
+            projectName={selectedThreadProject?.title ?? gt`Files`}
             selectedPath={null}
             onSelectFile={(path) =>
               closeInspectorSheet
@@ -983,7 +984,7 @@ function ThreadRouteContent(
   });
 
   const handleResumeQueue = async () => {
-    if (!selectedThread) return;
+    if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1000,10 +1001,7 @@ function ThreadRouteContent(
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt("Could not resume thread"),
-        errorDisplayMessage(error, m) ?? gt("Try again."),
-      );
+      Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
 
@@ -1042,8 +1040,8 @@ function ThreadRouteContent(
       });
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         Dialog.alert(
-          gt("Could not send steer now"),
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+          gt`Could not send steer now`,
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
         );
       }
     };
@@ -1185,7 +1183,7 @@ function ThreadRouteContent(
     try {
       await recoverFailedThreadDraft(creation);
     } catch (error) {
-      Dialog.alert(gt("Could not restore draft"), errorDisplayMessage(error, m) ?? String(error));
+      Dialog.alert(gt`Could not restore draft`, errorDisplayMessage(error, m) ?? String(error));
       return;
     }
     clearPendingThreadCreationOutcome(routeThreadIdentity);
@@ -1257,9 +1255,9 @@ function ThreadRouteContent(
       return;
     }
     Dialog.confirm({
-      title: gt("Stop agent?"),
-      message: gt("Stop {label}?", { label: threadTitleText(selectedThread.title, m) }),
-      confirmText: gt("Stop", { $context: "verb, confirm button" }),
+      title: gt`Stop agent?`,
+      message: gt`Stop ${{ label: threadTitleText(selectedThread.title, m) }}?`,
+      confirmText: gt({ context: "verb, confirm button" })`Stop`,
       destructive: true,
       onConfirm: () => void stopConfirmedRun(stopTarget),
     });
@@ -1374,7 +1372,7 @@ function ThreadRouteContent(
   );
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
-      title={selectedThread ? threadTitleText(selectedThread.title, m) : gt("Thread")}
+      title={selectedThread ? threadTitleText(selectedThread.title, m) : gt`Thread`}
       subtitle={threadStatusLabel ?? undefined}
       deleted={selectedThreadDetailState.status === "deleted"}
       {...props.inspectorPresentation}
@@ -1414,109 +1412,108 @@ function ThreadRouteContent(
         onDismiss={() => dismissGitActionResult(gitActionThreadRef)}
         onOpenPullRequest={openPullRequest}
       />
-      <>
-        <ThreadScreenBinding
-          header={
-            props.inspectorPresentation ? null : (
-              <ThreadHeader
-                title={threadTitleText(selectedThread.title, m)}
-                subtitle={threadStatusLabel ?? headerSubtitle}
-                gitControls={threadGitControlProps}
-                hasThreadCwd={selectedThreadCwd !== null}
-                cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
-                inspectorMode={inspectorMode}
-                onOpenFilesInspector={handleOpenFilesInspector}
-                onReturnToThread={props.onReturnToThread}
-              />
-            )
-          }
-          canOperateThread={canOperateThread}
-          selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
-          selectedThreadDetailRef={selectedThreadDetailRef}
-          contentPresentation={contentPresentation}
-          screenTone={connectionTone(routeConnectionState, m)}
-          connectionError={routeConnectionError}
-          environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
-          feedbackSubmissions={composer.feedbackSubmissions}
-          onDismissFeedback={composer.dismissFeedback}
-          selectedThreadFeed={composer.selectedThreadFeed}
-          pendingHandoff={composer.pendingHandoff}
-          activityRun={composer.selectedThreadActivityRun}
-          activeWorkStartedAt={
-            creationState?.kind === "preparing" ||
-            (worktreeSetup !== null && setupTurnStartedAt === null)
-              ? null
-              : composer.activeWorkStartedAt
-          }
-          isCompacting={composer.isCompacting}
-          compactBeforeSend={composer.compactBeforeSend}
-          runlessWorkActive={composer.runlessWorkActive}
-          extensionStatuses={composer.extensionStatuses}
-          providerSubagentStatus={composer.providerSubagentStatus}
-          creationState={creationState}
-          worktreeSetup={
-            worktreeSetup
-              ? {
-                  snapshot: worktreeSetup,
-                  turnStarted: setupTurnStartedAt !== null,
-                  onCancel: () => void handleCancelWorktreeSetup(),
-                  onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,
-                }
-              : null
-          }
-          activePendingApproval={requests.activePendingApproval}
-          activePendingApprovals={requests.activePendingApprovals}
-          respondingApprovalId={requests.respondingApprovalId}
-          activePendingUserInput={requests.activePendingUserInput}
-          activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
-          activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
-          respondingUserInputId={requests.respondingUserInputId}
-          connectionStateLabel={routeConnectionState}
-          historyControls={historyControls}
-          activeThreadBusy={composer.activeThreadBusy}
-          canStopThread={stopTarget !== null}
-          queuedRunEdit={composer.queuedRunEdit}
-          composerDraftKey={composer.composerDraftKey}
-          followUpBehavior={composer.followUpBehavior}
-          canSteerActiveTurn={composer.canSteerActiveTurn}
-          isSavingQueuedEdit={composer.isSavingQueuedEdit}
-          onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
-          onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}
-          environmentId={selectedThread.environmentId}
-          projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
-          threadCwd={selectedThreadCwd}
-          selectedThreadQueueCount={composer.selectedThreadQueueCount}
-          queuedMessages={
-            selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"
-              ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]
-              : composer.selectedThreadQueuedMessages
-          }
-          dispatchingMessageId={composer.dispatchingQueuedMessageId}
-          layoutVariant={layout.variant}
-          usesAutomaticContentInsets={usesNativeHeaderGlass}
-          onOpenConnectionEditor={handleOpenConnectionEditor}
-          onChangeDraftMessage={composer.onChangeDraftMessage}
-          onPickDraftMedia={composer.onPickDraftMedia}
-          onPickDraftFiles={composer.onPickDraftFiles}
-          onNativePasteImages={composer.onNativePasteImages}
-          onNativePasteText={composer.onNativePasteText}
-          onRemoveDraftImage={composer.onRemoveDraftImage}
-          serverConfig={serverConfig}
-          onStopThread={handleRequestStopThread}
-          onResumeQueue={composer.canResume ? handleResumeQueue : null}
-          onSteerNextQueued={() => void handleSteerNextQueued()}
-          onSendMessage={composer.onSendMessage}
-          offersSideChat={composer.sideChatUnavailableReason === null}
-          onSendCommand={composer.onSendCommand}
-          onReconnectEnvironment={handleReconnectEnvironment}
-          canSwitchThreadProvider={composer.canSwitchThreadProvider}
-          onRespondToApproval={requests.onRespondToApproval}
-          onSelectUserInputOption={requests.onSelectUserInputOption}
-          onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmitUserInput={requests.onSubmitUserInput}
-          onDismissUserInput={requests.onDismissUserInput}
-        />
-      </>
+      <ThreadScreenBinding
+        header={
+          props.inspectorPresentation ? null : (
+            <ThreadHeader
+              title={threadTitleText(selectedThread.title, m)}
+              subtitle={threadStatusLabel ?? headerSubtitle}
+              gitControls={threadGitControlProps}
+              hasThreadCwd={selectedThreadCwd !== null}
+              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+              inspectorMode={inspectorMode}
+              onOpenFilesInspector={handleOpenFilesInspector}
+              onReturnToThread={props.onReturnToThread}
+            />
+          )
+        }
+        canOperateThread={canOperateThread}
+        selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
+        selectedThreadDetailRef={selectedThreadDetailRef}
+        contentPresentation={contentPresentation}
+        screenTone={connectionTone(routeConnectionState, m)}
+        connectionError={routeConnectionError}
+        environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+        feedbackSubmissions={composer.feedbackSubmissions}
+        onDismissFeedback={composer.dismissFeedback}
+        selectedThreadFeed={composer.selectedThreadFeed}
+        pendingHandoff={composer.pendingHandoff}
+        activityRun={composer.selectedThreadActivityRun}
+        activeWorkStartedAt={
+          creationState?.kind === "preparing" ||
+          (worktreeSetup !== null && setupTurnStartedAt === null)
+            ? null
+            : composer.activeWorkStartedAt
+        }
+        isCompacting={composer.isCompacting}
+        compactBeforeSend={composer.compactBeforeSend}
+        runlessWorkActive={composer.runlessWorkActive}
+        extensionStatuses={composer.extensionStatuses}
+        providerSubagentStatus={composer.providerSubagentStatus}
+        creationState={creationState}
+        worktreeSetup={
+          worktreeSetup
+            ? {
+                snapshot: worktreeSetup,
+                turnStarted: setupTurnStartedAt !== null,
+                onCancel: () => void handleCancelWorktreeSetup(),
+                onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,
+              }
+            : null
+        }
+        activePendingApproval={requests.activePendingApproval}
+        activePendingApprovals={requests.activePendingApprovals}
+        respondingApprovalId={requests.respondingApprovalId}
+        activePendingUserInput={requests.activePendingUserInput}
+        activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
+        activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
+        respondingUserInputId={requests.respondingUserInputId}
+        connectionStateLabel={routeConnectionState}
+        historyControls={historyControls}
+        activeThreadBusy={composer.activeThreadBusy}
+        canStopThread={stopTarget !== null}
+        queuedRunEdit={composer.queuedRunEdit}
+        composerDraftKey={composer.composerDraftKey}
+        followUpBehavior={composer.followUpBehavior}
+        canSteerActiveTurn={composer.canSteerActiveTurn}
+        isSavingQueuedEdit={composer.isSavingQueuedEdit}
+        onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
+        onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}
+        environmentId={selectedThread.environmentId}
+        projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
+        threadCwd={selectedThreadCwd}
+        selectedThreadQueueCount={composer.selectedThreadQueueCount}
+        queuedMessages={
+          selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"
+            ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]
+            : composer.selectedThreadQueuedMessages
+        }
+        dispatchingMessageId={composer.dispatchingQueuedMessageId}
+        layoutVariant={layout.variant}
+        usesAutomaticContentInsets={usesNativeHeaderGlass}
+        onOpenConnectionEditor={handleOpenConnectionEditor}
+        onChangeDraftMessage={composer.onChangeDraftMessage}
+        onPickDraftMedia={composer.onPickDraftMedia}
+        onPickDraftFiles={composer.onPickDraftFiles}
+        onNativePasteImages={composer.onNativePasteImages}
+        onNativePasteText={composer.onNativePasteText}
+        onRemoveDraftImage={composer.onRemoveDraftImage}
+        serverConfig={serverConfig}
+        onStopThread={handleRequestStopThread}
+        missingWorkspace={missingWorkspace}
+        onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
+        onSteerNextQueued={() => void handleSteerNextQueued()}
+        onSendMessage={composer.onSendMessage}
+        offersSideChat={composer.sideChatUnavailableReason === null}
+        onSendCommand={composer.onSendCommand}
+        onReconnectEnvironment={handleReconnectEnvironment}
+        canSwitchThreadProvider={composer.canSwitchThreadProvider}
+        onRespondToApproval={requests.onRespondToApproval}
+        onSelectUserInputOption={requests.onSelectUserInputOption}
+        onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
+        onSubmitUserInput={requests.onSubmitUserInput}
+        onDismissUserInput={requests.onDismissUserInput}
+      />
     </>
   );
 }

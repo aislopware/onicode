@@ -4,7 +4,7 @@ import {
 } from "@onicode/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@onicode/contracts";
-import { msg } from "gt-react-native";
+import { msg, select } from "gt-react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -90,7 +90,7 @@ export function pullRequestAgentMenuAction(
         (item) =>
           item.subactions?.map((child) => ({
             ...child,
-            title: resolve(msg("Settled: {title}", { title: child.title })),
+            title: resolve(msg`Settled: ${{ title: child.title }}`),
           })) ?? [item],
       )
     : input.threadActions;
@@ -200,7 +200,7 @@ export function pullRequestAgentActions(
     {
       task: "explain",
       title: resolve(
-        msg("Explain this {term, select, mr {MR} cr {change request} other {PR}}", { term }),
+        msg`Explain this ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
       ),
       icon: "book",
       disabled: false,
@@ -219,7 +219,9 @@ export function pullRequestAgentActions(
     },
     {
       task: "watch",
-      title: resolve(msg("Watch {term, select, mr {MR} cr {change request} other {PR}}", { term })),
+      title: resolve(
+        msg`Watch ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
+      ),
       icon: "eye",
       disabled: pr.state !== "open" || !canWatch,
     },

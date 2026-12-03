@@ -14,7 +14,7 @@ declare global {
 let activeClient: ReturnType<typeof createDeviceStreamClient> | null = null;
 
 // The WebView has no catalogs: status details leave marked, and React Native resolves them.
-const keepMarked = ((message: string) => message) as NonNullable<
+const keepMarked = ((message: unknown) => message) as NonNullable<
   Parameters<typeof createDeviceStreamClient>[3]
 >;
 

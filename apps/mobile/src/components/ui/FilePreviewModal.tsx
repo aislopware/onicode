@@ -56,11 +56,11 @@ function imageViewerLabels() {
     saved: m(msg("Saved to Photos")),
     saveFailedTitle: m(msg("Could not save image")),
     saveFailed: m(msg("Photos could not save this image.")),
-    saveNotAllowed: m(msg("Allow {app} to add photos in Settings.", { app: "Onicode" })),
+    saveNotAllowed: m(msg`Allow ${{ app: "Onicode" }} to add photos in Settings.`),
     ok: m(msg("OK")),
     close: m(msg("Close")),
-    share: m(msg("Share", { $context: "verb, opens the system share sheet" })),
-    position: m(msg("{position} of {total}", { position: "{position}", total: "{total}" })),
+    share: m(msg({ context: "verb, opens the system share sheet" })`Share`),
+    position: m(msg`${{ position: "{position}" }} of ${{ total: "{total}" }}`),
     draw: m(msg("Draw on image")),
   };
 }
@@ -81,10 +81,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
-      Dialog.alert(
-        gt("Could not open preview"),
-        gt("The file could not be loaded. Please try again."),
-      );
+      Dialog.alert(gt`Could not open preview`, gt`The file could not be loaded. Please try again.`);
   });
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
@@ -104,7 +101,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       presentation = NativeControls.presentFiles(
         images.map((image) => image.uri ?? null),
         images.map(
-          (image) => image.name ?? m(msg("Preview", { $context: "noun, preview window title" })),
+          (image) => image.name ?? m(msg({ context: "noun, preview window title" })`Preview`),
         ),
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
@@ -115,7 +112,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       const { uri, name, sourceIdentifier } = presented;
       presentation = NativeControls.presentFile(
         uri,
-        name ?? m(msg("Preview", { $context: "noun, preview window title" })),
+        name ?? m(msg({ context: "noun, preview window title" })`Preview`),
         sourceIdentifier ?? "",
         identifier,
       );

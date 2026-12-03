@@ -477,19 +477,9 @@ interface PendingRequest {
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
-const LONGEST_STDIO_SUFFIX = Math.max(
-  ...[McpProviderSession.COMPUTER_MCP_SERVER_NAME, McpProviderSession.BROWSER_MCP_SERVER_NAME].map(
-    (serverName) => `_${serverName}`.length,
-  ),
-);
-
-/**
- * OpenCode hides tools for names over 64 chars and rejects names over 100; hash long thread IDs.
- * The thread's stdio servers append `_<server>` to this name and have to fit too.
- */
+/** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
+ * server name leaves room for the longest Onicode tool name and stdio server suffixes. */
 export const oniMcpServerName = Effect.fn("oniMcpServerName")(function* (threadId: string) {
-  const name = `onicode-${threadId.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}`;
-  if (name.length + LONGEST_STDIO_SUFFIX <= 64) return name;
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))
@@ -4922,7 +4912,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           mcpSession?.capabilities?.has("device") === true,
         ),
         mcpAvailable
-          ? "To wait for a background shell you started (tests, a build), call `oni_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."
+          ? 'To wait for a background shell you started (tests, a build), call `oni_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.'
           : undefined,
       ]
         .filter((part) => part !== undefined && part.length > 0)

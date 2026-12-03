@@ -164,7 +164,7 @@ function AgentSignInDialog({
           <div className="space-y-4">
             <p
               className="text-center font-mono text-2xl font-semibold tracking-widest"
-              aria-label={gt("Match code {code}", { code: request.matchCode })}
+              aria-label={gt`Match code ${{ code: request.matchCode }}`}
             >
               {request.matchCode}
             </p>
@@ -182,11 +182,11 @@ function AgentSignInDialog({
             )}
             {access === null ? (
               <p className="text-sm text-destructive-foreground">
-                {denied.get(DEFAULT_AGENT_ACCESS) ?? gt("This device cannot grant any access.")}
+                {denied.get(DEFAULT_AGENT_ACCESS) ?? gt`This device cannot grant any access.`}
               </p>
             ) : (
               <AgentAccessPicker
-                label={gt("What it may do")}
+                label={gt`What it may do`}
                 value={access}
                 denied={denied}
                 onChange={setPicked}
@@ -195,13 +195,8 @@ function AgentSignInDialog({
             )}
             <p className="text-xs text-muted-foreground">
               {queued > 0
-                ? gt("Expires in {time} · {count} more waiting", {
-                    time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`,
-                    count: queued,
-                  })
-                : gt("Expires in {time}", {
-                    time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`,
-                  })}
+                ? gt`Expires in ${{ time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` }} · ${{ count: queued }} more waiting`
+                : gt`Expires in ${{ time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` }}`}
             </p>
             {error ? (
               <p className="text-sm text-destructive-foreground" role="alert">
@@ -216,13 +211,13 @@ function AgentSignInDialog({
             disabled={pending !== null}
             onClick={() => void respond("deny")}
           >
-            {pending === "deny" ? gt("Denying…") : gt("Deny")}
+            {pending === "deny" ? gt`Denying…` : gt`Deny`}
           </Button>
           <Button
             disabled={pending !== null || access === null}
             onClick={() => void respond("approve")}
           >
-            {pending === "approve" ? gt("Approving…") : gt("Approve")}
+            {pending === "approve" ? gt`Approving…` : gt`Approve`}
           </Button>
         </DialogFooter>
       </DialogPopup>

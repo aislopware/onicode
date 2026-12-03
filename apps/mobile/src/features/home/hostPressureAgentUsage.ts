@@ -1,5 +1,5 @@
 import type { HostPressureAgent } from "@onicode/contracts";
-import type { useGT } from "gt-react-native";
+import { part, plural, type useGT } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
@@ -14,5 +14,5 @@ export function hostPressureAgentUsage(
 ): string {
   return rankedBy === "memory" || agent.cpuCores === null
     ? formatBytes(agent.memoryBytes, locale, resolve)
-    : gt("{count, plural, one {{count} core} other {{count} cores}}", { count: agent.cpuCores });
+    : gt`${plural({ count: agent.cpuCores }, { one: part`${{ count: agent.cpuCores }} core`, other: part`${{ count: agent.cpuCores }} cores` })}`;
 }

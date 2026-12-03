@@ -18,7 +18,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@onicode/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { ChevronRightIcon } from "~/icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -277,13 +277,8 @@ function ContextUsageContent(props: SessionTarget) {
         </DialogTitle>
         <DialogDescription>
           {usage
-            ? gt("{model} · {used} of {max} tokens ({percent}%)", {
-                model: usage.model,
-                used: formatContextWindowTokens(usage.totalTokens),
-                max: formatContextWindowTokens(usage.maxTokens),
-                percent: Math.round(usage.percentage),
-              })
-            : gt("What the agent's next request carries.")}
+            ? gt`${{ model: usage.model }} · ${{ used: formatContextWindowTokens(usage.totalTokens) }} of ${{ max: formatContextWindowTokens(usage.maxTokens) }} tokens (${{ percent: Math.round(usage.percentage) }}%)`
+            : gt`What the agent's next request carries.`}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -321,9 +316,7 @@ function ContextBreakdown(props: {
       <div
         className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
         role="img"
-        aria-label={gt("{percent}% of the context window used", {
-          percent: Math.round(usage.percentage),
-        })}
+        aria-label={gt`${{ percent: Math.round(usage.percentage) }}% of the context window used`}
       >
         {/* Deferred tools load on demand, so they take no room until used. */}
         {colored
@@ -356,7 +349,7 @@ function ContextBreakdown(props: {
               </span>
               <span className="w-12 text-end tabular-nums text-muted-foreground">
                 {category.kind === "deferred"
-                  ? gt("on use")
+                  ? gt`on use`
                   : percentOf(category.tokens, usage.maxTokens)}
               </span>
             </>
@@ -394,11 +387,9 @@ function ContextBreakdown(props: {
       <p className="text-xs text-muted-foreground">
         {usage.isAutoCompactEnabled
           ? usage.autoCompactThreshold !== undefined
-            ? gt("Auto-compacts at {tokens} tokens.", {
-                tokens: formatContextWindowTokens(usage.autoCompactThreshold),
-              })
-            : gt("Auto-compact is on.")
-          : gt("Auto-compact is off.")}
+            ? gt`Auto-compacts at ${{ tokens: formatContextWindowTokens(usage.autoCompactThreshold) }} tokens.`
+            : gt`Auto-compact is on.`
+          : gt`Auto-compact is off.`}
       </p>
     </div>
   );
@@ -475,7 +466,7 @@ function CategoryDetail(props: {
       if (result._tag === "Failure") {
         toastManager.add({
           type: "error",
-          title: gt("Could not open the file"),
+          title: gt`Could not open the file`,
           description: path,
         });
       }
@@ -507,14 +498,12 @@ function CategoryDetail(props: {
                 <DetailRow
                   key={server.server}
                   label={server.server}
-                  hint={gt("{count, plural, one {{count} tool} other {{count} tools}}", {
-                    count: server.tools,
-                  })}
+                  hint={gt`${plural({ count: server.tools }, { one: part`${{ count: server.tools }} tool`, other: part`${{ count: server.tools }} tools` })}`}
                   tokens={server.tokens}
                   compact={compact}
                 />
               ))}
-          {manage("mcp", gt("Manage MCP servers"))}
+          {manage("mcp", gt`Manage MCP servers`)}
         </div>
       );
     }
@@ -534,7 +523,7 @@ function CategoryDetail(props: {
                   onClick={() => openMemoryFile(file.path)}
                 />
               ))}
-          {manage("memory", gt("Show memory"))}
+          {manage("memory", gt`Show memory`)}
         </div>
       );
     case "skills":
@@ -551,7 +540,7 @@ function CategoryDetail(props: {
                   compact={compact}
                 />
               ))}
-          {manage("skills", gt("Show skills"))}
+          {manage("skills", gt`Show skills`)}
         </div>
       );
     case "agents":
@@ -568,7 +557,7 @@ function CategoryDetail(props: {
                   compact={compact}
                 />
               ))}
-          {manage("agents", gt("Show agents"))}
+          {manage("agents", gt`Show agents`)}
         </div>
       );
   }
@@ -577,18 +566,18 @@ function CategoryDetail(props: {
 const STATUS_BADGE: Record<
   ProviderMcpServer["status"],
   {
-    readonly label: string;
+    readonly label: string | Msg;
     readonly variant: "success" | "info" | "warning" | "error" | "secondary";
   }
 > = {
-  connected: { label: msg("Connected", { $context: "MCP server status" }), variant: "success" },
-  pending: { label: msg("Connecting", { $context: "MCP server status" }), variant: "info" },
+  connected: { label: msg({ context: "MCP server status" })`Connected`, variant: "success" },
+  pending: { label: msg({ context: "MCP server status" })`Connecting`, variant: "info" },
   "needs-auth": {
-    label: msg("Needs sign-in", { $context: "MCP server status" }),
+    label: msg({ context: "MCP server status" })`Needs sign-in`,
     variant: "warning",
   },
-  failed: { label: msg("Failed", { $context: "MCP server status" }), variant: "error" },
-  disabled: { label: msg("Disabled", { $context: "MCP server status" }), variant: "secondary" },
+  failed: { label: msg({ context: "MCP server status" })`Failed`, variant: "error" },
+  disabled: { label: msg({ context: "MCP server status" })`Disabled`, variant: "secondary" },
 };
 
 // Servers settle within seconds; back off so a stuck one does not keep the provider busy.
@@ -705,7 +694,7 @@ function McpServerRow(props: {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt("Could not update {server}", { server: server.name }),
+        title: gt`Could not update ${{ server: server.name }}`,
         description: failureMessage(result),
       });
       return;
@@ -731,7 +720,7 @@ function McpServerRow(props: {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt("Could not finish signing in to {server}", { server: server.name }),
+        title: gt`Could not finish signing in to ${{ server: server.name }}`,
         description: failureMessage(result),
       });
       return;
@@ -756,8 +745,8 @@ function McpServerRow(props: {
             size="sm"
             aria-label={
               disabled
-                ? gt("Enable {server}", { server: server.name })
-                : gt("Disable {server}", { server: server.name })
+                ? gt`Enable ${{ server: server.name }}`
+                : gt`Disable ${{ server: server.name }}`
             }
             checked={!disabled}
             disabled={busy !== null}
@@ -769,9 +758,7 @@ function McpServerRow(props: {
         <p className="wrap-anywhere text-xs text-destructive-foreground">
           {server.missingVariables === undefined
             ? server.error
-            : gt("Not started: set {variables} where Onicode runs.", {
-                variables: server.missingVariables.join(", "),
-              })}
+            : gt`Not started: set ${{ variables: server.missingVariables.join(", ") }} where Onicode runs.`}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -783,9 +770,7 @@ function McpServerRow(props: {
             onClick={() => setShowTools((value) => !value)}
           >
             <ChevronRightIcon className={cn(showTools && "rotate-90")} />
-            {gt("{count, plural, one {{count} tool} other {{count} tools}}", {
-              count: server.tools.length,
-            })}
+            {gt`${plural({ count: server.tools.length }, { one: part`${{ count: server.tools.length }} tool`, other: part`${{ count: server.tools.length }} tools` })}`}
           </Button>
         ) : null}
         {!disabled && !leftOut ? (
@@ -840,7 +825,7 @@ function McpServerRow(props: {
               placeholder="http://localhost:…/callback?code=…"
               value={callbackUrl}
               onChange={(event) => setCallbackUrl(event.target.value)}
-              aria-label={gt("Sign-in address for {server}", { server: server.name })}
+              aria-label={gt`Sign-in address for ${{ server: server.name }}`}
             />
             <Button
               size="sm"

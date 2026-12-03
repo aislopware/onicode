@@ -27,14 +27,14 @@ export const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: 
 export function machinesTitle(gt: GT, strained: ReadonlyArray<StrainedHost>): string {
   const count = strained.length;
   const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt("{count} machines need attention", { count });
+  if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":
-      return gt("Memory is slowing agents on {count} machines", { count });
+      return gt`Memory is slowing agents on ${{ count }} machines`;
     case "disk":
-      return gt("{count} machines are almost out of disk space", { count });
+      return gt`${{ count }} machines are almost out of disk space`;
     default:
-      return gt("{count} machines are overloaded", { count });
+      return gt`${{ count }} machines are overloaded`;
   }
 }
 
@@ -42,14 +42,14 @@ export function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): 
   switch (kind) {
     case "memory":
       return name === null
-        ? gt("Memory is slowing agents down")
-        : gt("Memory is slowing agents on {name}", { name });
+        ? gt`Memory is slowing agents down`
+        : gt`Memory is slowing agents on ${{ name }}`;
     case "disk":
       return name === null
-        ? gt("Almost out of disk space")
-        : gt("{name} is almost out of disk space", { name });
+        ? gt`Almost out of disk space`
+        : gt`${{ name }} is almost out of disk space`;
     case "cpu":
     case "io":
-      return name === null ? gt("Machine overloaded") : gt("{name} is overloaded", { name });
+      return name === null ? gt`Machine overloaded` : gt`${{ name }} is overloaded`;
   }
 }

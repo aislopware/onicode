@@ -798,6 +798,7 @@ describe("bounded binary previews", () => {
         <I18nProvider>
           <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />
         </I18nProvider>,
+        { locale: false },
       );
       await vi.waitFor(() => {
         expect(screen.container.textContent).toContain("1.000 Einträge");
@@ -813,6 +814,7 @@ describe("bounded binary previews", () => {
         <I18nProvider>
           <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />
         </I18nProvider>,
+        { locale: false },
       );
       await vi.waitFor(() => {
         expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
@@ -1907,6 +1909,27 @@ describe("large text preview recovery", () => {
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("shows quoted CSV column headers on the first paint after a BOM and blank line", async () => {
+    using _worker = stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage = vi.fn();
+        terminate = vi.fn();
+      },
+    );
+    await using screen = await render(
+      <div className="flex h-64 w-[600px]">
+        <LargeTextViewer
+          name="inventory.csv"
+          text={'\uFEFF\r\n"Item, name",Quantity\r\nBolts,30\r\n'}
+          delimiter=","
+        />
+      </div>,
+    );
+    await expect.element(screen.getByRole("columnheader", { name: "Item, name" })).toBeVisible();
+    await expect.element(screen.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
+  });
+
   it.each([
     [1024, false],
     [1025, true],
@@ -1932,12 +1955,14 @@ describe("large text preview recovery", () => {
       <I18nProvider>
         <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />
       </I18nProvider>,
+      { locale: false },
     );
     const header = Array.from({ length: 1024 }, (_, i) => `c${i}`).join(",");
     await using csv = await render(
       <I18nProvider>
         <LargeTextViewer name="data.csv" text={`${header}\n${"x\n".repeat(1234)}`} delimiter="," />
       </I18nProvider>,
+      { locale: false },
     );
     const status = (screen: Screen) =>
       screen.container.querySelector('[role="status"]')?.textContent ?? "";
@@ -2296,6 +2321,7 @@ it("groups a truncated attachment's byte count in the app language, not the brow
         file={file}
       />
     </I18nProvider>,
+    { locale: false },
   );
   const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
   await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);

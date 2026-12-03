@@ -118,7 +118,7 @@ const { workflow, subject, Issue } = Onicode;
 workflow("triage", { version: 1, payload: Issue }, (issue) => subject(issue));
 ```
 
-The run lists, **Needs you** included, show the subject under the run and open it beside the run. An issue's or pull request's own view lists the runs about it. `onicode workflow list --subject <url>` finds runs by their subject's web address, or by a thread id, and a step finds them with `runs({ subject })`. The subject is only a label with a link: nothing watches it.
+The run lists, **Needs you** included, show the subject under the run and open it beside the run. An issue's or pull request's own view, and `onicode workflow list --subject <url>`, also show the runs that opened or touched that item, not only the run it is the subject of. `onicode workflow list --subject <url>` finds runs by their subject's web address, or by a thread id, and a step finds them with `runs({ subject })`. The subject is only a label with a link: nothing watches it.
 
 ## Limit how much runs at once
 

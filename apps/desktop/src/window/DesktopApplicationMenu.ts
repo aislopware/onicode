@@ -79,9 +79,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
-      message: m(msg("Onicode {version} is currently the newest version available."), {
-        version: updateState.currentVersion,
-      }),
+      message: m(
+        msg`Onicode ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+      ),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "available" || updateState.status === "downloading") {
@@ -91,9 +91,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of Onicode is downloading."))
-          : m(msg("Onicode {version} is downloading."), {
-              version: updateState.availableVersion,
-            }),
+          : m(msg`Onicode ${{ version: updateState.availableVersion }} is downloading.`),
       detail: m(msg("Onicode asks you to restart when it is ready.")),
       buttons: [m(msg("OK"))],
     });
@@ -105,9 +103,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         version === null
           ? m(msg("A new version of Onicode is ready to install."))
-          : m(msg("Onicode {version} is ready to install."), { version }),
+          : m(msg`Onicode ${{ version }} is ready to install.`),
       detail: m(msg("Onicode restarts to install it. Your threads and drafts are saved.")),
-      buttons: [m(msg("Restart", { $context: "button, restarts the app" })), m(msg("Later"))],
+      buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
     });
@@ -212,7 +210,7 @@ export const make = Effect.gen(function* () {
       template.push({
         label: environment.displayName,
         submenu: [
-          { role: "about", label: m(msg("About {appName}"), { appName: environment.displayName }) },
+          { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`) },
           {
             label: m(msg("Check for Updates…")),
             click: checkForUpdatesClick,
@@ -224,23 +222,23 @@ export const make = Effect.gen(function* () {
             click: settingsClick,
           },
           { type: "separator" },
-          { role: "services", label: m(msg("Services", { $context: "macOS app menu item" })) },
+          { role: "services", label: m(msg({ context: "macOS app menu item" })`Services`) },
           { type: "separator" },
-          { role: "hide", label: m(msg("Hide {appName}"), { appName: environment.displayName }) },
+          { role: "hide", label: m(msg`Hide ${{ appName: environment.displayName }}`) },
           { role: "hideOthers", label: m(msg("Hide Others")) },
           {
             role: "unhide",
-            label: m(msg("Show All", { $context: "macOS app menu item, shows hidden apps" })),
+            label: m(msg({ context: "macOS app menu item, shows hidden apps" })`Show All`),
           },
           { type: "separator" },
-          { role: "quit", label: m(msg("Quit {appName}"), { appName: environment.displayName }) },
+          { role: "quit", label: m(msg`Quit ${{ appName: environment.displayName }}`) },
         ],
       });
     }
 
     template.push(
       {
-        label: m(msg("File", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`File`),
         submenu: [
           ...(environment.platform === "darwin"
             ? []
@@ -270,33 +268,33 @@ export const make = Effect.gen(function* () {
                 role: "quit",
                 label:
                   environment.platform === "win32"
-                    ? m(msg("Exit", { $context: "File menu item, quits the app" }))
+                    ? m(msg({ context: "File menu item, quits the app" })`Exit`)
                     : m(msg("Quit")),
               },
         ],
       },
       {
-        label: m(msg("Edit", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`Edit`),
         submenu: [
-          { role: "undo", label: m(msg("Undo", { $context: "Edit menu item" })) },
-          { role: "redo", label: m(msg("Redo", { $context: "Edit menu item" })) },
+          { role: "undo", label: m(msg({ context: "Edit menu item" })`Undo`) },
+          { role: "redo", label: m(msg({ context: "Edit menu item" })`Redo`) },
           { type: "separator" },
-          { role: "cut", label: m(msg("Cut", { $context: "Edit menu item" })) },
-          { role: "copy", label: m(msg("Copy", { $context: "Edit menu item" })) },
-          { role: "paste", label: m(msg("Paste", { $context: "Edit menu item" })) },
+          { role: "cut", label: m(msg({ context: "Edit menu item" })`Cut`) },
+          { role: "copy", label: m(msg({ context: "Edit menu item" })`Copy`) },
+          { role: "paste", label: m(msg({ context: "Edit menu item" })`Paste`) },
           {
             label: m(msg("Paste as Text")),
             accelerator: "CmdOrCtrl+Shift+V",
             click: pasteAsTextClick,
           },
-          { role: "delete", label: m(msg("Delete", { $context: "Edit menu item" })) },
+          { role: "delete", label: m(msg({ context: "Edit menu item" })`Delete`) },
           { type: "separator" },
-          { role: "selectAll", label: m(msg("Select All", { $context: "Edit menu item" })) },
+          { role: "selectAll", label: m(msg({ context: "Edit menu item" })`Select All`) },
           ...(environment.platform === "darwin"
             ? [
                 { type: "separator" as const },
                 {
-                  label: m(msg("Speech", { $context: "menu, text-to-speech" })),
+                  label: m(msg({ context: "menu, text-to-speech" })`Speech`),
                   submenu: [
                     { role: "startSpeaking" as const, label: m(msg("Start Speaking")) },
                     { role: "stopSpeaking" as const, label: m(msg("Stop Speaking")) },
@@ -307,7 +305,7 @@ export const make = Effect.gen(function* () {
         ],
       },
       {
-        label: m(msg("View", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`View`),
         submenu: [
           /* Native reload/DevTools/zoom roles target focused guests; these commands must target the app. */
           {
@@ -371,12 +369,12 @@ export const make = Effect.gen(function* () {
       {
         // Electron's default Window submenu adds a Ctrl+W close role off macOS.
         role: "windowMenu",
-        label: m(msg("Window", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`Window`),
         submenu: [
-          { role: "minimize", label: m(msg("Minimize", { $context: "Window menu item" })) },
+          { role: "minimize", label: m(msg({ context: "Window menu item" })`Minimize`) },
           {
             role: "zoom",
-            label: m(msg("Zoom", { $context: "Window menu item, resizes the window" })),
+            label: m(msg({ context: "Window menu item, resizes the window" })`Zoom`),
           },
           ...(environment.platform === "darwin"
             ? [
@@ -388,7 +386,7 @@ export const make = Effect.gen(function* () {
       },
       {
         role: "help",
-        label: m(msg("Help", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
           ...(bugReportsAvailable
             ? [

@@ -773,7 +773,7 @@
     "@zip.js/zip.js": "2.25.1",
     "effect": "catalog:",
     "fflate": "0.8.3",
-    "gt-i18n": "1.0.45",
+    "gt-i18n": "2.0.0-samsara.15",
     "three": "0.187.0",
     "unbash": "^6.0.5"
   },

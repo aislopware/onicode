@@ -51,8 +51,8 @@ export function WorkflowThreadTabLabel({ threadRef }: { readonly threadRef: Scop
   const row = shell ?? family?.threads.find((thread) => thread.id === threadRef.threadId);
   const step = row?.workflowRun?.step;
   return step === undefined
-    ? (row?.title ?? gt("Agent", { $context: "fallback title of a coding agent's thread" }))
-    : gt("{step} · transcript", { step, $context: "tab: the agent thread of a workflow step" });
+    ? (row?.title ?? gt({ context: "fallback title of a coding agent's thread" })`Agent`)
+    : gt({ context: "tab: the agent thread of a workflow step" })`${{ step }} · transcript`;
 }
 
 /**
@@ -113,9 +113,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   };
   return renderState !== "ready" ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
-      {renderState === "missing"
-        ? gt("This thread is no longer there.")
-        : gt("Loading the thread…")}
+      {renderState === "missing" ? gt`This thread is no longer there.` : gt`Loading the thread…`}
     </p>
   ) : (
     // The attribute is how the embedded chat knows the keyboard is meant for it.

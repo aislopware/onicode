@@ -2,7 +2,7 @@ import {
   type ApprovalTextPart,
   approvalTextParts,
 } from "@onicode/client-runtime/state/thread-requests";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
@@ -40,10 +40,7 @@ export function ApprovalText({
       {cut ? (
         <>
           <span className="block font-sans text-xs text-warning-foreground">
-            {gt(
-              "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-              { count: hiddenLength, hidden: hiddenLength.toLocaleString(locale) },
-            )}
+            {gt`${plural({ count: hiddenLength }, { one: gtPart`… ${{ hidden: hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.` })} The text ends with:`}
           </span>
           <ApprovalTextBox
             parts={tail}

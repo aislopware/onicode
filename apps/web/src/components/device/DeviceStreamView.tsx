@@ -253,13 +253,13 @@ export function DeviceStreamView(props: {
 
   const phoneUnavailableReason =
     isDuo && !screen?.supportsHingeAngle
-      ? gt("iPhone Duo 3D requires Device Hub {version} or newer", { version: "0.11.0" })
+      ? gt`iPhone Duo 3D requires Device Hub ${{ version: "0.11.0" }} or newer`
       : phoneUnavailable
-        ? gt("3D is unavailable on this browser")
+        ? gt`3D is unavailable on this browser`
         : mjpegUrl
-          ? gt("3D requires the H.264 stream")
+          ? gt`3D requires the H.264 stream`
           : props.axOverlay
-            ? gt("Turn off accessibility frames to use 3D")
+            ? gt`Turn off accessibility frames to use 3D`
             : null;
 
   const keyboardSource = deviceKeyboard(props.platform, props.deviceName ?? "");
@@ -345,7 +345,7 @@ export function DeviceStreamView(props: {
         tabIndex={0}
         role="application"
         aria-label={
-          props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen")
+          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -467,7 +467,7 @@ export function DeviceStreamView(props: {
               size="xs"
               aria-pressed={!!showPhone}
               disabled={!!phoneUnavailableReason}
-              title={phoneUnavailableReason ?? gt("Show 3D phone")}
+              title={phoneUnavailableReason ?? gt`Show 3D phone`}
               onClick={() => setPresentation("phone")}
             >
               3D
@@ -486,10 +486,8 @@ export function DeviceStreamView(props: {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
               {inputState.detail
-                ? gt("Input disconnected ({detail}), reconnecting…", {
-                    detail: resolveMarkedString(inputState.detail, messages),
-                  })
-                : gt("Input disconnected, reconnecting…")}
+                ? gt`Input disconnected (${{ detail: resolveMarkedString(inputState.detail, messages) }}), reconnecting…`
+                : gt`Input disconnected, reconnecting…`}
             </span>
           </div>
         ) : null}
@@ -504,15 +502,15 @@ export function DeviceStreamView(props: {
         {status !== "streaming" && !retainingCanvasFrame ? (
           <div className="absolute inset-0">
             <DeviceLoadingView
-              name={props.deviceName ?? gt("Device")}
+              name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
               message={
                 status === "error"
                   ? detail === undefined
-                    ? gt("Stream failed.")
+                    ? gt`Stream failed.`
                     : resolveMarkedString(detail, messages)
-                  : gt("Connecting video…")
+                  : gt`Connecting video…`
               }
               error={status === "error"}
             >

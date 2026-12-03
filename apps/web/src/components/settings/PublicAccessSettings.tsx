@@ -31,31 +31,27 @@ export function PublicAccessSettings({ environmentId }: { readonly environmentId
   return (
     <SettingsSection {...searchableSetting("public-access")}>
       <SettingsRow
-        title={gt("Public webhooks")}
-        description={gt(
-          "Lets senders on the internet, such as GitHub, reach the webhook addresses of scheduled tasks and workflows. Off, they work only on your network and tailnet.",
-        )}
+        title={gt`Public webhooks`}
+        description={gt`Lets senders on the internet, such as GitHub, reach the webhook addresses of scheduled tasks and workflows. Off, they work only on your network and tailnet.`}
         managed={webhooksDenial}
         control={
           <Switch
             checked={webhooks}
             disabled={!canChange || webhooksDenial !== undefined}
-            aria-label={gt("Public webhooks")}
+            aria-label={gt`Public webhooks`}
             onCheckedChange={(checked) => void updateSettings({ publicWebhooksEnabled: checked })}
           />
         }
       />
       <SettingsRow
-        title={gt("Public agents")}
-        description={gt(
-          "Lets cloud apps, such as ChatGPT and Claude, reach /mcp and its sign-in. Every app still needs your approval.",
-        )}
+        title={gt`Public agents`}
+        description={gt`Lets cloud apps, such as ChatGPT and Claude, reach /mcp and its sign-in. Every app still needs your approval.`}
         managed={agentsDenial}
         control={
           <Switch
             checked={agents}
             disabled={!canChange || agentsDenial !== undefined}
-            aria-label={gt("Public agents")}
+            aria-label={gt`Public agents`}
             onCheckedChange={(checked) => void updateSettings({ publicAgentsEnabled: checked })}
           />
         }
@@ -68,9 +64,7 @@ export function PublicAccessSettings({ environmentId }: { readonly environmentId
         }
       >
         {statusText ??
-          gt(
-            "Published through Tailscale Funnel. The tailnet needs HTTPS certificates and the funnel node attribute.",
-          )}
+          gt`Published through Tailscale Funnel. The tailnet needs HTTPS certificates and the funnel node attribute.`}
       </p>
     </SettingsSection>
   );

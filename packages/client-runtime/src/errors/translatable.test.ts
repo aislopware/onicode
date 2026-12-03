@@ -1,18 +1,22 @@
 import { GitCommandError } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { squashAtomCommandFailure } from "../state/runtime.ts";
-import { errorDisplayMessage, resolveMarkedString, thrownErrorMessage } from "./translatable.ts";
+import {
+  errorDisplayMessage,
+  resolveMarkedString,
+  thrownErrorMessage,
+  type Marked,
+} from "./translatable.ts";
 
 const decodeDefect = Schema.decodeUnknownSync(Schema.Defect());
 
 describe("error display messages", () => {
   it("show a Git failure in the active language, without the operation and cwd", () => {
-    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as MFunctionType;
+    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
     const failure = (reason?: "branch_already_exists") =>
       new GitCommandError({
         operation: "GitVcsDriver.createRef",
@@ -49,20 +53,21 @@ describe("error display messages", () => {
   });
 
   it("resolve a kept-marked string, including a msg() that had no options", () => {
-    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as MFunctionType;
+    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
 
     expect(resolveMarkedString(msg("Device stream failed."), resolve)).toBe(
       "[fr] Device stream failed.",
     );
     // Raw text inside a marked message is passed through, braces and all.
-    expect(
-      resolveMarkedString(msg("Video decoder: {message}", { message: "bad {frame" }), resolve),
-    ).toBe("[fr] Video decoder: bad {frame");
+    expect(resolveMarkedString(msg`Video decoder: ${{ message: "bad {frame" }}`, resolve)).toBe(
+      "[fr] Video decoder: bad {frame",
+    );
+    const keepMarked = ((message: Marked) => message) as unknown as M;
     expect(
       resolveMarkedString(
-        msg("Device lease ended: {reason}", {
-          reason: msg("ended", { $context: "device lease end reason" }),
-        }),
+        msg`Device lease ended: ${{
+          reason: keepMarked(msg({ context: "device lease end reason" })`ended`),
+        }}`,
         resolve,
       ),
     ).toBe("[fr] Device lease ended: [fr] ended");

@@ -45,7 +45,7 @@ export function usePublicAccessWriter(environmentId: EnvironmentId) {
       const cause = squashAtomCommandFailure(result);
       setError(
         (cause instanceof Error ? errorDisplayMessage(cause, m) : null) ??
-          gt("The setting could not be saved. Try again."),
+          gt`The setting could not be saved. Try again.`,
       );
     }
   };
@@ -71,30 +71,24 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
   const statusText = status === null ? null : publicAccessStatusText(status, m);
   return (
     <SettingsSection
-      title={gt("Public access")}
-      footer={gt(
-        "Published through Tailscale Funnel. The tailnet needs HTTPS certificates and the funnel node attribute.",
-      )}
+      title={gt`Public access`}
+      footer={gt`Published through Tailscale Funnel. The tailnet needs HTTPS certificates and the funnel node attribute.`}
     >
       <SettingsSwitchRow
-        label={gt("Public webhooks")}
+        label={gt`Public webhooks`}
         subtitle={
           webhooksDenial ??
-          gt(
-            "Lets senders on the internet, such as GitHub, reach the webhook addresses of scheduled tasks and workflows. Off, they work only on your network and tailnet.",
-          )
+          gt`Lets senders on the internet, such as GitHub, reach the webhook addresses of scheduled tasks and workflows. Off, they work only on your network and tailnet.`
         }
         value={webhooks}
         disabled={pending || !canChange || webhooksDenial !== undefined}
         onValueChange={(publicWebhooksEnabled) => void write({ publicWebhooksEnabled })}
       />
       <SettingsSwitchRow
-        label={gt("Public agents")}
+        label={gt`Public agents`}
         subtitle={
           agentsDenial ??
-          gt(
-            "Lets cloud apps, such as ChatGPT and Claude, reach /mcp and its sign-in. Every app still needs your approval.",
-          )
+          gt`Lets cloud apps, such as ChatGPT and Claude, reach /mcp and its sign-in. Every app still needs your approval.`
         }
         value={agents}
         disabled={pending || !canChange || agentsDenial !== undefined}

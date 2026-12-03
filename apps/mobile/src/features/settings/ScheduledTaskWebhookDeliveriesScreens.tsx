@@ -6,7 +6,7 @@ import {
 } from "@onicode/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -55,10 +55,10 @@ export function SettingsScheduledTaskDeliveriesRouteScreen({
     }),
   );
   const list = deliveries.data?.deliveries ?? null;
-  const refresh = { accessibilityLabel: gt("Refresh deliveries"), onPress: deliveries.refresh };
+  const refresh = { accessibilityLabel: gt`Refresh deliveries`, onPress: deliveries.refresh };
 
   return (
-    <SettingsScreen title={gt("Deliveries")} refresh={refresh}>
+    <SettingsScreen title={gt`Deliveries`} refresh={refresh}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -80,7 +80,7 @@ export function SettingsScheduledTaskDeliveriesRouteScreen({
         ) : null}
         <SettingsSection
           title={task?.title}
-          footer={gt("Recent requests to this task's webhook URL.")}
+          footer={gt`Recent requests to this task's webhook URL.`}
         >
           {deliveries.error ? (
             <Text className="p-4 text-base text-danger-foreground">{deliveries.error}</Text>
@@ -100,11 +100,7 @@ export function SettingsScheduledTaskDeliveriesRouteScreen({
                 <Pressable
                   key={delivery.id}
                   accessibilityRole="button"
-                  accessibilityLabel={gt("{outcome}, {method}, {time}", {
-                    outcome: label,
-                    method: delivery.method,
-                    time,
-                  })}
+                  accessibilityLabel={gt`${{ outcome: label }}, ${{ method: delivery.method }}, ${{ time }}`}
                   onPress={() =>
                     navigation.navigate("SettingsScheduledTaskDelivery", {
                       environmentId: route.params.environmentId,
@@ -131,7 +127,7 @@ export function SettingsScheduledTaskDeliveriesRouteScreen({
                       {label}
                     </Text>
                     <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-                      {gt("{method} · {time}", { method: delivery.method, time })}
+                      {gt`${{ method: delivery.method }} · ${{ time }}`}
                     </Text>
                     {delivery.outcome === "filtered" && delivery.error ? (
                       <Text className="text-sm text-foreground-muted" numberOfLines={2}>
@@ -140,10 +136,7 @@ export function SettingsScheduledTaskDeliveriesRouteScreen({
                     ) : null}
                     {delivery.missingFields.length > 0 ? (
                       <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-                        {gt(
-                          "{count, plural, one {{count} empty placeholder} other {{count} empty placeholders}}",
-                          { count: delivery.missingFields.length },
-                        )}
+                        {gt`${plural({ count: delivery.missingFields.length }, { one: part`${{ count: delivery.missingFields.length }} empty placeholder`, other: part`${{ count: delivery.missingFields.length }} empty placeholders` })}`}
                       </Text>
                     ) : null}
                   </View>
@@ -201,7 +194,7 @@ export function SettingsScheduledTaskDeliveryRouteScreen({
   const delivery = query.data?.delivery ?? null;
 
   return (
-    <SettingsScreen title={gt("Delivery")}>
+    <SettingsScreen title={gt`Delivery`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -230,10 +223,7 @@ export function SettingsScheduledTaskDeliveryRouteScreen({
                   {webhookDeliveryLabel(delivery, m)}
                 </Text>
                 <Text className="text-sm text-foreground-muted">
-                  {gt("{method} · {time}", {
-                    method: delivery.method,
-                    time: formatTime(delivery.receivedAt),
-                  })}
+                  {gt`${{ method: delivery.method }} · ${{ time: formatTime(delivery.receivedAt) }}`}
                 </Text>
                 {delivery.signatureVerified ? (
                   <Text className="text-sm text-foreground-muted">
@@ -254,33 +244,31 @@ export function SettingsScheduledTaskDeliveryRouteScreen({
                 ) : null}
                 {delivery.missingFields.length > 0 ? (
                   <Text className="text-sm text-foreground-muted">
-                    {gt("Empty placeholders: {fields}", {
-                      fields: delivery.missingFields.join(", "),
-                    })}
+                    {gt`Empty placeholders: ${{ fields: delivery.missingFields.join(", ") }}`}
                   </Text>
                 ) : null}
               </View>
             </SettingsSection>
             <DeliveryBlock
-              title={delivery.pendingWindow ? gt("Scheduled run") : gt("Prompt sent to the agent")}
+              title={delivery.pendingWindow ? gt`Scheduled run` : gt`Prompt sent to the agent`}
             >
               {delivery.renderedPrompt ??
                 (delivery.pendingWindow
-                  ? gt("Run scheduled when the window closes; no run started yet.")
-                  : gt("No run was started for this request."))}
+                  ? gt`Run scheduled when the window closes; no run started yet.`
+                  : gt`No run was started for this request.`)}
             </DeliveryBlock>
-            <DeliveryBlock title={gt("Headers")}>
+            <DeliveryBlock title={gt`Headers`}>
               {Object.entries(delivery.headers)
                 .map(([name, value]) => `${name}: ${value}`)
                 .join("\n")}
             </DeliveryBlock>
             {delivery.query ? (
-              <DeliveryBlock title={gt("Query", { $context: "URL query string of a request" })}>
+              <DeliveryBlock title={gt({ context: "URL query string of a request" })`Query`}>
                 {delivery.query}
               </DeliveryBlock>
             ) : null}
-            <DeliveryBlock title={delivery.bodyTruncated ? gt("Body (truncated)") : gt("Body")}>
-              {delivery.body || gt("(empty)")}
+            <DeliveryBlock title={delivery.bodyTruncated ? gt`Body (truncated)` : gt`Body`}>
+              {delivery.body || gt`(empty)`}
             </DeliveryBlock>
           </>
         )}

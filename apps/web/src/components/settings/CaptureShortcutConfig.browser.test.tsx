@@ -133,13 +133,13 @@ it("words a failed save in the language the app switches to", async () => {
     getTranslationsSnapshot("de"),
   ]);
   // GTProvider leaves its locale in a cookie; this sets it back to English.
-  using _locale = { [Symbol.dispose]: () => initializeI18n(() => {}) };
+  using _locale = { [Symbol.dispose]: () => initializeI18n() };
   const config = (locale: string, translations: typeof english) => (
     <GTProvider locale={locale} translations={translations}>
       <CaptureShortcutConfig state={configState("niri")} onComplete={complete} />
     </GTProvider>
   );
-  await using screen = await render(config("en", english));
+  await using screen = await render(config("en", english), { locale: false });
   const click = async (label: string) => {
     const target = [...screen.container.querySelectorAll("button")].find(
       (element) => element.textContent === label,

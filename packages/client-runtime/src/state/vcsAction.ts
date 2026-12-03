@@ -1,5 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M, type Msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
   EnvironmentId,
@@ -81,6 +80,7 @@ export interface RunVcsStackedActionInput {
   readonly action: GitStackedAction;
   readonly commitMessage?: string;
   readonly featureBranch?: boolean;
+  readonly expectedBranch?: string;
   readonly filePaths?: ReadonlyArray<string>;
   readonly threadId?: ThreadId;
   readonly projectId?: ProjectId;
@@ -101,9 +101,7 @@ export class VcsActionUnavailableError extends Schema.TaggedError<VcsActionUnava
 
   get i18nMessage(): MarkedText {
     return [
-      msg("Source control operation ''{operation}'' is unavailable.", {
-        operation: this.operation.replaceAll("_", " "),
-      }),
+      msg`Source control operation '${{ operation: this.operation.replaceAll("_", " ") }}' is unavailable.`,
     ];
   }
 }
@@ -127,13 +125,8 @@ export class VcsActionRemoteFailureError extends Schema.TaggedError<VcsActionRem
   get i18nMessage(): MarkedText {
     return [
       this.phase === null
-        ? msg("Source control action ''{action}'' failed during execution.", {
-            action: this.action,
-          })
-        : msg("Source control action ''{action}'' failed during {phase}.", {
-            action: this.action,
-            phase: this.phase,
-          }),
+        ? msg`Source control action '${{ action: this.action }}' failed during execution.`
+        : msg`Source control action '${{ action: this.action }}' failed during ${{ phase: this.phase }}.`,
     ];
   }
 }
@@ -154,9 +147,7 @@ export class VcsActionMissingTerminalEventError extends Schema.TaggedError<VcsAc
 
   get i18nMessage(): MarkedText {
     return [
-      msg("Source control action ''{action}'' ended without a terminal result.", {
-        action: this.action,
-      }),
+      msg`Source control action '${{ action: this.action }}' ended without a terminal result.`,
     ];
   }
 }
@@ -256,12 +247,12 @@ export function beginVcsActionState(
 const RUN_ACTION_LABEL = msg("Running source control action");
 const ACTION_FAILED_ERROR = msg("Source control action failed.");
 
-function hookRunningText(hookName: string): string {
-  return msg("Running {hook}…", { hook: hookName });
+function hookRunningText(hookName: string): string | Msg {
+  return msg`Running ${{ hook: hookName }}…`;
 }
 
 /** The server names its steps in English (GitManager); the ones it can send are worded here. */
-function serverStepText(label: string): string | null {
+function serverStepText(label: string): string | Msg | null {
   switch (label) {
     case "Generating commit message...":
       return msg("Generating commit message…");
@@ -273,12 +264,11 @@ function serverStepText(label: string): string | null {
       return msg("Pushing…");
   }
   const content = /^Generating (.+) content\.\.\.$/.exec(label)?.[1];
-  if (content !== undefined)
-    return msg("Generating {shortLabel} content…", { shortLabel: content });
+  if (content !== undefined) return msg`Generating ${{ shortLabel: content }} content…`;
   const creating = /^Creating (.+)\.\.\.$/.exec(label)?.[1];
-  if (creating !== undefined) return msg("Creating {singular}…", { singular: creating });
+  if (creating !== undefined) return msg`Creating ${{ singular: creating }}…`;
   const preparing = /^Preparing (.+)\.\.\.$/.exec(label)?.[1];
-  if (preparing !== undefined) return msg("Preparing {shortLabel}…", { shortLabel: preparing });
+  if (preparing !== undefined) return msg`Preparing ${{ shortLabel: preparing }}…`;
   return null;
 }
 
@@ -289,7 +279,7 @@ function serverStepText(label: string): string | null {
  */
 export function vcsActionLabelText(
   state: Pick<VcsActionState, "currentLabel" | "hookName">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   const label = state.currentLabel;
   if (label === null) return null;
@@ -304,7 +294,7 @@ export function vcsActionLabelText(
 /** @public The action's error in the active language; messages from the server stay as they are. */
 export function vcsActionErrorText(
   state: Pick<VcsActionState, "error">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   return state.error === ACTION_FAILED_ERROR ? resolve(ACTION_FAILED_ERROR) : state.error;
 }
@@ -558,6 +548,7 @@ export function createVcsActionManager<R, E>(
           action: input.action,
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
           ...(input.featureBranch ? { featureBranch: true } : {}),
+          ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
           ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),

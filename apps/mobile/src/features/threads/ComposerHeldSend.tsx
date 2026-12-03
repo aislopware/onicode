@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -20,13 +20,10 @@ export function ComposerHeldSendBanner(props: {
         numberOfLines={1}
       >
         {props.images > 0
-          ? gt(
-              "{count, plural, one {Sending once image is ready} other {Sending once {count} images are ready}}",
-              { count: props.images },
-            )
-          : gt("Sending message")}
+          ? gt`${plural({ count: props.images }, { one: "Sending once image is ready", other: part`Sending once ${{ count: props.images }} images are ready` })}`
+          : gt`Sending message`}
       </Text>
-      <Button label={gt("Cancel")} tone="text" size="compact" onPress={props.onCancel} />
+      <Button label={gt`Cancel`} tone="text" size="compact" onPress={props.onCancel} />
     </View>
   );
 }

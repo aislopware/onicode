@@ -69,7 +69,7 @@ export function InlineAudioPreview(props: {
             {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
             render={<button type="button" />}
             onClick={props.onOpen}
-            aria-label={gt("Preview {name}", { name: props.name })}
+            aria-label={gt`Preview ${{ name: props.name }}`}
             title={props.name}
           >
             {chipContent}
@@ -81,7 +81,7 @@ export function InlineAudioPreview(props: {
             render={
               <a href={props.src} target="_blank" rel="noopener noreferrer" download={props.name} />
             }
-            aria-label={gt("Open {name}", { name: props.name })}
+            aria-label={gt`Open ${{ name: props.name }}`}
             title={props.name}
           >
             {chipContent}

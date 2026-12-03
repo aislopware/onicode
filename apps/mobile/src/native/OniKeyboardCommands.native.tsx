@@ -25,21 +25,21 @@ export function OniKeyboardCommands(
 ) {
   const gt = useGT();
   const titles = {
-    newTask: gt("New Task"),
-    find: gt("Find", { $context: "keyboard shortcut that moves focus to the search field" }),
-    focusSearch: gt("Focus Search"),
-    commandPalette: gt("Command Palette"),
-    paletteNext: gt("Next Result"),
-    palettePrevious: gt("Previous Result"),
-    paletteDismiss: gt("Close Command Palette"),
-    back: gt("Back"),
-    files: gt("Open Files"),
-    terminal: gt("Open Terminal"),
-    review: gt("Open Review"),
-    copyThreadReference: gt("Copy PR Link or Thread"),
-    toggleSidebar: gt("Toggle Sidebar"),
-    cycleHost: gt("Next Machine"),
-    threadJump: gt("Go to Thread {index}", { index: "{index}" }),
+    newTask: gt`New Task`,
+    find: gt({ context: "keyboard shortcut that moves focus to the search field" })`Find`,
+    focusSearch: gt`Focus Search`,
+    commandPalette: gt`Command Palette`,
+    paletteNext: gt`Next Result`,
+    palettePrevious: gt`Previous Result`,
+    paletteDismiss: gt`Close Command Palette`,
+    back: gt`Back`,
+    files: gt`Open Files`,
+    terminal: gt`Open Terminal`,
+    review: gt`Open Review`,
+    copyThreadReference: gt`Copy PR Link or Thread`,
+    toggleSidebar: gt`Toggle Sidebar`,
+    cycleHost: gt`Next Machine`,
+    threadJump: gt`Go to Thread ${{ index: "{index}" }}`,
   };
   return (
     <NativeKeyboardCommands

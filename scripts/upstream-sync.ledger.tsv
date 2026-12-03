@@ -6048,3 +6048,103 @@ c57dd425b0	take	fix(forgejo): issue detail opens on the newest comments (#47143)
 4453c5a11e	take	fix(desktop): removing a SnapShot shortcut leaves compact Niri configs valid (#47134)
 a45c42d4b3	take	swapped new JSZip().file(...) to new TestArchive().set(...) in FilePreviewPanel.test.ts
 1e6e7d745a	take	preserved useLocation import alongside Effect and AtomRegistry in ReopenClosedViewShortcut.tsx
+b4b58d231c	take	ported GT v12 upgrade; dropped Onicode-versioned GT patches, adapted 5 renamed + Onicode-only GT files, skipped 49 removed files, migrated 33 catalogs
+1686148603	take	fix(server): preserve ordinary JSON keys in recorded Codex replay frames (#47164)
+1249259077	take	fix(dev): restart and keep watching after the server src root is replaced (#47160)
+25570095d6	take	renumbered migration 125 to 137_WorkflowRunReferenceLookup.ts and merged docs/user/workflows.md
+cd6d356e9e	take	merged codeRanges(unclosed) preserving oni-context: scheme and per-mode cache in composerContextReferences.ts
+2372ad71fa	take	fix(server): restore missing worktrees before queueing auto fresh-context or output-schema sends (#47169)
+06d024e5be	take	merged useChatShortcuts.browser.test.tsx keeping Onicode side-chat context test and @onicode imports
+7a32a31930	take	fix(shared): match dotted capital I in PR composer suggestions (#47162)
+02fe7262e0	take	merged bounded command projection reads preserving Onicode queue-capture, steerMissedRunId, and scheduledFreshRunOrdinals
+4a77a5918e	take	adapted hashed OpenCode MCP server name to onicode-<16hex> and updated stdio server test
+b64cbc65f4	take	kept Onicode's stronger projectFaviconCache.ts (handles error, blocked, close, versionchange); added adapted projectFaviconCache.test.ts
+e97a6990bb	take	fix(web): the worktree Repositories filter focuses its search field when opened from the keyboard (#47181)
+ed4188ec64	take	fix(web): open TAR archives whose headers use signed-byte checksums (#47192)
+b84f101956	take	fix(web): handle context menu rejection in side thread trigger (#46983)
+3bd2820ba6	take	preserved joinNativeImagesToDraft wrapper while adding skipImageReferencesWithoutText: true; updated threadOutboxManager.load mock to { status: 'complete' }
+836b9382ad	take	adapted claudeCursorBeforeCompaction to use Onicode's claudeCompactsSession helper
+6fce38c942	take	fix(server): price Antigravity Orchestrator (Argon) usage (#47202)
+89ed8440d4	take	fix(web): mention menu highlight moves to new results (#47210)
+fc5ddf3d3c	skip	skip: T3 Connect cloud relay (ManagedEndpointRuntime) removed in Onicode
+177005df62	take	preserved Onicode timedOut/inputIntent checks and added clearHeldWarning on promoted-to-steer scheduled runs
+f416d9e07b	take	merged instantPosition prop in tooltip.tsx alongside Onicode collisionAvoidance/shortcut/description props
+fb1e84b03c	take	adapted FilePreviewPanel.test.ts ODP test from JSZip to Onicode TestArchive
+902d26de33	take	fix(web): terminal paths end before Markdown emphasis marks (#47221)
+c37dcd19b1	take	fix(web): Alt-click and Shift-click on pull request links in chat act like ordinary links (#47226)
+5709d8ce89	take	fix(web): terminal URLs inside bold brackets drop their closing marks (#47222)
+76c866122b	take	merged SourceControlRepositoryService and updated Onicode source-control.md SSH fallback note
+cb1ea9a213	take	ported move threads & workspace recovery; stripped guest-share/cloud context, used oni_workspace_missing & Onicode branding, added FolderXIcon to ~/icons, updated ws.test.ts ScratchThreadPromotion mocks, merged 22 GT v12 catalogs
+10c7b01208	take	ported 1Password provider id fallback and dropped unused key across 11 web GT v12 catalogs
+7538a0f53a	take	fix(web): return focus to Edit title when cancelling PR title edit (#47232)
+4c42b0d573	skip	skip: already fixed on Onicode in 6fc8aa79c4c (WorkflowEngine.pullRequestsSince + WorkflowForge.listPage with safer LOOK_PAGES=10 cap)
+5815f4ac7a	take	fix(server): a removed provider instance no longer leaves its per-project switch behind (#47250)
+d6923c86c6	take	merged dictation accessibility focus into ThreadComposer.tsx preserving Onicode prompt recall, native image paste, and hasEditingAttachments
+bba81027ff	take	retargeted @effect/platform-node-shared proxyProcess stdio patch from 4.1.6 to 4.1.7, regenerated lockfile, and merged processRunner.test.ts
+141853beda	take	fix(mobile): remember model effort when the picker saves (#47229)
+e597032f90	take	fix(web): branch picker shortcut closes open popups before opening (#47260)
+909351f92e	take	fix(web): use the first nonblank line as the CSV preview header (#47254)
+fe0a64883c	take	merged auxclick assertion onto pageLink(4) in PdfViewer.browser.test.tsx
+50b07ed8c5	take	fix(web): warn about an invalid keybindings file present at startup (#47263)
+bb77349e6d	take	fix(web): code in a reopened draft keeps its syntax colors (#47272)
+d5e6c77bdd	take	merged CommandPalette.composition.browser.test.tsx preserving Onicode startClone mock
+5814405acd	take	fix(web): undo after answering an agent question no longer clears the draft (#47277)
+acb45eb218	take	fix(web): a pasted image keeps its place after visiting another thread (#47273)
+401585c314	take	merged side-chat reconnect retry dedupe preserving Onicode SideChatSource signature, raceAllFirst, and session-close interrupt test
+c71ceb0b61	take	ported stashed prompt image-save wait and merged new GT v12 key across 11 web catalogs
+30c61ac2f1	take	used fresh JSX element factory across render/rerender in IssueDetailPanel.browser.test.tsx
+b3f84fd0a9	skip	skip: telemetry/analytics surface (AnalyticsService, ToolFailures, withToolAnalytics) removed in Onicode
+a3ec5c2e55	take	kept oni_background_wait/Onicode branding and recomputed agentContextBudget.json against Onicode baseline (7399/9171/68567)
+71f2b6a06f	take	wrapped finishImageCompression in finally in late-file-pick-keeps-focus-in-current-thread.e2e.ts
+a0d15a07fe	take	adopted upstream selection + git commit --dry-run --only over manual isSelected loop in GitVcsDriverCore.ts
+d1651a4543	take	preserved Onicode PR-link startup test alongside new stash-leave test in ChatView.browser.test.tsx
+f12298a646	take	fix(web): keep focus in image preview after saving a drawing (#47305)
+ffc7ba5153	take	mapped evals/workflow-authoring/grade.ts to Onicode migration numbers (114,119,122,123,124,126,127,128,134,135,137), kept detailCut in WorkflowStore.ts, omitted removed hook rate-limit in WorkflowEngine.ts
+7d8c5d9886	take	kept try/catch with dynamic encoding in largeText.worker.ts and added Escape cleanup in large-gbk-draft-attachment-previews.e2e.ts
+fa2ebe4442	take	fix(web): project icons in thread link chips no longer flash full size while loading (#47310)
+577a081a0c	take	kept motion-reduce:transition-none and +16px while raising panel popover z-index to z-50
+b65250713f	take	fix(server): Send now on a queued command already first explains why nothing happens (#47323)
+33628b99e7	take	fix(web): return focus to thread title when cancelling rename (#47315)
+51ffe1792f	take	fix(acp-registry): keep the end of long terminal login errors intact (#47326)
+fba92aeb8b	take	fix(web): make tool-call diff paths relative in workspaces with quotes or tabs (#47325)
+0c46c51302	take	imported resolveLiveComposerDraftTarget in ChatComposer.tsx and added ~/environments/primary/target fake mock in ChatView.citationDraft.browser.test.tsx
+e846e1f127	take	kept findMath parameter in composerInlineTokens.ts and merged trailing skill chip test in useQueuedRunEdit.browser.test.tsx
+057a851ef0	take	fix(web): keep focus in Publish repository dialog on Next (#47328)
+86d49cbe48	take	fix(web): keep valid caret-prefixed reference links across PR attachments (#47334)
+837e80a2f9	take	kept ~/icons in IssueThreadLinks.tsx, swapped IssueThreadLinks stub for useEnvironmentScope mock, and used Unicode ellipsis in IssueDetailPanel.browser.test.tsx
+91dc3c4e7c	take	kept TimelinePreviewHarness and drag/scroll tests while appending composer suggestion menu overlay test in ThreadPreviewMiniPlayer.browser.test.tsx
+abcdd69176	take	fix(preview): detect semicolon CSV when a closing quote identifies the separator (#47342)
+cdfb3c434c	take	fix(server): background pull request sync no longer delays GitLab issue and MR reads (#47351)
+7edc88f33b	take	fix(shared): index file chips rendered from inline HTML code in thread find (#47353)
+f0ec394ac6	take	kept anchorOpenHandlers/useOpenPrLink/holdScrollTop in IssueDetailPanel.tsx while adding flushSync edit-button focus restore
+2321fcf5f5	take	kept disposeWithTest alongside stubGlobal and set desktop viewport in folder-dropped test in ChatView.browser.test.tsx
+db5b4ed2bf	take	adapted: added activeTargetKeyByInstanceRef so Onicode cancelProviderUpdate cancels shared installation updates from any sibling; added sibling-cancel test
+ae6ebf3b3e	take	adapted: replaced removed nightlyUpdate/stable-channel with downloadedUpdate/not-connected in SidebarUpdatePill.browser.test.tsx
+ab3ca68a09	take	adapted: exported isInsideKeybindingCapture in dispatcher.ts and set scenario viewport to 1280x800
+43dc7ddc92	take	fix(server): legacy custom models survive an enabled-only default instance (#47368)
+e904272b11	take	adapted: updated trimLeadingPattern to PATH_QUERY_PREFIX_PATTERN inside Onicode queryCharsOf helper
+dcc96ebd84	take	adapted: upgraded largeText.worker.ts catch to text-not-utf8 and merged 11 GT v12 web locales
+689a3c801a	take	fix(mobile): keep a Codex follow-up label from turning into a heading (#47369)
+93d1985f8e	take	fix(web): the sidebar rename field no longer loses its left edge (#47379)
+8e72ce7f66	take	fix(web): return focus to Add folder after tracking a repository (#47376)
+be955bb442	take	fix(web): reopened Publish wizard no longer shows a dismissed attempt's error (#47378)
+32a5288f5e	take	fix(web): Escape from the PR title buttons closes the editor, not the right panel (#47377)
+b5e6e124dd	take	adapted: kept anchorOpenHandlers import alongside LRUCache in PullRequestSummaryTab.tsx
+e573bc473e	take	adapted: kept duringRewind/setDuringRewind alongside cleanupLock in CheckpointRollbackService.test.ts
+762f9972da	take	fix(web): Changes breakdown follows edits that move between files (#47385)
+a19eab9507	take	adapted: kept Onicode nested-Map + dual-invalidation pullRequestList.ts/usePullRequestList.ts and merged upstream fallback/invalidation tests
+b43b668be3	take	adapted: kept bounded LRU markdownExtensions alongside pullRequestFootnoteExtensions WeakMap
+0da2e6319a	take	adapted: kept border-border styling while changing onPointerDown to onPointerDownCapture in ThreadTerminalDrawer.tsx
+f58b9a504c	take	fix(desktop): browser downloads no longer go missing from Downloads (#47366)
+d0efc66a0e	take	fix(web): returning to Diff keeps the repository of the selected commit (#47399)
+c4c1e43ee1	take	fix(web): unchanged or blank PR title submit returns focus to Edit title (#47380)
+957ee04d66	take	adapted: preserved 2nd arg activeCwd in isRelativePathInsideFolder(match.section.relativePath, activeCwd) in DiffPanel.tsx
+865dd0ed0c	take	fix(web): link Bash errors that name a script without a directory (#47398)
+93103669e6	take	adapted: kept Onicode readTrackedUpstream/pushCurrentBranch in GitVcsDriverCore.ts and returnToThreadAction in GitConfirmSheet.tsx while adding expectedBranch guards
+1bd0b30613	take	adapted: kept dark:bg-muted class while using publishedProvider.Icon in GitActionsControl.tsx
+29fc7fcb29	take	fix(server): storage cleanup removes worktrees of bare-repository projects (#47403)
+2aebafc6d3	take	adapted: added try/finally cleanup restoring Thread details -> Changes in changes-follows-in-place-branch-checkout.e2e.ts
+432d37453d	take	adapted: added Escape cleanup in finally of composer-control-shortcut-closes-open-popups.e2e.ts
+433367ca2c	take	clean merge preserving ~/icons and gt tagged templates
+7870397686	take	fix(server): workflow reload uses the current version of imported helpers (#47429)
+fcfe62c99c	take	adapted: kept threadLinkCandidates and 4-tuple table in ThreadLinkPicker.logic.test.ts, adding Greek final sigma row
