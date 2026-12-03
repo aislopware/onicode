@@ -5731,3 +5731,4 @@ afa3003f7d	take	adapted await desktop() calls in WorkflowRunsView.browser.test.t
 2f3a5eade7	take	clean port
 a2ba869f2a	take	kept Onicode's graphemeFloor in turnDetailAnnouncement.ts: already keeps joined emoji whole; took upstream's test
 4754535fec	take	clean port
+a8ee725f51	take	added prompt-stash and held-key cleanup in scenario finally block for chained desktop runs
