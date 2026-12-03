@@ -57,9 +57,10 @@ Leave the field blank to use the managed runtime, or a compatible executable on
 
 ## Update the managed runtime
 
-In desktop provider settings, choose **Update Antigravity** when an update
-is available. Onicode checks Google's CLI release channel while provider update checks
-are enabled. Installing or reinstalling also checks that channel. Updates keep
+An outdated managed runtime updates with your other providers from the sidebar **Update**
+button (see [Updating](./updating.md)), or choose **Update Antigravity** in desktop provider
+settings when an update is available. Onicode checks Google's CLI release channel while provider
+update checks are enabled. Installing or reinstalling also checks that channel. Updates keep
 your profile and existing runtime available if the new release fails validation.
 
 Onicode needs Antigravity 1.5.1 or newer and recommends 1.5.12 or newer. Sessions do not

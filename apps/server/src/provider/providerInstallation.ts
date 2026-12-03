@@ -57,8 +57,10 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
-  // A start during a running install joins it, so one operation is checked once whichever instance asked.
-  let accountCheckOperation: string | undefined;
+  // A start during a running install joins it; keep the requesting instance first for that operation.
+  let preferredCheck:
+    | { readonly operationId: string; readonly instanceId: ProviderInstanceId }
+    | undefined;
   // A newer install's check replaces an older one, so an older runtime cannot publish last.
   const managedRuntimeCheck = yield* FiberHandle.make();
 
@@ -139,15 +141,17 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   // replaces the runtime behind all of their model lists, not only the instance that asked.
   const checkManagedRuntimeInstances = Effect.fn(
     "ProviderInstallation.checkManagedRuntimeInstances",
-  )(function* (instanceId: ProviderInstanceId) {
-    const entries = yield* readEntries(instanceId, "install");
+  )(function* (preferredInstanceId?: ProviderInstanceId) {
+    const entries = deriveProviderInstanceConfigMap(yield* settings.getSettings);
     const listed = yield* instances.listInstances;
     // Each check launches a runtime that unpacks about 1 GB, so they run one at a time,
-    // starting with the instance whose user asked for the install.
-    const ordered = [
-      ...listed.filter((instance) => instance.instanceId === instanceId),
-      ...listed.filter((instance) => instance.instanceId !== instanceId),
-    ];
+    // starting with the instance whose user asked for the install when one initiated it.
+    const ordered = preferredInstanceId
+      ? [
+          ...listed.filter((instance) => instance.instanceId === preferredInstanceId),
+          ...listed.filter((instance) => instance.instanceId !== preferredInstanceId),
+        ]
+      : listed;
     for (const instance of ordered) {
       // An instance missing from settings was deleted and is about to be retired.
       const entry = entries[instance.instanceId];
@@ -167,38 +171,32 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     }
   });
 
+  // Watched for the server's lifetime: the provider update flow starts installs too, and one
+  // can finish while every client is disconnected. An operation is checked once.
+  yield* antigravityInstallation.changes.pipe(
+    Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
+    Stream.changesWith((previous, next) => previous.operationId === next.operationId),
+    Stream.runForEach((state) => {
+      const preferredInstanceId =
+        preferredCheck?.operationId === state.operationId ? preferredCheck.instanceId : undefined;
+      if (preferredCheck?.operationId === state.operationId) preferredCheck = undefined;
+      return FiberHandle.run(
+        managedRuntimeCheck,
+        checkManagedRuntimeInstances(preferredInstanceId).pipe(Effect.ignore({ log: true })),
+      );
+    }),
+    Effect.forkIn(scope),
+  );
+
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
     const { installation, driver } = yield* requireInstance(input.instanceId, "install", true);
     const started = yield* installation.start.pipe(Effect.mapError(failure(input.instanceId)));
     if (
       driver === ANTIGRAVITY &&
       started.operationId !== null &&
-      accountCheckOperation !== started.operationId
+      preferredCheck?.operationId !== started.operationId
     ) {
-      accountCheckOperation = started.operationId;
-      // Installation outlives the request and may finish while every client is disconnected.
-      yield* installation.changes.pipe(
-        Stream.filter(
-          (state) =>
-            state.operationId !== started.operationId ||
-            state.phase === "succeeded" ||
-            state.phase === "failed" ||
-            state.phase === "cancelled",
-        ),
-        Stream.runHead,
-        Effect.flatMap((result) =>
-          Option.isSome(result) &&
-          result.value.operationId === started.operationId &&
-          result.value.phase === "succeeded"
-            ? FiberHandle.run(
-                managedRuntimeCheck,
-                checkManagedRuntimeInstances(input.instanceId).pipe(Effect.ignore({ log: true })),
-              )
-            : Effect.void,
-        ),
-        Effect.ignore({ log: true }),
-        Effect.forkIn(scope),
-      );
+      preferredCheck = { operationId: started.operationId, instanceId: input.instanceId };
     }
     return started;
   });
