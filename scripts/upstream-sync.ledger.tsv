@@ -6157,3 +6157,4 @@ a9ee66e158	take	test(web): wait for editor focus before undo in the citation com
 a855a8a85d	take	fix(web): Shift+Cmd+Enter steers a side chat's queued message (#47389)
 756baf87ad	take	fix(server): Claude resume no longer fails after stopping a turn that took a steer (#47447)
 250aaf8158	take	adapted: merge WorkspaceFolders.list hasCommits check with Onicode classifyAll tuple and keep both WorkspaceFolders.test.ts tests
+fc20fd8a01	take	adapted: keep Unicode ellipsis Search refs… and IME test in WorktreeBaseBranchPicker.browser.test.tsx
