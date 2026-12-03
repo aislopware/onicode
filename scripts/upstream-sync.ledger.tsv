@@ -5885,3 +5885,4 @@ e1fe44d211	take	fix(shared): palette search finds stroke letters by their plain 
 35b6c5fd3c	take	resolved usePullRequestActions.browser.test.tsx conflict and adapted Unicode ellipsis in PR checkout toast test assertions
 8a69a8379f	take	fix(server): a failed Claude workspace probe keeps the machine's slash commands (#46795)
 e9da1b0920	take	added self-stretch while keeping transition-opacity omitted on SidebarThreadRow hover actions span
+aa6a485a50	take	kept Onicode's unreadableMcpServers helpers in serverSettings.ts and applied readInstanceBinaryPaths inside loadSettingsFromDisk
