@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { ContextMenuSource } from "@onicode/contracts";
-import { ChevronDownIcon, SquarePenIcon } from "~/icons";
+import { ChevronDownIcon, PlusIcon } from "~/icons";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -149,7 +149,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             </>
           }
         >
-          <SquarePenIcon aria-hidden />
+          <PlusIcon aria-hidden />
         </SharedTooltipTrigger>
       </span>
     </li>
