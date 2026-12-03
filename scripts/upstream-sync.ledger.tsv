@@ -6028,3 +6028,4 @@ be3cc6c193	take	fix(web): expanded tool lists no longer crash the thread at frac
 c0d2c4d040	take	fix(web): terminal URLs inside brackets drop their closing Markdown emphasis (#47133)
 3c17dbfacd	take	preserved overscroll-contain and spoken languages context in VoiceSettingsPanel.tsx; took new keyboard-open scenario
 909eeee779	skip	not applicable in Onicode: DesktopUpdates.ts:1108 has no releaseNotesOfOfferedVersion nightly/GitHub-feed filter and already passes info.releaseNotes directly for managed update mirrors
+63c054ed3c	take	fix(server): failed Antigravity edits keep the tool's error (#47152)
