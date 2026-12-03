@@ -1171,33 +1171,31 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   });
 });
 
-const decodeChildMessage = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
+const ChildMessageSchema = Schema.Struct({
+  sender: Schema.String,
+  priority: Schema.optional(Schema.String),
+  timestamp: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.String),
+  sourceMetadata: Schema.optional(
     Schema.Struct({
-      sender: Schema.String,
-      priority: Schema.optional(Schema.String),
-      timestamp: Schema.optional(Schema.String),
-      content: Schema.optional(Schema.String),
-      sourceMetadata: Schema.optional(
+      conversationId: Schema.optional(Schema.NullOr(Schema.String)),
+      tool: Schema.optional(
         Schema.Struct({
           conversationId: Schema.optional(Schema.NullOr(Schema.String)),
-          tool: Schema.optional(
+          toolCall: Schema.optional(
             Schema.Struct({
-              conversationId: Schema.optional(Schema.NullOr(Schema.String)),
-              toolCall: Schema.optional(
-                Schema.Struct({
-                  id: Schema.String,
-                  name: Schema.String,
-                  argumentsJson: Schema.optional(Schema.String),
-                }),
-              ),
+              id: Schema.String,
+              name: Schema.String,
+              argumentsJson: Schema.optional(Schema.String),
             }),
           ),
         }),
       ),
     }),
   ),
-);
+});
+
+const decodeChildMessage = Schema.decodeUnknownOption(ChildMessageSchema);
 
 const decodeDetachedSubagent = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -1230,7 +1228,8 @@ async function readInbox(profileRoot: string, conversationId: string) {
     names.map(async (name) => {
       const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
       if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      return Option.getOrUndefined(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")));
+      const parsed: unknown = JSON.parse(await NodeFSP.readFile(file.path, "utf8"));
+      return Option.getOrUndefined(decodeChildMessage(parsed));
     }),
   );
   return messages.filter((message) => message !== undefined);
@@ -1281,6 +1280,7 @@ const decodeSwarmRoster = Schema.decodeUnknownOption(
           Schema.Struct({
             conversation_id: Schema.optional(Schema.String),
             role: Schema.optional(Schema.String),
+            killed: Schema.optional(Schema.Boolean),
             desired_state: Schema.optional(Schema.String),
             phase: Schema.optional(Schema.String),
             wake_mode: Schema.optional(Schema.String),
@@ -1296,7 +1296,7 @@ interface DiskSwarmMember {
   readonly role: string;
   readonly killed: boolean;
   readonly parked: boolean;
-  readonly working: boolean;
+  readonly stopped: boolean;
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -1320,10 +1320,11 @@ async function readDiskSwarmMembersByConversationId(
     if (convId === undefined || !NATIVE_ID.test(convId)) continue;
     const role = member.role ?? "worker";
     if (role === "coordinator") continue;
-    const killed = member.desired_state === "KILLED" || member.phase === "KILLED";
+    const killed =
+      member.killed === true || member.desired_state === "KILLED" || member.phase === "KILLED";
+    const stopped = member.desired_state === "STOPPED" || member.phase === "STOPPED";
     const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
-    const working = member.wake_mode === "working";
-    byConversation.set(convId, { name, role, killed, parked, working });
+    byConversation.set(convId, { name, role, killed, parked, stopped });
   }
   return byConversation;
 }
@@ -1632,56 +1633,119 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly profileDirectory: string;
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
+    readonly childSessionIds?: ReadonlyMap<string, string>;
   }) {
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      const childIds =
-        profileRoot === undefined
-          ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
-      if (profileRoot === undefined || childIds === undefined) return [];
-      const reportedAt = new Map<string, number>();
-      for (const message of await readInbox(profileRoot, input.rootSessionId)) {
-        const childId = reportedChildId(message);
-        if (childId === undefined) continue;
-        const time = messageTime(message, Number.POSITIVE_INFINITY);
-        reportedAt.set(childId, Math.max(reportedAt.get(childId) ?? time, time));
-      }
+      if (profileRoot === undefined) return [];
+      const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
       );
+      if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
+      const childIds = new Set<string>();
+      let swarmCount = 0;
+      for (const [convId, member] of swarmMembers) {
+        if (member.killed || member.parked || member.stopped) continue;
+        if (swarmCount >= MAX_DETACHED_CHILDREN) break;
+        swarmCount += 1;
+        childIds.add(convId);
+      }
+      let detachedCount = 0;
+      for (const convId of detachedChildIds ?? []) {
+        if (detachedCount >= MAX_DETACHED_CHILDREN) break;
+        detachedCount += 1;
+        childIds.add(convId);
+      }
+      let reported: ReadonlyMap<string, number> | null | undefined;
+      const getReported = async (): Promise<ReadonlyMap<string, number> | null> => {
+        if (reported === undefined) {
+          try {
+            const reportedAt = new Map<string, number>();
+            for (const message of await readInbox(profileRoot, input.rootSessionId)) {
+              const childId = reportedChildId(message);
+              if (childId === undefined) continue;
+              const time = messageTime(message, Number.POSITIVE_INFINITY);
+              reportedAt.set(childId, Math.max(reportedAt.get(childId) ?? time, time));
+            }
+            reported = reportedAt;
+          } catch {
+            // Fail closed for classic children without discarding confirmed roster matches.
+            reported = null;
+          }
+        }
+        return reported;
+      };
+      const taskIdsByChildSessionId = new Map<string, Array<string>>();
+      if (input.childSessionIds !== undefined) {
+        for (const [taskId, childSessionId] of input.childSessionIds) {
+          if (!input.toolCallIds.includes(taskId)) continue;
+          const list = taskIdsByChildSessionId.get(childSessionId);
+          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
+          else list.push(taskId);
+        }
+      }
       const atWork = new Set<string>();
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
-        if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
+        let reportedAt: ReadonlyMap<string, number> | null = null;
+        if (swarmMember !== undefined) {
+          // Swarm workers report board notices into the coordinator inbox while still active;
+          // live roster state in members.json takes precedence over historical inbox entries.
+          if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
+        } else {
+          reportedAt = await getReported();
+          if (reportedAt === null) continue;
+        }
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-        const inbox = await readInbox(profileRoot, childId);
-        const lastReport = reportedAt.get(childId);
-        if (lastReport !== undefined && swarmMember?.working !== true) {
-          const lastWake = inbox.reduce(
-            (latest, message) =>
-              message.sender === childId || !wakesConversation(message.priority)
-                ? latest
-                : Math.max(latest, messageTime(message, Number.NEGATIVE_INFINITY)),
-            Number.NEGATIVE_INFINITY,
-          );
-          // A follow-up sent during the child's turn predates that turn's report yet stays queued.
-          // Only read.json shows one queued: without it, a handled follow-up would never settle.
-          if (
-            lastWake <= lastReport &&
-            !(await hasUnreadWakingInboxMessage(profileRoot, childId, false))
-          )
+        let childMessages: ReadonlyArray<ChildMessage> | undefined;
+        if (swarmMember === undefined) {
+          try {
+            childMessages = await readInbox(profileRoot, childId);
+          } catch {
             continue;
+          }
+          const lastReport = reportedAt?.get(childId);
+          if (lastReport !== undefined) {
+            const lastWake = childMessages.reduce(
+              (latest, message) =>
+                message.sender === childId || !wakesConversation(message.priority)
+                  ? latest
+                  : Math.max(latest, messageTime(message, Number.NEGATIVE_INFINITY)),
+              Number.NEGATIVE_INFINITY,
+            );
+            // A follow-up sent during the child's turn predates that turn's report yet stays queued.
+            // Only read.json shows one queued: without it, a handled follow-up would never settle.
+            if (
+              lastWake <= lastReport &&
+              !(await hasUnreadWakingInboxMessage(profileRoot, childId, false))
+            )
+              continue;
+          }
         }
+        let matchedDirectly = false;
         const directTaskId = `swarm:${childId}`;
         if (input.toolCallIds.includes(directTaskId)) {
           atWork.add(directTaskId);
+          matchedDirectly = true;
         }
-        for (const message of inbox) {
+        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
+          atWork.add(taskId);
+          matchedDirectly = true;
+        }
+        if (swarmMember !== undefined && matchedDirectly) continue;
+        if (childMessages === undefined) {
+          try {
+            childMessages = await readInbox(profileRoot, childId);
+          } catch {
+            continue;
+          }
+        }
+        for (const message of childMessages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
           if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
             atWork.add(launch.id);

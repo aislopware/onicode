@@ -5948,3 +5948,4 @@ e9ca942fec	take	pruned unused key 38705c4188d2be27 across all 11 web locales wit
 aa8c7c75af	take	merged upstream QueuedMessageStashMove/changedDuringCancel/error toast with Onicode rollback durability check and warning order; fixed upstream double-toast bug by passing { reportFailure: false } to cancelQueuedRun; added 2 toast i18n keys across 11 locales
 3cc41a10dd	take	kept isInert() in useComposerStash.ts; added composerFloatingLayerProps to portaled test popovers, reused existing diffs-container shadowRoot, and used stashInput in useComposerStash.browser.test.tsx
 6adb78e215	take	fix(voice): keep accented Latin words separate in auto dictation (#46933)
+c1cb1f6b63	take	adapted: kept Onicode a1c4ad9bb4b AntigravityChildWork fixes, avoided runtimeCallbackPermit deadlock in continuation turn, aligned trailing-drain finalize race test to runtimeCallbackPermit-serialized scheduleDeferredFinalize
