@@ -126,10 +126,11 @@ export function ReopenClosedViewShortcut() {
       : pathname === "/issues"
         ? ISSUES_PANEL_REF
         : null);
-  // Routes without a known panel forward the chord rather than guess.
-  const rightPanelOpen = useRightPanelStore(
-    (state) => panelRef === null || selectThreadRightPanelState(state.byThreadKey, panelRef).isOpen,
+  const activeRightPanelOpen = useRightPanelStore(
+    (state) => panelRef !== null && selectThreadRightPanelState(state.byThreadKey, panelRef).isOpen,
   );
+  // Routes without a known panel forward the chord rather than guess.
+  const forwardedRightPanelOpen = panelRef === null || activeRightPanelOpen;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
   const keyboardLayout = useKeyboardLayoutLetters();
@@ -349,6 +350,7 @@ export function ReopenClosedViewShortcut() {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
+          rightPanelOpen: activeRightPanelOpen,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
         },
@@ -366,7 +368,7 @@ export function ReopenClosedViewShortcut() {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, previewOpen, terminalOpen]);
+  }, [activeRightPanelOpen, keybindings, previewOpen, terminalOpen]);
 
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
   useEffect(() => {
@@ -376,7 +378,7 @@ export function ReopenClosedViewShortcut() {
       context: {
         previewFocus: true,
         previewOpen: true,
-        rightPanelOpen,
+        rightPanelOpen: forwardedRightPanelOpen,
         terminalFocus: false,
         terminalOpen,
         editableFocus: false,
@@ -402,7 +404,7 @@ export function ReopenClosedViewShortcut() {
     return () => {
       void preview.setForwardedShortcuts([]).catch(() => undefined);
     };
-  }, [hasHistory, keybindings, keyboardLayout, rightPanelOpen, terminalOpen]);
+  }, [forwardedRightPanelOpen, hasHistory, keybindings, keyboardLayout, terminalOpen]);
 
   return null;
 }

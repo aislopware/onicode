@@ -6344,3 +6344,4 @@ a8b0c036fa	take	fix(web): reopening a When editor right after closing it shows w
 e378a3dcaa	take	Keep useFormattingLocale + locale arg in composerChipSizeSuffix alongside fileDisplayName
 e82da03f76	take	Keep Onicode graphemeFloor/Intl.Segmenter truncate and extend Hermes fallback with Indic conjuncts + ZWNJ
 ba712c2186	take	Keep Onicode's media player it.each alongside new Escape right-panel test
+ec008688d9	take	Preserve panelRef + forwardedRightPanelOpen vs activeRightPanelOpen in ReopenClosedViewShortcut and keep usagePageOpen in commandPaletteCommands
