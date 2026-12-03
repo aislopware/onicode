@@ -90,11 +90,14 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   );
 
   const continuePendingAction = async () => {
-    if (!canWriteSourceControl || !confirmAction || !copy) return;
+    if (!canWriteSourceControl || !confirmAction || !copy || !branchName) return;
     navigation.dispatch(
       returnToThreadAction(navigation.getState()?.routes, { environmentId, threadId }),
     );
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      expectedBranch: branchName,
+    });
   };
 
   const movePendingActionToFeatureBranch = useCallback(async () => {
