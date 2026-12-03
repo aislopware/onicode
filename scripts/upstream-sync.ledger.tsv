@@ -6324,3 +6324,4 @@ c9e231cdf3	take	fix(contracts): preserve literal text in preview_wait_for (#4778
 6d49f5ec95	skip	Superseded by Onicode libghostty-vt 1.0.3 (19da8d4c) in #793 with Zig 0.17.1, unified oni_terminal_core, and colorScheme support
 5ae083264d	take	fix(client-runtime): tool output keeps the key order the tool returned (#47793)
 0a9eee8680	skip	Removed T3 Connect/cloud surface (cli/connect.ts, cloud/CliTokenManager.{ts,test.ts})
+63130cf701	take	fix(server): restart the process launcher when its socket is deleted (added socketPath restart hunks to @effect__platform-node-shared@4.2.0.patch preserving allowHalfOpen and #403 stdio hunks; regenerated pnpm-lock.yaml hash via vp i)

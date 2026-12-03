@@ -367,7 +367,7 @@ patchedDependencies:
   '@cursor/sdk@1.5.3': c2b863731d83da099cf48c95ad580e648156e3668833b58d6e49d816e1786cf4
   '@e2e-dev/mobile@0.12.9': e91e370acbc850bd7811119728eb78b4fc30923f8ef87542eb1d74c6898c8d15
   '@e2e-dev/web@0.17.0': d4a718e516e19ad4db63cddd1e97439910bb260100dcde5de6213ecf75bc5b6b
-  '@effect/platform-node-shared@4.2.0': 1a308b4ef6e1268688e90cd66cb1c29bb2dfd5607574dbc8580ea2a48670329e
+  '@effect/platform-node-shared@4.2.0': e0c1514fb1a2690c466cae472383ae525fece7a3717fac89ba41b5d135165a01
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@exodus/bytes@1.16.0': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/metro-config@58.0.24': 9b04b4368ac6818778200ff9b31aaebfbef7caf3ce1dc65464fd2b12de87379c
@@ -838,7 +838,7 @@ importers:
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/platform-node-shared':
         specifier: 4.2.0
-        version: 4.2.0(patch_hash=1a308b4ef6e1268688e90cd66cb1c29bb2dfd5607574dbc8580ea2a48670329e)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+        version: 4.2.0(patch_hash=e0c1514fb1a2690c466cae472383ae525fece7a3717fac89ba41b5d135165a01)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0)
@@ -12966,7 +12966,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@effect/platform-node-shared@4.2.0(patch_hash=1a308b4ef6e1268688e90cd66cb1c29bb2dfd5607574dbc8580ea2a48670329e)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
+  '@effect/platform-node-shared@4.2.0(patch_hash=e0c1514fb1a2690c466cae472383ae525fece7a3717fac89ba41b5d135165a01)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))':
     dependencies:
       '@types/ws': 8.18.2
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -12977,7 +12977,7 @@ snapshots:
 
   '@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.4.0(@opentelemetry/api@1.10.0))':
     dependencies:
-      '@effect/platform-node-shared': 4.2.0(patch_hash=1a308b4ef6e1268688e90cd66cb1c29bb2dfd5607574dbc8580ea2a48670329e)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
+      '@effect/platform-node-shared': 4.2.0(patch_hash=e0c1514fb1a2690c466cae472383ae525fece7a3717fac89ba41b5d135165a01)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       effect: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
       redis: 6.4.0(@opentelemetry/api@1.10.0)
       undici: 8.14.0
