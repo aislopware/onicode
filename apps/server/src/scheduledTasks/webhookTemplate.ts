@@ -66,6 +66,11 @@ function parseBody(request: WebhookRequest): unknown {
 
 const WILDCARD = /^(.*)\[\]$/;
 
+/** Whether the resolver fans `expression` out over an array, so it may return a list. */
+export function hasWebhookWildcard(expression: string): boolean {
+  return expression.split(".").some((segment) => WILDCARD.test(segment));
+}
+
 /**
  * Walks `segments` from `root`. A segment ending in `[]` names an array and
  * the rest of the path applies to each element, so `labels[].name` resolves
