@@ -5892,3 +5892,4 @@ aa6a485a50	take	kept Onicode's unreadableMcpServers helpers in serverSettings.ts
 86d1ea67ba	take	fix(web): say one rotated log when cleanup removes one file (#46822)
 5aa4fb6183	take	fix(web): dismissing a focused toast with Escape no longer triggers lower layers (#46810)
 ae3de2b0e7	take	fix(shared): thread search honors PR unlinks made from comment links (#46814)
+1ec1b85a1e	take	mapped BODY_CODE_INDENT onto Onicode's incremental bodyLines/inFootnoteList loop in markdownChunks.ts
