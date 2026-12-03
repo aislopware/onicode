@@ -5895,3 +5895,4 @@ ae3de2b0e7	take	fix(shared): thread search honors PR unlinks made from comment l
 1ec1b85a1e	take	mapped BODY_CODE_INDENT onto Onicode's incremental bodyLines/inFootnoteList loop in markdownChunks.ts
 76f53002fb	take	kept Onicode's disposeWithTest and dropConnection in fakeEnvironment.ts while adding releaseFirstDiscovery
 dbe124ded6	take	dropped removed mobile i18n key ae3b63552e352863 across 11 locales and wrapped fork-title-follows-language.e2e.ts in try/finally to restore English
+9feac495f5	take	kept Onicode's shared graphemeFloor in PullRequestListEmptyState.tsx (O(window), keeps flags, ZWJ, and Myanmar U+102B whole) over upstream's local Intl.Segmenter loop; took scenario update
