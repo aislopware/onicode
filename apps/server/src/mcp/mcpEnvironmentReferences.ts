@@ -18,7 +18,13 @@ const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
         ...server.transport.args,
         ...server.transport.env.map((v) => v.value),
       ]
-    : [server.transport.url, ...server.transport.headers.map((v) => v.value)];
+    : [
+        server.transport.url,
+        ...server.transport.headers.map((v) => v.value),
+        ...(server.transport.oauth === undefined
+          ? []
+          : [server.transport.oauth.clientId, server.transport.oauth.clientSecret?.value ?? ""]),
+      ];
 
 /** The environment variables the servers name, each once. */
 function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
@@ -68,6 +74,22 @@ function expandEnvironmentReferences(
             ...server.transport,
             url: expand(server.transport.url),
             headers: variables(server.transport.headers),
+            ...(server.transport.oauth === undefined
+              ? {}
+              : {
+                  oauth: {
+                    ...server.transport.oauth,
+                    clientId: expand(server.transport.oauth.clientId),
+                    ...(server.transport.oauth.clientSecret === undefined
+                      ? {}
+                      : {
+                          clientSecret: {
+                            ...server.transport.oauth.clientSecret,
+                            value: expand(server.transport.oauth.clientSecret.value),
+                          },
+                        }),
+                  },
+                }),
           };
     if (unset.size > 0) {
       leftOut.push({ name: server.name, missingVariables: [...unset] });

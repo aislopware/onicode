@@ -173,6 +173,7 @@ it.effect("oni_environment_read tells agents how loaded the machine is", () =>
 
 it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
+  const clientRef = SecretRef.make("secret-ref:linear-client");
   let saved: ServerSettingsPatch | undefined;
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
@@ -185,6 +186,7 @@ it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows i
             Authorization: { secretRef: ref, prefix: "Bearer " },
             "X-Team": "${LINEAR_TEAM}",
           },
+          oauth: { clientId: "lin-client", clientSecret: { secretRef: clientRef } },
         },
       })
       .pipe(Stream.unwrap, Stream.runCollect);
@@ -196,6 +198,7 @@ it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows i
         { name: "Authorization", value: "Bearer lin-secret", sensitive: true },
         { name: "X-Team", value: "${LINEAR_TEAM}", sensitive: false },
       ],
+      oauth: { clientId: "lin-client", clientSecret: { value: "client-secret", sensitive: true } },
     });
     expect(result.at(-1)?.result).toEqual({
       servers: {
@@ -205,6 +208,7 @@ it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows i
           headers: { Authorization: { stored: true }, "X-Team": "${LINEAR_TEAM}" },
           // Sessions leave it out until the variable is set.
           missingVariables: ["LINEAR_TEAM"],
+          oauth: { clientId: "lin-client", clientSecret: { stored: true } },
         },
       },
     });
@@ -216,7 +220,11 @@ it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows i
           layerEnvironment({
             getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
             consumeSecret: (input) =>
-              input.ref === ref ? Effect.succeed("lin-secret") : Effect.die("unexpected secretRef"),
+              input.ref === ref
+                ? Effect.succeed("lin-secret")
+                : input.ref === clientRef
+                  ? Effect.succeed("client-secret")
+                  : Effect.die("unexpected secretRef"),
             updateSettings: (patch) =>
               Effect.sync(() => {
                 saved = patch;
@@ -307,6 +315,19 @@ it.effect(
       const missing = yield* toolkit
         .handle("oni_mcp_server_update", { name: "missing", server: { enabled: false } })
         .pipe(Stream.unwrap, Stream.runCollect);
+      const oauthOnly = yield* toolkit
+        .handle("oni_mcp_server_update", {
+          name: "linear",
+          server: { oauth: { clientId: "c" } },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const projectOauthOnly = yield* toolkit
+        .handle("oni_mcp_server_update", {
+          projectId,
+          name: "docs",
+          server: { oauth: { clientId: "c" } },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
 
       expect(saved).toEqual([
         [projectId, "docs", { enabled: false }],
@@ -323,6 +344,8 @@ it.effect(
         code: "invalid_request",
         message: "No server by that name; give `command` or `url` to add one.",
       });
+      expect(oauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(projectOauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       expect(result.at(-1)?.result).toEqual({
         servers: {
           linear: {
