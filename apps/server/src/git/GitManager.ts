@@ -4316,22 +4316,42 @@ export const make = Effect.gen(function* () {
             }),
           ),
           Effect.flatMap((target) =>
-            gitCore.resolveCommit({ cwd: worktreePath, revision: "HEAD" }).pipe(
-              Effect.flatMap(({ commitSha }) =>
-                commitSha === target.commitSha
-                  ? Effect.succeed({ moved: false, onTarget: true })
-                  : // Another thread may be working there, or have switched it off the branch.
-                    guardCheckoutMove(
-                      worktreePath,
-                      gitCore.refreshCheckedOutBranch({
-                        cwd: worktreePath,
-                        branch: localPullRequestBranch,
-                        targetCommit: target.commitSha,
-                        resetWhenHeadCommit: upstreamCommitBeforeFetch,
-                      }),
-                    ),
-              ),
-            ),
+            Effect.gen(function* () {
+              const { commitSha } = yield* gitCore.resolveCommit({
+                cwd: worktreePath,
+                revision: "HEAD",
+              });
+              if (commitSha === target.commitSha) {
+                const branchRef = `refs/heads/${localPullRequestBranch}`;
+                const readHeadRef = gitCore
+                  .execute({
+                    operation: "GitManager.preparePullRequestThread.headRef",
+                    cwd: worktreePath,
+                    args: ["symbolic-ref", "--quiet", "HEAD"],
+                    timeoutMs: 5_000,
+                    allowNonZeroExit: true,
+                  })
+                  .pipe(
+                    Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
+                  );
+                const onTarget =
+                  (yield* readHeadRef) === branchRef &&
+                  (yield* gitCore.resolveCommit({ cwd: worktreePath, revision: branchRef }))
+                    .commitSha === target.commitSha &&
+                  (yield* readHeadRef) === branchRef;
+                return { moved: false, onTarget };
+              }
+              // Another thread may be working there, or have switched it off the branch.
+              return yield* guardCheckoutMove(
+                worktreePath,
+                gitCore.refreshCheckedOutBranch({
+                  cwd: worktreePath,
+                  branch: localPullRequestBranch,
+                  targetCommit: target.commitSha,
+                  resetWhenHeadCommit: upstreamCommitBeforeFetch,
+                }),
+              );
+            }),
           ),
           Effect.catch((error) =>
             Effect.logWarning(
