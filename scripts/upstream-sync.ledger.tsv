@@ -5917,3 +5917,4 @@ fc6ba3dab8	take	fix(shared): keep Myanmar and Balinese conjuncts intact in autom
 6b64b0cbde	take	fix(web): focus command dialog popup when its search input is disabled (#46890)
 4dafd22d2c	take	fix(web): show TAR files directly under their folder when a path contains a dot segment (#46893)
 46f30f3b3f	take	mapped opensQuote and bodyLines 2|3|1 onto Onicode's incremental bodyLines/withFootnoteRefs in markdownChunks.ts
+afd9ee2014	take	preserved setLiveEntry/usageAccess in ProviderInstanceRegistry.ts and 1-arg startEventPump(entry) + entry.sessionClosed in ProviderSessionManager.ts
