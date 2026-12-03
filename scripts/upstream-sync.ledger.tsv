@@ -6083,3 +6083,4 @@ d6923c86c6	take	merged dictation accessibility focus into ThreadComposer.tsx pre
 bba81027ff	take	retargeted @effect/platform-node-shared proxyProcess stdio patch from 4.1.6 to 4.1.7, regenerated lockfile, and merged processRunner.test.ts
 141853beda	take	fix(mobile): remember model effort when the picker saves (#47229)
 e597032f90	take	fix(web): branch picker shortcut closes open popups before opening (#47260)
+909351f92e	take	fix(web): use the first nonblank line as the CSV preview header (#47254)

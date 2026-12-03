@@ -40,6 +40,9 @@ export function parseDelimitedPreview(
   let quoted = false;
   let truncated = false;
   let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  // At the start of a file, skip blank lines so the first nonempty record is the header.
+  // Worker pages pass stripBom: false and can start on an interior blank record.
+  while (stripBom && (text[rowStart] === "\r" || text[rowStart] === "\n")) rowStart++;
   const endCell = () => {
     if (cell.length > maxCellLength) {
       cell = cell.slice(0, graphemeFloor(cell, maxCellLength));
