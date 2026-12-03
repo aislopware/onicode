@@ -5836,3 +5836,4 @@ ec128fa4f9	take	adapted AssetAccess.ts: kept Onicode networkPathReachedBy guard 
 2a314357ad	take	fix(server): click timeouts no longer quote a long target ending in half an emoji (#46713)
 78c77a3b55	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive instead of JSZip
 894696d0df	take	fix(server): follow a retargeted keybindings symlink without restarting (#46726)
+0ea92c479b	take	fix(acp): keep an empty config choice distinct from a literal _oni/empty value (#46727)
