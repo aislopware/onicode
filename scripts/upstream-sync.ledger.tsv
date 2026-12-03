@@ -6102,3 +6102,4 @@ f12298a646	take	fix(web): keep focus in image preview after saving a drawing (#4
 ffc7ba5153	take	mapped evals/workflow-authoring/grade.ts to Onicode migration numbers (114,119,122,123,124,126,127,128,134,135,137), kept detailCut in WorkflowStore.ts, omitted removed hook rate-limit in WorkflowEngine.ts
 7d8c5d9886	take	kept try/catch with dynamic encoding in largeText.worker.ts and added Escape cleanup in large-gbk-draft-attachment-previews.e2e.ts
 fa2ebe4442	take	fix(web): project icons in thread link chips no longer flash full size while loading (#47310)
+577a081a0c	take	kept motion-reduce:transition-none and +16px while raising panel popover z-index to z-50
