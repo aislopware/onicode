@@ -26,7 +26,7 @@ test("Showing the panel keeps its run", WEB, async ({ onicode, app, browser, scr
           Effect.fn(function* ({ title }) { yield* Onicode.title(title); }));`,
       );
       const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
-      const { workflowsEnabled } = yield* client["server.getSettings"]({});
+      const { workflowsEnabled } = (yield* client["server.getConfig"]({})).settings;
       const restore = client["server.updateSettings"]({ patch: { workflowsEnabled } });
       yield* Effect.addFinalizer(() => Effect.orDie(restore));
       yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
