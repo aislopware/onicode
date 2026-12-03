@@ -262,6 +262,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
             }),
           ),
           Layer.provide(Layer.mock(GitManager.GitManager)({})),
+          Layer.provide(Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({})),
           Layer.provide(
             Layer.mock(GitVcsDriver.GitVcsDriver)({
               removeWorktree: () => Effect.void,
