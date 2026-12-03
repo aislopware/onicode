@@ -6311,3 +6311,4 @@ ae203ef62e	take	fix(web): choice-only questions keep keyboard focus in the compo
 4698ccc38d	take	fix(web): retrying a failed PDF preview keeps keyboard focus (preserved Onicode's flex min-h-full wrapper and thrownErrorMessage)
 773616ad06	take	fix(server): canonicalize IPv6 addresses when checking if an SSH device host is local (#47763)
 c07856e291	take	fix(shared): accept explicit HTTP preview URLs with no slash after the scheme (#47748)
+c0bc34b014	take	fix(mobile): render inline SVG data URLs with literal percent signs (#47778)
