@@ -6180,3 +6180,4 @@ eb6dbbc029	take	adapted: added try/finally fake glab cleanup and Unicode ellipsi
 6c19462a45	take	adapted: moved rev-parse --show-toplevel after local mode return while keeping allowNonZeroExit fallback, kept superset GitManager.test.ts matrix, added glab finally cleanup and Search refs… in scenario
 93809d26c2	take	kept Onicode's fflate/readZipDirectory over JSZip: added signal abort checks and 50ms setTimeout(0) yield to boundedZip.ts and zipDirectory.ts, rewrote tests with fflate
 e75c97e750	take	fix(web): center provider initials in Usage (#47486)
+3fbbc675fc	take	adapted: kept Onicode unformatted failure + useEnvironmentQueryError in pullRequests.ts and adapted scenario to startSecondEnvironment with unpair cleanup
