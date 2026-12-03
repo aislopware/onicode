@@ -5937,3 +5937,4 @@ d4ee64c827	take	preserved Error|null, flex min-h-full flex-col wrapper, and clos
 ac11549567	take	fix(web): keep IME Enter from committing a snooze duration (#46939)
 6baa47d7d4	take	fix(client-runtime): preserve repeated JSON keys in displayed tool output (#46934)
 43061f46c6	take	fix(web): keep terminal selections of the same rows that hold different text (#46945)
+f039a7b9be	take	fix(desktop): Linux .deb updates no longer freeze the window while installing (#46949)
