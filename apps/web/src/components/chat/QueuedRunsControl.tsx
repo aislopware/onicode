@@ -104,6 +104,7 @@ export function QueuedRunsControl({
   >;
   readonly editingRunId: RunId | null;
   /** Set while something else holds the composer, such as an open question. */
+  readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -135,7 +136,7 @@ export function QueuedRunsControl({
   const queued = workflow?.queuedRuns ?? [];
   const steerTarget = workflow === null ? undefined : resolveQueuedRunSteerTarget(workflow);
   const sendNowFor = (runId: RunId) =>
-    workflow === null ? null : resolveQueuedRunSendNow(workflow, runId);
+    props.workspaceMissing || workflow === null ? null : resolveQueuedRunSendNow(workflow, runId);
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -172,7 +173,10 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
-      canSend: workflow !== null && (workflow.canSendNow || canPromoteQueuedRun(workflow, {})),
+      canSend:
+        !props.workspaceMissing &&
+        workflow !== null &&
+        (workflow.canSendNow || canPromoteQueuedRun(workflow, {})),
       serverIndex: null,
       text: message.text,
       attachments: [] as ReadonlyArray<ContractChatAttachment>,

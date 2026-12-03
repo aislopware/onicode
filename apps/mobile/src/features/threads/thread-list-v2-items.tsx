@@ -79,6 +79,7 @@ import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
+import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
@@ -1047,6 +1048,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const { canOperateThread, triageOnly } = props;
   const canContinueElsewhere = props.canMoveThreads && threadCanStartHandoff(thread.handoff);
+  const canMoveWorkspace =
+    useCanMoveThreadWorkspace(thread.environmentId) &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    threadCanStartHandoff(thread.handoff) &&
+    thread.archivedAt === null;
   const navigation = useNavigation();
   const handleRegenerateTitle = useCallback(
     () => onRegenerateThreadTitle(thread),
@@ -1237,6 +1243,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : []),
       { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
       { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
+      ...(canMoveWorkspace
+        ? [
+            {
+              id: "move-workspace",
+              title: gt`Move to project…`,
+              image: "folder",
+              attributes: { disabled: !threadCanArchive(thread.runtime) },
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canContinueElsewhere
         ? [
             {
@@ -1328,6 +1344,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [
     autoSettleMenuItems,
     canContinueElsewhere,
+    canMoveWorkspace,
     thread.runtime,
     canUnsettle,
     pinMenuItems,
@@ -1376,6 +1393,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
       if (nativeEvent.event === "copy-thread-id") {
         copyTextWithHaptic(thread.id, { target: "thread-id" });
+      }
+      if (nativeEvent.event === "move-workspace") {
+        navigation.navigate("ThreadWorkspace", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          mode: "project",
+        });
       }
       if (nativeEvent.event === "continue-elsewhere") {
         navigation.navigate("ThreadHandoff", {

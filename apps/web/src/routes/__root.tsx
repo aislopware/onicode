@@ -19,6 +19,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { BugReportDialogHost } from "../components/BugReportDialog";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { AgentSignInDialogHost } from "../components/mcp/AgentSignInDialogHost";
@@ -176,6 +177,7 @@ function RootRouteBranch() {
       <BugReportDialogHost />
       <CustomSnoozeDialogHost />
       <ThreadHandoffDialogHost />
+      <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />

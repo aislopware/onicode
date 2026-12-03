@@ -406,6 +406,7 @@ export interface ThreadFeedProps {
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
+  readonly footer?: ReactNode;
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   /** The usage-limited run whose failure row the recovery notice replaces. */
@@ -4670,7 +4671,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ListFooterComponent={
                 props.pendingHandoff ||
                 props.statusLines?.length ||
-                footerGapSeams !== undefined ? (
+                footerGapSeams !== undefined ||
+                props.footer ? (
                   <>
                     {onLoadGap ? (
                       <ThreadFeedGapControls seams={footerGapSeams} onLoadGap={onLoadGap} />
@@ -4687,6 +4689,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     {props.statusLines?.map((line) => (
                       <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                     ))}
+                    {props.footer}
                   </>
                 ) : null
               }

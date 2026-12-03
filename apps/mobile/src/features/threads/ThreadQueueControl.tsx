@@ -41,6 +41,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { contextChipAccent, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -178,6 +179,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
+  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -244,7 +246,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       return;
     }
     if (action !== "steer" && action !== "remove") return;
-    const sendNow = workflow ? resolveQueuedRunSendNow(workflow, runId) : null;
+    const sendNow = workspaceMissing || !workflow ? null : resolveQueuedRunSendNow(workflow, runId);
     if (action === "steer" && sendNow === null) return;
     busyRef.current = true;
     setBusyRunId(runId);
@@ -274,9 +276,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           </Text>
           <Button
             label={gt`Resume queue`}
-            disabled={resuming || busyRunId !== null}
+            disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
-              if (busyRef.current) return;
+              if (workspaceMissing || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
               const result = await resumeHeldQueue({
@@ -311,15 +313,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           !workflow?.canSendNow &&
           !workflow?.promoteSkipsCompaction &&
           isSlashCommand({ text: message?.text ?? text, attachments });
-        const sendNow = workflow ? resolveQueuedRunSendNow(workflow, run.id) : null;
+        const sendNow =
+          workspaceMissing || !workflow ? null : resolveQueuedRunSendNow(workflow, run.id);
         // A command moves first without steering, so it keeps Send now on a provider that can't steer.
         const offersSendNow =
-          sendNow !== null || workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
+          !workspaceMissing &&
+          (sendNow !== null ||
+            workflow?.canPromoteToSteer === true ||
+            workflow?.canSendNow === true);
         const controls = resolveThreadQueueRowControls({
           awaitsCompaction,
           busy: busyRunId !== null || resuming,
           canPromoteToSteer: sendNow !== null,
-          canSendNow: workflow?.canSendNow ?? false,
+          canSendNow: !workspaceMissing && (workflow?.canSendNow ?? false),
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           text,

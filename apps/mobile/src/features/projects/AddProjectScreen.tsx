@@ -49,6 +49,7 @@ import {
   appendBrowsePathSegment,
   listedBrowseDirectoryPath,
   inferProjectTitleFromPath,
+  isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@onicode/client-runtime/state/projects";
 import { resolvePastedPath } from "@onicode/shared/path";
@@ -330,9 +331,11 @@ function ProjectPathInput(props: {
   readonly onChangeText: (value: string) => void;
   readonly onSubmit: () => void;
 }) {
+  const gt = useGT();
   return (
     <TextInput
-      className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
+      accessibilityLabel={gt`Folder path`}
+      className="rounded-[24px] px-4 py-0 text-base leading-snug"
       value={props.value}
       onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
       autoCapitalize="none"
@@ -352,8 +355,9 @@ function useBrowsePathInput(
   const environmentId = environment?.environmentId ?? null;
   const environmentBaseDirectory = environment?.baseDirectory ?? null;
   const clonePathCaseSensitive = !isWindowsPlatform(environment?.platform ?? "");
+  const initialDirectory = getAddProjectInitialQuery(environmentBaseDirectory);
   const seedPath = getCloneDestinationPath(
-    getAddProjectInitialQuery(environmentBaseDirectory),
+    isExplicitRelativeProjectPath(initialDirectory) ? "~/" : initialDirectory,
     cloneDirectoryPath,
   );
   // Each host keeps the path last typed or browsed for it, and shows its own default until then,
@@ -1558,14 +1562,25 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   );
 }
 
-export function AddProjectLocalFolderScreen(props: { readonly environmentId?: string | string[] }) {
-  const environment = useEnvironmentFromParam(props.environmentId);
+export type WorkspaceFolderTarget = ScopedThreadRef & {
+  readonly mode: "directory" | "project-directory";
+};
+
+export function AddProjectLocalFolderScreen(props: {
+  readonly environmentId?: string | string[];
+  readonly workspace?: WorkspaceFolderTarget;
+}) {
+  const { workspace } = props;
+  const environment = useEnvironmentFromParam(workspace?.environmentId ?? props.environmentId);
   const canCreateProject = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
   const navigation = useNavigation();
   const createProject = useCreateProject(environment);
+  const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
+    reportFailure: false,
+  });
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(environment);
   const recentFolders = useRecentFolderSearch(environment, pathInput);
@@ -1585,6 +1600,8 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
       }
       return;
     }
+    if (!canCreateProject) return;
+    if (workspace && !canCreateProjectInEnvironment(environment.connectionState)) return;
     setError(null);
     const resolved = resolveAddProjectPath(
       {
@@ -1600,6 +1617,22 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
     }
 
     setIsSubmitting(true);
+    if (workspace !== undefined) {
+      const result = await moveWorkspace({
+        environmentId: workspace.environmentId,
+        input: {
+          threadId: workspace.threadId,
+          target: { type: workspace.mode, path: resolved.path },
+        },
+      });
+      setIsSubmitting(false);
+      if (AsyncResult.isFailure(result)) {
+        setError(errorMessage(Cause.squash(result.cause)));
+      } else if (navigation.isFocused()) {
+        navigation.goBack();
+      }
+      return;
+    }
     const originRoute = getActiveRoute(navigation);
     const lookupPath = resolved.path.startsWith("~")
       ? await resolveHomePath(resolved.path)
@@ -1612,18 +1645,40 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
   };
 
   return (
-    <AddProjectShell title={gt`Local folder`}>
+    <AddProjectShell
+      title={
+        workspace?.mode === "project-directory"
+          ? gt`Change project folder`
+          : workspace?.mode === "directory"
+            ? gt`Choose a workspace folder`
+            : gt`Local folder`
+      }
+    >
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
           {!canCreateProject ? (
-            <ErrorBanner message={gt`This connection cannot add projects.`} />
+            <ErrorBanner
+              message={
+                workspace
+                  ? gt`This connection cannot change threads.`
+                  : gt`This connection cannot add projects.`
+              }
+            />
+          ) : null}
+          {workspace ? (
+            <Text className="text-sm text-foreground-secondary">{environment.label}</Text>
           ) : null}
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
-            label={gt`Add project`}
+            label={workspace ? gt`Use folder` : gt`Add project`}
             disabled={
-              !canCreateProject || isBrowseNavigating || isSubmitting || recentFolders.isSearching
+              !canCreateProject ||
+              isBrowseNavigating ||
+              isSubmitting ||
+              recentFolders.isSearching ||
+              (workspace !== undefined &&
+                !canCreateProjectInEnvironment(environment.connectionState))
             }
             onPress={submitPath}
             loading={isSubmitting}
