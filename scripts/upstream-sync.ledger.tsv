@@ -6004,3 +6004,4 @@ ce6587c9b4	take	fix(web): Gradle build script paths open at the line that follow
 8d0fb4be8a	take	kept effect subpath imports (effect/Cause, effect/Schema) in UsageModelDialog.browser.test.tsx
 11193d8e6f	take	fix(shared): detect model option changes when repeated IDs change precedence (#47083)
 b6ac305e95	take	kept Onicode's shared graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts; ported combining-mark boundary tests (used 3-char br/ prefix to preserve exact cut indices)
+aa6c98f935	take	fix(web): assemble multi-segment JPEG ICC profiles by sequence number when detecting Display P3 (#47086)
