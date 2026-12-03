@@ -236,7 +236,7 @@ function defaultViewMode(path: string | null): FileViewMode {
     (isWorkspaceBrowserPreviewPath(path) ||
       isWorkspaceImagePreviewPath(path) ||
       isVideoPreviewFile(path) ||
-      isAudioPreviewFile(path) ||
+      isAudioPreviewFile(path, Platform.OS) ||
       isEpubPreviewFile(path) ||
       filePreviewDelimiter({ name: path }) !== null)
     ? "preview"
@@ -310,7 +310,7 @@ function FileContent(props: {
   const isBrowserFile = isWorkspaceBrowserPreviewPath(props.relativePath);
   const isImageFile = isWorkspaceImagePreviewPath(props.relativePath);
   const isVideoFile = isVideoPreviewFile(props.relativePath);
-  const isAudioFile = isAudioPreviewFile(props.relativePath);
+  const isAudioFile = isAudioPreviewFile(props.relativePath, Platform.OS);
   const isEpubFile = isEpubPreviewFile(props.relativePath);
   const needsAssetUrl =
     isVideoFile ||
@@ -784,7 +784,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
   const isVideoFile = relativePath !== null && isVideoPreviewFile(relativePath);
-  const isAudioFile = relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath);
+  const isAudioFile =
+    relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath, Platform.OS);
   const isBrowserFile =
     relativePath !== null && !isVideoFile && isWorkspaceBrowserPreviewPath(relativePath);
   const isImageFile =
@@ -813,6 +814,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     relativePath,
     metadataKind: metadata.data?.kind,
     activeMode: resolvedActiveMode,
+    platform: Platform.OS,
   });
   const fileQuery = useEnvironmentQuery(
     canReadFiles &&
