@@ -6349,3 +6349,4 @@ ec008688d9	take	Preserve panelRef + forwardedRightPanelOpen vs activeRightPanelO
 8246c8ffad	take	Drop unused trimAsciiWhitespace import and match Onicode's Unicode ellipsis 'Search refs…' in browser test and scenario
 9a46fb5e67	take	Preserve Onicode's !localChangesChecked guard after taskFolder removal branch in storageCleanup.ts
 6b6e4a5a4a	take	Cleanly ported; close dialog and clean workspaceMoveReply dataset in scenario finally
+ed910cc588	take	Cleanly ported
