@@ -84,6 +84,8 @@ export function WorktreeBaseBranchPicker({
     }),
   );
   const hasNextPage = branches.data?.nextCursor != null;
+  const shown = branches.refs.length;
+  const total = branches.data?.totalCount ?? 0;
   const statusText =
     branches.error ??
     (branches.isLoadingFirstPage
@@ -91,7 +93,13 @@ export function WorktreeBaseBranchPicker({
       : branches.isFetchingNextPage
         ? gt`Loading more refs…`
         : hasNextPage
-          ? gt`${plural({ total: branches.data?.totalCount ?? 0 }, { one: part`Showing ${{ shown: branches.refs.length }} of ${{ total: String(branches.data?.totalCount) }} refs`, other: part`Showing ${{ shown: branches.refs.length }} of ${{ total: String(branches.data?.totalCount) }} refs` })}`
+          ? gt`${plural(
+              { total },
+              {
+                one: part`Showing ${{ shown }} of ${{ total }} refs`,
+                other: part`Showing ${{ shown }} of ${{ total }} refs`,
+              },
+            )}`
           : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
