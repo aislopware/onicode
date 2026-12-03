@@ -1349,7 +1349,7 @@ it("restores a unique stashed image after a duplicate one at the attachment limi
   });
   await using screen = await render(
     <ToastProvider timeout={0}>
-      <RestoreHarness input={queuedEditInput(target, { current: "" })} />
+      <RestoreHarness input={stashInput(target, { current: "" })} />
     </ToastProvider>,
   );
 
