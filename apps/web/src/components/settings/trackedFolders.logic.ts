@@ -2,13 +2,9 @@ import type { ProjectTrackedFolder } from "@onicode/contracts";
 import {
   hasTrailingPathSeparator,
   normalizeTrackedFolderName,
+  resolveProjectPathForDispatch,
 } from "@onicode/client-runtime/state/projects";
-import {
-  fileBasename,
-  isAbsolutePath,
-  normalizeProjectPathForDispatch,
-  workspaceRelativeFilePath,
-} from "@onicode/shared/path";
+import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@onicode/shared/path";
 
 /** Relative to the project folder when inside it, absolute otherwise. */
 export function trackedFolderDisplayPath(path: string, workspaceRoot: string): string {
@@ -24,6 +20,7 @@ export function resolveTrackedFolderInput(input: {
   readonly query: string;
   readonly listedDirectoryPath: string | null;
   readonly exactEntryPath: string | null;
+  readonly platform: string;
 }): ProjectTrackedFolder | null {
   const query = input.query.trim();
   if (query.length === 0) return null;
@@ -35,7 +32,7 @@ export function resolveTrackedFolderInput(input: {
         ? query
         : null);
   if (rawPath === null) return null;
-  const path = normalizeProjectPathForDispatch(rawPath);
+  const path = resolveProjectPathForDispatch(rawPath, null, input.platform);
   const name = normalizeTrackedFolderName(fileBasename(path));
   if (path.length === 0 || name.length === 0) return null;
   return { path, name };
