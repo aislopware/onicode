@@ -6183,3 +6183,4 @@ e75c97e750	take	fix(web): center provider initials in Usage (#47486)
 3fbbc675fc	take	adapted: kept Onicode unformatted failure + useEnvironmentQueryError in pullRequests.ts and adapted scenario to startSecondEnvironment with unpair cleanup
 5d2df9ece6	take	fix(cli): choose browser setup packages under non-English apt locales (#47496)
 da5ae503d8	take	adapted: kept Onicode GT context 'an Onicode server to pick' in WorkflowsPage.tsx
+b69ee0c47a	take	fix(server): retrying worktree cleanup checks a recovered forge again (#47484)
