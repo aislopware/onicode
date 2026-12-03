@@ -5718,3 +5718,4 @@ af284ac21f	take	kept Onicode's draft-only sourceControlProvider check with orEls
 87e2c1b38b	take	fix(client-runtime): a failed opening route no longer ends the shell subscription (#46475)
 4d1ac6e92b	take	kept Onicode's generalized latestContinuation in ThreadManagementService.ts and Orchestrator.ts refactors (startNextQueuedRunAfterCommit, decided, Effect.fnUntraced without parentTaskSyncRetries) while adopting interruptRunFollowingRestart and workflow restart deadline enforcement; added model stub to Workflows.test.ts
 772e3d4d69	take	clean port
+46a13b949d	take	clean port
