@@ -5,6 +5,7 @@ import {
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@onicode/contracts";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -594,6 +595,42 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const resolvedArtifactDirectory = path.resolve(artifactDirectory);
+  // Captures this process saved, by id, with the identity of the file it wrote: the only files
+  // readArtifact will open.
+  const savedArtifacts = new Map<
+    string,
+    { readonly path: string; readonly dev: bigint; readonly ino: bigint; readonly size: bigint }
+  >();
+  // Creates the capture exclusively and takes its identity from the writing handle, so a file
+  // swapped in after the write is never registered. It registers only once that handle closed.
+  const writeSavedArtifact = (
+    id: string,
+    data: Uint8Array,
+    errorContext: PreviewOperationContext & { readonly artifactPath: string },
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(errorContext.artifactPath, { flag: "wx" });
+        yield* file.writeAll(data);
+        return yield* file.stat;
+      }),
+    ).pipe(
+      Effect.mapError((cause) => new PreviewOperationError({ ...errorContext, cause })),
+      // The platform reports a failed close as a defect; the capture may be incomplete.
+      Effect.catchDefect((cause) =>
+        Effect.fail(new PreviewOperationError({ ...errorContext, cause })),
+      ),
+      Effect.map((info) => {
+        if (info.type === "File" && Option.isSome(info.ino)) {
+          savedArtifacts.set(id, {
+            path: errorContext.artifactPath,
+            dev: info.dev,
+            ino: info.ino.value,
+            size: info.size,
+          });
+        }
+      }),
+    );
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   let forwardedKeyboardLayout: ReadonlyMap<string, string> | undefined;
@@ -2905,18 +2942,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* fileSystem.writeFile(artifactPath, data).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PreviewOperationError({
-            operation: "captureScreenshot.writeFile",
-            tabId,
-            webContentsId: wc.id,
-            artifactPath,
-            cause,
-          }),
-      ),
-    );
+    yield* writeSavedArtifact(id, data, {
+      operation: "captureScreenshot.writeFile",
+      tabId,
+      webContentsId: wc.id,
+      artifactPath,
+    });
     return {
       id,
       tabId,
@@ -3714,17 +3745,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* fileSystem.writeFile(artifactPath, data, { flag: "wx" }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PreviewOperationError({
-            operation: "saveRecording.writeFile",
-            tabId,
-            artifactPath,
-            cause,
-          }),
-      ),
-    );
+    yield* writeSavedArtifact(id, data, {
+      operation: "saveRecording.writeFile",
+      tabId,
+      artifactPath,
+    });
     return {
       id,
       tabId,
@@ -3763,6 +3788,68 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             "image/png": new Blob([Uint8Array.from(image.toPNG())], { type: "image/png" }),
           }),
         ]),
+    );
+  });
+
+  const readArtifact = Effect.fn("PreviewManager.readArtifact")(function* (
+    artifactId: string,
+    maxBytes: number,
+  ) {
+    const saved = savedArtifacts.get(artifactId);
+    if (saved === undefined) return yield* new PreviewArtifactUnavailableError({ artifactId });
+    const maxReadBytes = Math.min(maxBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    const errorContext = { operation: "readArtifact", artifactPath: saved.path };
+    // Windows has no no-follow open, so a symlink at the path is refused here; it can still be
+    // swapped in before the open, where the identity check below keeps the read to the saved file.
+    const linkStat = yield* attemptPromise(errorContext, () => NodeFSP.lstat(saved.path));
+    if (linkStat.isSymbolicLink()) {
+      return yield* new PreviewArtifactUnavailableError({ artifactId });
+    }
+    return yield* Effect.acquireUseRelease(
+      attemptPromise(errorContext, () =>
+        NodeFSP.open(
+          saved.path,
+          // Non-blocking so a FIFO swapped in for the capture opens at once and fails the check below.
+          NodeFSP.constants.O_RDONLY |
+            (NodeFSP.constants.O_NOFOLLOW ?? 0) |
+            (NodeFSP.constants.O_NONBLOCK ?? 0),
+        ),
+      ),
+      (handle) =>
+        Effect.gen(function* () {
+          const stat = yield* attemptPromise(errorContext, () => handle.stat({ bigint: true }));
+          // A file swapped in since the save, directly or through a symlinked directory, is another inode.
+          // Normalized like Effect's FileSystem info, which registered the saved file.
+          const sameFile =
+            BigInt.asUintN(64, stat.dev) === saved.dev &&
+            BigInt.asUintN(64, stat.ino) === saved.ino;
+          if (!stat.isFile() || !sameFile) {
+            return yield* new PreviewArtifactUnavailableError({ artifactId });
+          }
+          const size = Number(stat.size);
+          if (size > maxReadBytes) {
+            return yield* new PreviewArtifactTooLargeError({
+              artifactId,
+              sizeBytes: size,
+              maxBytes: maxReadBytes,
+            });
+          }
+          // A capture changed since it was saved is not the capture any more.
+          if (stat.size !== saved.size) {
+            return yield* new PreviewArtifactUnavailableError({ artifactId });
+          }
+          const bytes = new Uint8Array(size);
+          let offset = 0;
+          while (offset < bytes.length) {
+            const { bytesRead } = yield* attemptPromise(errorContext, () =>
+              handle.read(bytes, offset, bytes.length - offset, offset),
+            );
+            if (bytesRead === 0) return yield* new PreviewArtifactUnavailableError({ artifactId });
+            offset += bytesRead;
+          }
+          return bytes;
+        }),
+      (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
     );
   });
 
@@ -3919,6 +4006,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     openPictureInPicture,
     openDevTools,
     pickElement,
+    readArtifact,
     updateAnnotationVoice,
     prepareWebview,
     reapplyZoom,
@@ -4065,6 +4153,24 @@ export class PreviewArtifactPathOutsideDirectoryError extends Schema.TaggedError
   }
 }
 
+export class PreviewArtifactUnavailableError extends Schema.TaggedError<PreviewArtifactUnavailableError>()(
+  "PreviewArtifactUnavailableError",
+  { artifactId: Schema.String },
+) {
+  override get message(): string {
+    return `Preview capture ${this.artifactId} is not a saved capture file`;
+  }
+}
+
+export class PreviewArtifactTooLargeError extends Schema.TaggedError<PreviewArtifactTooLargeError>()(
+  "PreviewArtifactTooLargeError",
+  { artifactId: Schema.String, sizeBytes: Schema.Number, maxBytes: Schema.Number },
+) {
+  override get message(): string {
+    return `Preview capture ${this.artifactId} is ${this.sizeBytes} bytes; the limit is ${this.maxBytes}`;
+  }
+}
+
 export class PreviewArtifactImageLoadError extends Schema.TaggedError<PreviewArtifactImageLoadError>()(
   "PreviewArtifactImageLoadError",
   { artifactPath: Schema.String },
@@ -4102,6 +4208,8 @@ export const PreviewManagerError = Schema.Union([
   PreviewOperationError,
   PreviewArtifactPathOutsideDirectoryError,
   PreviewArtifactImageLoadError,
+  PreviewArtifactUnavailableError,
+  PreviewArtifactTooLargeError,
   PreviewAutomationDevToolsOpenError,
   PreviewAutomationDebuggerAttachedError,
 ]);
@@ -4193,6 +4301,10 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<DesktopPreviewScreenshotArtifact, PreviewManagerError>;
     readonly revealArtifact: (path: string) => Effect.Effect<void, PreviewManagerError>;
     readonly copyArtifactToClipboard: (path: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly readArtifact: (
+      artifactId: string,
+      maxBytes: number,
+    ) => Effect.Effect<Uint8Array, PreviewManagerError>;
     readonly openPictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly closePictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly startRecording: (
@@ -4369,6 +4481,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     captureScreenshot: operations.captureScreenshot,
     revealArtifact: operations.revealArtifact,
     copyArtifactToClipboard: operations.copyArtifactToClipboard,
+    readArtifact: operations.readArtifact,
     openPictureInPicture: operations.openPictureInPicture,
     closePictureInPicture: operations.closePictureInPicture,
     startRecording: operations.startRecording,
