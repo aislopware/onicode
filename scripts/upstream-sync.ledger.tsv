@@ -5921,3 +5921,4 @@ afd9ee2014	take	preserved setLiveEntry/usageAccess in ProviderInstanceRegistry.t
 9f34a54308	take	kept DisplayedPlan parameter in apps/web/src/proposedPlan.ts and passed displayedPlanMarkdown(plan) in proposedPlan.test.ts
 0491050317	take	kept RegistryContext/ThreadDetailsControl in ThreadDetailsPrRows.tsx and items=linkedItems(issues, lines) in ThreadPullRequestsPanel.tsx
 04e071e926	take	fix(shared): invalid HTML tag whitespace no longer switches Markdown previews to source (#46886)
+dd68947f62	take	preserved useEffect/Popover imports and used stashInput(target, ...) in useComposerStash.browser.test.tsx
