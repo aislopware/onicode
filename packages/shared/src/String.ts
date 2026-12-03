@@ -123,11 +123,12 @@ function graphemeAt(text: string, index: number): { start: number; end: number }
   return { start, end };
 }
 
-// Nothing below U+0300 joins the character beside it, except CR LF.
+// Nothing below U+0300 or in the basic Han block joins its neighbor, except CR LF.
+const isSimpleCode = (code: number) => code < 0x300 || (code >= 0x4e00 && code <= 0x9fff);
 const surelySplits = (text: string, index: number) => {
   const before = text.charCodeAt(index - 1);
   const after = text.charCodeAt(index);
-  return before < 0x300 && after < 0x300 && !(before === 13 && after === 10);
+  return isSimpleCode(before) && isSimpleCode(after) && !(before === 13 && after === 10);
 };
 
 /**
