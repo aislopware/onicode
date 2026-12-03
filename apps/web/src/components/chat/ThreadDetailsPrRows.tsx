@@ -1,5 +1,4 @@
 import { RegistryContext } from "@effect/atom-react";
-import { pipe } from "effect/Function";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import type {
   EnvironmentId,
@@ -14,7 +13,6 @@ import {
   pullRequestListLines,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
-  visibleThreadPullRequests,
 } from "@onicode/client-runtime/thread-pull-requests";
 import { T, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "~/icons";
@@ -140,7 +138,7 @@ function ThreadDetailsPrRows({
   const rest =
     currentLink === null
       ? []
-      : pipe(visibleThreadPullRequests(links), resolveThreadPullRequestChains, pullRequestListLines)
+      : pullRequestListLines(resolveThreadPullRequestChains(links))
           .map((line) => line.link)
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
   if (rest.length === 0) return currentRow;
