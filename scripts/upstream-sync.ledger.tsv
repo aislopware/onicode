@@ -6098,3 +6098,4 @@ a3ec5c2e55	take	kept oni_background_wait/Onicode branding and recomputed agentCo
 71f2b6a06f	take	wrapped finishImageCompression in finally in late-file-pick-keeps-focus-in-current-thread.e2e.ts
 a0d15a07fe	take	adopted upstream selection + git commit --dry-run --only over manual isSelected loop in GitVcsDriverCore.ts
 d1651a4543	take	preserved Onicode PR-link startup test alongside new stash-leave test in ChatView.browser.test.tsx
+f12298a646	take	fix(web): keep focus in image preview after saving a drawing (#47305)

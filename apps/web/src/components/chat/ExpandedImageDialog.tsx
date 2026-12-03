@@ -197,8 +197,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const { canSave } = mediaActions;
 
   const exitEdit = () => {
-    setEditing(false);
-    setEditStatus({ dirty: false, saving: false });
+    // Commit saving: false before focusing so the draw button is enabled in the DOM.
+    flushSync(() => {
+      setEditing(false);
+      setEditStatus({ dirty: false, saving: false });
+    });
     editButtonRef.current?.focus({ preventScroll: true });
   };
   // The overlay draws on the fitted image, so the zoom controls must read fitted too.
