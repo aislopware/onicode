@@ -14,6 +14,7 @@ import {
   githubHeadingSlug,
   joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  markdownFlowLineLookup,
   markdownHeadingPiece,
   prepareMarkdownChunk,
   splitMarkdown,
@@ -1119,6 +1120,12 @@ describe("withMarkdownDefinitions", () => {
     ["a wrapped label with an inline destination", "[release\nnotes]: /first", "/first", ""],
     ["a wrapped label with a next-line destination", "[release\nnotes]:\n  /first", "/first", ""],
     [
+      "a definition after indented code",
+      "    [release notes]: /example\n[release notes]: /first",
+      "/first",
+      "",
+    ],
+    [
       "a title on the next line of the preceding definition",
       '[other]: /other\n  "Other"\n[release notes]: /first',
       "/first",
@@ -1143,6 +1150,12 @@ describe("withMarkdownDefinitions", () => {
     const rendered = html(withMarkdownDefinitions(chunks[1]!.text, definitions));
     expect(rendered).toContain(`href="${href}"`);
     if (title) expect(rendered).toContain(title);
+  });
+
+  it("ignores definitions after a paragraph continuation and keeps large indented code lookup", () => {
+    expect(splitMarkdown("[a]: /u\n    bar\n[b]: /v").definitions).toBe("[a]: /u");
+    const largeCode = `\t${"a".repeat(17_000)}\n\t~~~\n\nhttps://example.com/demo.mp4`;
+    expect(markdownFlowLineLookup(largeCode)(2)).toBe("indented-code");
   });
 
   it("shares a wrapped label at the Markdown length limit with an escaped bracket", () => {
