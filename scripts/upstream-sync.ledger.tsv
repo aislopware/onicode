@@ -5935,3 +5935,4 @@ b5c30ad04a	take	fix(web): closing an editor during a failing autosave retries th
 e46ce4e732	take	fix(web): going back from an archive file keeps the file list (#46910)
 d4ee64c827	take	preserved Error|null, flex min-h-full flex-col wrapper, and closePdf(task) in PdfViewer.tsx while adding setRetrying(true) on retry
 ac11549567	take	fix(web): keep IME Enter from committing a snooze duration (#46939)
+6baa47d7d4	take	fix(client-runtime): preserve repeated JSON keys in displayed tool output (#46934)
