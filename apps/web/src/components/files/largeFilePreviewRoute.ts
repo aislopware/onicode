@@ -6,17 +6,19 @@ import { hasLineLongerThan, MAX_SHOWN_LINE_CHARS } from "./shownText";
 // Pierre keeps every token of a highlighted file in memory: a 320k-line log took about 280 MB.
 export const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
-export function countNewlines(text: string): number {
+export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
-    lines += 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 13 || (code === 10 && !prevCr)) lines += 1;
+    prevCr = code === 13;
   }
   return lines;
 }
 
 /** Estimates the whole file's lines from the first megabyte's density. */
 export function estimatedLines(preview: string, sizeBytes: number): number {
-  const lines = countNewlines(preview) + 1;
+  const lines = countLineBreaks(preview) + 1;
   return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
@@ -69,7 +71,7 @@ export function highlightsLargeFile(estimatedLines: number, file: ShownFileText)
 /** Whether a line link can be revealed now, rather than clamped to the last line shown so far. */
 export function largeFileRevealReady(revealLine: number | null, file: ShownFileText): boolean {
   if (revealLine === null || file.done) return true;
-  // The preview's last line can be cut short; a streaming swap ends at a newline.
-  const wholeLines = file.lines === null ? countNewlines(file.text) : file.lines - 1;
+  // The preview's last line can be cut short; a streaming swap ends at a line break.
+  const wholeLines = file.lines === null ? countLineBreaks(file.text) : file.lines - 1;
   return revealLine <= wholeLines;
 }

@@ -14,7 +14,7 @@ import { useEffect } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 
-import { countNewlines, type ShownFileText } from "./largeFilePreviewRoute";
+import { countLineBreaks, type ShownFileText } from "./largeFilePreviewRoute";
 import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
 import { hasLineLongerThan, MAX_SHOWN_LINE_CHARS } from "./shownText";
 
@@ -26,6 +26,7 @@ const RECENT_FILE_TTL_MS = 60_000;
 interface Downloaded {
   readonly text: string;
   readonly lines: number;
+  readonly cr: boolean;
 }
 
 // Past this the main thread cannot hold the text. Past the line cap it still downloads, so the
@@ -65,8 +66,12 @@ export const downloadText = (src: string) =>
     Stream.unwrap,
     decodeTextFatally,
     Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1 }),
-      (file, chunk) => ({ text: file.text + chunk, lines: file.lines + countNewlines(chunk) }),
+      (): Downloaded => ({ text: "", lines: 1, cr: false }),
+      (file, chunk) => ({
+        text: file.text + chunk,
+        lines: file.lines + countLineBreaks(chunk, file.cr),
+        cr: chunk ? chunk.endsWith("\r") : file.cr,
+      }),
     ),
     Stream.takeUntil(tooLarge),
     Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
@@ -104,7 +109,7 @@ export function useFullFileRevealWait(src: string, line: number | null) {
  */
 export function nextShownFileText(
   previous: FullFileText | null,
-  file: Downloaded,
+  file: Pick<Downloaded, "text" | "lines">,
   done: boolean,
   waitingLine: number | null = null,
 ): FullFileText | null {
@@ -112,7 +117,10 @@ export function nextShownFileText(
     return { ...file, done, longLine: hasLineLongerThan(file.text, MAX_SHOWN_LINE_CHARS) };
   }
   if (file.lines > RENDERED_MAX_LINES) return previous;
-  const text = file.text.slice(0, file.text.lastIndexOf("\n") + 1);
+  const text = file.text.slice(
+    0,
+    Math.max(file.text.lastIndexOf("\n"), file.text.lastIndexOf("\r")) + 1,
+  );
   // A streaming swap's whole lines are all of its newlines.
   const bringsWaitingLine =
     waitingLine !== null &&
