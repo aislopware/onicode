@@ -48,7 +48,7 @@ test(
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
         yield* client["server.reportClientActivity"]({
           clientId: "second-project-view",
-          clientKind: "web",
+          clientKind: "desktop-renderer",
           visible: true,
           focused: true,
           recentlyInteracted: true,
