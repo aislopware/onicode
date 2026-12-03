@@ -6054,3 +6054,4 @@ b4b58d231c	take	ported GT v12 upgrade; dropped Onicode-versioned GT patches, ada
 25570095d6	take	renumbered migration 125 to 137_WorkflowRunReferenceLookup.ts and merged docs/user/workflows.md
 cd6d356e9e	take	merged codeRanges(unclosed) preserving oni-context: scheme and per-mode cache in composerContextReferences.ts
 2372ad71fa	take	fix(server): restore missing worktrees before queueing auto fresh-context or output-schema sends (#47169)
+06d024e5be	take	merged useChatShortcuts.browser.test.tsx keeping Onicode side-chat context test and @onicode imports
