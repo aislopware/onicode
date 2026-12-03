@@ -6246,3 +6246,4 @@ a106061785	take	ported cleanly; preserved shortcut context wiring and composerEd
 6e3ec8677e	take	fix(server): reopened repository rows show current change counts (#47614)
 9b419ae7f4	take	ported cleanly; kept @onicode/* package import scopes in diff file action modules
 297b9cc2df	take	fix(server): DOCX extraction ignores indentation between formatting runs (#47718)
+29a137a4b9	take	adapted: keep Onicode capturing-element test in dispatcher.browser.test.ts and update Sidebar import
