@@ -5761,3 +5761,4 @@ adf6562ced	take	clean port
 4bc422f01a	take	kept desktop-only wording in docs/user/appearance.md, debounced previewCss + collection preservation in ThemeEditorPanel.tsx, ONICODE_CODE_LIGHT_THEME_COLORS in themeBackground.test.ts; extracted leaf apps/web/src/themeSyntaxState.ts to break diffRendering->themePalette->state/server->composerDraftStore->diffRendering import cycle
 4230a155b5	take	clean port
 ff548acc95	take	clean port
+42f4bcf63f	take	clean port
