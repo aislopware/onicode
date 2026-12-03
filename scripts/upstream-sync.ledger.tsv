@@ -5887,3 +5887,4 @@ e1fe44d211	take	fix(shared): palette search finds stroke letters by their plain 
 e9da1b0920	take	added self-stretch while keeping transition-opacity omitted on SidebarThreadRow hover actions span
 aa6a485a50	take	kept Onicode's unreadableMcpServers helpers in serverSettings.ts and applied readInstanceBinaryPaths inside loadSettingsFromDisk
 2a8b392b95	take	updated existing 988358208ad49792 entries in place in pl.json and ru.json without duplicating keys
+4c329750ba	skip	already fixed in Onicode: apps/web/test/browserSetup.ts:21-36 already clears localStorage, sessionStorage, indexedDB, and caches before each browser test file (kept Onicode's broader cleanup)
