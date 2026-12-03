@@ -6136,3 +6136,4 @@ a19eab9507	take	adapted: kept Onicode nested-Map + dual-invalidation pullRequest
 b43b668be3	take	adapted: kept bounded LRU markdownExtensions alongside pullRequestFootnoteExtensions WeakMap
 0da2e6319a	take	adapted: kept border-border styling while changing onPointerDown to onPointerDownCapture in ThreadTerminalDrawer.tsx
 f58b9a504c	take	fix(desktop): browser downloads no longer go missing from Downloads (#47366)
+d0efc66a0e	take	fix(web): returning to Diff keeps the repository of the selected commit (#47399)
