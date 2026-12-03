@@ -6328,3 +6328,4 @@ c9e231cdf3	take	fix(contracts): preserve literal text in preview_wait_for (#4778
 baf8956263	take	fix(provider-core): offer npm updates for a native Windows binary in a global npm install (#47850)
 fb85642e74	take	fix(contracts): keep the exact parent path in filesystem browse results (kept PositiveInt import; FilesystemBrowseResult.parentPath already NonBlankString)
 c5ad70ec33	take	fix(preview): streamed remote browser tabs no longer cap at one frame per round trip or 10 fps (#47794)
+8e50a53372	take	fix(server): reused PR worktrees without a head ref no longer follow an unrelated nested upstream branch (#47799)
