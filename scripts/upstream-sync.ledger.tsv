@@ -6216,3 +6216,4 @@ eff4756384	take	test(web): tooltip fade test waits for the fade-in before it scr
 6f2838cb26	take	adapted: kept Onicode waitForPeer option in environment unlink command
 d75aa2aa2e	take	fix(mcp): keep preview error text valid at the character limit (#47559)
 267d1b3d8b	take	adapted: merged requireDivergence (refusing disappeared/renamed branch) with Onicode pruned-upstream and divergenceUnknown handling in GitVcsDriverCore.ts
+f0b8fd2658	take	adapted: replace chipOnFoldRow with upstream chipCarried/worktreeSetupCardMode while preserving ThreadFeed

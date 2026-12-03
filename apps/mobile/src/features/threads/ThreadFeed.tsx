@@ -4541,7 +4541,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               {...props.worktreeSetup}
               detailsOpen={setupDetailsOpen}
               onOpenDetails={openSetupDetails}
-              chipOnFoldRow={setupFoldRowId !== null}
+              chipCarried={setupFoldRowId !== null}
             />
           ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
             <WorktreePreparingHeader />
@@ -4658,7 +4658,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                       {...props.worktreeSetup}
                       detailsOpen={setupDetailsOpen}
                       onOpenDetails={openSetupDetails}
-                      chipOnFoldRow={setupFoldRowId !== null}
+                      chipCarried={setupFoldRowId !== null}
                     />
                   ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
                     <WorktreePreparingHeader />
