@@ -6337,3 +6337,4 @@ c670bedae6	take	fix(server): event-log pruning no longer rereads every command r
 7f08ea65b3	take	fix(contracts): allow valid deep directories in filesystem.browse (#47817)
 69155fccd4	take	Cleanly ported; clean worktreeFoldersRead dataset attribute in scenario finally
 7f24a38cf2	take	Keep Onicode's useAssetUrlState + props.saving/onSave in LargeFileActions and await using setup() in test
+9b6695525c	take	fix(speech): keep literal paths when linking an existing voice model (#47814)
