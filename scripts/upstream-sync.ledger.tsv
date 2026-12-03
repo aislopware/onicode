@@ -5804,3 +5804,4 @@ a7256d6823	take	clean port
 4eac693d82	take	merged imports in projects.test.ts keeping findProjectByPath and listedBrowseDirectoryPath
 c3ceff560c	take	kept Onicode's odfCommonStyles and addOdfStyles in extendedDocumentPreview.ts while adding odfStyleMarks; swapped JSZip to TestArchive in FilePreviewPanel.test.ts
 eec16a099a	take	clean port
+14b32cce64	take	clean port of WorkflowDefinitionEditor.tsx and desktop e2e scenario (will verify standalone + chained in Wave 1 gate)
