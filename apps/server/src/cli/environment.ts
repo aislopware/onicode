@@ -296,6 +296,7 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ...authLocationFlags,
   environmentId: Argument.String("environment-id").pipe(
     Argument.withDescription("The linked environment's id, from `onicode environment list`."),
+    Argument.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
   ),
 }).pipe(
   Command.withDescription(
@@ -305,7 +306,7 @@ const environmentUnlinkCommand = Command.make("unlink", {
     runWithPeerLinks(flags, (links) =>
       Effect.gen(function* () {
         const { removed, endedThere } = yield* links.unlink(
-          EnvironmentId.make(flags.environmentId),
+          flags.environmentId,
           // This process exits after the command, which would cut a revocation still under way.
           { waitForPeer: true },
         );
