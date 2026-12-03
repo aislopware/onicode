@@ -5878,3 +5878,4 @@ abf106f196	take	fix(server): suppress prompt suggestions that repeat prompts wit
 307fa3171b	take	kept fflate import (no JSZip) alongside node:zlib in binaryPreview.worker.test.ts
 27cf2cfc58	take	fix(web): disable empty panel shortcuts as it closes (#46794)
 b2e8e1613a	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive instead of JSZip
+d65936e8a9	take	kept Onicode's icon-sm Add panel surface button in RightPanelTabs.tsx; changed Control+p to ControlOrMeta+p in side-panel-scroll-arrows-hide-when-tabs-fit.e2e.ts for macOS Electron
