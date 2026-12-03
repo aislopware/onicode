@@ -163,6 +163,7 @@ import {
   serializeRenderedMarkdownFragment,
 } from "../markdown-clipboard";
 import { AudioPreview } from "./files/AudioPreview";
+import { InlineAudioPreview } from "./files/InlineAudioPreview";
 
 it("keeps compact audio playback loaded across signed URL renewals", async () => {
   const original =
@@ -184,6 +185,29 @@ it("keeps compact audio playback loaded across signed URL renewals", async () =>
   await screen.rerender(preview(renewed, "clip-v2"));
   expect(screen.container.querySelector("audio")).not.toBe(audio);
   expect(screen.container.querySelector("audio")?.getAttribute("src")).toBe(renewed);
+});
+
+it("renders unplayable inline and Markdown audio as a file chip instead of a broken player", async () => {
+  setup();
+  const onOpen = vi.fn();
+  await using directChip = await render(
+    <InlineAudioPreview name="speech.aiff" src="https://example.com/speech.aiff" onOpen={onOpen} />,
+  );
+  expect(directChip.container.querySelector("audio")).toBeNull();
+  const openButton = directChip.getByRole("button", { name: "Preview speech.aiff" });
+  await expect.element(openButton).toBeVisible();
+  await userEvent.click(openButton);
+  expect(onOpen).toHaveBeenCalledOnce();
+
+  await using markdownDirect = await renderText("![speech](https://example.com/speech.aiff)");
+  expect(markdownDirect.container.querySelector("audio")).toBeNull();
+  await expect
+    .element(markdownDirect.getByRole("link", { name: "Open speech.aiff" }))
+    .toHaveAttribute("href", "https://example.com/speech.aiff");
+
+  await using markdownWorkspace = await renderText("![speech](speech.aiff)");
+  expect(markdownWorkspace.container.querySelector("audio")).toBeNull();
+  await expect.element(markdownWorkspace.getByText("speech.aiff")).toBeVisible();
 });
 
 function setup() {
