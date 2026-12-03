@@ -846,11 +846,17 @@ export const make = Effect.gen(function* () {
         ...(reused ? { statusDetails: reused.details } : {}),
       },
     );
+    const previousRefsRevision = (yield* getCachedStatus(cwd))?.remote?.value?.refsRevision;
+    // Lets open branch pickers reload once a background fetch has moved refs.
+    const refsRevision = poll?.refsGeneration ?? previousRefsRevision;
     let value: VcsStatusRemoteResult | null = null;
     let divergenceUnknown = false;
     if (read !== null) {
       const { divergenceUnknown: unknown, ...remote } = read;
-      value = remote;
+      value = {
+        ...remote,
+        ...(refsRevision === undefined ? {} : { refsRevision }),
+      };
       divergenceUnknown = unknown === true;
     }
     const currentBranch = yield* workflow.currentBranch(cwd);
