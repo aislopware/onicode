@@ -5934,3 +5934,4 @@ b5c30ad04a	take	fix(web): closing an editor during a failing autosave retries th
 75a1642c41	take	clean take; preserved <oni_code_instructions> in fx_transcript.ndjson and existing imports in testkit/fixtures/index.ts
 e46ce4e732	take	fix(web): going back from an archive file keeps the file list (#46910)
 d4ee64c827	take	preserved Error|null, flex min-h-full flex-col wrapper, and closePdf(task) in PdfViewer.tsx while adding setRetrying(true) on retry
+ac11549567	take	fix(web): keep IME Enter from committing a snooze duration (#46939)
