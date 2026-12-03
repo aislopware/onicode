@@ -5849,3 +5849,4 @@ e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMc
 7cf74465f2	take	fix(mobile): let Usage filter an environment whose ID is all (#46736)
 1636cca4fb	take	fix(web): let Enter exit code blocks with CRLF blank lines (#46747)
 47e9e6bf71	take	fix(shared): render insight callouts after a leading byte-order mark (#46748)
+bdda9cec07	take	wrapped planForwardNavigation in useStableCallback to preserve Onicode's sidebar thread-switch render isolation (avoiding full-list re-render when routeThreadKey/routeRowThreadKey change); merged Sidebar.browser.test.tsx imports
