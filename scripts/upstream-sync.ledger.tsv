@@ -5889,3 +5889,4 @@ aa6a485a50	take	kept Onicode's unreadableMcpServers helpers in serverSettings.ts
 2a8b392b95	take	updated existing 988358208ad49792 entries in place in pl.json and ru.json without duplicating keys
 4c329750ba	skip	already fixed in Onicode: apps/web/test/browserSetup.ts:21-36 already clears localStorage, sessionStorage, indexedDB, and caches before each browser test file (kept Onicode's broader cleanup)
 5940790129	take	fix(client-runtime): refresh Uncommitted when changed files swap at equal totals (#46828)
+86d1ea67ba	take	fix(web): say one rotated log when cleanup removes one file (#46822)
