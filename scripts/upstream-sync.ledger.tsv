@@ -5882,3 +5882,4 @@ d65936e8a9	take	kept Onicode's icon-sm Add panel surface button in RightPanelTab
 a9daa0ba8e	take	fix(web): right-panel shortcuts ignore presses while a menu or dialog is open (#46781)
 41a10792f4	take	fix(shared): count Vitest type-test files as tests in diffs (#46808)
 e1fe44d211	take	fix(shared): palette search finds stroke letters by their plain look-alike (#46811)
+35b6c5fd3c	take	resolved usePullRequestActions.browser.test.tsx conflict and adapted Unicode ellipsis in PR checkout toast test assertions
