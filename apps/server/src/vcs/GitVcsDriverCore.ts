@@ -3193,6 +3193,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     refreshUpstream: boolean,
     includeAheadOfDefault = true,
+    requireDivergence = false,
   ) {
     const branchResult = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.statusDetailsRemote.branch",
@@ -3255,11 +3256,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ignoreCause({ log: true }),
       );
     }
-    // A checkout during the fetch moves HEAD, so the rest reads the branch read above.
-    const branchHead = headRef.startsWith("refs/") ? headRef : "HEAD";
+    // Name the branch read above, so a checkout that moves meanwhile cannot swap in another
+    // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
+    const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
+    const branchHead = statusBranch ? headRef : "HEAD";
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
     const currentUpstreamRef =
-      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd, branch ?? undefined);
+      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -3273,7 +3276,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const divergence = yield* executeGit(
         "GitVcsDriver.statusDetailsRemote.divergence",
         cwd,
-        ["rev-list", "--left-right", "--count", `${branchHead}...${branch ?? ""}@{upstream}`],
+        [
+          "rev-list",
+          "--left-right",
+          "--count",
+          statusBranch ? `${headRef}...${statusBranch}@{upstream}` : "HEAD...@{upstream}",
+        ],
         { allowNonZeroExit: true },
       );
       if (divergence.exitCode === 0) {
@@ -3282,7 +3290,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const parsedBehind = Number.parseInt(behindRaw ?? "0", 10);
         aheadCount = Number.isFinite(parsedAhead) ? Math.max(0, parsedAhead) : 0;
         behindCount = Number.isFinite(parsedBehind) ? Math.max(0, parsedBehind) : 0;
-      } else if ((yield* readCurrentUpstreamRef(cwd, branch ?? undefined)) === null) {
+      } else if (
+        requireDivergence &&
+        statusBranch !== undefined &&
+        (yield* executeGit(
+          "GitVcsDriver.statusDetailsRemote.verifyBranch",
+          cwd,
+          ["rev-parse", "--verify", "--quiet", headRef],
+          { allowNonZeroExit: true },
+        )).exitCode !== 0
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.statusDetailsRemote.divergence",
+            cwd,
+            args: ["rev-list", "--left-right", "--count"],
+          }),
+          detail: `Could not compare ${branch ?? "HEAD"} with ${upstreamRef}.`,
+          exitCode: divergence.exitCode,
+          stdoutLength: divergence.stdout.length,
+          stderrLength: divergence.stderr.length,
+        });
+      } else if ((yield* readCurrentUpstreamRef(cwd, statusBranch)) === null) {
         // A fetch pruned the upstream after it was read; zero counts would read as up to date.
         upstreamRef = null;
       } else {
@@ -4687,7 +4716,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(function* (cwd, fallbackBranch, options) {
     // Refresh first so the branch, upstream and divergence reads below stay close together.
     yield* refreshStatusUpstream(cwd);
-    const details = yield* readStatusDetailsRemote(cwd, false, false);
+    const details = yield* readStatusDetailsRemote(cwd, false, false, true);
     if (options?.expectedBranch !== undefined && details.branch !== options.expectedBranch) {
       return yield* new GitCommandError({
         ...gitCommandContext({
