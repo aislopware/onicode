@@ -1551,8 +1551,11 @@ function TerminalSidebarGroup({
           return (
             <div
               key={terminalId}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
+              }}
               className={cn(
-                "group/tab relative flex h-6 w-full items-center gap-1 rounded-md pr-2 pl-1.5 text-xs",
+                "group/tab relative flex h-6 w-full cursor-pointer items-center gap-1 rounded-md pl-1.5 text-xs",
                 isActive
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -1562,7 +1565,7 @@ function TerminalSidebarGroup({
               <button
                 type="button"
                 className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left",
+                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left",
                   canOperateTerminal && "panel-tab-label",
                 )}
                 onClick={() => onActiveTerminalChange(terminalId)}

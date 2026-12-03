@@ -1143,7 +1143,7 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="panel-tab-label flex min-w-0 flex-1 cursor-pointer items-center outline-none"
+              className="flex min-w-0 flex-1 cursor-pointer items-center outline-none before:absolute before:-inset-px before:-z-10 before:rounded-(--control-radius)"
               aria-pressed={props.active || props.selected}
               aria-label={
                 sideChatState === null
@@ -1155,7 +1155,7 @@ function RightPanelTab(
               }
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
-              <span className="truncate">{title}</span>
+              <span className="panel-tab-label min-w-0 flex-1 truncate text-left">{title}</span>
             </button>
           }
           label={
@@ -1195,7 +1195,7 @@ function RightPanelTab(
       style={{ transform: translation, transition }}
       className={cn(
         panelTabVariants({ active: props.active, selected: props.selected }),
-        "group/tab max-w-40 min-w-18 gap-1.5 pr-2.5 pl-2 motion-reduce:transition-[color,background-color]!",
+        "group/tab isolate max-w-40 min-w-18 cursor-pointer gap-1.5 pr-2.5 pl-2 motion-reduce:transition-[color,background-color]!",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.selected &&
           !isDragging &&
