@@ -650,9 +650,20 @@ function normalizeLoneCarriageReturns(text: string): string {
 
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  let masked = "";
+  let copied = 0;
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, start, end) => {
+      masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
+      copied = end;
+    });
+  }
   const spans: string[] = [];
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, _start, code) => {
-    if (!code) collectLineCodeSpans(line, spans);
+  const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) return;
+    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
   });
   return spans;
 }
@@ -943,11 +954,9 @@ function blankCodeBlocks(text: string): { markdown: string; blocks: number[] } {
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block end closes its labels.
-export function extractMarkdownLinkHrefs(text: string): string[] {
-  // Runs on every streamed chunk; without a label there is nothing to scan.
-  if (!text.includes("[")) return [];
-  const { markdown, blocks } = blankCodeBlocks(normalizeLoneCarriageReturns(text));
-  const hrefs: string[] = [];
+function visitLinkTails(text: string, visit: (href: string, from: number, to: number) => void) {
+  if (!text.includes("[")) return;
+  const { markdown, blocks } = blankCodeBlocks(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, new RegExp(PARAGRAPH_END, "g"));
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -990,9 +999,18 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      if (href) hrefs.push(href);
+      visit(href, match.index + 1, destination.end);
     }
   }
+}
+
+export function extractMarkdownLinkHrefs(text: string): string[] {
+  // Runs on every streamed chunk; without a label there is nothing to scan.
+  if (!text.includes("[")) return [];
+  const hrefs: string[] = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href) => {
+    if (href) hrefs.push(href);
+  });
   return hrefs;
 }
 
