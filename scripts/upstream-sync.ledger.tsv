@@ -5798,3 +5798,4 @@ c246a87a55	take	clean port
 99d0fc3c4a	take	clean port
 cccd989557	take	kept Onicode's composerEditorRef.current?.isInert() alongside upstream's context-menu/dialog/sheet guards in useComposerStash.ts; adapted test to use stashInput and stub isInert: () => false
 0d0c744248	take	clean port
+a7256d6823	take	clean port
