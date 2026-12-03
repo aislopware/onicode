@@ -6187,3 +6187,4 @@ b69ee0c47a	take	fix(server): retrying worktree cleanup checks a recovered forge 
 7dda56fd5f	take	fix(shared): don't highlight ignored commit SHA substrings in search excerpts (#47507)
 3ad8847ad8	take	fix(client-runtime): stop parsing POSIX shell options after a lone dash in command labels (#47493)
 0353e276be	take	adapted: kept Onicode's full footnote state isolation in extendedDocumentPreview.ts and merged all RTF footnote tests
+630ca968b9	take	fix(server): stopping Onicode mid review guide fetch no longer leaves a Git ref behind (#47516)
