@@ -6086,3 +6086,4 @@ e597032f90	take	fix(web): branch picker shortcut closes open popups before openi
 909351f92e	take	fix(web): use the first nonblank line as the CSV preview header (#47254)
 fe0a64883c	take	merged auxclick assertion onto pageLink(4) in PdfViewer.browser.test.tsx
 50b07ed8c5	take	fix(web): warn about an invalid keybindings file present at startup (#47263)
+bb77349e6d	take	fix(web): code in a reopened draft keeps its syntax colors (#47272)
