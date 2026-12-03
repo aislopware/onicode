@@ -293,6 +293,10 @@ function PdfPage(props: {
                   event.preventDefault();
                   props.onPageLink(link);
                 }}
+                onAuxClick={(event) => {
+                  // Middle-clicking an <a> skips onClick and would open #page=N in a new app tab.
+                  if (event.button === 1) event.preventDefault();
+                }}
               />
             );
           })}

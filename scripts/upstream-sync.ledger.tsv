@@ -6084,3 +6084,4 @@ bba81027ff	take	retargeted @effect/platform-node-shared proxyProcess stdio patch
 141853beda	take	fix(mobile): remember model effort when the picker saves (#47229)
 e597032f90	take	fix(web): branch picker shortcut closes open popups before opening (#47260)
 909351f92e	take	fix(web): use the first nonblank line as the CSV preview header (#47254)
+fe0a64883c	take	merged auxclick assertion onto pageLink(4) in PdfViewer.browser.test.tsx

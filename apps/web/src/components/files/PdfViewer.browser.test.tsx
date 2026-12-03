@@ -505,7 +505,11 @@ it("follows a link to a point on another page and reads links once across a zoom
     await expect.element(screen.getByText("7 / 7 pages")).toBeVisible();
     region.scrollTop = 0;
     await expect.element(screen.getByText("1 / 7 pages")).toBeVisible();
-    (await pageLink(4)).click();
+    const internal = await pageLink(4);
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    internal.dispatchEvent(middle);
+    expect(middle.defaultPrevented).toBe(true);
+    internal.click();
     await expect.element(screen.getByText("4 / 7 pages")).toBeVisible();
     await vi.waitFor(() => {
       const target = region.querySelector('canvas[aria-label="Page 4"]')!.getBoundingClientRect();
