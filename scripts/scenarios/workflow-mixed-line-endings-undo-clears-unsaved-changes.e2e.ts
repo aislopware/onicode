@@ -21,7 +21,7 @@ test(
       runPromise(
         Effect.gen(function* () {
           const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
-          previous ??= (yield* client["server.getSettings"]({})).workflowsEnabled;
+          previous ??= (yield* client["server.getConfig"]({})).settings.workflowsEnabled;
           yield* client["server.updateSettings"]({ patch: { workflowsEnabled: enabled } });
         }).pipe(Effect.scoped),
       );

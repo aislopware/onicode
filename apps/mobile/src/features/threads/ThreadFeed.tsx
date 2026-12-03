@@ -4123,18 +4123,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
-  const gapSeamsByRow = historyGapSeamsByRow(props.historyControls?.gaps, groupedFeed, (row) =>
-    row.type === "pending-fold" ? undefined : feedEntryHistoryEndOrdinal(row),
+  const { gapSeamsByRow, gapRowsKey, footerGapSeams } = deriveGapSeams(
+    props.historyControls?.gaps,
+    groupedFeed,
   );
-  const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const listExtraData = { appearance: listAppearanceData, gapRowsKey, setupFoldRowId };
   const onLoadGap = props.historyControls?.onLoadGap;
-  const gapControls = (rowId: string | null) =>
-    onLoadGap
-      ? gapSeamsByRow
-          .get(rowId)
-          ?.map((seam) => <ThreadFeedGapControl key={seam} onLoad={() => onLoadGap(seam)} />)
-      : null;
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -4468,7 +4462,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         workspaceRoot={props.workspaceRoot}
       >
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
-          {gapControls(info.item.id)}
+          {onLoadGap ? (
+            <ThreadFeedGapControls seams={gapSeamsByRow.get(info.item.id)} onLoadGap={onLoadGap} />
+          ) : null}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
           info.item.message.projectedItem.item.freshContext ? (
@@ -4676,9 +4672,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 </>
               }
               ListFooterComponent={
-                props.pendingHandoff || props.statusLines?.length || gapSeamsByRow.has(null) ? (
+                props.pendingHandoff ||
+                props.statusLines?.length ||
+                footerGapSeams !== undefined ? (
                   <>
-                    {gapControls(null)}
+                    {onLoadGap ? (
+                      <ThreadFeedGapControls seams={footerGapSeams} onLoadGap={onLoadGap} />
+                    ) : null}
                     {props.pendingHandoff ? (
                       <ThreadHandoffDivider
                         environmentId={props.environmentId}
@@ -4738,6 +4738,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     </WorkspacePreparationRetryRunsContext>
   );
 });
+
+function deriveGapSeams(
+  gaps: ReadonlyArray<ThreadHistoryGapSeam> | undefined,
+  groupedFeed: ReadonlyArray<GroupedThreadFeedRow>,
+) {
+  const gapSeamsByRow = historyGapSeamsByRow(gaps, groupedFeed, (row) =>
+    row.type === "pending-fold" ? undefined : feedEntryHistoryEndOrdinal(row),
+  );
+  const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
+  const footerGapSeams = gapSeamsByRow.get(null);
+  return { gapSeamsByRow, gapRowsKey, footerGapSeams };
+}
+
+function ThreadFeedGapControls(props: {
+  readonly seams: ReadonlyArray<string> | undefined;
+  readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
+}) {
+  if (!props.seams?.length) return null;
+  return (
+    <>
+      {props.seams.map((seam) => (
+        <ThreadFeedGapControl key={seam} onLoad={() => props.onLoadGap(seam)} />
+      ))}
+    </>
+  );
+}
 
 function ThreadFeedGapControl(props: { onLoad: () => Promise<unknown> }) {
   const gt = useGT();

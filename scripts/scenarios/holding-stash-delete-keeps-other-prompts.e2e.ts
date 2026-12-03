@@ -56,6 +56,7 @@ test(
         localStorage.setItem(key, JSON.stringify({ version: 2, state: { entries: [] } }));
         window.dispatchEvent(new StorageEvent("storage", { key }));
         localStorage.removeItem(key);
+        return null;
       });
     }
   },
