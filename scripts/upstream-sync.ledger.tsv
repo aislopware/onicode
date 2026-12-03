@@ -6170,3 +6170,4 @@ d03f33c777	take	fix(web): the pull request label picker applies alongside a type
 0adaffcaa6	take	fix(web): keep focus in retention days input after Enter (#47473)
 8d1f3d46dc	take	fix(web): use singular wording when closing one pull request fails in a batch (#47464)
 e085342cca	take	fix(shared): thread search keeps the PR title when a branch PR is linked through a comment or files-tab URL (#47471)
+51a7e38023	take	fix(shared): reject leading-dash hostnames in userless SCP SSH remotes (#47480)
