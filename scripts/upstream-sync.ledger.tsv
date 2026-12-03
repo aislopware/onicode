@@ -6253,3 +6253,4 @@ a106061785	take	ported cleanly; preserved shortcut context wiring and composerEd
 128759b072	take	adapted: add trimCutPrefix onto Onicode Intl.Segmenter String.ts and wire into truncate and mobile title helper
 711fe93f32	take	fix(web): Open VSX collection labels no longer split a grapheme cluster or emoji (#47632)
 5440750743	take	perf(server): workflow questions resolve run threads in one query (#47734)
+f288652064	take	fix(azure-devops): az calls no longer time out when az is slow to start (#47695)
