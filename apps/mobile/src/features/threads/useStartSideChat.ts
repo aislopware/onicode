@@ -3,10 +3,12 @@ import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import type { StartThreadTurnInput } from "@onicode/client-runtime/operations";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
 import {
+  CommandId,
   MessageId,
   ThreadId,
   type ModelSelection,
@@ -14,6 +16,7 @@ import {
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { msg, useGT } from "gt-react-native";
+import { useRef } from "react";
 import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -37,6 +40,12 @@ export type SideChatMessage = Pick<
  */
 export function useStartSideChat() {
   const gt = useGT();
+  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
+  const unconfirmedForkRef = useRef<{
+    readonly source: ScopedThreadRef;
+    readonly targetThreadId: ThreadId;
+    readonly commandId: CommandId;
+  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
@@ -58,16 +67,26 @@ export function useStartSideChat() {
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ): Promise<boolean> => {
-    const targetThreadId = ThreadId.make(uuidv4());
+    const unconfirmed = unconfirmedForkRef.current;
+    const { targetThreadId, commandId } =
+      unconfirmed !== null &&
+      unconfirmed.source.environmentId === source.environmentId &&
+      unconfirmed.source.threadId === source.threadId
+        ? unconfirmed
+        : { targetThreadId: ThreadId.make(uuidv4()), commandId: CommandId.make(uuidv4()) };
     const fork = await forkSideChat({
       environmentId: source.environmentId,
       input: {
+        commandId,
         sourceThreadId: source.threadId,
         targetThreadId,
         title: m(msg("Side chat")),
         creationSource: "mobile",
       },
     });
+    unconfirmedForkRef.current = isAtomCommandOutcomeUnknown(fork)
+      ? { source, targetThreadId, commandId }
+      : null;
     if (fork._tag === "Failure") {
       alertFailure(fork, gt`Could not start a side chat.`);
       return false;
