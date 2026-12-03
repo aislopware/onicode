@@ -6272,3 +6272,4 @@ ef8a3830b0	take	fix(client-runtime): highlight all -e scripts in multi-line osas
 48dfa2f755	take	fix(server): retrying after a failed checkout hook runs worktree setup (#47679)
 74863446f6	take	fix(mobile): keep fresh context when editing a pending message (#47666)
 42dbf4debc	take	chore(deps): upgrade Effect to 4.2.0 (retargeted 3 patches from 4.1.7; kept Onicode's halfOpen loop in layerWithSpawn for ProcessLauncher.ts and #403 stdio hunk; skipped 4 removed-surface tests; updated relocated serviceProtection.test.ts + 4 Onicode-only makeHandle mocks; regenerated pnpm-lock.yaml)
+17e22395ff	take	fix(web): navigate protocol-relative URLs from the Browser address bar (kept Onicode's replace(/^.*@/, "") multi-@ host parsing)
