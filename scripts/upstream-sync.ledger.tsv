@@ -6229,3 +6229,4 @@ b45cf48111	take	adapted: add Thai/Lao AM vowels to Hermes joinsPrevious fallback
 2366bf47a2	take	adapted: preserve ThreadFeed config and add finally cleanup for defaultProjectScripts in e2e scenario
 974e833c6e	take	fix(web): keep horizontal wheel gestures from moving the chat minimap vertically (#47588)
 b67b49ab26	take	adapted: keep guardCheckoutMove busy test matrix in GitManager.test.ts and clean up fake glab + Unicode ellipsis in scenario
+7679072ea4	take	fix(azure-devops): assignee picker accepts null isContainer from az (#47642)
