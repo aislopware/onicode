@@ -6270,3 +6270,4 @@ ef8a3830b0	take	fix(client-runtime): highlight all -e scripts in multi-line osas
 1cd2de9271	take	adapted: preserve resolveScopedNewThreadProjectRef and isMacPlatform imports in chatRouteCommands
 2674f6dcaa	take	adapted: keep ANTIGRAVITY_ACP_DIRECTORY_NAME, HostProcess.Environment, onicodeRange >=0.12.0, and Onicode user docs prose
 48dfa2f755	take	fix(server): retrying after a failed checkout hook runs worktree setup (#47679)
+74863446f6	take	fix(mobile): keep fresh context when editing a pending message (#47666)
