@@ -5863,3 +5863,4 @@ f8e946ca5b	take	fix(metrics): retry client seed when provider model catalog is n
 ba31532c4e	take	fix(shared): theme-aware Markdown images accept whitespace around their media query (#46763)
 049c0d6080	take	kept Onicode's incremental markdownChunks structure (bodyLines/withFootnoteRefs) and ported heading footnote scan fix
 ec8a72cf22	take	fix(web): Shift+Enter on a focused stash restore button no longer restores it (#46770)
+dec756c460	take	kept Onicode's WORKFLOWS_GUIDE_URL and useMessages() arg in WorkflowRunsView.tsx; adapted await desktop() in WorkflowRunsView.browser.test.tsx
