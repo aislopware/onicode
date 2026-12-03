@@ -3221,7 +3221,7 @@ const make = Effect.gen(function* () {
         if (taskPlan !== null && !taskPlan.projectIsRepository) {
           if (
             selectedPlan === null ||
-            (selectedPlan.repositories.length === 0 && !selectedPlan.hasWorktreeLayout)
+            (selectedPlan.repositories.length === 0 && !selectedPlan.laysOutFolder)
           ) {
             return yield* failure(
               "invalid_request",
@@ -3236,7 +3236,7 @@ const make = Effect.gen(function* () {
             startFromOrigin: false,
             ...(inherited.length > 0
               ? { repositories: selectedPlan.repositories.map(({ path }) => ({ path })) }
-              : parentInProjectTaskFolder && taskPlan.hasWorktreeLayout
+              : parentInProjectTaskFolder && taskPlan.laysOutFolder
                 ? { repositories: [] }
                 : {}),
           };
