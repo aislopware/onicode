@@ -10,6 +10,7 @@ describe("reading qualifiers out of a typed query", () => {
     expect(parsePullRequestQuery('label:"needs design" -label:wip Fix the parser')).toEqual({
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
+      ignoredQualifiers: [],
     });
   });
 
@@ -43,9 +44,9 @@ describe("reading qualifiers out of a typed query", () => {
         parsePullRequestQuery(query),
       ),
     ).toEqual([
-      { text: "", filters: { draft: "only" } },
-      { text: "", filters: { draft: "hide" } },
-      { text: "", filters: { draft: "only" } },
+      { text: "", filters: { draft: "only" }, ignoredQualifiers: ["is:open"] },
+      { text: "", filters: { draft: "hide" }, ignoredQualifiers: [] },
+      { text: "", filters: { draft: "only" }, ignoredQualifiers: [] },
     ]);
   });
 
@@ -56,6 +57,7 @@ describe("reading qualifiers out of a typed query", () => {
     expect(parsePullRequestQuery("review:constructor checks:__proto__ Status:toString")).toEqual({
       text: "review:constructor checks:__proto__ Status:toString",
       filters: {},
+      ignoredQualifiers: [],
     });
   });
 
@@ -75,6 +77,7 @@ describe("reading qualifiers out of a typed query", () => {
     expect(parsePullRequestQuery(String.raw`label:"needs \"repro\"" fix`)).toEqual({
       text: "fix",
       filters: { labels: [['needs "repro"']] },
+      ignoredQualifiers: [],
     });
     expect(parsePullRequestQuery(String.raw`label:"say \"a,b\"",wip`).filters.labels).toEqual([
       ['say "a,b"', "wip"],
@@ -85,6 +88,7 @@ describe("reading qualifiers out of a typed query", () => {
     expect(parsePullRequestQuery(String.raw`label:"ends with \" fix`)).toEqual({
       text: "fix",
       filters: { labels: [["ends with \\"]] },
+      ignoredQualifiers: [],
     });
     expect(parsePullRequestQuery(String.raw`label:"ends with \","draft"`).filters.labels).toEqual([
       ["ends with \\", "draft"],
@@ -92,17 +96,42 @@ describe("reading qualifiers out of a typed query", () => {
   });
 
   // regression: #30131 a query pasted from github.com lists nothing
-  it("ignores GitHub's own search qualifiers instead of reading them as labels", () => {
+  it("ignores GitHub's own search qualifiers instead of reading them as labels, and reports them", () => {
     expect(
       parsePullRequestQuery(
         "is:pr state:open archived:false repo:org/repo org:org user:alice sort:updated-desc -repo:org/fork -state:closed fix",
       ),
-    ).toEqual({ text: "fix", filters: {} });
+    ).toEqual({
+      text: "fix",
+      filters: {},
+      ignoredQualifiers: [
+        "state:open",
+        "archived:false",
+        "repo:org/repo",
+        "org:org",
+        "user:alice",
+        "sort:updated-desc",
+        "-repo:org/fork",
+        "-state:closed",
+      ],
+    });
     expect(
       parsePullRequestQuery(
         'assignee:@me review-requested:@me base:main head:feature milestone:"v1.0" -assignee:me -base:main ASSIGNEE:@me fix',
       ),
-    ).toEqual({ text: "fix", filters: {} });
+    ).toEqual({
+      text: "fix",
+      filters: {},
+      ignoredQualifiers: [
+        "assignee:@me",
+        "review-requested:@me",
+        "base:main",
+        "head:feature",
+        'milestone:"v1.0"',
+        "-assignee:me",
+        "-base:main",
+      ],
+    });
     expect(
       parsePullRequestQuery(
         "assignee:@me -base:main author:octocat area:web -area:mobile label:milestone:v1 fix",
@@ -114,14 +143,48 @@ describe("reading qualifiers out of a typed query", () => {
         labels: [["area:web"], ["milestone:v1"]],
         excludedLabels: ["area:mobile"],
       },
+      ignoredQualifiers: ["assignee:@me", "-base:main"],
     });
     expect(parsePullRequestQuery("type:pr is:open bug")).toEqual(
       parsePullRequestQuery("is:pr is:open bug"),
     );
-    expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({ text: "bug", filters: {} });
+    expect(parsePullRequestQuery("TYPE:PR bug")).toEqual({
+      text: "bug",
+      filters: {},
+      ignoredQualifiers: [],
+    });
     expect(parsePullRequestQuery("type:bug -type:pr label:type:pr").filters).toEqual({
       labels: [["type:bug"], ["type:pr"]],
       excludedLabels: ["type:pr"],
+    });
+  });
+
+  it("keeps GitLab :: scoped labels even when their prefix matches an ignored or built-in qualifier", () => {
+    expect(
+      parsePullRequestQuery(
+        'team::frontend state::doing -state::blocked status::in-progress is::blocked review::needed draft::ready author::bot type::pr team::"in progress",backend team:: fix',
+      ),
+    ).toEqual({
+      text: "team:: fix",
+      filters: {
+        labels: [
+          ["team::frontend"],
+          ["state::doing"],
+          ["status::in-progress"],
+          ["is::blocked"],
+          ["review::needed"],
+          ["draft::ready"],
+          ["author::bot"],
+          ["type::pr"],
+          ["team::in progress", "team::backend"],
+        ],
+        excludedLabels: ["state::blocked"],
+      },
+      ignoredQualifiers: [],
+    });
+    expect(parsePullRequestQuery("team::,area::web -team::a,b").filters).toEqual({
+      labels: [["area::web"]],
+      excludedLabels: ["team::a", "team::b"],
     });
   });
 

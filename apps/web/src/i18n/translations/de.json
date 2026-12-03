@@ -6921,6 +6921,7 @@
   "f6d18335a8487ec9": "{term, select, mr {Der Merge-Request-Link konnte nicht in die Zwischenablage kopiert werden.} cr {Der Änderungsanfrage-Link konnte nicht in die Zwischenablage kopiert werden.} other {Der Pull-Request-Link konnte nicht in die Zwischenablage kopiert werden.}}",
   "cde5898c2d720e4d": "Pull Requests durchsuchen oder label:bug",
   "0e7bc29c7ba8e55d": "Wähle zuerst einen Pull Request",
+  "c6400a503a47e986": "In der Suche ignoriert: {qualifiers}. Verwende {example} für passende Labels.",
   "e853db3f751bf5e4": "Pull Requests werden geladen…",
   "95e8cd6e769a6d4c": "Aktualisiere deine Onicode-Server, um Pull Requests zu durchsuchen.",
   "97a0009c0d4302b2": "{error} Die zuletzt geladenen Pull Requests werden angezeigt.",

@@ -230,6 +230,7 @@ export function PullRequestsScreen(
     ),
     servesPullRequests: (id) => configs.get(id)?.environment.capabilities.pullRequests === true,
   });
+  const typedParsed = parsePullRequestQuery(typedQuery);
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
       id: String(item.environmentId),
@@ -239,7 +240,7 @@ export function PullRequestsScreen(
     onEnvironmentChange: listControls.setEnvironmentId,
     value: {
       ...controls,
-      filters: pullRequestMenuFilters(parsePullRequestQuery(typedQuery).filters, controls.filters),
+      filters: pullRequestMenuFilters(typedParsed.filters, controls.filters),
     },
     onChange: (next) => {
       const update = applyPullRequestFilterChange(typedQuery, controls.filters, next.filters);
@@ -363,6 +364,14 @@ export function PullRequestsScreen(
               }
               filters={filters}
             />
+            {typedParsed.ignoredQualifiers.length > 0 ? (
+              <Text accessibilityRole="text" className="px-4 pb-2 text-xs text-foreground-muted">
+                {gt("Ignored in search: {qualifiers}. Use {example} for matching labels.", {
+                  qualifiers: typedParsed.ignoredQualifiers.join(", "),
+                  example: "label:name",
+                })}
+              </Text>
+            ) : null}
             {result.data?.errors.length ? (
               <View key={JSON.stringify(targets)}>
                 {result.data.errors.map((error) => (
