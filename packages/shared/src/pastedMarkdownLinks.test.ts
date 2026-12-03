@@ -135,6 +135,14 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
       expected: "[First](https://example.com/)\n\n[Second](https://example.com/)",
     },
     {
+      case: "bare web addresses that URL normalization rewrites",
+      plain:
+        "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
+      html: '<p>See <a href="https://example.com/">https://example.com</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://example.com/docs">https://EXAMPLE.COM/docs</a>, <a href="https://example.com/docs">https://example.com:443/docs</a>, <a href="http://example.com/docs">http://example.com:80/docs</a>, <a href="https://example.com/?q=1">https://example.com?q=1</a>, and <a href="https://example.com/#top">https://example.com#top</a>.</p>',
+      expected:
+        "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
+    },
+    {
       case: "HTML that does not describe the plain text",
       plain: "Something else",
       html: '<a href="https://example.com/">Guide</a>',
