@@ -5923,3 +5923,4 @@ afd9ee2014	take	preserved setLiveEntry/usageAccess in ProviderInstanceRegistry.t
 04e071e926	take	fix(shared): invalid HTML tag whitespace no longer switches Markdown previews to source (#46886)
 dd68947f62	take	preserved useEffect/Popover imports and used stashInput(target, ...) in useComposerStash.browser.test.tsx
 4265fde181	take	kept Onicode's remainingRestoreSlots() in useComposerStash.ts while taking expired reattach marker chip cleanup
+51f2c979c6	take	kept Onicode's shared graphemeFloor in ServerBrowser.ts (O(window), covers flags, ZWJ, and Myanmar U+102B fixed in #72) over upstream's local Intl.Segmenter loop; extended #76's paired-remote scenario with Dismiss cleanup

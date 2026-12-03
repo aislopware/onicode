@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -622,8 +623,10 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-// Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-const cutDialogText = (text: string) => text.slice(0, 4_000).replace(/[\uD800-\uDBFF]$/, "");
+// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
+// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
+const cutDialogText = (text: string) =>
+  text.length <= 4_000 ? text : text.slice(0, graphemeFloor(text, 4_000));
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
