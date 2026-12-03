@@ -4,6 +4,9 @@ import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+// Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
+const DIALOG_SELECTOR =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
 const FOCUS_BOUNDARY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"])';
 const FOCUSABLE_SELECTOR =
@@ -392,6 +395,7 @@ export function createWorkspaceFocusController(doc: Document) {
   const recover = (event: FocusEvent) => {
     const lost = event.target;
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const names = areaNames(lost);
     const areaName = names.at(-1);
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
@@ -438,8 +442,11 @@ export function createWorkspaceFocusController(doc: Document) {
       else if (
         !recoveryArea ||
         !focusTarget({ area: recoveryArea, within: names.slice(0, -1), keepScroll: true })
-      )
-        focus("content");
+      ) {
+        if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
+        // A dialog without a tabindex cannot take focus.
+        if (doc.activeElement !== dialog) focus("content");
+      }
     });
   };
   doc.addEventListener("focusout", recover);

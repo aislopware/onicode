@@ -6188,3 +6188,4 @@ b69ee0c47a	take	fix(server): retrying worktree cleanup checks a recovered forge 
 3ad8847ad8	take	fix(client-runtime): stop parsing POSIX shell options after a lone dash in command labels (#47493)
 0353e276be	take	adapted: kept Onicode's full footnote state isolation in extendedDocumentPreview.ts and merged all RTF footnote tests
 630ca968b9	take	fix(server): stopping Onicode mid review guide fetch no longer leaves a Git ref behind (#47516)
+1b59ab3b4b	take	adapted: kept Onicode areaNames/focusTarget scoping in workspaceFocus.ts while adding dialog focus recovery
