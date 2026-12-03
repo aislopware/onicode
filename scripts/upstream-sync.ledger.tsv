@@ -6155,3 +6155,4 @@ a9ee66e158	take	test(web): wait for editor focus before undo in the citation com
 337735ac26	take	fix(web): opening a changed file from its menu keeps a leading space in its name (#47410)
 91e00d967d	take	fix(shared): keep GitHub PR headings that look like GitLab note anchors in the summary (#47436)
 a855a8a85d	take	fix(web): Shift+Cmd+Enter steers a side chat's queued message (#47389)
+756baf87ad	take	fix(server): Claude resume no longer fails after stopping a turn that took a steer (#47447)

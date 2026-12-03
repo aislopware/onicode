@@ -352,6 +352,24 @@ describe("ClaudeAdapterV2 native resume history", () => {
   ])("selects the native history head for $name", ({ messages, head }) => {
     assert.equal(ClaudeAdapterV2.claudeResumeSessionAt(messages), head);
   });
+
+  it("does not resume at a steer Claude absorbed mid-turn", () => {
+    // Claude stores the steer as a queued_command attachment, so the CLI cannot resume at its uuid.
+    const steer = {
+      ...entry("steer", "user", "Also tell me what 2+2 is."),
+      isQueuedCommand: true,
+    };
+    assert.equal(
+      ClaudeAdapterV2.claudeResumeSessionAt([
+        prompt,
+        call,
+        completed,
+        steer,
+        entry("stop", "user", [{ type: "text", text: "[Request interrupted by user]" }]),
+      ]),
+      "completed-tool",
+    );
+  });
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
