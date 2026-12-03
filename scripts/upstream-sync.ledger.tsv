@@ -5772,3 +5772,4 @@ ae9bc1bdf0	take	kept Onicode's shortenTitle in AgentSessionScanner.ts, switching
 cd5733feec	take	stripped T3 Connect relay signer/remoteAuthorization from threadHistoryHttp.ts and threads.ts; omitted unported OrchestrationV2ThreadHistoryPage.subagents and mergeOlderSubagentsIntoProjection; kept Onicode's readSubagentModels/withSubagentModel alongside upstream's sync decode in ProjectionStore.ts; kept Onicode's inset focus ring in MessagesTimeline.tsx and setupFoldRowId/recycleItems={false} (dropping guest-pending) in ThreadFeed.tsx
 4f3c1a30ac	take	clean port
 cb92d66394	take	clean port
+6db544bf21	take	clean port
