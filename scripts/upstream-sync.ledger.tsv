@@ -5725,3 +5725,4 @@ af284ac21f	take	kept Onicode's draft-only sourceControlProvider check with orEls
 4e8bee3c50	take	adapted useComposerStash.browser.test.tsx imports and stashInput helper; regenerated web i18n and synced fe58cbefbe807434 across all 10 non-en locales
 6bdd718504	take	added prompt-stash localStorage/store cleanup in scenario finally block for chained desktop scenario runs
 347f551f11	take	clean port
+7c888d3368	take	clean port
