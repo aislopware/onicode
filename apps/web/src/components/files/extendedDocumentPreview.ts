@@ -568,14 +568,12 @@ export async function openDocument(
   const pages = kind === "odp" ? find(root, "draw:page") : find(root, "office:text");
   if (!pages.length || pages.length > 500) throw new PreviewError({ code: "odf-page-count" });
   const listStyles = new Map<string, XmlNode>();
-  if (find(root, "text:list").length || kind === "odt") {
-    const named = odfCommonStyles(archive);
-    for (const style of [...named, root].flatMap((part) =>
-      find(part, "text:list-style", "office:body"),
-    ))
-      if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
-    if (kind === "odt") addOdfStyles(listStyles, named, root, ["text", "paragraph"]);
-  }
+  const named = odfCommonStyles(archive);
+  for (const style of [...named, root].flatMap((part) =>
+    find(part, "text:list-style", "office:body"),
+  ))
+    if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
+  addOdfStyles(listStyles, named, root, ["text", "paragraph"]);
   const rendered = [];
   for (const page of pages) {
     const html = await odfHtml(page, archive, listStyles);
