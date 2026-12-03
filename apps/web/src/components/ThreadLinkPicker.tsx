@@ -45,8 +45,8 @@ export function ThreadLinkPicker({
     locale,
   );
   return (
-    <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt("Choose a thread")}>
-      <CommandInput placeholder={gt("Search threads or projects…")} disabled={pending} />
+    <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
+      <CommandInput placeholder={gt`Search threads or projects…`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
           <div className="px-3 py-6 text-center text-sm text-muted-foreground">

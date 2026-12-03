@@ -51,11 +51,11 @@ function EnvironmentErrors() {
 
 it("resolves environment errors again when the catalog for the same locale arrives", async () => {
   // A fresh GT cache, so a German catalog an earlier test loaded cannot answer before this one's.
-  initializeI18n(() => {});
+  initializeI18n();
   using _locale = {
     [Symbol.dispose]() {
       // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n(() => {});
+      initializeI18n();
     },
   };
   // The runtime publishes the locale before its catalog has loaded.
@@ -63,6 +63,7 @@ it("resolves environment errors again when the catalog for the same locale arriv
     <GTProvider locale="de" translations={{}}>
       <EnvironmentErrors />
     </GTProvider>,
+    { locale: false },
   );
   await expect.element(page.getByText("This environment is not connected.")).toBeVisible();
 

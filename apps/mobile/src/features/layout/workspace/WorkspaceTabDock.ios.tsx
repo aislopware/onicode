@@ -52,7 +52,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const compact = useFloatingWorkspaceTabs();
   const onCompose = compact ? compose?.onPress : undefined;
   const labels = Object.fromEntries(
-    tabs.map((tab) => [tab, tab === "settings" ? gt("Settings") : m(WORKSPACE_TAB_LABELS[tab])]),
+    tabs.map((tab) => [tab, tab === "settings" ? gt`Settings` : m(WORKSPACE_TAB_LABELS[tab])]),
   );
   const width =
     props.placement === "column"
@@ -85,7 +85,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           hidden,
         )}
         labels={labels}
-        composeLabel={compose?.label ?? gt("New chat")}
+        composeLabel={compose?.label ?? gt`New chat`}
         selectedColor={colors["--color-primary"]}
         appearance={colorScheme}
         showsCompose={onCompose !== undefined}

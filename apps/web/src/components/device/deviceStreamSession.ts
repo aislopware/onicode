@@ -1,3 +1,4 @@
+import type { Marked } from "@onicode/client-runtime/errors";
 import { createCanvasFrameSink } from "@onicode/client-runtime/device/frame";
 import type { DuoControlState } from "@onicode/client-runtime/device/duo-control";
 import {
@@ -10,8 +11,11 @@ import type { DeviceHubAccess } from "@onicode/client-runtime/state/deviceHubAcc
 import type { DevicePlatform, EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
-import { keepMarked } from "~/i18n/messages";
+import type { M } from "gt-react";
 import { refreshDeviceHubAccess } from "~/state/device";
+
+// Details stay marked so the view shows them in the current language.
+const keepMarked = ((message: Marked) => message) as unknown as M;
 
 export interface DeviceStreamState {
   readonly status: DeviceStreamStatus;

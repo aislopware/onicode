@@ -1157,6 +1157,7 @@ it("refreshes command palette thread actions when an older settled thread's fami
         <PaletteActionsProbe />
       </AppAtomRegistryProvider>
     </I18nProvider>,
+    { locale: false },
   );
   await expect
     .element(page.getByText("older-settled-palette: question 0"), { timeout: 5_000 })

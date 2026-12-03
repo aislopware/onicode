@@ -126,9 +126,7 @@ export default function OfficeViewer(props: {
           <T>No preview for this file</T>
         </p>
         <p className="max-w-sm text-ui leading-relaxed text-muted-foreground">
-          {gt("{error} Save it or open it in another app.", {
-            error: thrownErrorMessage(error, messages) ?? error.message,
-          })}
+          {gt`${{ error: thrownErrorMessage(error, messages) ?? error.message }} Save it or open it in another app.`}
         </p>
       </div>
     );
@@ -150,7 +148,7 @@ export default function OfficeViewer(props: {
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {details}
-            {props.kind !== "xlsx" ? ` · ${gt("Fit to width")}` : ""}
+            {props.kind !== "xlsx" ? ` · ${gt`Fit to width`}` : ""}
           </span>
         </div>
       ) : null}

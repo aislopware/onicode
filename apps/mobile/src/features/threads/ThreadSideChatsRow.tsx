@@ -85,14 +85,14 @@ function SideChats(props: {
                 accessibilityRole="button"
                 accessibilityLabel={
                   needs === null
-                    ? gt("Open side chat {title}", { title: sideChat.title })
+                    ? gt`Open side chat ${{ title: sideChat.title }}`
                     : needs === "approval"
-                      ? gt("Open side chat {title}, needs approval", { title: sideChat.title })
-                      : gt("Open side chat {title}, needs input", { title: sideChat.title })
+                      ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
+                      : gt`Open side chat ${{ title: sideChat.title }}, needs input`
                 }
                 className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
                 accessibilityActions={
-                  canOperate ? [{ name: "delete", label: gt("Delete side chat") }] : undefined
+                  canOperate ? [{ name: "delete", label: gt`Delete side chat` }] : undefined
                 }
                 onAccessibilityAction={({ nativeEvent }) => {
                   if (canOperate && nativeEvent.actionName === "delete") {
@@ -124,7 +124,7 @@ function SideChats(props: {
                 actions={[
                   {
                     id: "delete",
-                    title: gt("Delete side chat"),
+                    title: gt`Delete side chat`,
                     image: "trash",
                     attributes: { destructive: true },
                   },

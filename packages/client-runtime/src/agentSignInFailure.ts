@@ -1,6 +1,5 @@
 import type { AgentSignInFailureReason } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 const FAILURE_MESSAGES: Record<AgentSignInFailureReason, string> = {
   not_found: msg("This sign-in already finished or expired."),
@@ -10,10 +9,7 @@ const FAILURE_MESSAGES: Record<AgentSignInFailureReason, string> = {
 };
 
 /** Why answering a sign-in or issuing an agent's access failed, from the command's failure. */
-export function agentSignInFailureMessage(
-  error: unknown,
-  resolve: MFunctionType = mFallback,
-): string {
+export function agentSignInFailureMessage(error: unknown, resolve: M = mFallback): string {
   const tagged =
     typeof error === "object" && error !== null && "_tag" in error && "reason" in error
       ? (error as { readonly _tag: unknown; readonly reason: unknown })

@@ -8,7 +8,7 @@ import {
   type PreviewAnnotationPayload,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { decodeMsg, decodeOptions } from "gt-react";
+import { isMsg, mFallback, type Msg } from "gt-react";
 import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
 
 import {
@@ -499,11 +499,18 @@ describe("reviewCommentContextLabel", () => {
 
   it("keeps the diff context so removed lines find their translation", () => {
     const catalog: Record<string, unknown> = de;
-    const german = ((message: string) => {
-      const options = decodeOptions(message);
-      const entry = options?.$_hash === undefined ? undefined : catalog[options.$_hash];
-      const text = typeof entry === "string" ? entry : decodeMsg(message);
-      return text.replace(/\{(\w+)\}/gu, (_, key: string) => String(options?.[key]));
+    const renderTree = (node: unknown, values: Record<string, unknown>): string => {
+      if (typeof node === "string") return node;
+      if (Array.isArray(node)) {
+        if (node.length === 1 && typeof node[0] === "string") return String(values[node[0]]);
+        return node.map((part) => renderTree(part, values)).join("");
+      }
+      return "";
+    };
+    const german = ((message: string | Msg) => {
+      if (!isMsg(message)) return mFallback(message);
+      const entry = catalog[message.$_hash];
+      return entry === undefined ? mFallback(message) : renderTree(entry, message.values);
     }) as MessageResolver;
     expect(
       reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "-12 to -18" }, german),
@@ -511,10 +518,9 @@ describe("reviewCommentContextLabel", () => {
   });
 
   it("shows a range without line numbers in the app language", () => {
-    const french = ((message: string) => {
-      const options = decodeOptions(message);
-      if (options?.$context !== "review comment range") return decodeMsg(message);
-      return options.$_source === "line" ? "ligne" : `${String(options.count)} lignes`;
+    const french = ((message: string | Msg) => {
+      if (!isMsg(message) || message.context !== "review comment range") return mFallback(message);
+      return message.tree === "line" ? "ligne" : `${String(message.values.count)} lignes`;
     }) as MessageResolver;
     expect(
       reviewCommentContextLabel({ ...selection("turn-diff"), rangeLabel: "3 lines" }, french),

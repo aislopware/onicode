@@ -50,7 +50,7 @@ export function useStartSideChat() {
   ) => {
     if (isAtomCommandInterrupted(failure)) return;
     const error = squashAtomCommandFailure(failure);
-    Dialog.alert(gt("Side chat not started"), errorDisplayMessage(error, m) ?? fallback);
+    Dialog.alert(gt`Side chat not started`, errorDisplayMessage(error, m) ?? fallback);
   };
 
   return async (
@@ -69,7 +69,7 @@ export function useStartSideChat() {
       },
     });
     if (fork._tag === "Failure") {
-      alertFailure(fork, gt("Could not start a side chat."));
+      alertFailure(fork, gt`Could not start a side chat.`);
       return false;
     }
     // Drops the empty side chat a failed start leaves behind; one that got its message stays.
@@ -81,15 +81,15 @@ export function useStartSideChat() {
     const targetRef = scopeThreadRef(source.environmentId, targetThreadId);
     if (!(await waitForThreadShell(targetRef))) {
       Dialog.alert(
-        gt("Side chat not started"),
-        gt("The side chat was created, but it did not reach this device."),
+        gt`Side chat not started`,
+        gt`The side chat was created, but it did not reach this device.`,
       );
       discard();
       return false;
     }
     const sideChat = appAtomRegistry.get(environmentThreadShells.threadShellAtom(targetRef));
     if (sideChat === null) {
-      Dialog.alert(gt("Side chat not started"), gt("The side chat is no longer available."));
+      Dialog.alert(gt`Side chat not started`, gt`The side chat is no longer available.`);
       discard();
       return false;
     }
@@ -103,7 +103,7 @@ export function useStartSideChat() {
         },
       });
       if (mode._tag === "Failure") {
-        alertFailure(mode, gt("Could not set the side chat's permission mode."));
+        alertFailure(mode, gt`Could not set the side chat's permission mode.`);
         discard();
         return false;
       }
@@ -122,7 +122,7 @@ export function useStartSideChat() {
       },
     });
     if (turn._tag === "Failure") {
-      alertFailure(turn, gt("Could not send the side chat message."));
+      alertFailure(turn, gt`Could not send the side chat message.`);
       discard();
       return false;
     }

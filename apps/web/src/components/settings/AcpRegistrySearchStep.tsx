@@ -16,7 +16,7 @@ import type {
   ProviderInstanceConfig,
 } from "@onicode/contracts";
 import { ExternalLinkIcon, SearchIcon } from "~/icons";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type FormEvent, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -180,13 +180,13 @@ export function AcpRegistrySearchStep({
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
-            aria-label={gt("Search ACP Registry")}
+            aria-label={gt`Search ACP Registry`}
             maxLength={ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH}
             disabled={preparingId !== null}
             enterKeyHint="search"
             onChange={(event) => registry.type(event.currentTarget.value)}
             onKeyDown={(event) => clearSearchOnEscape(event, query, () => registry.type(""))}
-            placeholder={gt("Search agents…")}
+            placeholder={gt`Search agents…`}
             role="searchbox"
             size="sm"
             type="text"
@@ -217,14 +217,11 @@ export function AcpRegistrySearchStep({
 
       <div className="sr-only" role="status">
         {isInitialSearch
-          ? gt("Searching the ACP Registry.")
+          ? gt`Searching the ACP Registry.`
           : isRefreshing
-            ? gt("Refreshing ACP Registry results.")
+            ? gt`Refreshing ACP Registry results.`
             : results
-              ? gt(
-                  "{count, plural, one {{count} compatible agent found.} other {{count} compatible agents found.}}",
-                  { count: resultCount },
-                )
+              ? gt`${plural({ count: resultCount }, { one: part`${{ count: resultCount }} compatible agent found.`, other: part`${{ count: resultCount }} compatible agents found.` })}`
               : ""}
       </div>
 
@@ -285,7 +282,7 @@ function AcpRegistryAgentRow({
   readonly onAdd: (agent: AcpRegistrySearchAgent) => void;
 }) {
   const gt = useGT();
-  const progressLabel = agent.distribution === "binary" ? gt("Downloading") : gt("Preparing");
+  const progressLabel = agent.distribution === "binary" ? gt`Downloading` : gt`Preparing`;
   const aboutUrl = agent.website || agent.repository;
   return (
     <article className="min-w-0 py-2.5">
@@ -314,7 +311,7 @@ function AcpRegistryAgentRow({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("About {name}", { name: agent.name })}
+                  aria-label={gt`About ${{ name: agent.name }}`}
                   render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
                 >
                   <ExternalLinkIcon />
@@ -332,12 +329,12 @@ function AcpRegistryAgentRow({
           <Button
             aria-label={
               alreadyAdded
-                ? gt("Already added {name}", { name: agent.name })
+                ? gt`Already added ${{ name: agent.name }}`
                 : isPreparing
                   ? agent.distribution === "binary"
-                    ? gt("Downloading {name}", { name: agent.name })
-                    : gt("Preparing {name}", { name: agent.name })
-                  : gt("Add {name}", { name: agent.name })
+                    ? gt`Downloading ${{ name: agent.name }}`
+                    : gt`Preparing ${{ name: agent.name }}`
+                  : gt`Add ${{ name: agent.name }}`
             }
             disabled={!canAdd || alreadyAdded}
             onClick={() => onAdd(agent)}
@@ -345,10 +342,10 @@ function AcpRegistryAgentRow({
             variant={isPreparing ? "secondary" : "outline"}
           >
             {alreadyAdded
-              ? gt("Added")
+              ? gt`Added`
               : isPreparing
                 ? progressLabel
-                : gt("Add", { $context: "verb, adds an agent" })}
+                : gt({ context: "verb, adds an agent" })`Add`}
           </Button>
         </div>
       </div>

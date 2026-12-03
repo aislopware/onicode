@@ -107,18 +107,16 @@ function PreviewAuthForm({
       }}
     >
       <DialogHeader>
-        <DialogTitle>{gt("Sign in to {server}", { server: request.origin })}</DialogTitle>
+        <DialogTitle>{gt`Sign in to ${{ server: request.origin }}`}</DialogTitle>
         {request.realm ? <DialogDescription>{request.realm}</DialogDescription> : null}
         {tabTitle ? (
-          <DialogDescription>
-            {gt("Asked by the tab “{title}”", { title: tabTitle })}
-          </DialogDescription>
+          <DialogDescription>{gt`Asked by the tab “${{ title: tabTitle }}”`}</DialogDescription>
         ) : null}
       </DialogHeader>
       <DialogPanel>
         <div className="grid gap-4">
           <div className="grid gap-1.5">
-            <Label htmlFor={`${id}-username`}>{gt("Username")}</Label>
+            <Label htmlFor={`${id}-username`}>{gt`Username`}</Label>
             <Input
               id={`${id}-username`}
               autoComplete="off"
@@ -128,7 +126,7 @@ function PreviewAuthForm({
             />
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor={`${id}-password`}>{gt("Password")}</Label>
+            <Label htmlFor={`${id}-password`}>{gt`Password`}</Label>
             <Input
               id={`${id}-password`}
               type="password"
@@ -143,7 +141,7 @@ function PreviewAuthForm({
         <DialogClose render={<Button type="button" variant="outline" />}>
           <T>Cancel</T>
         </DialogClose>
-        <Button type="submit">{gt("Sign in")}</Button>
+        <Button type="submit">{gt`Sign in`}</Button>
       </DialogFooter>
     </form>
   );

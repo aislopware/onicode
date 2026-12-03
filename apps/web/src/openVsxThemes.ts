@@ -330,7 +330,7 @@ function parseJsoncObject(source: string, description: string): Record<string, u
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
   if (errors.length > 0 || !isRecord(value))
-    throw new Error(m(msg("{description} is not valid JSON.", { description })));
+    throw new Error(m(msg`${{ description }} is not valid JSON.`));
   return value;
 }
 
@@ -523,10 +523,8 @@ async function readZipText(
   signal?.throwIfAborted();
   const file = zip.get(path);
   if (!file || file.directory)
-    throw new Error(
-      m(msg("{description} is missing from the extension package.", { description })),
-    );
-  const tooLarge = () => new Error(m(msg("{description} is too large.", { description })));
+    throw new Error(m(msg`${{ description }} is missing from the extension package.`));
+  const tooLarge = () => new Error(m(msg`${{ description }} is too large.`));
   if (file.size > MAX_THEME_BYTES) throw tooLarge();
 
   const decoder = new TextDecoder();

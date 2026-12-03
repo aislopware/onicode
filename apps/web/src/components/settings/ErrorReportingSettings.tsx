@@ -25,15 +25,15 @@ export function ErrorReportingSettings() {
   const environmentId = scope.kind === "environment" ? (environment?.environmentId ?? null) : null;
   return (
     <>
-      <SettingsSection title={gt("Error reports")}>
+      <SettingsSection title={gt`Error reports`}>
         <AppErrorReportingRow />
         <ReportBugRow />
         {environmentId === null ? null : <ServerErrorReportingRow environmentId={environmentId} />}
       </SettingsSection>
       {environmentId === null ? (
-        <SettingsSection title={gt("Server error reports")} hideTitle>
+        <SettingsSection title={gt`Server error reports`} hideTitle>
           <SettingsScopeNotice target="environment">
-            {gt("Choose one environment to change its server's error reports.")}
+            {gt`Choose one environment to change its server's error reports.`}
           </SettingsScopeNotice>
         </SettingsSection>
       ) : null}
@@ -53,15 +53,13 @@ function AppErrorReportingRow() {
       {...setting("error-reporting")}
       description={
         state
-          ? gt(
-              "Send this app's crashes, errors, sampled performance traces, and a screen replay around each error to the publisher of this Onicode build. Replays mask all text, media, and links.",
-            )
-          : gt("This build of Onicode does not send error reports.")
+          ? gt`Send this app's crashes, errors, sampled performance traces, and a screen replay around each error to the publisher of this Onicode build. Replays mask all text, media, and links.`
+          : gt`This build of Onicode does not send error reports.`
       }
-      status={state && state.running !== state.saved ? gt("Restart Onicode to apply.") : undefined}
+      status={state && state.running !== state.saved ? gt`Restart Onicode to apply.` : undefined}
       control={
         <Switch
-          aria-label={gt("Send error reports from this app")}
+          aria-label={gt`Send error reports from this app`}
           checked={state?.saved === true}
           disabled={state === null || saving}
           onCheckedChange={async (checked) => {
@@ -87,10 +85,8 @@ function ReportBugRow() {
       {...setting("report-bug")}
       description={
         supported
-          ? gt(
-              "Describe a problem and send it to the publisher of this Onicode build with a short screen replay.",
-            )
-          : gt("This build of Onicode does not send bug reports.")
+          ? gt`Describe a problem and send it to the publisher of this Onicode build with a short screen replay.`
+          : gt`This build of Onicode does not send bug reports.`
       }
       control={
         <Button
@@ -99,7 +95,7 @@ function ReportBugRow() {
           disabled={!supported}
           onClick={() => void openBugReport()}
         >
-          {gt("Report a bug…")}
+          {gt`Report a bug…`}
         </Button>
       }
     />
@@ -122,15 +118,13 @@ function ServerErrorReportingRow({ environmentId }: { readonly environmentId: En
       {...setting("server-error-reporting")}
       description={
         available
-          ? gt(
-              "Send this server's crashes, errors, and sampled performance traces to the publisher of its Onicode build.",
-            )
-          : gt("This server's build of Onicode does not send error reports.")
+          ? gt`Send this server's crashes, errors, and sampled performance traces to the publisher of its Onicode build.`
+          : gt`This server's build of Onicode does not send error reports.`
       }
-      status={available && running !== saved ? gt("Restart the server to apply.") : undefined}
+      status={available && running !== saved ? gt`Restart the server to apply.` : undefined}
       control={
         <Switch
-          aria-label={gt("Send error reports from this server")}
+          aria-label={gt`Send error reports from this server`}
           checked={available && saved}
           disabled={!available || !canEdit || saving}
           onCheckedChange={async (checked) => {

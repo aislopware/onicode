@@ -18,6 +18,7 @@ it("groups the commits-behind count in the app language, not the browser's", asy
         onUpdate={() => {}}
       />
     </I18nProvider>,
+    { locale: false },
   );
   await vi.waitFor(() =>
     expect(screen.container.querySelector("button")?.getAttribute("aria-label")).toContain("1.234"),

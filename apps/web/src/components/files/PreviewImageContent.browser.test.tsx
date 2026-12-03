@@ -65,7 +65,7 @@ it("groups the image size in the app language, not the browser's", async () => {
     <I18nProvider>
       <PreviewImageContent src={png(1600, 900)} name="wide.png" mimeType="image/png" />
     </I18nProvider>,
-    { container: host },
+    { container: host, locale: false },
   );
   await vi.waitFor(() => expect(host.textContent).toContain("1.600 × 900"));
 });

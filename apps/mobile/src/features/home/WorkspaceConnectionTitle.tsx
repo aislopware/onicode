@@ -137,7 +137,7 @@ export function WorkspaceConnectionTitle(props: {
           {/* The brand may fill the row; the warning keeps its place beside it. */}
           <View style={{ flexShrink: 1, minWidth: 0 }}>{props.brand}</View>
           <Pressable
-            accessibilityHint={gt("Opens environment settings")}
+            accessibilityHint={gt`Opens environment settings`}
             accessibilityLabel={hostPressureAlertTitle(gt, hostPressureAlert)}
             accessibilityRole="button"
             disabled={props.onPress === undefined}
@@ -174,7 +174,7 @@ export function WorkspaceConnectionTitle(props: {
   return (
     <StatusFadeIn animate={status.fadeIn} grow={props.grow} maxWidth={props.maxWidth}>
       <Pressable
-        accessibilityHint={gt("Opens environment settings")}
+        accessibilityHint={gt`Opens environment settings`}
         accessibilityLabel={status.label}
         accessibilityRole="button"
         disabled={props.onPress === undefined}

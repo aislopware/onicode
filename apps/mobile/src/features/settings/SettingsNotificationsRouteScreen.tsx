@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import * as Notifications from "expo-notifications";
 import { Linking, Platform } from "react-native";
@@ -52,31 +52,31 @@ const notificationPermissionAtom = makePermissionStatusAtom<NotificationPermissi
 const KINDS: ReadonlyArray<{
   readonly key: "notifyOnApproval" | "notifyOnInput" | "notifyOnCompletion" | "notifyOnFailure";
   readonly icon: AppSymbolName;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly subtitle: string;
 }> = [
   {
     key: "notifyOnApproval",
     icon: "exclamationmark.shield",
-    label: msg("Approval", { $context: "notification kind" }),
+    label: msg({ context: "notification kind" })`Approval`,
     subtitle: msg("An agent asks to run a command or edit."),
   },
   {
     key: "notifyOnInput",
     icon: "questionmark.bubble",
-    label: msg("Input", { $context: "notification kind: agent needs user input" }),
+    label: msg({ context: "notification kind: agent needs user input" })`Input`,
     subtitle: msg("An agent asks you a question."),
   },
   {
     key: "notifyOnCompletion",
     icon: "checkmark.circle",
-    label: msg("Completion", { $context: "notification kind" }),
+    label: msg({ context: "notification kind" })`Completion`,
     subtitle: msg("A turn finishes."),
   },
   {
     key: "notifyOnFailure",
     icon: "exclamationmark.triangle",
-    label: msg("Failure", { $context: "notification kind" }),
+    label: msg({ context: "notification kind" })`Failure`,
     subtitle: msg("A turn fails."),
   },
 ];
@@ -102,9 +102,9 @@ function environmentStatusText(
     case "gateway-not-allowed":
       return resolve(msg("This environment uses another push gateway"));
     case "unreachable":
-      return resolve(msg("Unreachable: {message}", { message: status.message }));
+      return resolve(msg`Unreachable: ${{ message: status.message }}`);
     case "failed":
-      return resolve(msg("Failed: {message}", { message: status.message }));
+      return resolve(msg`Failed: ${{ message: status.message }}`);
   }
 }
 
@@ -114,11 +114,9 @@ function permissionText(
 ): string | undefined {
   switch (permission) {
     case "denied":
-      return resolve(
-        msg("Notifications are off for {product} in system Settings.", { product: "Onicode" }),
-      );
+      return resolve(msg`Notifications are off for ${{ product: "Onicode" }} in system Settings.`);
     case "ask":
-      return resolve(msg("{product} will ask to send notifications.", { product: "Onicode" }));
+      return resolve(msg`${{ product: "Onicode" }} will ask to send notifications.`);
     default:
       return undefined;
   }
@@ -190,20 +188,18 @@ export function SettingsNotificationsRouteScreen() {
       }
       setPermission(result.type === "denied" && !result.canAskAgain ? "denied" : "ask");
       Dialog.alert(
-        gt("Notifications are off"),
-        gt("Allow notifications for {product} in system Settings, then turn this on again.", {
-          product: "Onicode",
-        }),
+        gt`Notifications are off`,
+        gt`Allow notifications for ${{ product: "Onicode" }} in system Settings, then turn this on again.`,
         [
-          { text: gt("Cancel"), style: "cancel" },
-          { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
         ],
       );
     });
   };
 
   return (
-    <SettingsScreen title={gt("Notifications")}>
+    <SettingsScreen title={gt`Notifications`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -214,10 +210,10 @@ export function SettingsNotificationsRouteScreen() {
         {status.unavailable !== null ? (
           <Text className="px-2 text-sm text-foreground-muted">{status.unavailable}</Text>
         ) : null}
-        <SettingsSection title={gt("This phone")}>
+        <SettingsSection title={gt`This phone`}>
           <SettingsSwitchRow
             icon="bell.badge"
-            label={gt("Notifications")}
+            label={gt`Notifications`}
             subtitle={enabled ? permissionText(permission, m) : undefined}
             disabled={!available || !ready || permission === "checking"}
             value={enabled}
@@ -226,7 +222,7 @@ export function SettingsNotificationsRouteScreen() {
           <SettingsSwitchRow
             icon="bolt.circle"
             label={m(ACTIVITY_LABEL)}
-            subtitle={gt("Shows running agents on the Lock Screen.")}
+            subtitle={gt`Shows running agents on the Lock Screen.`}
             disabled={!available || !ready}
             value={preferences.activity}
             onValueChange={(activity) => void save({ activity })}
@@ -234,18 +230,18 @@ export function SettingsNotificationsRouteScreen() {
           {supportsAndroidLiveUpdateSettings() ? (
             <SettingsRow
               icon="gearshape"
-              label={gt("Live Update Settings")}
+              label={gt`Live Update Settings`}
               onPress={() => void openAndroidLiveUpdateSettings().catch(() => undefined)}
             />
           ) : null}
         </SettingsSection>
         {available && preferences.activity && saved.size > 1 ? (
           <>
-            <SettingsSection title={gt("Show every environment on one card")}>
+            <SettingsSection title={gt`Show every environment on one card`}>
               {hubChoices.map((environment, index) => (
                 <ListChoiceRow
                   key={environment?.environmentId ?? "separate"}
-                  label={environment?.label ?? gt("One card per environment")}
+                  label={environment?.label ?? gt`One card per environment`}
                   selected={(environment?.environmentId ?? undefined) === activityHub}
                   separated={index > 0}
                   disabled={!ready}
@@ -258,7 +254,7 @@ export function SettingsNotificationsRouteScreen() {
             </Text>
           </>
         ) : null}
-        <SettingsSection title={gt("Notify me about")}>
+        <SettingsSection title={gt`Notify me about`}>
           {KINDS.map((kind) => (
             <SettingsSwitchRow
               key={kind.key}
@@ -272,7 +268,7 @@ export function SettingsNotificationsRouteScreen() {
           ))}
         </SettingsSection>
         {enabled && environments.length > 0 ? (
-          <SettingsSection title={gt("Environments")}>
+          <SettingsSection title={gt`Environments`}>
             {environments.map((environment) => {
               const environmentStatus = status.environments.get(environment.environmentId);
               return (

@@ -2,7 +2,7 @@ import { sourceControlClients } from "@onicode/client-runtime/source-control-cli
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@onicode/contracts";
 import { SendIcon } from "~/icons";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import { useEffect, useState, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -126,13 +126,8 @@ export function PullRequestCommentForm({
         readOnly={speech.freezesEditor}
         value={body}
         rows={3}
-        placeholder={gt("Leave a comment")}
-        aria-label={gt(
-          "Comment on this {term, select, mr {merge request} cr {change request} other {pull request}}",
-          {
-            term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
-          },
-        )}
+        placeholder={gt`Leave a comment`}
+        aria-label={gt`Comment on this ${select({ term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
         onValueChange={setBody}
         onKeyDown={(event) => {
           if (isImeKeyDown(event.nativeEvent)) return;
@@ -172,16 +167,16 @@ export function PullRequestCommentForm({
                 </span>
                 <span className="col-start-1 row-start-1">
                   {submitting === "close"
-                    ? gt("Closing…")
+                    ? gt`Closing…`
                     : inlineConfirm.isArmed("close")
-                      ? gt("Confirm close?")
-                      : gt("Close with comment")}
+                      ? gt`Confirm close?`
+                      : gt`Close with comment`}
                 </span>
               </span>
             ) : submitting === "reopen" ? (
-              gt("Reopening…")
+              gt`Reopening…`
             ) : (
-              gt("Reopen with comment")
+              gt`Reopen with comment`
             )}
           </Button>
         )}
@@ -193,8 +188,8 @@ export function PullRequestCommentForm({
         >
           <SendIcon className="size-3.5" />
           {submitting === "comment"
-            ? gt("Posting…")
-            : gt("Comment", { $context: "verb, submit button" })}
+            ? gt`Posting…`
+            : gt({ context: "verb, submit button" })`Comment`}
         </Button>
       </div>
     </div>

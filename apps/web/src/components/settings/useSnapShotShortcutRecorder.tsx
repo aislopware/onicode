@@ -137,10 +137,8 @@ export function useSnapShotShortcutRecorder({
         disabled={disabled}
         aria-label={
           displayShortcut
-            ? gt("Record snapshot shortcut, currently {shortcut}", {
-                shortcut: formatSnapShotShortcutLabel(displayShortcut),
-              })
-            : gt("Change snapshot shortcut")
+            ? gt`Record snapshot shortcut, currently ${{ shortcut: formatSnapShotShortcutLabel(displayShortcut) }}`
+            : gt`Change snapshot shortcut`
         }
         aria-pressed={recording}
         data-keybinding-capture=""
@@ -150,11 +148,11 @@ export function useSnapShotShortcutRecorder({
         onBlur={stopRecording}
       >
         {recording ? (
-          gt("Press shortcut…")
+          gt`Press shortcut…`
         ) : !displayShortcut ? (
-          gt("Change shortcut")
+          gt`Change shortcut`
         ) : !allowModifierPairs && isModifierPairShortcut(displayShortcut) ? (
-          gt("Choose shortcut")
+          gt`Choose shortcut`
         ) : (
           <SnapShotShortcutKeys shortcut={displayShortcut} />
         )}

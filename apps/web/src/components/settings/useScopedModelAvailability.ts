@@ -24,12 +24,7 @@ export function useScopedModelDisabledReason(
     textGeneration,
     unavailableMessage: (environment) =>
       environment === undefined
-        ? gt(
-            "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
-          )
-        : gt(
-            "This model is unavailable on {environment}. Select that environment to choose its model separately.",
-            { environment },
-          ),
+        ? gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`
+        : gt`This model is unavailable on ${{ environment }}. Select that environment to choose its model separately.`,
   });
 }

@@ -1,5 +1,5 @@
 import type { EnvironmentMachineKind } from "@onicode/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import {
   CloudIcon,
   LaptopIcon,
@@ -31,11 +31,11 @@ const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<IconProps>>
   "mac-studio": MacStudioIcon,
 };
 
-export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string> = {
+export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string | Msg> = {
   server: msg("Server"),
   cloud: msg("Cloud VM"),
   linux: msg("Linux/WSL"),
-  desktop: msg("Desktop", { $context: "machine type" }),
+  desktop: msg({ context: "machine type" })`Desktop`,
   laptop: msg("Laptop"),
   "mac-mini": msg("Mini PC"),
   "mac-studio": msg("Workstation"),

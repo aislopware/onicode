@@ -48,7 +48,7 @@ function keyedTokens(lines: HighlightedLines) {
 const CODE_MENU_ACTIONS = [
   {
     id: "copy-code",
-    title: msg("Copy", { $context: "verb, copies the code" }),
+    title: msg({ context: "verb, copies the code" })`Copy`,
     image: "doc.on.doc",
   },
   { id: "copy-markdown", title: msg("Copy as Markdown"), image: "doc.text" },
@@ -73,7 +73,7 @@ export function HighlightedCodeBlock(props: {
   const [wrapped, setWrapped] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const previewing = showPreview && props.complete && props.preview !== undefined;
-  const previewLabel = previewing ? gt("Show markdown source") : gt("Show rendered markdown");
+  const previewLabel = previewing ? gt`Show markdown source` : gt`Show rendered markdown`;
   const lines = useMarkdownCodeHighlight({
     code,
     language: props.language,
@@ -136,7 +136,7 @@ export function HighlightedCodeBlock(props: {
           {previewing ? null : (
             <CodeBlockHeaderButton
               icon="text.alignleft"
-              label={wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
+              label={wrapped ? gt`Disable line wrap` : gt`Wrap lines`}
               textStyle={textStyle}
               active={wrapped}
               onPress={() => setWrapped((value) => !value)}
@@ -144,7 +144,7 @@ export function HighlightedCodeBlock(props: {
           )}
           <CodeBlockHeaderButton
             icon="doc.on.doc"
-            label={gt("Copy code")}
+            label={gt`Copy code`}
             textStyle={textStyle}
             onPress={() => copyTextWithHaptic(code)}
           />

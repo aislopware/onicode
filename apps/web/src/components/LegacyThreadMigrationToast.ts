@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { getFormattingLocale, m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -20,13 +20,7 @@ export function startLegacyThreadMigrationToast(): () => void {
           type: "loading",
           title: m(msg("Restoring your threads…")),
           description: m(
-            msg(
-              "{count, plural, one {Migrating {total} thread from the previous version. You can keep working while this finishes.} other {Migrating {total} threads from the previous version. You can keep working while this finishes.}}",
-              {
-                count: migration.totalThreadCount,
-                total: migration.totalThreadCount.toLocaleString(getFormattingLocale()),
-              },
-            ),
+            msg`${plural({ count: migration.totalThreadCount }, { one: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} thread from the previous version. You can keep working while this finishes.`, other: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} threads from the previous version. You can keep working while this finishes.` })}`,
           ),
           timeout: 0,
         });

@@ -1,5 +1,5 @@
 import type { TimestampFormat } from "@onicode/contracts/settings";
-import { msg, T, Var } from "gt-react";
+import { msg, T, Var, plural, part } from "gt-react";
 
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useClientSettings } from "../hooks/useSettings";
@@ -14,10 +14,13 @@ function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>): strin
   );
 
   return m(
-    msg(
-      "{count, plural, one {{count} request} other {{count} requests}} waiting longer than {thresholdSeconds}s.",
-      { count, thresholdSeconds },
-    ),
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} request`,
+        other: part`${{ count }} requests`,
+      },
+    )} waiting longer than ${{ thresholdSeconds }}s.`,
   );
 }
 

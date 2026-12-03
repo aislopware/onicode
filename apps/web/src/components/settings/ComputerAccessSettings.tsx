@@ -137,7 +137,7 @@ export function ComputerAccessSettings() {
         resetAction={
           enabled !== DEFAULT_SERVER_SETTINGS.enableAgentComputerAccess ? (
             <SettingResetButton
-              ariaLabel={gt("Reset computer access to default")}
+              ariaLabel={gt`Reset computer access to default`}
               onClick={() =>
                 updateSettings({
                   enableAgentComputerAccess: DEFAULT_SERVER_SETTINGS.enableAgentComputerAccess,
@@ -196,7 +196,7 @@ export function ComputerAccessSettings() {
           resetAction={
             mode !== DEFAULT_SERVER_SETTINGS.agentComputerPermissionMode ? (
               <SettingResetButton
-                ariaLabel={gt("Reset driver approvals to default")}
+                ariaLabel={gt`Reset driver approvals to default`}
                 onClick={() =>
                   updateSettings({
                     agentComputerPermissionMode:

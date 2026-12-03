@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@onicode/contracts";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -25,7 +25,7 @@ const titlesIn =
   (titles: Record<string, Record<string, string>>) =>
   ({ environmentId, threadId }: ScopedThreadRef) =>
     titles[environmentId]?.[threadId];
-const japanese: MFunctionType = (encodedMsg, options) => {
+const japanese: M = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
   return (
     english === "Thread no longer available" ? "スレッドは利用できなくなりました" : english

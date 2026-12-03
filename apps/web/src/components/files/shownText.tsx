@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Fragment } from "react";
 
@@ -9,10 +9,7 @@ export function useMoreCharactersLabel() {
   const gt = useGT();
   const locale = useFormattingLocale();
   return (count: number) =>
-    gt("{count, plural, one {{formatted} more character} other {{formatted} more characters}}", {
-      count,
-      formatted: count.toLocaleString(locale),
-    });
+    gt`${plural({ count }, { one: gtPart`${{ formatted: count.toLocaleString(locale) }} more character`, other: gtPart`${{ formatted: count.toLocaleString(locale) }} more characters` })}`;
 }
 
 export function CellText(props: { text: string; limit: number; more: (count: number) => string }) {

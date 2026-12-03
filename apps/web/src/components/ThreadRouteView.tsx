@@ -251,7 +251,7 @@ export function ThreadRouteView({
 
 function UnreachableEnvironmentState() {
   const gt = useGT();
-  const conversationArea = workspaceAreaProps("conversation", 1, gt("Conversation"));
+  const conversationArea = workspaceAreaProps("conversation", 1, gt`Conversation`);
   return (
     <div
       {...conversationArea}

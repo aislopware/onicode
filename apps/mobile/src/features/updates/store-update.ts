@@ -131,11 +131,11 @@ export function installStoreUpdateChecks(): () => void {
       return;
     }
     const { version } = offer;
-    const values = { version, store: config.storeName };
+    const store = config.storeName;
     if (offer.kind === "required") {
       Dialog.alert(
         m(msg("Update required")),
-        `${m(msg("This version of Onicode is no longer supported. Install {version} from {store} to keep working.", values))} ${m(NOTHING_IS_LOST)}`,
+        `${m(msg`This version of Onicode is no longer supported. Install ${{ version }} from ${{ store }} to keep working.`)} ${m(NOTHING_IS_LOST)}`,
         [
           {
             text: m(msg("Update")),
@@ -165,8 +165,8 @@ export function installStoreUpdateChecks(): () => void {
       ).catch(() => {});
     };
     Dialog.alert(
-      m(msg("Onicode {version} is available", values)),
-      `${m(msg("Update from {store} to get it.", values))} ${m(NOTHING_IS_LOST)}`,
+      m(msg`Onicode ${{ version }} is available`),
+      `${m(msg`Update from ${{ store }} to get it.`)} ${m(NOTHING_IS_LOST)}`,
       [
         { text: m(msg("Later")), style: "cancel", onPress: snooze },
         {

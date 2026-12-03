@@ -85,7 +85,7 @@ function PullRequestHostMedia({
     <MediaVideoPlayer
       src={src === null ? null : src + markdownImageSourceFragment(url)}
       originalUrl={url}
-      label={label ?? gt("Pull request video")}
+      label={label ?? gt`Pull request video`}
       className="w-full"
       videoClassName="rounded-lg border border-border"
       onRetry={refreshAssetUrl}
@@ -217,7 +217,7 @@ function PullRequestBodySegmentView({
       key={`${segment.id}:${segment.url}`}
       src={segment.url}
       originalUrl={segment.url}
-      label={segment.label ?? gt("Pull request video")}
+      label={segment.label ?? gt`Pull request video`}
       className="w-full"
       videoClassName="rounded-lg border border-border"
     />

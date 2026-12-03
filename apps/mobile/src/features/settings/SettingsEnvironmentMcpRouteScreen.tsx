@@ -21,7 +21,7 @@ import {
 import type { StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -109,7 +109,7 @@ function UseInAnotherApp({ environmentId }: { readonly environmentId: Environmen
   const connected = presentation?.connection.phase === "connected";
   const supported = presentation?.serverConfig?.environment.capabilities.webhookSchedules === true;
   return (
-    <SettingsScreen title={gt("Use in another app")}>
+    <SettingsScreen title={gt`Use in another app`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -163,8 +163,8 @@ function McpSetup({
         </T>
       </Text>
       <SettingsSection
-        title={gt("Apps on your computers")}
-        footer={agentUrl === null ? undefined : gt("Run these where the app runs.")}
+        title={gt`Apps on your computers`}
+        footer={agentUrl === null ? undefined : gt`Run these where the app runs.`}
       >
         {agentUrl === null ? (
           <Text className="px-4 py-3 text-sm text-foreground-muted">
@@ -176,7 +176,7 @@ function McpSetup({
           </Text>
         ) : (
           <>
-            <CopyRow label={gt("URL")} value={agentUrl} />
+            <CopyRow label={gt`URL`} value={agentUrl} />
             {DEVICE_APPS.map((app) => (
               <View key={app.name}>
                 <Text
@@ -186,7 +186,7 @@ function McpSetup({
                   {app.name}
                 </Text>
                 {app.commands(agentUrl).map((command) => (
-                  <CopyRow key={command} label={gt("Command")} value={command} />
+                  <CopyRow key={command} label={gt`Command`} value={command} />
                 ))}
               </View>
             ))}
@@ -196,13 +196,13 @@ function McpSetup({
       <CloudApps environmentId={environmentId} publicAccess={publicAccess} />
       {access === null ? (
         <Text className="px-2 text-sm text-foreground-muted">
-          {denied.get(DEFAULT_AGENT_ACCESS) ?? gt("This device cannot grant any access.")}
+          {denied.get(DEFAULT_AGENT_ACCESS) ?? gt`This device cannot grant any access.`}
         </Text>
       ) : (
         <>
           <AgentAccessChoices
-            title={gt("What it may do")}
-            footer={gt("Applies to the code and the token you create below.")}
+            title={gt`What it may do`}
+            footer={gt`Applies to the code and the token you create below.`}
             value={access}
             denied={denied}
             onChange={setPicked}
@@ -252,8 +252,8 @@ function CloudApps({
       : publicAccessStatusText(agents && status._tag === "off" ? { _tag: "starting" } : status, m);
   if (mcpUrl !== null) {
     return (
-      <SettingsSection title={gt("Cloud apps")}>
-        <CopyRow label={gt("Public URL")} value={mcpUrl} />
+      <SettingsSection title={gt`Cloud apps`}>
+        <CopyRow label={gt`Public URL`} value={mcpUrl} />
         {CLOUD_APPS.map((app) => (
           <View key={app.name} className="border-t border-border-subtle">
             <View className="gap-1 px-4 pt-3">
@@ -273,7 +273,7 @@ function CloudApps({
             </View>
             <ListActionRow
               icon="arrow.up.right"
-              label={gt("Open {app}", { app: app.name })}
+              label={gt`Open ${{ app: app.name }}`}
               onPress={() => void tryOpenExternalUrl(app.link(mcpUrl))}
             />
           </View>
@@ -282,7 +282,7 @@ function CloudApps({
     );
   }
   return (
-    <SettingsSection title={gt("Cloud apps")}>
+    <SettingsSection title={gt`Cloud apps`}>
       <View className="gap-3 p-4">
         <Text className="text-sm leading-5 text-foreground-muted">
           <T>
@@ -296,7 +296,7 @@ function CloudApps({
           <Text className="text-sm text-foreground-muted">{denial}</Text>
         ) : canChange ? (
           <Button
-            label={gt("Turn on public agents")}
+            label={gt`Turn on public agents`}
             tone="primary"
             fullWidth
             loading={pending}
@@ -358,7 +358,7 @@ function AgentCode({
     setError(null);
     const result = await mint({
       environmentId,
-      input: { access, purpose: "agent", label: gt("Agent code") },
+      input: { access, purpose: "agent", label: gt`Agent code` },
     });
     setPending(false);
     if (result._tag === "Success") {
@@ -367,29 +367,23 @@ function AgentCode({
         expiresAt: DateTime.toEpochMillis(result.value.expiresAt),
       });
     } else {
-      setError(
-        gt("Could not get a code from {environment}. Try again.", {
-          environment: environmentLabel,
-        }),
-      );
+      setError(gt`Could not get a code from ${{ environment: environmentLabel }}. Try again.`);
     }
   };
   return (
     <SettingsSection
-      title={gt("Approve with a code")}
-      footer={gt(
-        "No Onicode device at hand? Enter the code on the app's sign-in page. It sets what the app may do.",
-      )}
+      title={gt`Approve with a code`}
+      footer={gt`No Onicode device at hand? Enter the code on the app's sign-in page. It sets what the app may do.`}
     >
       {live ? (
         <>
-          <CopyRow label={gt("Code", { $context: "approval code" })} value={code.value} />
+          <CopyRow label={gt({ context: "approval code" })`Code`} value={code.value} />
           <CodeExpiry expiresAt={code.expiresAt} />
         </>
       ) : (
         <ListActionRow
           icon="qrcode.viewfinder"
-          label={code === null ? gt("Get code") : gt("New code")}
+          label={code === null ? gt`Get code` : gt`New code`}
           loading={pending}
           onPress={() => void getCode()}
         />
@@ -409,7 +403,7 @@ function CodeExpiry({ expiresAt }: { readonly expiresAt: number }) {
   const left = Math.max(0, Math.floor((expiresAt - now) / 1000));
   return (
     <Text className="px-4 pb-3 text-xs text-foreground-muted">
-      {gt("Expires in {time} · one use", { time: formatCountdown(left) })}
+      {gt`Expires in ${{ time: formatCountdown(left) }} · one use`}
     </Text>
   );
 }
@@ -446,21 +440,19 @@ function AgentToken({
   };
   return (
     <SettingsSection
-      title={gt("Create a token")}
+      title={gt`Create a token`}
       footer={
         token === null
-          ? gt(
-              "For apps without sign-in. The app sends it as a bearer token. It works for 30 days, until you revoke it under Connected agents.",
-            )
-          : gt("Copy it now; Onicode does not show it again.")
+          ? gt`For apps without sign-in. The app sends it as a bearer token. It works for 30 days, until you revoke it under Connected agents.`
+          : gt`Copy it now; Onicode does not show it again.`
       }
     >
       {token === null ? (
         <View className="gap-3 p-4">
-          <LabeledConnectionField label={gt("Token name")}>
+          <LabeledConnectionField label={gt`Token name`}>
             <AppTextInput
-              accessibilityLabel={gt("Token name")}
-              placeholder={gt("Name, such as Nightly triage")}
+              accessibilityLabel={gt`Token name`}
+              placeholder={gt`Name, such as Nightly triage`}
               className="min-h-11 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
               value={name}
               onChangeText={setName}
@@ -470,7 +462,7 @@ function AgentToken({
             />
           </LabeledConnectionField>
           <Button
-            label={pending ? gt("Creating…") : gt("Create token")}
+            label={pending ? gt`Creating…` : gt`Create token`}
             tone="secondary"
             fullWidth
             loading={pending}
@@ -485,9 +477,9 @@ function AgentToken({
         </View>
       ) : (
         <>
-          <CopyRow label={gt("Token")} value={token} />
-          <CopyRow label={gt("Header")} value={`Authorization: Bearer ${token}`} separated />
-          {mcpUrl === null ? null : <CopyRow label={gt("URL")} value={mcpUrl} separated />}
+          <CopyRow label={gt`Token`} value={token} />
+          <CopyRow label={gt`Header`} value={`Authorization: Bearer ${token}`} separated />
+          {mcpUrl === null ? null : <CopyRow label={gt`URL`} value={mcpUrl} separated />}
         </>
       )}
     </SettingsSection>
@@ -521,38 +513,36 @@ function ConnectedAgents({ environmentId }: { readonly environmentId: Environmen
       const cause = squashAtomCommandFailure(result);
       setError(
         (cause instanceof Error ? errorDisplayMessage(cause, m) : null) ??
-          gt("Could not revoke the agent's access. Try again."),
+          gt`Could not revoke the agent's access. Try again.`,
       );
     }
   };
   const confirmRevoke = (session: AuthClientSession, label: string) =>
     Dialog.alert(
-      gt("Revoke {agent}?", { agent: label }),
-      gt("It loses access to this environment at once. To use it again, sign it in again."),
+      gt`Revoke ${{ agent: label }}?`,
+      gt`It loses access to this environment at once. To use it again, sign it in again.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Revoke", { $context: "verb, removes an agent's access" }),
+          text: gt({ context: "verb, removes an agent's access" })`Revoke`,
           style: "destructive",
           onPress: () => void revoke(session),
         },
       ],
     );
   return (
-    <SettingsSection title={gt("Connected agents")}>
+    <SettingsSection title={gt`Connected agents`}>
       {access.error !== null ? (
         <Text selectable className="px-4 py-3 text-sm text-danger-foreground">
           {access.error}
         </Text>
       ) : agents.length === 0 ? (
         <Text className="px-4 py-3 text-sm text-foreground-muted">
-          {snapshot === null
-            ? gt("Loading agents…")
-            : gt("No outside agents use this environment.")}
+          {snapshot === null ? gt`Loading agents…` : gt`No outside agents use this environment.`}
         </Text>
       ) : (
         agents.map((session, index) => {
-          const label = agentSessionName(session) ?? gt("Agent");
+          const label = agentSessionName(session) ?? gt`Agent`;
           return (
             <ConnectedAgentRow
               key={session.sessionId}
@@ -588,24 +578,20 @@ function ConnectedAgentRow(props: {
   const { session } = props;
   const live = session.connected;
   const status = live
-    ? gt("Connected", { $context: "connection status" })
+    ? gt({ context: "connection status" })`Connected`
     : // Calls to /mcp do not record a connection, so an agent in use may have none.
       session.lastConnectedAt === null
-      ? gt("Added {time}", { time: formatTime(DateTime.formatIso(session.issuedAt)) })
-      : gt("Last connected {time}", {
-          time: formatTime(DateTime.formatIso(session.lastConnectedAt)),
-        });
+      ? gt`Added ${{ time: formatTime(DateTime.formatIso(session.issuedAt)) }}`
+      : gt`Last connected ${{ time: formatTime(DateTime.formatIso(session.lastConnectedAt)) }}`;
   // Older clients read the few scopes they know; the whole grant is in permissions.
   const scopes = session.permissions ?? session.scopes;
   const level = agentSessionAccess(scopes);
   const accessText =
     level === "read-only"
-      ? gt("Read only")
+      ? gt`Read only`
       : level === "full-access"
-        ? gt("Full access")
-        : gt("{count, plural, one {{count} scope} other {{count} scopes}}", {
-            count: scopes.length,
-          });
+        ? gt`Full access`
+        : gt`${plural({ count: scopes.length }, { one: part`${{ count: scopes.length }} scope`, other: part`${{ count: scopes.length }} scopes` })}`;
   return (
     <View
       className={cn(
@@ -632,10 +618,10 @@ function ConnectedAgentRow(props: {
       <Button
         label={
           props.revoking
-            ? gt("Revoking…")
-            : gt("Revoke", { $context: "verb, removes an agent's access" })
+            ? gt`Revoking…`
+            : gt({ context: "verb, removes an agent's access" })`Revoke`
         }
-        accessibilityLabel={gt("Revoke {agent}", { agent: props.label })}
+        accessibilityLabel={gt`Revoke ${{ agent: props.label }}`}
         tone="danger"
         loading={props.revoking}
         disabled={!props.canRevoke || props.revoking}
@@ -664,7 +650,7 @@ function CopyRow({
   return (
     <RowPressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Copy {label}", { label })}
+      accessibilityLabel={gt`Copy ${{ label }}`}
       accessibilityHint={value}
       onPress={() => void copy()}
       className={cn("bg-grouped-card", separated && "border-t border-border-subtle")}

@@ -380,10 +380,10 @@ export function ComposerEditor({
   const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
   const keyCommandTitles = useMemo(
     () => ({
-      newLine: gt("New Line"),
-      previousPrompt: gt("Previous Prompt"),
-      nextPrompt: gt("Next Prompt"),
-      pasteAsText: gt("Paste as Text"),
+      newLine: gt`New Line`,
+      previousPrompt: gt`Previous Prompt`,
+      nextPrompt: gt`Next Prompt`,
+      pasteAsText: gt`Paste as Text`,
     }),
     [gt],
   );
@@ -411,8 +411,8 @@ export function ComposerEditor({
       editable={props.editable ?? true}
       readOnly={props.readOnly ?? false}
       enterBehavior={props.enterBehavior ?? DEFAULT_COMPOSER_ENTER_BEHAVIOR}
-      submitTitle={props.submitTitle ?? gt("Send Message")}
-      alternateSubmitTitle={props.alternateSubmitTitle ?? props.submitTitle ?? gt("Send Message")}
+      submitTitle={props.submitTitle ?? gt`Send Message`}
+      alternateSubmitTitle={props.alternateSubmitTitle ?? props.submitTitle ?? gt`Send Message`}
       keyCommandTitles={keyCommandTitles}
       scrollEnabled={props.scrollEnabled ?? true}
       autoFocus={props.autoFocus ?? false}

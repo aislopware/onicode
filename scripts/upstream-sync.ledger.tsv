@@ -6048,3 +6048,4 @@ c57dd425b0	take	fix(forgejo): issue detail opens on the newest comments (#47143)
 4453c5a11e	take	fix(desktop): removing a SnapShot shortcut leaves compact Niri configs valid (#47134)
 a45c42d4b3	take	swapped new JSZip().file(...) to new TestArchive().set(...) in FilePreviewPanel.test.ts
 1e6e7d745a	take	preserved useLocation import alongside Effect and AtomRegistry in ReopenClosedViewShortcut.tsx
+b4b58d231c	take	ported GT v12 upgrade; dropped Onicode-versioned GT patches, adapted 5 renamed + Onicode-only GT files, skipped 49 removed files, migrated 33 catalogs

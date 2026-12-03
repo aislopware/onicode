@@ -37,15 +37,15 @@ function HardwareGauge({ gauge }: { readonly gauge: HostHardwareGauge }) {
             gauge.level === "elevated" && "text-warning-foreground",
           )}
         >
-          {gauge.value ?? gt("Usage unavailable")}
+          {gauge.value ?? gt`Usage unavailable`}
         </p>
         <div
           role="meter"
-          aria-label={gt("{resource} in use", { resource: gauge.title })}
+          aria-label={gt`${{ resource: gauge.title }} in use`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent ?? undefined}
-          aria-valuetext={gauge.value ?? gt("Unavailable")}
+          aria-valuetext={gauge.value ?? gt`Unavailable`}
           className="h-1 overflow-hidden rounded-full bg-foreground/10"
         >
           <div
@@ -93,8 +93,8 @@ function EnvironmentHardware({ environment }: { readonly environment: Environmen
         view
           ? [view.name, ...view.facts].join(" · ")
           : !supported
-            ? gt("Update Onicode on this machine to see its hardware.")
-            : (error ?? gt("Reading hardware…"))
+            ? gt`Update Onicode on this machine to see its hardware.`
+            : (error ?? gt`Reading hardware…`)
       }
       detail={
         view ? (

@@ -95,10 +95,10 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
   const { themeAppearance, terminalFontFamily } = useAppearancePreferences();
   const theme = props.theme ?? getMobileTerminalTheme(themeAppearance);
   const statusLabel = props.readOnly
-    ? gt("Viewing terminal output.")
+    ? gt`Viewing terminal output.`
     : props.isRunning
-      ? gt("Native terminal unavailable. Using text fallback.")
-      : gt("Open terminal to start a shell.");
+      ? gt`Native terminal unavailable. Using text fallback.`
+      : gt`Open terminal to start a shell.`;
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -167,7 +167,7 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
           autoCorrect={false}
           blurOnSubmit={false}
           editable={props.isRunning && !props.readOnly}
-          placeholder={gt("type and press return")}
+          placeholder={gt`type and press return`}
           placeholderTextColor={theme.mutedForeground}
           returnKeyType="send"
           className="text-sm"
@@ -300,11 +300,11 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
           fontFamily={terminalFontFamily}
           sharedGrid={sharedGrid}
           labels={{
-            selectText: gt("Select Text", { $context: "edit menu item" }),
-            title: gt("Terminal text"),
-            copyAll: gt("Copy All", { $context: "button, copies the terminal text" }),
-            output: gt("Terminal output"),
-            done: gt("Done", { $context: "button that closes the sheet" }),
+            selectText: gt({ context: "edit menu item" })`Select Text`,
+            title: gt`Terminal text`,
+            copyAll: gt({ context: "button, copies the terminal text" })`Copy All`,
+            output: gt`Terminal output`,
+            done: gt({ context: "button that closes the sheet" })`Done`,
           }}
           style={{ flex: 1 }}
           themeConfig={buildGhosttyThemeConfig(theme)}

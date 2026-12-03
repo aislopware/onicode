@@ -125,7 +125,7 @@ export function RemoteDesktopWebView({
   const bootstrapTimedOut = useEffectEvent(() => {
     // A WebView that never ran its page usually runs it on the second load.
     if (retriesItself) onRetry();
-    else fail(gt("The remote desktop viewer could not start. Retry to connect again."));
+    else fail(gt`The remote desktop viewer could not start. Retry to connect again.`);
   });
   const streamEnded = useEffectEvent(() => onStreamingChange(false));
   // The connection lives exactly as long as this view.
@@ -167,13 +167,13 @@ export function RemoteDesktopWebView({
     const message =
       cause instanceof Error && cause.message.trim().length > 0
         ? cause.message
-        : gt("Could not reach the host. Retry to connect again.");
+        : gt`Could not reach the host. Retry to connect again.`;
     inject(`fail(${JSON.stringify(message)})`);
   };
   const processTerminated = () =>
-    fail(gt("The remote desktop viewer stopped. Retry to connect again."));
+    fail(gt`The remote desktop viewer stopped. Retry to connect again.`);
   const loadFailed = () =>
-    fail(gt("The remote desktop viewer could not load. Retry to connect again."));
+    fail(gt`The remote desktop viewer could not load. Retry to connect again.`);
   const source = {
     html: remoteDesktopDocument(JSON.stringify(configuration), remoteDesktopScript),
     baseUrl: remoteDesktopBaseUrl(Platform.OS),
@@ -217,7 +217,7 @@ export function RemoteDesktopWebView({
           else if (message?.type === "status") {
             clearBootstrapTimer();
             if (message.status === "error") {
-              fail(message.detail ?? gt("The remote desktop connection failed."));
+              fail(message.detail ?? gt`The remote desktop connection failed.`);
               return;
             }
             setStatus(message.status);
@@ -240,12 +240,12 @@ export function RemoteDesktopWebView({
             {status === "error"
               ? error
               : status === "reconnecting"
-                ? gt("Reconnecting…")
-                : gt("Connecting to the host…")}
+                ? gt`Reconnecting…`
+                : gt`Connecting to the host…`}
           </AppText>
           {status === "error" ? (
             <View className="items-center">
-              <Button label={gt("Retry")} tone="secondary" onPress={onRetry} />
+              <Button label={gt`Retry`} tone="secondary" onPress={onRetry} />
             </View>
           ) : null}
         </View>

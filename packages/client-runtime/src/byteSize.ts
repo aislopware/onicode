@@ -1,13 +1,12 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 const UNITS = [
-  (size: string) => msg("{size} B", { size }),
-  (size: string) => msg("{size} KB", { size }),
-  (size: string) => msg("{size} MB", { size }),
-  (size: string) => msg("{size} GB", { size }),
-  (size: string) => msg("{size} TB", { size }),
-  (size: string) => msg("{size} PB", { size }),
+  (size: string) => msg`${{ size }} B`,
+  (size: string) => msg`${{ size }} KB`,
+  (size: string) => msg`${{ size }} MB`,
+  (size: string) => msg`${{ size }} GB`,
+  (size: string) => msg`${{ size }} TB`,
+  (size: string) => msg`${{ size }} PB`,
 ];
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
@@ -38,7 +37,7 @@ const fractionDigits = (value: number) =>
 function formatScaled(
   bytes: number,
   locale: string | undefined,
-  resolve: MFunctionType,
+  resolve: M,
   trimZeros: boolean,
 ): string {
   let value = Math.max(0, bytes);
@@ -56,7 +55,7 @@ function formatScaled(
 export function formatBytes(
   bytes: number,
   locale: string | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return formatScaled(bytes, locale, resolve, false);
 }
@@ -65,7 +64,7 @@ export function formatBytes(
 export function formatCapacity(
   bytes: number,
   locale: string | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return formatScaled(bytes, locale, resolve, true);
 }

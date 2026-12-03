@@ -1,7 +1,7 @@
 import type { OrchestrationV2PlanStep, ScopedThreadRef } from "@onicode/contracts";
 import { findLatestTaskList } from "@onicode/client-runtime/state/task-list";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 
@@ -14,7 +14,7 @@ const STATUS_LABEL = {
   pending: msg("Pending"),
   running: msg("Running"),
   completed: msg("Completed"),
-} satisfies Record<OrchestrationV2PlanStep["status"], ReturnType<typeof msg>>;
+} satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
 
 const STATUS_SYMBOL = {
   pending: { name: "circle", tint: "accent-icon-subtle" },
@@ -42,8 +42,8 @@ export function ThreadTasksRow(props: { readonly threadRef: ScopedThreadRef }) {
         accessibilityState={{ expanded }}
         accessibilityLabel={
           expanded
-            ? gt("Collapse tasks, {done} of {total} completed", { done, total })
-            : gt("Expand tasks, {done} of {total} completed", { done, total })
+            ? gt`Collapse tasks, ${{ done }} of ${{ total }} completed`
+            : gt`Expand tasks, ${{ done }} of ${{ total }} completed`
         }
         className="flex-row items-center gap-2 py-2 pr-4 pl-4 active:opacity-70"
         onPress={() => setExpanded((value) => !value)}
@@ -53,9 +53,9 @@ export function ThreadTasksRow(props: { readonly threadRef: ScopedThreadRef }) {
           size={12}
           tintColorClassName="accent-foreground-muted"
         />
-        <Text className="text-xs text-foreground-muted">{gt("Tasks")}</Text>
+        <Text className="text-xs text-foreground-muted">{gt`Tasks`}</Text>
         <Text className="min-w-0 flex-1 text-xs text-foreground" numberOfLines={1}>
-          {expanded ? "" : (current?.text ?? gt("All done"))}
+          {expanded ? "" : (current?.text ?? gt`All done`)}
         </Text>
         <Text
           className={cn(

@@ -11,8 +11,7 @@ import {
   type GitRunStackedActionResult,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, type M } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -121,7 +120,7 @@ function cacheStore(onClearVcsRefs: (environmentId: EnvironmentId) => void) {
 
 describe("vcsActionState", () => {
   it("shows the server's step names in the app's language", () => {
-    const translated = ((message, options) => `[${mFallback(message, options)}]`) as MFunctionType;
+    const translated = ((message, options) => `[${mFallback(message, options)}]`) as M;
     const label = (currentLabel: string) =>
       vcsActionLabelText({ currentLabel, hookName: null }, translated);
     for (const step of [

@@ -45,11 +45,11 @@ export function ModelPickerProviderTabs(props: {
       className="flex w-11 shrink-0 flex-col border-e border-border bg-secondary dark:bg-white/4.5"
     >
       <Tabs.List
-        aria-label={gt("Providers")}
+        aria-label={gt`Providers`}
         activateOnFocus
         className="relative isolate flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:none]"
       >
-        {tab("all", gt("All models"), <LayoutGridIcon className="size-3.5" aria-hidden />)}
+        {tab("all", gt`All models`, <LayoutGridIcon className="size-3.5" aria-hidden />)}
         <div aria-hidden className="mx-2 my-1 h-px shrink-0 bg-border" />
         {props.entries.map((entry) =>
           tab(

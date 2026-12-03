@@ -120,9 +120,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
       {props.showNewBadge ? (
         <span
           className="shrink-0 rounded-sm border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
-          aria-label={gt("New model")}
+          aria-label={gt`New model`}
         >
-          {gt("New", { $context: "badge on a newly added model" })}
+          {gt({ context: "badge on a newly added model" })`New`}
         </span>
       ) : null}
       {props.unavailable ? (
@@ -157,7 +157,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
           {!hasStar ? null : (
             <button
               type="button"
-              aria-label={props.isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
+              aria-label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
               aria-pressed={props.isFavorite}
               className={cn(
                 // Hangs into the row's padding, so its glyph ends where the check and the shortcut do.

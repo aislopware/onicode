@@ -36,11 +36,11 @@ export function EpubNarration(props: {
     <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-1">
       <Button size="sm-touch" variant="outline" onClick={() => player.current?.toggle()}>
         {state.playing ? <PauseIcon /> : <HeadphonesIcon />}
-        {state.playing ? gt("Pause narration") : gt("Read aloud")}
+        {state.playing ? gt`Pause narration` : gt`Read aloud`}
       </Button>
       {state.failed ? (
         <span role="status" className="text-xs">
-          {gt("Could not play narration.")}
+          {gt`Could not play narration.`}
         </span>
       ) : null}
       <audio ref={audio} preload="none" />

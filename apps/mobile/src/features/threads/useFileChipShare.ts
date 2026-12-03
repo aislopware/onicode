@@ -38,7 +38,7 @@ export function useFileChipShare(
     const request = new AbortController();
     requestRef.current = request;
     void (async () => {
-      if (httpBaseUrl === null) throw new Error(gt("Reconnect to the environment and try again."));
+      if (httpBaseUrl === null) throw new Error(gt`Reconnect to the environment and try again.`);
       // Most folder links do not end in a separator, so only the host can tell one from a file.
       if (target.fullPath) {
         const metadata = await executeAtomQuery(
@@ -48,7 +48,7 @@ export function useFileChipShare(
         );
         if (request.signal.aborted) return;
         if (metadata._tag === "Success" && metadata.value?.kind === "directory") {
-          throw new Error(gt("Only files can be saved or shared, not folders."));
+          throw new Error(gt`Only files can be saved or shared, not folders.`);
         }
       }
       const result = await createUrl(
@@ -58,8 +58,7 @@ export function useFileChipShare(
       if (request.signal.aborted) return;
       const url =
         result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
-      if (url === null)
-        throw new Error(gt("The file could not be loaded. Reconnect and try again."));
+      if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
       await downloadAndShareAttachment({
         url,
         attachment: source,
@@ -69,10 +68,7 @@ export function useFileChipShare(
     })()
       .catch((error: unknown) => {
         if (!request.signal.aborted) {
-          Dialog.alert(
-            gt("Could not share file"),
-            errorDisplayMessage(error, m) ?? gt("Try again."),
-          );
+          Dialog.alert(gt`Could not share file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
         }
       })
       .finally(() => {

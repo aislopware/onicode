@@ -39,7 +39,7 @@ function saveErrorMessage(error: unknown): string | null {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
   switch (code) {
     case "ERR_PHOTOS_NOT_ALLOWED":
-      return m(msg("Allow {app} to add photos in Settings.", { app: "Onicode" }));
+      return m(msg`Allow ${{ app: "Onicode" }} to add photos in Settings.`);
     case "ERR_PHOTOS_SAVE_FAILED":
       return m(msg("Photos could not save this image."));
     case "ERR_IMAGE_MISSING":

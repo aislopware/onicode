@@ -1,129 +1,332 @@
 {
-  "1700ea2f18a29368": "Onicode kunde inte starta",
-  "62e401b1ccc1e156": "Den här Onicode-hemkatalogen är inte tillgänglig",
-  "97665653aa9129ad": "Söker efter en nyare version…",
-  "dce25e68e60eb512": "Version {version} är tillgänglig. Den kan innehålla en korrigering.",
-  "2f015e6d5459dce9": "Uppdatera till {version}",
-  "86729c35a870ed51": "Laddar ner {version}. Onicode startar om när nedladdningen är klar.",
-  "daf2b5760aafb7ea": "Laddar ner {version} ({percent} %). Onicode startar om när nedladdningen är klar.",
-  "4b4cf6843a4e0aba": "Version {version} startade korrekt på den här datorn. Ladda ner och installera den för att gå tillbaka.",
-  "b57c6134d74c0848": "Ladda ner {version}",
-  "1eeed583c2254507": "Hämta en annan version från versionssidan.",
-  "4cd5b64eeb26e1ee": "Öppna versioner",
-  "dffe0726a41305b9": "Din organisations hanterade policy hindrade Onicode från att starta. Skicka informationen nedan till din IT-administratör.",
-  "1116a118f2d8270d": "Onicode kunde inte starta",
-  "4825d2a18a5fc093": "Kopiera detaljer",
-  "3874c9f538653a6d": "Avsluta",
-  "0eec8b51246f5e2c": "Servern skrev ingen utdata.",
-  "357ff03629eea83b": "Version {version}. Onicode försöker igen i bakgrunden. Loggar: {logDir}",
-  "895f988b9de16f88": "WSL-backend är fortfarande inte tillgänglig",
-  "b17c3c3bcb63c169": "Onicode använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
-  "b5435aa5b470bafd": "WSL-backend kunde inte starta",
-  "4cc6e09f6306d851": "Faller tillbaka på Windows-backend så att Onicode kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "aba77398ed86282c": "En annan Onicode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `onicode update`. Om den äldre startaren inte kan uppdatera kör du `onicode service uninstall` och installerar eventuellt om med `onicode service install` från ett aktuellt CLI. Använd `npx onicode@latest` om `onicode` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens Onicode-hemkatalog till varje kommando. Öppna sedan Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
-  "90074eac16cbf138": "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID {pid}, port {port}, version {version}). Stoppa den med `onicode service uninstall`, med `--base-dir` satt till den här Onicode-hemkatalogen, och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
-  "15774e68fd56661e": "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID {pid}, port {port}). Stoppa den med `onicode service uninstall`, med `--base-dir` satt till den här Onicode-hemkatalogen, och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
-  "5246bdad287ac4b7": "En annan Onicode-server (till exempel `onicode serve` eller en som startats över SSH) använder den här Onicode-hemkatalogen (PID {pid}, port {port}, version {version}). Om en Onicode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
-  "30e20f81f62e3b0f": "En annan Onicode-server (till exempel `onicode serve` eller en som startats över SSH) använder den här Onicode-hemkatalogen (PID {pid}, port {port}). Om en Onicode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
-  "6574442caf8bfd15": "Konfigurera skärminspelning",
-  "a8210440c691b062": "Konfigurera hjälpmedel",
-  "0cbbbd8abd25f9d4": "Konfigurera Full skivåtkomst",
-  "1ce86f6411dc8d53": "Konfigurera utvecklarverktyg",
-  "4cd679200c978949": "Stäng behörighetshjälpen",
-  "f603c6ec375dece3": "↑ Dra Onicode till listan ovan",
-  "6c575e8b7bfc0c6f": "Dra Onicode till Systeminställningar eller klicka för att visa i Finder",
-  "278648c9ff6fb9ce": "Ingen betrodd utfärdare utfärdade det här certifikatet.",
-  "cf346dcfb658d4d3": "Det här certifikatet gäller inte den här adressen.",
-  "20665d9b0c7c3e52": "Det här certifikatet har gått ut eller är inte giltigt än.",
-  "e632aac04674913c": "{origin} vill använda din kamera och mikrofon",
-  "379c230d24c9b5c5": "{origin} vill använda din mikrofon",
-  "576ac67fdb145936": "{origin} vill använda din kamera",
-  "3b57d6cc679fdcbd": "macOS har blockerat Onicode från att använda din kamera och mikrofon",
-  "02d5e70c339e4235": "macOS har blockerat Onicode från att använda din mikrofon",
-  "4047a552a7de3892": "macOS har blockerat Onicode från att använda din kamera",
-  "565970a378986341": "Öppna",
-  "00ad8aeed0a6c461": "Avbryt",
-  "2107cc3e7c4ac833": "Öppna den här {protocol}-länken?",
-  "050db36de6624203": "En sida i webbläsaren vill öppna ett annat program:\n\n{url}",
-  "c1d7515ac0214ca1": "Lita på och kom ihåg",
-  "e89b5b30b1bc99bb": "{host} har ett certifikat som inte är betrott",
-  "16d4c8a1431bd8c2": "Utfärdat till: {name}",
-  "5862c92e2dabefab": "Utfärdat av: {name}",
-  "cf559f06dc2e5432": "Giltigt: {start} – {end}",
-  "86fe6451f52e722a": "Fingeravtryck: {fingerprint}",
-  "7b20c92539acb4b6": "Lita bara på det om du vet att certifikatet tillhör webbplatsen. Om du rensar cookies i den här webbläsarprofilen glöms det.",
-  "c67ec08c2c8d0cd9": "Kunde inte lita på certifikatet för {host}",
-  "546b363c37c36e41": "Onicode kunde inte spara det här godkännandet, så sidan förblir blockerad. Kontrollera att disken inte är full och att datamappen är skrivbar och försök sedan igen.",
-  "a0315d43e8e5be7e": "Tillåt",
-  "2ec823ca24387055": "Blockera",
-  "709219ff9ff49a4f": "{origin} vill veta var du befinner dig",
-  "8fc0b116123fb50b": "{origin} vill se text och bilder som kopierats till urklipp",
-  "b6e5b31255e011c5": "OK",
-  "d133f6ad9f1f5b63": "Tillåt Onicode i Systeminställningar › Integritet och säkerhet och starta sedan om Onicode.",
-  "c0f756221736393f": "Förhandsvisning · {title}",
-  "6994444f4fec4070": "Förhandsvisning i webbläsaren",
-  "49de6209699eb616": "Namnlös lösenordsnyckel",
-  "b4a5bb1075d95154": "Välj en lösenordsnyckel",
-  "1f12213f4d809e89": "Du har den senaste versionen!",
-  "edb61fc769cc54fe": "Onicode {version} är den senaste tillgängliga versionen.",
-  "b9a0301ee1348da9": "Uppdateringen laddas ner",
-  "bfa0a8d91646440e": "En ny version av Onicode laddas ned.",
-  "30566a3e631af7da": "Onicode {version} laddas ned.",
-  "5d7689d754611342": "Onicode ber dig starta om när den är klar.",
-  "bd6818c7f005654c": "Uppdatering klar",
-  "d332eca5ef6c908d": "En ny version av Onicode är redo att installeras.",
-  "b53b1654d19905c7": "Onicode {version} är redo att installeras.",
-  "cbe367ab45de60f4": "Onicode startar om för att installera den. Dina trådar och utkast är sparade.",
-  "2f0a8211a72e29aa": "Starta om",
-  "b0d022fe9d78def7": "Senare",
-  "116a21f6cc215e5f": "Sökningen efter uppdateringar misslyckades",
-  "32c88cd9421abf33": "Kunde inte söka efter uppdateringar.",
-  "b37aca07d3c644d9": "Ett okänt fel inträffade. Försök igen senare.",
-  "c8c23435e780a60c": "Uppdateringar är inte tillgängliga",
-  "aecf7c98b81bef7a": "Automatiska uppdateringar är inte tillgängliga just nu.",
-  "835247f842c92bc9": "Om {appName}",
-  "89b9233b7dee808a": "Sök efter uppdateringar…",
-  "42bd43b1f8b000d4": "Inställningar…",
-  "d510731926e3ceed": "Tjänster",
-  "a9fad846cd549d96": "Dölj {appName}",
-  "4bd5ee69cf690b2d": "Göm andra",
-  "9d2c1417fb5f62ec": "Visa alla",
-  "4b375f39bfce229e": "Avsluta {appName}",
-  "83506e64878b7b48": "Arkiv",
-  "b1f24efbd4e80225": "Stäng utvecklarverktyg",
-  "2c85ee66be8b81b5": "Stäng fönster",
-  "a4bf583403a4125b": "Avsluta",
-  "35b959237c8b221c": "Avsluta",
-  "31bfa0ca146dc77f": "Redigera",
-  "8a6e013aa2aba5df": "Ångra",
-  "ccae47bbef819830": "Gör om",
-  "228c600d0e283938": "Klipp ut",
-  "30b1b78cffc780c2": "Kopiera",
-  "7aced881395f74eb": "Klistra in",
-  "ebf150404ed417d5": "Klistra in som text",
-  "983c993d804f0b29": "Radera",
-  "efb0c6cb3adb0d8d": "Markera allt",
-  "660715835d05ddca": "Tal",
-  "f0995859f0a14a6b": "Börja tala",
-  "660e62472f879a5f": "Sluta tala",
-  "25994350fd047a38": "Visa",
-  "573a9e6b17f4e9e3": "Läs in igen",
-  "826cb3059ebc7cc3": "Tvinga omladdning",
-  "8340487d05e832e8": "Växla utvecklarverktyg",
-  "a7ab66e786347118": "Verklig storlek",
-  "a4ad1b27fdc9032d": "Zooma in",
-  "df6ed2014f1737a8": "Zooma ut",
-  "50fe114d093a5bc7": "Växla helskärm",
-  "d8c6d6d9845353da": "Fönster",
-  "f184aa190588625e": "Minimera",
-  "c20a9deaed71bd1c": "Zooma",
-  "d207ba3a23f94223": "Lägg alla överst",
-  "7a72a6736dd09f82": "Hjälp",
-  "1b929bc54857f819": "Rapportera en bugg …",
-  "953979a4737f48fa": "Inga förslag",
-  "202e13f15a3dcd30": "Kopiera länk",
-  "8af79268f2349f4c": "Kopiera e-postadress",
-  "a9f9254d458e49fe": "Kopiera bild",
-  "9c1b20fbc881de5d": "Skrivbordskonfiguration",
-  "1b14230874f19eb9": "Bilder"
+  "bd31470c6b7931a6": "Onicode kunde inte starta",
+  "df4bb05e8812ed38": "Den här Onicode-hemkatalogen är inte tillgänglig",
+  "0d4569fb5cff90e0": "Söker efter en nyare version…",
+  "be924a534cb8ecc5": [
+    "Version ",
+    [
+      "version"
+    ],
+    " är tillgänglig. Den kan innehålla en korrigering."
+  ],
+  "72dea87608e4858d": [
+    "Uppdatera till ",
+    [
+      "version"
+    ]
+  ],
+  "970177486355d2bb": [
+    "Laddar ner ",
+    [
+      "version"
+    ],
+    ". Onicode startar om när nedladdningen är klar."
+  ],
+  "f3d14c5d0a733228": [
+    "Laddar ner ",
+    [
+      "version"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    " %). Onicode startar om när nedladdningen är klar."
+  ],
+  "bf2b26aeee1552f1": [
+    "Version ",
+    [
+      "version"
+    ],
+    " startade korrekt på den här datorn. Ladda ner och installera den för att gå tillbaka."
+  ],
+  "518893f91e445430": [
+    "Ladda ner ",
+    [
+      "version"
+    ]
+  ],
+  "60372d4553a730fd": "Hämta en annan version från versionssidan.",
+  "c53bda742e62e95f": "Öppna versioner",
+  "c81302b093142747": "Din organisations hanterade policy hindrade Onicode från att starta. Skicka informationen nedan till din IT-administratör.",
+  "43f1997eaa91afc0": "Onicode kunde inte starta",
+  "2a1bb6d6e945a5e9": "Kopiera detaljer",
+  "36376190a4b2e0fa": "Avsluta",
+  "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
+  "726de9c1599df183": [
+    "Version ",
+    [
+      "version"
+    ],
+    ". Onicode försöker igen i bakgrunden. Loggar: ",
+    [
+      "logDir"
+    ]
+  ],
+  "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
+  "3427604c2e7dd385": "Onicode använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
+  "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
+  "3ac1574351d15696": "Faller tillbaka på Windows-backend så att Onicode kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
+  "1e370129c7274934": "En annan Onicode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `onicode update`. Om den äldre startaren inte kan uppdatera kör du `onicode service uninstall` och installerar eventuellt om med `onicode service install` från ett aktuellt CLI. Använd `npx onicode@latest` om `onicode` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens Onicode-hemkatalog till varje kommando. Öppna sedan Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs.",
+  "ee6d4e12581b4f9b": [
+    "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). Stoppa den med `onicode service uninstall`, med `--base-dir` satt till den här Onicode-hemkatalogen, och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+  ],
+  "1d0190acb2c1d240": [
+    "Onicodes bakgrundstjänst använder den här Onicode-hemkatalogen (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). Stoppa den med `onicode service uninstall`, med `--base-dir` satt till den här Onicode-hemkatalogen, och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+  ],
+  "f03554c441c995b1": [
+    "En annan Onicode-server (till exempel `onicode serve` eller en som startats över SSH) använder den här Onicode-hemkatalogen (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    ", version ",
+    [
+      "version"
+    ],
+    "). Om en Onicode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+  ],
+  "4465df00941429aa": [
+    "En annan Onicode-server (till exempel `onicode serve` eller en som startats över SSH) använder den här Onicode-hemkatalogen (PID ",
+    [
+      "pid"
+    ],
+    ", port ",
+    [
+      "port"
+    ],
+    "). Om en Onicode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna Onicode igen. Du kan också ange en separat ONICODE_HOME och parkoppla med servern som körs."
+  ],
+  "90ccaf218f2b1927": "Konfigurera skärminspelning",
+  "bec9cd92b8557fb9": "Konfigurera hjälpmedel",
+  "b4083a48aa3b4572": "Konfigurera Full skivåtkomst",
+  "e31814e52a6d4666": "Konfigurera utvecklarverktyg",
+  "399c67c8d01fcfa7": "Stäng behörighetshjälpen",
+  "21f8ce8712edbb63": "↑ Dra Onicode till listan ovan",
+  "4c10c13e39148ff9": "Dra Onicode till Systeminställningar eller klicka för att visa i Finder",
+  "8930286b4c6e67d8": "Ingen betrodd utfärdare utfärdade det här certifikatet.",
+  "fafa28a9a0c86ad8": "Det här certifikatet gäller inte den här adressen.",
+  "534feb3050ddeb82": "Det här certifikatet har gått ut eller är inte giltigt än.",
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " vill använda din kamera och mikrofon"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " vill använda din mikrofon"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " vill använda din kamera"
+  ],
+  "a769ddf98594c8a1": "macOS har blockerat Onicode från att använda din kamera och mikrofon",
+  "4b852be44e0cfc36": "macOS har blockerat Onicode från att använda din mikrofon",
+  "73de92b89abba786": "macOS har blockerat Onicode från att använda din kamera",
+  "c345d00924a92be1": "Öppna",
+  "744985ab3a0d1e4e": "Avbryt",
+  "7fbe6d61df6b59b8": [
+    "Öppna den här ",
+    [
+      "protocol"
+    ],
+    "-länken?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "En sida i webbläsaren vill öppna ett annat program:\n\n",
+    [
+      "url"
+    ]
+  ],
+  "c4e4ae0b8fe1b147": "Lita på och kom ihåg",
+  "1c99bdb4ea717497": [
+    [
+      "host"
+    ],
+    " har ett certifikat som inte är betrott"
+  ],
+  "cf80c5ce72c27154": [
+    "Utfärdat till: ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Utfärdat av: ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Giltigt: ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Fingeravtryck: ",
+    [
+      "fingerprint"
+    ]
+  ],
+  "adb80c5e0028772a": "Lita bara på det om du vet att certifikatet tillhör webbplatsen. Om du rensar cookies i den här webbläsarprofilen glöms det.",
+  "08b5d738539b7463": [
+    "Kunde inte lita på certifikatet för ",
+    [
+      "host"
+    ]
+  ],
+  "ff2606f89ab9d850": "Onicode kunde inte spara det här godkännandet, så sidan förblir blockerad. Kontrollera att disken inte är full och att datamappen är skrivbar och försök sedan igen.",
+  "68efd8afc5acda41": "Tillåt",
+  "b99b41c2bbd45a69": "Blockera",
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " vill veta var du befinner dig"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " vill se text och bilder som kopierats till urklipp"
+  ],
+  "e65bbe9fcd576a10": "OK",
+  "4afdfa3989d77100": "Tillåt Onicode i Systeminställningar › Integritet och säkerhet och starta sedan om Onicode.",
+  "2605288cfd106cc8": [
+    "Förhandsvisning · ",
+    [
+      "title"
+    ]
+  ],
+  "5fc83e63e028cfed": "Förhandsvisning i webbläsaren",
+  "9a977b37cce7d9ea": "Namnlös lösenordsnyckel",
+  "8cfcc2b2943aae3e": "Välj en lösenordsnyckel",
+  "401d077e95c45668": "Du har den senaste versionen!",
+  "62afed319e2b9cca": [
+    "Onicode ",
+    [
+      "version"
+    ],
+    " är den senaste tillgängliga versionen."
+  ],
+  "6b1b0f96f8c91702": "Uppdateringen laddas ner",
+  "102f06fa72ce4814": "En ny version av Onicode laddas ned.",
+  "20612f3f8f6ece4d": [
+    "Onicode ",
+    [
+      "version"
+    ],
+    " laddas ned."
+  ],
+  "4517cfd4ed8eeb41": "Onicode ber dig starta om när den är klar.",
+  "e53efea34895f488": "Uppdatering klar",
+  "937f64587c5d0f06": "En ny version av Onicode är redo att installeras.",
+  "213db6e91c622b11": [
+    "Onicode ",
+    [
+      "version"
+    ],
+    " är redo att installeras."
+  ],
+  "f761e2921bd88c18": "Onicode startar om för att installera den. Dina trådar och utkast är sparade.",
+  "2a756fa33474e953": "Starta om",
+  "e821adbeb7085e2f": "Senare",
+  "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
+  "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
+  "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
+  "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
+  "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
+  "461d2709ee66419a": [
+    "Om ",
+    [
+      "appName"
+    ]
+  ],
+  "e712630fd31d1a06": "Sök efter uppdateringar…",
+  "7bf6e8a418fd6de9": "Inställningar…",
+  "4a68edd86ac8138e": "Tjänster",
+  "ea5807311cde5ccb": [
+    "Dölj ",
+    [
+      "appName"
+    ]
+  ],
+  "ed6261c81e85b1be": "Göm andra",
+  "683ee862a8f20cb3": "Visa alla",
+  "3b81d07d6c446645": [
+    "Avsluta ",
+    [
+      "appName"
+    ]
+  ],
+  "0d91c5bf1f88e860": "Arkiv",
+  "3d4f5cfdfbc1ee83": "Stäng utvecklarverktyg",
+  "2fc9e196cf9b50a6": "Stäng fönster",
+  "e0475c1e40e72822": "Avsluta",
+  "f0a4283faf8a9b3e": "Avsluta",
+  "77e5b4caff8b68af": "Redigera",
+  "cb7c384358c99ef5": "Ångra",
+  "8b7c108f4c450ea9": "Gör om",
+  "6b66a40eb1b6de36": "Klipp ut",
+  "f1c4123bdda8f587": "Kopiera",
+  "0b59c01867047580": "Klistra in",
+  "875c75f97723efa8": "Klistra in som text",
+  "2d865f0f73e3358d": "Radera",
+  "063d52948fe3de2b": "Markera allt",
+  "48b3cd9af32266c7": "Tal",
+  "1314a9133a4e95ce": "Börja tala",
+  "bfea98a52f6d0ffa": "Sluta tala",
+  "4590a513415c6cef": "Visa",
+  "cc423ba542c74378": "Läs in igen",
+  "f3ff0e3448460f67": "Tvinga omladdning",
+  "27887a295c8c4ffa": "Växla utvecklarverktyg",
+  "3f9808d216329e7f": "Verklig storlek",
+  "02adc8412a6aa3bf": "Zooma in",
+  "5cba23e34a00dd4f": "Zooma ut",
+  "f2a4757041c347dd": "Växla helskärm",
+  "9729883c44cfa502": "Fönster",
+  "8a377dbaf8e3aa33": "Minimera",
+  "e70c04e71faf3b55": "Zooma",
+  "212f81a832f97856": "Lägg alla överst",
+  "b6cdad5a66a21f36": "Hjälp",
+  "99ab53492aca459d": "Rapportera en bugg …",
+  "45e4a6de6b15817b": "Inga förslag",
+  "65f3b974446a77d7": "Kopiera länk",
+  "699e785bd8e7ccee": "Kopiera e-postadress",
+  "7b82ecc522028dbb": "Kopiera bild",
+  "a99041bf11de0677": "Skrivbordskonfiguration",
+  "4188ef53a7b02ef1": "Bilder"
 }

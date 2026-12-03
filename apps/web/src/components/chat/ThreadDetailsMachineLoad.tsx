@@ -5,7 +5,7 @@ import {
   type HostPressureLevel,
   worstHostPressureLevel,
 } from "@onicode/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
@@ -51,32 +51,30 @@ export function ThreadDetailsMachineLoad({
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
-      title={gt("Machine load")}
+      title={gt`Machine load`}
       showHeading={false}
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
-          label={gt("CPU", { $context: "machine load row label" })}
+          label={gt({ context: "machine load row label" })`CPU`}
           fill={snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization)}
           tone={cpuTone}
           muted
           value={
             snapshot.cpuUtilization === null
-              ? gt("Unavailable")
+              ? gt`Unavailable`
               : `${percent(snapshot.cpuUtilization)}%`
           }
           tooltip={
             <span className="text-foreground">
               {cpuTone === null
-                ? gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
-                    count: snapshot.cpuCount,
-                  })
-                : gt("Work waits for a free CPU or for the disk, so agents run slowly.")}
+                ? gt`${plural({ count: snapshot.cpuCount }, { one: part`${{ count: snapshot.cpuCount }} CPU`, other: part`${{ count: snapshot.cpuCount }} CPUs` })}`
+                : gt`Work waits for a free CPU or for the disk, so agents run slowly.`}
             </span>
           }
         />
         <UsageRow
-          label={gt("Memory", { $context: "machine load row label" })}
+          label={gt({ context: "machine load row label" })`Memory`}
           fill={
             snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null
           }
@@ -86,23 +84,21 @@ export function ThreadDetailsMachineLoad({
           tooltip={
             <span className="text-foreground">
               {pressure?.memory === undefined || pressure.memory === "none"
-                ? gt("{available} available", {
-                    available: formatBytes(snapshot.availableMemoryBytes, locale, messages),
-                  })
-                : gt("Agents keep waiting while the system frees up memory.")}
+                ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes, locale, messages) }} available`
+                : gt`Agents keep waiting while the system frees up memory.`}
             </span>
           }
         />
         {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
           <UsageRow
-            label={gt("Disk", { $context: "machine load row label" })}
+            label={gt({ context: "machine load row label" })`Disk`}
             fill={percent((diskTotal - diskFree) / diskTotal)}
             tone={toneOf(pressure?.disk)}
             muted
-            value={gt("{free} free", { free: formatBytes(diskFree, locale, messages) })}
+            value={gt`${{ free: formatBytes(diskFree, locale, messages) }} free`}
             tooltip={
               <span className="text-foreground">
-                {gt("Where Onicode keeps its data and worktrees")}
+                {gt`Where Onicode keeps its data and worktrees`}
               </span>
             }
           />

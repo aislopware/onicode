@@ -11,7 +11,7 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "~/icons";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -141,11 +141,8 @@ export function IssueThreadLinks({
   );
   const linkedThreadsLabel =
     linkedThreads.length > 0
-      ? gt(
-          "{count, plural, one {Linked from {count} thread} other {Linked from {count} threads}}",
-          { count: linkedThreads.length },
-        )
-      : gt("Linked threads");
+      ? gt`${plural({ count: linkedThreads.length }, { one: part`Linked from ${{ count: linkedThreads.length }} thread`, other: part`Linked from ${{ count: linkedThreads.length }} threads` })}`
+      : gt`Linked threads`;
   // A first read that failed shows "?", which reads again: thread search does not index issue links.
   const relationsKnown = (relations.data ?? lastRelations) !== null;
   const readFailed = !relationsKnown && relations.error !== null;
@@ -157,14 +154,14 @@ export function IssueThreadLinks({
             <Button
               size="xs"
               variant="ghost"
-              aria-label={gt("Could not load linked threads. Click to try again.")}
+              aria-label={gt`Could not load linked threads. Click to try again.`}
               onClick={relations.refresh}
             >
               <MessageSquareIcon aria-hidden className="size-3.5" />
               <span aria-hidden>?</span>
             </Button>
           }
-          label={gt("Could not load linked threads. Click to try again.")}
+          label={gt`Could not load linked threads. Click to try again.`}
         />
       ) : linkedThreads.length > 0 ? (
         <SharedTooltipTrigger
@@ -184,7 +181,7 @@ export function IssueThreadLinks({
               <span aria-hidden>{linkedThreads.length}</span>
             </Button>
           }
-          label={gt("{label}. Search in the command palette.", { label: linkedThreadsLabel })}
+          label={gt`${{ label: linkedThreadsLabel }}. Search in the command palette.`}
         />
       ) : null}
       {canOperate ? (
@@ -193,7 +190,7 @@ export function IssueThreadLinks({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={linkedHere ? gt("Unlink from thread") : gt("Link to thread")}
+              aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
               aria-pressed={thread === null ? undefined : linkedHere}
               disabled={pending}
               onClick={() => {
@@ -206,7 +203,7 @@ export function IssueThreadLinks({
             linkedHere ? (
               <T>Unlink from this thread</T>
             ) : thread === null ? (
-              gt("Link to thread")
+              gt`Link to thread`
             ) : (
               <T>Link to this thread</T>
             )

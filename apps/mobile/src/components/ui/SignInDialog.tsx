@@ -35,7 +35,7 @@ export function SignInDialog(props: SignInDialogProps) {
         <AlertView.Actions>
           <TextField
             text={username}
-            placeholder={gt("Username")}
+            placeholder={gt`Username`}
             modifiers={[
               textContentType("username"),
               textInputAutocapitalization("never"),
@@ -44,12 +44,12 @@ export function SignInDialog(props: SignInDialogProps) {
           />
           <SecureField
             text={password}
-            placeholder={gt("Password")}
+            placeholder={gt`Password`}
             modifiers={[textContentType("password")]}
           />
-          <Button label={gt("Cancel")} role="cancel" onPress={props.onCancel} />
+          <Button label={gt`Cancel`} role="cancel" onPress={props.onCancel} />
           <Button
-            label={gt("Sign in")}
+            label={gt`Sign in`}
             onPress={() => props.onSignIn(username.get(), password.get())}
           />
         </AlertView.Actions>

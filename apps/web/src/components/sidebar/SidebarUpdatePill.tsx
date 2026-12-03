@@ -323,10 +323,10 @@ function SidebarUpdateControl() {
     : showUpdateDetails
       ? state
         ? getDesktopUpdateButtonTooltip(state, messages)
-        : gt("Update available")
+        : gt`Update available`
       : showCheckIcon
-        ? gt("Checking for updates…")
-        : (idleTooltip?.title ?? gt("Check for updates"));
+        ? gt`Checking for updates…`
+        : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled = showCheckIcon
     ? true
     : runsEverything
@@ -382,8 +382,8 @@ function SidebarUpdateControl() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not confirm update"),
-            description: thrownErrorMessage(error, m) ?? gt("Update confirmation failed."),
+            title: gt`Could not confirm update`,
+            description: thrownErrorMessage(error, m) ?? gt`Update confirmation failed.`,
           }),
         );
         return;
@@ -409,11 +409,11 @@ function SidebarUpdateControl() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not check for updates"),
+            title: gt`Could not check for updates`,
             description:
               updatesDenial ??
               result.state.message ??
-              gt("Automatic updates are not available in this build."),
+              gt`Automatic updates are not available in this build.`,
           }),
         );
       })
@@ -421,8 +421,8 @@ function SidebarUpdateControl() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not check for updates"),
-            description: thrownErrorMessage(error, m) ?? gt("Update check failed."),
+            title: gt`Could not check for updates`,
+            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
           }),
         );
       });
@@ -453,8 +453,8 @@ function SidebarUpdateControl() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not update everything"),
-          description: thrownErrorMessage(error, m) ?? gt("An unexpected error occurred."),
+          title: gt`Could not update everything`,
+          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
         }),
       );
     }
@@ -466,11 +466,11 @@ function SidebarUpdateControl() {
       ? getDesktopUpdatePromptVersion(state, promptSnooze, promptClock)
       : null;
   const promptVersion = readyVersion === restartingVersion ? null : readyVersion;
-  const promptTitle = gt("Onicode {version} is ready", { version: promptVersion ?? "" });
+  const promptTitle = gt`Onicode ${{ version: promptVersion ?? "" }} is ready`;
   const promptActionLabel = runsEverything
-    ? gt("Update", { $context: "verb, confirms the update" })
-    : gt("Restart to update");
-  const promptNote = `${gt("If you leave it, Onicode restarts to update while you are away.")} ${restartNote}`;
+    ? gt({ context: "verb, confirms the update" })`Update`
+    : gt`Restart to update`;
+  const promptNote = `${gt`If you leave it, Onicode restarts to update while you are away.`} ${restartNote}`;
   const runPromptAction = useEffectEvent(() => void handleAction({ skipConfirm: true }));
   const snoozePrompt = useEffectEvent((version: string) => {
     const now = Date.now();
@@ -534,8 +534,8 @@ function SidebarUpdateControl() {
         .checkForUpdate()
         .catch((error: unknown) =>
           toastUpdateError(
-            gt("Could not check for updates"),
-            thrownErrorMessage(error, m) ?? gt("Update check failed."),
+            gt`Could not check for updates`,
+            thrownErrorMessage(error, m) ?? gt`Update check failed.`,
           ),
         );
     }
@@ -617,9 +617,7 @@ function SidebarUpdateControl() {
     <button
       type="button"
       aria-label={
-        idleTooltip?.detail
-          ? gt("{tooltip}: {detail}", { tooltip, detail: idleTooltip.detail })
-          : tooltip
+        idleTooltip?.detail ? gt`${{ tooltip }}: ${{ detail: idleTooltip.detail }}` : tooltip
       }
       aria-disabled={isInteractionDisabled || undefined}
       className={cn(
@@ -718,7 +716,7 @@ function SidebarUpdateControl() {
         {showReleaseNotesPopover && state ? (
           <PopoverPopup
             align="center"
-            aria-label={gt("Update release notes")}
+            aria-label={gt`Update release notes`}
             initialFocus={false}
             onKeyDownCapture={(event) => {
               if (

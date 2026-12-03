@@ -357,9 +357,9 @@ function NativeReviewDiffContent(
   const messages = useMessages();
   const labels = useMemo(
     () => ({
-      commentTitle: messages(msg("Comment on {line}", { line: "{line}" })),
-      commentLine: messages(msg("line", { $context: "review comment range" })),
-      commentBody: messages(msg("Comment", { $context: "noun, an empty review comment" })),
+      commentTitle: messages(msg`Comment on ${{ line: "{line}" }}`),
+      commentLine: messages(msg({ context: "review comment range" })`line`),
+      commentBody: messages(msg({ context: "noun, an empty review comment" })`Comment`),
     }),
     [messages],
   );

@@ -11,7 +11,7 @@ import { resolveMobileStageLabel } from "../lib/mobileBranding";
 const STAGE_LABEL =
   resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant) === null
     ? null
-    : msg("Dev", { $context: "app release stage badge" });
+    : msg({ context: "app release stage badge" })`Dev`;
 
 export function BrandMark(props: { readonly compact?: boolean }) {
   const m = useMessages();

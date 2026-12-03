@@ -226,10 +226,7 @@ function SectionHeader(props: { row: Extract<ListRow, { kind: "header" }> }) {
       render={header}
       side="left"
       align="center"
-      label={gt(
-        "{provider} is unavailable in this thread. Start a new thread to switch providers.",
-        { provider: props.row.label },
-      )}
+      label={gt`${{ provider: props.row.label }} is unavailable in this thread. Start a new thread to switch providers.`}
     />
   );
 }
@@ -684,7 +681,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (forTab === "all" && favoriteModels.length > 0) {
       pushSection(
         FAVORITES_SECTION_KEY,
-        gt("Favorites"),
+        gt`Favorites`,
         false,
         favoriteModels.map((model) => modelRow(model, "favorite")),
       );
@@ -692,7 +689,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (forTab === "all" && recentModels.length > 0) {
       pushSection(
         RECENT_SECTION_KEY,
-        gt("Recent", { $context: "heading for recently picked models" }),
+        gt({ context: "heading for recently picked models" })`Recent`,
         false,
         recentModels.map((model) => modelRow(model, "recent")),
       );
@@ -784,8 +781,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           action: !setup
             ? null
             : setupCount > 1
-              ? gt("Set up {provider}", { provider: entry.displayName })
-              : gt("Open provider setup"),
+              ? gt`Set up ${{ provider: entry.displayName }}`
+              : gt`Open provider setup`,
         });
       }
       pushSection(`section:${entry.instanceId}`, entry.displayName, false, section);
@@ -1017,7 +1014,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         const next = order[(order.indexOf(tab) + step + order.length) % order.length]!;
         selectTab(next);
         announce(
-          next === "all" ? gt("All models") : (entryByInstanceId.get(next)?.displayName ?? ""),
+          next === "all" ? gt`All models` : (entryByInstanceId.get(next)?.displayName ?? ""),
           "model-picker",
         );
         return;
@@ -1046,7 +1043,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const name = flatModels.find(
       (item) => item.slug === selectedSlug && item.instanceId === model.instanceId,
     )?.name;
-    announce(gt("Model: {name}", { name: name ?? selectedSlug }), "model-picker");
+    announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
   };
 
   return (
@@ -1140,8 +1137,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               <div className="shrink-0 border-b border-border p-1">
                 <ComboboxPrimitive.Input
                   ref={searchInputRef}
-                  placeholder={gt("Search models")}
-                  aria-label={gt("Search models")}
+                  placeholder={gt`Search models`}
+                  aria-label={gt`Search models`}
                   className="h-7 w-full min-w-0 bg-transparent px-2 text-sm text-foreground outline-none placeholder:text-muted-foreground"
                   value={searchQuery}
                   onChange={(e) => {
@@ -1259,8 +1256,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                           className="text-muted-foreground data-highlighted:text-foreground"
                         >
                           {row.expanded
-                            ? gt("Show less", { $context: "collapses the list of older models" })
-                            : gt("Show more", { $context: "expands the list of older models" })}
+                            ? gt({ context: "collapses the list of older models" })`Show less`
+                            : gt({ context: "expands the list of older models" })`Show more`}
                         </ModelPickerRowItem>
                       );
                     case "subProvider":
@@ -1283,7 +1280,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                           <div className="flex items-center justify-between gap-2">
                             <span className="min-w-0 truncate">{row.name}</span>
                             <span>
-                              {gt("Unavailable", { $context: "backend cannot be used right now" })}
+                              {gt({ context: "backend cannot be used right now" })`Unavailable`}
                             </span>
                           </div>
                           <p className="mt-0.5">{row.unavailableReason}</p>
@@ -1328,8 +1325,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 {rows.length > 0
                   ? null
                   : workspaceModelsScanning
-                    ? gt("Searching project models…")
-                    : gt("No models found")}
+                    ? gt`Searching project models…`
+                    : gt`No models found`}
               </ComboboxEmpty>
               {updateRequiredNotices.map(({ instanceId, notice, canUpdateInSettings }) => (
                 <UpdateRequiredNotice

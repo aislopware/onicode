@@ -45,23 +45,21 @@ export function BugReportSheet() {
   const [attachScreenshot, setAttachScreenshot] = useState(true);
   const [status, setStatus] = useState<"editing" | "sending" | "failed" | "sent">("editing");
   const close = () => navigation.goBack();
-  const header = <SheetHeader title={gt("Report a bug")} onCancel={close} />;
+  const header = <SheetHeader title={gt`Report a bug`} onCancel={close} />;
 
   if (availability !== "ready") {
     return (
       <FitSheet header={header} contentContainerClassName="px-5 pt-4 gap-5">
         <Text className="text-base text-foreground">
           {availability === "restart"
-            ? gt("Restart Onicode to send bug reports.")
+            ? gt`Restart Onicode to send bug reports.`
             : availability === "off"
-              ? gt(
-                  "Bug reports travel with error reports, which are off on this device. Turn them on in Diagnostics, then restart Onicode.",
-                )
-              : gt("This build of Onicode does not send bug reports.")}
+              ? gt`Bug reports travel with error reports, which are off on this device. Turn them on in Diagnostics, then restart Onicode.`
+              : gt`This build of Onicode does not send bug reports.`}
         </Text>
         {availability === "off" ? (
           <Button
-            label={gt("Open Diagnostics")}
+            label={gt`Open Diagnostics`}
             fullWidth
             onPress={() => openSettings(navigation, "SettingsDiagnostics")}
           />
@@ -76,7 +74,7 @@ export function BugReportSheet() {
         <Text className="text-base text-foreground">
           <T>Bug report sent. Thank you.</T>
         </Text>
-        <Button label={gt("Done")} tone="primary" fullWidth onPress={close} />
+        <Button label={gt`Done`} tone="primary" fullWidth onPress={close} />
       </FitSheet>
     );
   }
@@ -110,7 +108,7 @@ export function BugReportSheet() {
       contentContainerClassName="px-5 pt-4 gap-5"
       footer={
         <Button
-          label={gt("Send report")}
+          label={gt`Send report`}
           tone="primary"
           fullWidth
           disabled={trimmed.length === 0}
@@ -133,10 +131,10 @@ export function BugReportSheet() {
         <TextInput
           multiline
           autoFocus
-          accessibilityLabel={gt("What happened?")}
+          accessibilityLabel={gt`What happened?`}
           value={message}
           onChangeText={setMessage}
-          placeholder={gt("What you did, what you expected, and what happened instead")}
+          placeholder={gt`What you did, what you expected, and what happened instead`}
           textAlignVertical="top"
           className="min-h-28 rounded-xl bg-subtle px-4 py-3 text-base"
         />
@@ -146,10 +144,10 @@ export function BugReportSheet() {
           <T>Email (optional)</T>
         </Text>
         <TextInput
-          accessibilityLabel={gt("Email (optional)")}
+          accessibilityLabel={gt`Email (optional)`}
           value={email}
           onChangeText={setEmail}
-          placeholder={gt("Only to reply about this report")}
+          placeholder={gt`Only to reply about this report`}
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
@@ -161,14 +159,14 @@ export function BugReportSheet() {
         <View className="gap-3">
           <ListToggleRow
             icon="camera"
-            label={gt("Attach a screenshot")}
-            description={gt("Text and images in it are masked.")}
+            label={gt`Attach a screenshot`}
+            description={gt`Text and images in it are masked.`}
             value={attachScreenshot}
             onValueChange={setAttachScreenshot}
           />
           <Image
             source={{ uri: screenshotPreview }}
-            accessibilityLabel={gt("Screenshot of the screen")}
+            accessibilityLabel={gt`Screenshot of the screen`}
             contentFit="contain"
             style={{ width: "100%", height: 224, borderRadius: 12 }}
           />

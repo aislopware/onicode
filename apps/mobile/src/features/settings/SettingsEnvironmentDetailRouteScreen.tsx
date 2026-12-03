@@ -143,7 +143,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       setError(
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt("The action could not be completed. Try again."),
+          : gt`The action could not be completed. Try again.`,
       );
     }
   }
@@ -154,21 +154,15 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       return;
     Dialog.alert(
       environment
-        ? gt("Update {environment}?", { environment: environment.environmentLabel })
-        : gt("Update environment?"),
+        ? gt`Update ${{ environment: environment.environmentLabel }}?`
+        : gt`Update environment?`,
       capabilities.serverSelfUpdate === "desktop-managed"
-        ? gt(
-            "Install {product} {version}. The desktop app will close and relaunch. Running threads may be interrupted.",
-            { product: "Onicode", version: targetVersion },
-          )
-        : gt(
-            "Install {product} {version}. The server will restart and reconnect. Running threads may be interrupted.",
-            { product: "Onicode", version: targetVersion },
-          ),
+        ? gt`Install ${{ product: "Onicode" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+        : gt`Install ${{ product: "Onicode" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Update", { $context: "verb, install an update" }),
+          text: gt({ context: "verb, install an update" })`Update`,
           onPress: () =>
             void run("server", async () => {
               if (
@@ -186,7 +180,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 input: { targetVersion },
               });
               if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
-              setNotice(gt("Updated to {version}.", { version: result.value.targetVersion }));
+              setNotice(gt`Updated to ${{ version: result.value.targetVersion }}.`);
             }),
         },
       ],
@@ -238,13 +232,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       setError(
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt("The action could not be completed. Try again."),
+          : gt`The action could not be completed. Try again.`,
       );
     }
   }
 
   return (
-    <SettingsScreen title={environment?.environmentLabel ?? gt("Environment")}>
+    <SettingsScreen title={environment?.environmentLabel ?? gt`Environment`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -258,7 +252,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
         ) : (
           <>
             <HostPressureDetails environmentId={environmentId} />
-            <SettingsSection title={gt("Connection")}>
+            <SettingsSection title={gt`Connection`}>
               <ConnectionEnvironmentRow
                 environment={environment}
                 expanded={connectionExpanded}
@@ -297,7 +291,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       },
                       messages,
                     )
-                  : gt("This connection does not have permission to manage the environment.")}
+                  : gt`This connection does not have permission to manage the environment.`}
               </Text>
             ) : null}
             {error ? (
@@ -328,8 +322,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     {running ? (
                       <Text className="text-sm text-foreground-muted">
                         {updateState.stage === "resuming"
-                          ? gt("Restarting and reconnecting…")
-                          : gt("Downloading update…")}
+                          ? gt`Restarting and reconnecting…`
+                          : gt`Downloading update…`}
                       </Text>
                     ) : updateState.status === "failed" ? (
                       <Text selectable className="text-sm text-danger-foreground">
@@ -339,10 +333,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     {checkedRelease && !updatesDenial ? (
                       <Text className="text-sm text-foreground-muted">
                         {checkedRelease.targetVersion
-                          ? gt("Version {version} is available.", {
-                              version: checkedRelease.targetVersion,
-                            })
-                          : gt("You are up to date.")}
+                          ? gt`Version ${{ version: checkedRelease.targetVersion }} is available.`
+                          : gt`You are up to date.`}
                       </Text>
                     ) : null}
                     {checkedRelease?.targetVersion &&
@@ -350,26 +342,22 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     !supportsEnvironmentUpdate(config.environment.capabilities) ? (
                       <Text className="text-sm text-foreground-muted">
                         {capabilities?.serverSelfUpdate === "desktop-managed"
-                          ? gt("Update the desktop app on this machine.")
-                          : gt("Update and restart {product} on this machine.", {
-                              product: "Onicode",
-                            })}
+                          ? gt`Update the desktop app on this machine.`
+                          : gt`Update and restart ${{ product: "Onicode" }} on this machine.`}
                       </Text>
                     ) : null}
                   </View>
                   {supportUrl ? (
                     <SettingsActionRow
                       icon="questionmark.bubble"
-                      label={gt("Get help from {organization}", {
-                        organization: managedPolicy.organization,
-                      })}
+                      label={gt`Get help from ${{ organization: managedPolicy.organization }}`}
                       onPress={() => void tryOpenExternalUrl(supportUrl)}
                     />
                   ) : null}
                   {updatesDenial ? null : (
                     <SettingsActionRow
                       icon="arrow.clockwise"
-                      label={gt("Check for updates")}
+                      label={gt`Check for updates`}
                       disabled={disabled}
                       loading={pending === "check"}
                       onPress={() => {
@@ -388,7 +376,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   supportsEnvironmentUpdate(config.environment.capabilities) ? (
                     <SettingsActionRow
                       icon="arrow.up.circle"
-                      label={gt("Update to {version}", { version: checkedRelease.targetVersion })}
+                      label={gt`Update to ${{ version: checkedRelease.targetVersion }}`}
                       disabled={disabled}
                       loading={pending === "server" || running}
                       onPress={requestServerUpdate}
@@ -403,13 +391,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   />
                 ) : null}
                 {capabilities?.tailnetDevices === true ? (
-                  <SettingsSection title={gt("Sharing")}>
+                  <SettingsSection title={gt`Sharing`}>
                     <SettingsSwitchRow
-                      label={gt("Tailscale sign-in")}
-                      subtitle={gt(
-                        "Devices signed in to Tailscale as this machine's user, and devices your tailnet policy grants {capability}, connect without a pairing code.",
-                        { capability: TAILNET_APP_CAPABILITY },
-                      )}
+                      label={gt`Tailscale sign-in`}
+                      subtitle={gt`Devices signed in to Tailscale as this machine's user, and devices your tailnet policy grants ${{ capability: TAILNET_APP_CAPABILITY }}, connect without a pairing code.`}
                       value={config.settings.tailnetSignIn}
                       disabled={busy || !canWriteAccess || !canWriteSettings}
                       onValueChange={(tailnetSignIn) =>
@@ -427,13 +412,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 {connected && capabilities?.webhookSchedules === true ? (
                   <>
                     <PublicAccessSection environmentId={environmentId} />
-                    <SettingsSection title={gt("Other apps")}>
+                    <SettingsSection title={gt`Other apps`}>
                       <SettingsActionRow
                         icon="cable.connector"
-                        label={gt("Use in another app (MCP)")}
-                        description={gt(
-                          "Connect Claude Code, Codex, ChatGPT and other apps to this environment.",
-                        )}
+                        label={gt`Use in another app (MCP)`}
+                        description={gt`Connect Claude Code, Codex, ChatGPT and other apps to this environment.`}
                         onPress={() =>
                           navigation.navigate("SettingsEnvironmentMcp", { environmentId })
                         }
@@ -442,21 +425,19 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   </>
                 ) : null}
                 {connected && config.remoteDesktop === true ? (
-                  <SettingsSection title={gt("Remote desktop")}>
+                  <SettingsSection title={gt`Remote desktop`}>
                     <SettingsActionRow
                       icon="desktopcomputer"
-                      label={gt("View screen")}
-                      description={gt(
-                        "Watch and control this machine while its desktop app shares it.",
-                      )}
+                      label={gt`View screen`}
+                      description={gt`Watch and control this machine while its desktop app shares it.`}
                       onPress={() => navigation.navigate("RemoteDesktop", { environmentId })}
                     />
                   </SettingsSection>
                 ) : null}
-                <SettingsSection title={gt("Providers")}>
+                <SettingsSection title={gt`Providers`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"
-                    label={gt("Refresh providers")}
+                    label={gt`Refresh providers`}
                     disabled={busy || !canRead}
                     loading={pending === "refresh"}
                     onPress={() => {
@@ -469,7 +450,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           input: { refreshModels: true, reloadSecrets: true },
                         });
                         if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
-                        setNotice(gt("Provider status refreshed."));
+                        setNotice(gt`Provider status refreshed.`);
                       });
                     }}
                   />
@@ -492,15 +473,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </View>
                             <Text className="text-sm text-foreground-muted">
                               {provider.versionAdvisory?.latestVersion
-                                ? gt("{version} · Latest {latest}", {
+                                ? gt`${{
                                     version: provider.installed
-                                      ? (provider.version ?? gt("Version unknown"))
-                                      : gt("Not installed"),
-                                    latest: provider.versionAdvisory.latestVersion,
-                                  })
+                                      ? (provider.version ?? gt`Version unknown`)
+                                      : gt`Not installed`,
+                                  }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
                                 : provider.installed
-                                  ? (provider.version ?? gt("Version unknown"))
-                                  : gt("Not installed")}
+                                  ? (provider.version ?? gt`Version unknown`)
+                                  : gt`Not installed`}
                             </Text>
                             {provider.updateState && provider.updateState.status !== "idle" ? (
                               <Text
@@ -513,11 +493,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               >
                                 {provider.updateState.message ??
                                   {
-                                    queued: gt("Update queued"),
-                                    running: gt("Update running"),
-                                    succeeded: gt("Update succeeded"),
-                                    failed: gt("Update failed"),
-                                    unchanged: gt("Update unchanged"),
+                                    queued: gt`Update queued`,
+                                    running: gt`Update running`,
+                                    succeeded: gt`Update succeeded`,
+                                    failed: gt`Update failed`,
+                                    unchanged: gt`Update unchanged`,
                                   }[provider.updateState.status]}
                               </Text>
                             ) : null}
@@ -555,12 +535,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               }
                               label={
                                 providerAction === "reinstall"
-                                  ? gt("Reinstall {provider}", {
-                                      provider: provider.displayName ?? provider.driver,
-                                    })
-                                  : gt("Update {provider}", {
-                                      provider: provider.displayName ?? provider.driver,
-                                    })
+                                  ? gt`Reinstall ${{ provider: provider.displayName ?? provider.driver }}`
+                                  : gt`Update ${{ provider: provider.displayName ?? provider.driver }}`
                               }
                               disabled={busy || !canManageProviders}
                               loading={pending === provider.instanceId}
@@ -572,9 +548,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             provider.updateState?.status === "running") ? (
                             <SettingsActionRow
                               icon="xmark.circle.fill"
-                              label={gt("Cancel {provider} update", {
-                                provider: provider.displayName ?? provider.driver,
-                              })}
+                              label={gt`Cancel ${{ provider: provider.displayName ?? provider.driver }} update`}
                               disabled={
                                 !canManageProviders ||
                                 cancellingProviderIds.has(provider.instanceId)

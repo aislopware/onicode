@@ -165,9 +165,9 @@ export function useConfirmDeleteSideChat(onDeleted: (sideChat: EnvironmentThread
       return;
     }
     Dialog.confirm({
-      title: m(msg('Delete side chat "{title}"?', { title: sideChat.title })),
+      title: m(msg`Delete side chat "${{ title: sideChat.title }}"?`),
       message: m(msg("This permanently clears its conversation history.")),
-      confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
+      confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
       destructive: true,
       onConfirm: () => {
         void deleteSideChat(sideChat);
@@ -288,14 +288,12 @@ function confirmThreadDeletion(
   }
   const title = m(msg("Delete thread?"));
   const message = m(
-    msg("“{title}” will be permanently deleted, including its terminal history.", {
-      title: thread.title,
-    }),
+    msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
   );
   Dialog.confirm({
     title,
     message,
-    confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
+    confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
     onConfirm: () => {
       void executeAction("delete", thread);
@@ -746,7 +744,7 @@ export function useThreadListActions(): {
     Dialog.prompt({
       title: m(msg("Rename thread")),
       initialValue: thread.title,
-      confirmText: m(msg("Rename", { $context: "verb, confirms renaming a thread" })),
+      confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
       onConfirm: commit,
     });
   };

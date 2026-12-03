@@ -1,5 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import { ZIP_ERROR_MESSAGES } from "../zip/zipErrorMessages.ts";
 
@@ -23,10 +22,7 @@ export const EPUB_FAILURE_MESSAGES = {
 };
 
 /** The reader's failure in the user's language, or null for one without a known code. */
-export function epubFailureText(
-  code: string | null,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function epubFailureText(code: string | null, resolve: M = mFallback): string | null {
   if (code === null || !Object.hasOwn(EPUB_FAILURE_MESSAGES, code)) return null;
   return resolve(EPUB_FAILURE_MESSAGES[code as keyof typeof EPUB_FAILURE_MESSAGES]);
 }

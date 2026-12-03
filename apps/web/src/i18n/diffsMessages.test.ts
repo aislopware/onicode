@@ -1,5 +1,5 @@
 import { i18n } from "@pierre/diffs";
-import { decodeOptions } from "gt-react";
+import { isMsg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { DIFFS_MESSAGES } from "./diffsMessages";
@@ -16,12 +16,14 @@ describe("diff view messages", () => {
   it.each(SUPPORTED_LOCALES)("compile in Pierre for %s", (locale) => {
     const catalog = catalogs[`./translations/${locale}.json`]!;
     for (const [key, message] of Object.entries(DIFFS_MESSAGES)) {
-      const decoded = decodeOptions(message);
-      const source = typeof decoded?.$_source === "string" ? decoded.$_source : message;
-      const hashes = Object.keys(english).filter((hash) => english[hash] === source);
+      const hashes = isMsg(message)
+        ? [message.$_hash]
+        : Object.keys(english).filter((hash) => english[hash] === message);
       expect(hashes, key).not.toHaveLength(0);
       for (const hash of hashes) {
-        expect(() => i18n.set({ locale, messages: { [key]: catalog[hash] } }), key).not.toThrow();
+        const entry = catalog[hash];
+        expect(typeof entry, key).toBe("string");
+        expect(() => i18n.set({ locale, messages: { [key]: entry } }), key).not.toThrow();
         expect(i18n.t(key as keyof typeof DIFFS_MESSAGES, { count: 2 })).not.toBe("");
       }
     }

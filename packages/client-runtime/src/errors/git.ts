@@ -1,7 +1,6 @@
 import { GitCommandError, type GitCommandFailureReason } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 const isGitCommandError = Schema.is(GitCommandError);
 
@@ -40,10 +39,7 @@ const GIT_FAILURE_REASON_MESSAGES = {
  * A Git failure in the active language when its reason is known, else its sanitized detail; never
  * the message's operation and cwd. Null for anything that is not a Git failure.
  */
-export function gitCommandErrorMessage(
-  error: unknown,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function gitCommandErrorMessage(error: unknown, resolve: M = mFallback): string | null {
   if (!isGitCommandError(error)) return null;
   return error.reason === undefined
     ? error.detail

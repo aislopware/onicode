@@ -26,9 +26,8 @@ import jetBrainsMonoItalicUrl from "./fonts/JetBrainsMonoNerdFontMono-Italic.wof
 import jetBrainsMonoBoldItalicUrl from "./fonts/JetBrainsMonoNerdFontMono-BoldItalic.woff2?url";
 import { BUNDLED_TERMINAL_FONT_FAMILY, isMonospaceFamily } from "../../appearanceFonts";
 import { observeResize } from "../../lib/observeResize";
-import { msg } from "gt-react";
+import { msg, onCurrentMessagesChange } from "gt-react";
 import { m } from "../../i18n/messages";
-import { subscribeI18n } from "../../i18n/runtime";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
 const MIN_TERMINAL_FONT_SIZE = 6;
@@ -785,7 +784,7 @@ export class GhosttyTerminalSurface {
     if (!context) throw new Error("Canvas 2D is unavailable");
     context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    const stopObservingI18n = subscribeI18n(updateAccessibleNames);
+    const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
     try {
       const fontSize = terminalFontSize(options.font?.size);
       // Load bundled fonts before measuring; fallback metrics would size the wrong grid.

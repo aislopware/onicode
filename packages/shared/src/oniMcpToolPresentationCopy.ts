@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   resolveOniMcpToolDefinition,
@@ -131,7 +131,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 export function resolveOniMcpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): OniMcpToolPresentation | null {
   const definition = resolveOniMcpToolDefinition(toolName, input);
   if (definition === null) return null;

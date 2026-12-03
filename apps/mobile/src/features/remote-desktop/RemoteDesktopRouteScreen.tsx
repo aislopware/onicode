@@ -178,7 +178,7 @@ function RemoteDesktopScreen({
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const window = useWindowDimensions();
   const sideways = window.width > window.height && window.height < RAIL_MAX_HEIGHT;
-  const label = environment.presentation?.entry.target.label ?? gt("this machine");
+  const label = environment.presentation?.entry.target.label ?? gt`this machine`;
   const control = host?.control === true;
   const showKeys = control && streaming;
   const toolbarPadding = Math.max(insets.bottom, TOOLBAR_PADDING);
@@ -294,20 +294,20 @@ function RemoteDesktopScreen({
       ? [
           {
             id: "pointer:trackpad",
-            title: gt("Trackpad"),
-            subtitle: gt("Drag to move the pointer, tap to click"),
+            title: gt`Trackpad`,
+            subtitle: gt`Drag to move the pointer, tap to click`,
             state: touchMode === "trackpad" ? ("on" as const) : undefined,
           },
           {
             id: "pointer:touch",
-            title: gt("Direct touch"),
-            subtitle: gt("Tap to click, hold then drag to drag"),
+            title: gt`Direct touch`,
+            subtitle: gt`Tap to click, hold then drag to drag`,
             state: touchMode === "touch" ? ("on" as const) : undefined,
           },
-          { id: "paste", title: gt("Paste from this device") },
+          { id: "paste", title: gt`Paste from this device` },
           {
             id: "shortcuts",
-            title: gt("Shortcuts"),
+            title: gt`Shortcuts`,
             subactions: SHORTCUTS.map((shortcut) => ({
               id: `shortcut:${shortcut.id}`,
               title: m(shortcut.title),
@@ -320,7 +320,7 @@ function RemoteDesktopScreen({
       ? [
           {
             id: "displays",
-            title: gt("Display"),
+            title: gt`Display`,
             displayInline: !showKeys,
             subactions: displayActions,
           },
@@ -341,11 +341,11 @@ function RemoteDesktopScreen({
     content = environment.isReady ? (
       <EmptyState
         variant="plain"
-        title={gt("Environment not found")}
-        detail={gt("This environment is no longer saved on this device.")}
+        title={gt`Environment not found`}
+        detail={gt`This environment is no longer saved on this device.`}
       />
     ) : (
-      <Waiting message={gt("Opening remote desktop…")} />
+      <Waiting message={gt`Opening remote desktop…`} />
     );
   } else if (!connected) {
     content = (
@@ -357,31 +357,26 @@ function RemoteDesktopScreen({
       />
     );
   } else if (config === null) {
-    content = <Waiting message={gt("Connecting to {label}…", { label })} />;
+    content = <Waiting message={gt`Connecting to ${{ label }}…`} />;
   } else if (!supported) {
     content = (
       <EmptyState
         variant="plain"
-        title={gt("Update Onicode on that machine")}
-        detail={gt(
-          "The version of Onicode on {label} cannot share its screen. Update it there to use remote desktop.",
-          { label },
-        )}
+        title={gt`Update Onicode on that machine`}
+        detail={gt`The version of Onicode on ${{ label }} cannot share its screen. Update it there to use remote desktop.`}
       />
     );
   } else if (!canConnect) {
     content =
       session.data === null && session.error === null ? (
-        <Waiting message={gt("Checking permissions…")} />
+        <Waiting message={gt`Checking permissions…`} />
       ) : (
         <EmptyState
           variant="plain"
-          title={gt("Remote desktop unavailable")}
+          title={gt`Remote desktop unavailable`}
           detail={
             session.error ??
-            gt(
-              "This connection does not have permission to use terminals, which remote desktop needs. Pair this device again with that permission.",
-            )
+            gt`This connection does not have permission to use terminals, which remote desktop needs. Pair this device again with that permission.`
           }
         />
       );
@@ -389,27 +384,27 @@ function RemoteDesktopScreen({
     content = (
       <EmptyState
         variant="plain"
-        title={gt("Could not check for a shared screen")}
+        title={gt`Could not check for a shared screen`}
         detail={state.error}
-        action={<Button label={gt("Retry")} tone="secondary" onPress={state.refresh} />}
+        action={<Button label={gt`Retry`} tone="secondary" onPress={state.refresh} />}
       />
     );
   } else if (state.data === null) {
-    content = <Waiting message={gt("Checking for a shared screen…")} />;
+    content = <Waiting message={gt`Checking for a shared screen…`} />;
   } else if (host === null) {
     content = (
       <EmptyState
         variant="plain"
-        title={gt("Screen sharing is off")}
-        detail={gt("Open Onicode on that machine and turn on Remote desktop in Settings.")}
+        title={gt`Screen sharing is off`}
+        detail={gt`Open Onicode on that machine and turn on Remote desktop in Settings.`}
       />
     );
   } else if (display === null) {
     content = (
       <EmptyState
         variant="plain"
-        title={gt("No display to show")}
-        detail={gt("Onicode on {label} found no display to share.", { label })}
+        title={gt`No display to show`}
+        detail={gt`Onicode on ${{ label }} found no display to share.`}
       />
     );
   } else if (focused && foreground) {
@@ -452,9 +447,7 @@ function RemoteDesktopScreen({
         key={key.code}
         label={key.label}
         accessibilityLabel={
-          locked
-            ? gt("{modifier}, locked", { modifier: key.accessibilityLabel })
-            : key.accessibilityLabel
+          locked ? gt`${{ modifier: key.accessibilityLabel }}, locked` : key.accessibilityLabel
         }
         variant={locked ? "primary" : "default"}
         // Screen readers hear armed and locked keys as selected; the label adds "locked".
@@ -473,14 +466,14 @@ function RemoteDesktopScreen({
     );
   });
   const closeButton = (
-    <SheetCloseButton accessibilityLabel={gt("Close remote desktop")} onClose={onClose} />
+    <SheetCloseButton accessibilityLabel={gt`Close remote desktop`} onClose={onClose} />
   );
   const viewButtons = (
     <>
       {streaming ? (
         <IconButton
           icon={zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass"}
-          accessibilityLabel={zoomed ? gt("Show the whole screen") : gt("Zoom in to read")}
+          accessibilityLabel={zoomed ? gt`Show the whole screen` : gt`Zoom in to read`}
           onPress={() => viewer.current?.toggleZoom()}
         />
       ) : null}
@@ -490,7 +483,7 @@ function RemoteDesktopScreen({
           isAnchoredToRight
           onPressAction={({ nativeEvent }) => runMenuAction(nativeEvent.event)}
         >
-          <IconButton icon="ellipsis" accessibilityLabel={gt("Remote desktop options")} />
+          <IconButton icon="ellipsis" accessibilityLabel={gt`Remote desktop options`} />
         </Menu>
       ) : null}
       {showKeys ? (
@@ -500,7 +493,7 @@ function RemoteDesktopScreen({
               ? { ios: "keyboard.chevron.compact.down", android: "keyboard_hide" }
               : "keyboard"
           }
-          accessibilityLabel={keyboardVisible ? gt("Hide keyboard") : gt("Show keyboard")}
+          accessibilityLabel={keyboardVisible ? gt`Hide keyboard` : gt`Show keyboard`}
           onPress={toggleKeyboard}
         />
       ) : null}
@@ -605,7 +598,7 @@ function RemoteDesktopScreen({
             </ScrollView>
           ) : (
             <AppText numberOfLines={1} className="flex-1 px-1 text-sm text-foreground-muted">
-              {host !== null && !control && streaming ? gt("Input is off on the host") : label}
+              {host !== null && !control && streaming ? gt`Input is off on the host` : label}
             </AppText>
           )}
           {viewButtons}

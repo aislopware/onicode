@@ -15,7 +15,7 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@onicode/contracts";
-import { msg } from "gt-react";
+import { msg, plural, select, part } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -89,23 +89,16 @@ const actionSuccessLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
   ready: m(msg("Marked ready for review")),
   draft: m(msg("Converted to draft")),
   close: m(
-    msg("{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed", {
-      term,
-    }),
+    msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`,
   ),
   reopen: m(
-    msg("{term, select, mr {Merge request} cr {Change request} other {Pull request}} reopened", {
-      term,
-    }),
+    msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} reopened`,
   ),
   "update-branch": m(msg("Branch updated with the base branch")),
   "enable-auto-merge": m(msg("Auto-merge enabled")),
   "disable-auto-merge": m(msg("Auto-merge disabled")),
   revert: m(
-    msg(
-      "Revert {term, select, mr {merge request} cr {change request} other {pull request}} opened",
-      { term },
-    ),
+    msg`Revert ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} opened`,
   ),
   "delete-branch": m(msg("Branch deleted")),
   "approve-workflows": m(msg("Workflows approved")),
@@ -113,33 +106,21 @@ const actionSuccessLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
 
 const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
   merge: m(
-    msg(
-      "Could not merge this {term, select, mr {merge request} cr {change request} other {pull request}}",
-      { term },
-    ),
+    msg`Could not merge this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   ),
   ready: m(msg("Could not mark this ready for review")),
   draft: m(msg("Could not convert this to a draft")),
   close: m(
-    msg(
-      "Could not close this {term, select, mr {merge request} cr {change request} other {pull request}}",
-      { term },
-    ),
+    msg`Could not close this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   ),
   reopen: m(
-    msg(
-      "Could not reopen this {term, select, mr {merge request} cr {change request} other {pull request}}",
-      { term },
-    ),
+    msg`Could not reopen this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   ),
   "update-branch": m(msg("Could not update this branch")),
   "enable-auto-merge": m(msg("Could not enable auto-merge")),
   "disable-auto-merge": m(msg("Could not disable auto-merge")),
   revert: m(
-    msg(
-      "Could not open a revert {term, select, mr {merge request} cr {change request} other {pull request}}",
-      { term },
-    ),
+    msg`Could not open a revert ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   ),
   "delete-branch": m(msg("Could not delete this branch")),
   "approve-workflows": m(msg("Could not approve workflows")),
@@ -171,10 +152,7 @@ const actionFailureHints = (term: ChangeRequestTermKind): Record<PullRequestActi
     msg("The host refused it. Check that you have write access to this repository."),
   ),
   revert: m(
-    msg(
-      "The host refused it. Check that you have write access and that this {term, select, mr {merge request} cr {change request} other {pull request}} was merged on the host.",
-      { term },
-    ),
+    msg`The host refused it. Check that you have write access and that this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} was merged on the host.`,
   ),
   "delete-branch": m(
     msg(
@@ -309,12 +287,9 @@ export function usePullRequestCloseBatch(
       type: failures.length > 0 ? "error" : "success",
       title:
         failures.length > 0
-          ? m(msg("Closed {closed} of {total} pull requests", { closed, total: batch.length }))
+          ? m(msg`Closed ${{ closed }} of ${{ total: batch.length }} pull requests`)
           : m(
-              msg(
-                "{closed, plural, one {Closed {closed} pull request} other {Closed {closed} pull requests}}",
-                { closed },
-              ),
+              msg`${plural({ closed }, { one: part`Closed ${{ closed }} pull request`, other: part`Closed ${{ closed }} pull requests` })}`,
             ),
       ...(failures.length > 0 ? { description: failures.slice(0, 3).join("\n") } : {}),
     });
@@ -445,12 +420,7 @@ export function usePullRequestHandoffs({
         task.prompt.length > 0
           ? m(msg("The question is in the composer. Read it over, then send."))
           : m(
-              msg(
-                "The {term, select, mr {merge request} cr {change request} other {pull request}} is in the composer. Type your question, then send.",
-                {
-                  term: changeRequestTermKind(terminology),
-                },
-              ),
+              msg`The ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} is in the composer. Type your question, then send.`,
             ),
     });
   };
@@ -468,10 +438,7 @@ export function usePullRequestHandoffs({
     const toastId = toastManager.add({
       type: "loading",
       title: m(
-        msg(
-          "Preparing the {term, select, mr {merge request} cr {change request} other {pull request}} checkout…",
-          { term: changeRequestTermKind(terminology) },
-        ),
+        msg`Preparing the ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout…`,
       ),
       onClose: () => {
         cancelled = true;
@@ -515,10 +482,7 @@ export function usePullRequestHandoffs({
       toastManager.update(toastId, {
         type: "error",
         title: m(
-          msg(
-            "Could not prepare the {term, select, mr {merge request} cr {change request} other {pull request}} checkout",
-            { term: changeRequestTermKind(terminology) },
-          ),
+          msg`Could not prepare the ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout`,
         ),
         description: checkoutFailureDescription(
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
@@ -536,20 +500,10 @@ export function usePullRequestHandoffs({
               description:
                 mode === "local"
                   ? m(
-                      msg(
-                        "This repository is on the {term, select, mr {merge request} cr {change request} other {pull request}}'s branch, with a thread open on it.",
-                        {
-                          term: changeRequestTermKind(terminology),
-                        },
-                      ),
+                      msg`This repository is on the ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}'s branch, with a thread open on it.`,
                     )
                   : m(
-                      msg(
-                        "The {term, select, mr {merge request} cr {change request} other {pull request}} is in its own worktree, with a thread open on it.",
-                        {
-                          term: changeRequestTermKind(terminology),
-                        },
-                      ),
+                      msg`The ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} is in its own worktree, with a thread open on it.`,
                     ),
             }
           : offHeadPullRequestCheckoutToast(terminology),

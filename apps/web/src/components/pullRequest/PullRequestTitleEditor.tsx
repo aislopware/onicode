@@ -1,6 +1,6 @@
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@onicode/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import { useState } from "react";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 
@@ -80,7 +80,7 @@ export function PullRequestTitleEditor({
         />
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton
-            aria-label={gt("Edit title")}
+            aria-label={gt`Edit title`}
             onClick={() => setTitleScope({ pullRequestKey, text: detail.title })}
           />
         ) : null}
@@ -94,12 +94,7 @@ export function PullRequestTitleEditor({
         size="sm"
         disabled={titleSaving}
         value={titleDraft}
-        aria-label={gt(
-          "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
-          {
-            term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
-          },
-        )}
+        aria-label={gt`${select({ term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`}
         onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
         onKeyDown={(event) => {
           if (isImeKeyDown(event.nativeEvent)) return;
@@ -128,7 +123,7 @@ export function PullRequestTitleEditor({
           disabled={!canWriteSourceControl || titleSaving || titleDraft.trim().length === 0}
           onClick={() => void saveTitle(titleDraft)}
         >
-          {titleSaving ? gt("Saving…") : gt("Save")}
+          {titleSaving ? gt`Saving…` : gt`Save`}
         </Button>
       </div>
     </div>

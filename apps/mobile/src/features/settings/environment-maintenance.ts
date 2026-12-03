@@ -59,7 +59,7 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
   });
   if (!response.ok) {
     throw translatableError(
-      msg("Could not check releases ({status}). Try again.", { status: response.status }),
+      msg`Could not check releases (${{ status: response.status }}). Try again.`,
     );
   }
   const version = newestCliReleaseVersion([decodeRelease(await response.json())]);

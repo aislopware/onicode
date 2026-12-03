@@ -19,10 +19,7 @@ import {
   useProviderRuntimeModeLimits,
 } from "../../state/runtimeModeLimits";
 
-export type RuntimeModeOption = {
-  mode: RuntimeMode;
-  disabledReason?: string;
-} & (typeof runtimeModeConfig)[RuntimeMode];
+export type RuntimeModeOption = ReturnType<typeof resolveRuntimeModeOption>;
 export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -46,7 +43,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
     resolveRuntimeModeOption("approval-required", messages);
   const RuntimeModeIcon = runtimeModeOption.icon;
   // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
-  const permissionsLabel = gt("Permissions: {mode}", { mode: runtimeModeOption.label });
+  const permissionsLabel = gt`Permissions: ${{ mode: runtimeModeOption.label }}`;
   const permissionsChip = (
     <Menu
       open={open}
@@ -130,7 +127,7 @@ export function ComposerPermissionsSection(props: {
         <T>Permissions</T>
       </div>
       <MenuPrimitive.RadioGroup
-        aria-label={gt("Permissions")}
+        aria-label={gt`Permissions`}
         data-segmented
         value={props.runtimeMode}
         onValueChange={(value: RuntimeMode) => {

@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -152,7 +152,7 @@ function hostStatus(
     case "failed":
       return {
         tone: "error",
-        label: resolve(msg("Failed", { $context: "device host status" })),
+        label: resolve(msg({ context: "device host status" })`Failed`),
         detail: status.detail,
       };
     default:
@@ -219,9 +219,7 @@ export function DeviceSourcesSettings(props: {
       toastManager.add({
         type: "error",
         title: failedTitle,
-        description: gt("This connection cannot change settings on {environments}.", {
-          environments: unwritable.map((patch) => name(patch.environmentId)).join(", "),
-        }),
+        description: gt`This connection cannot change settings on ${{ environments: unwritable.map((patch) => name(patch.environmentId)).join(", ") }}.`,
       });
       return false;
     }
@@ -264,13 +262,13 @@ export function DeviceSourcesSettings(props: {
               ),
             },
           })),
-        remove ? gt("Device host not removed everywhere") : gt("Device host not saved everywhere"),
+        remove ? gt`Device host not removed everywhere` : gt`Device host not saved everywhere`,
       );
       if (saved) setEditing(null);
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Device host not saved"),
+        title: gt`Device host not saved`,
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, resolveNow) ?? error.message)
@@ -297,7 +295,7 @@ export function DeviceSourcesSettings(props: {
           ),
         },
       })),
-      remove ? gt("Expo host not removed everywhere") : gt("Expo host not saved everywhere"),
+      remove ? gt`Expo host not removed everywhere` : gt`Expo host not saved everywhere`,
     );
     if (saved) setEditing(null);
   };
@@ -318,7 +316,7 @@ export function DeviceSourcesSettings(props: {
         environmentId: patch.environmentId,
         patch: { simlockDeviceHosts: patch.hosts },
       })),
-      gt("Simlock host not saved everywhere"),
+      gt`Simlock host not saved everywhere`,
     );
     if (saved) setEditing(null);
   };
@@ -330,7 +328,7 @@ export function DeviceSourcesSettings(props: {
           environmentId: environment.environmentId,
           patch: { simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true) },
         })),
-      gt("Simlock host not removed everywhere"),
+      gt`Simlock host not removed everywhere`,
     );
 
   const [testingHosts, setTestingHosts] = useState<ReadonlySet<string>>(new Set());
@@ -351,19 +349,16 @@ export function DeviceSourcesSettings(props: {
     toastManager.add({
       type: failed.length ? "error" : "success",
       title: failed.length
-        ? gt(
-            "{count, plural, one {{host}: {count} of {total} environments failed} other {{host}: {count} of {total} environments failed}}",
-            { host: host.label, count: failed.length, total: targets.length },
-          )
-        : gt("{host}: connection checks passed", { host: host.label }),
+        ? gt`${plural({ count: failed.length }, { one: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`, other: part`${{ host: host.label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed` })}`
+        : gt`${{ host: host.label }}: connection checks passed`,
       description: failed.length
         ? failed
             .map((target) => {
               const result = checked[target.environmentId];
-              return `${target.label}: ${result?.status === "failed" ? result.error : gt("failed", { $context: "connection check result" })}`;
+              return `${target.label}: ${result?.status === "failed" ? result.error : gt({ context: "connection check result" })`failed`}`;
             })
             .join("\n")
-        : gt("Connected or already available locally on each selected environment."),
+        : gt`Connected or already available locally on each selected environment.`,
     });
   };
 
@@ -382,7 +377,7 @@ export function DeviceSourcesSettings(props: {
               size="icon-sm"
               variant="ghost-muted"
               disabled={disabled}
-              aria-label={gt("More")}
+              aria-label={gt`More`}
             />
           }
         >
@@ -391,7 +386,7 @@ export function DeviceSourcesSettings(props: {
         <MenuPopup align="end">
           {extra}
           <MenuItem variant="destructive" onClick={onRemove}>
-            {gt("Remove", { $context: "verb, removes a device source" })}
+            {gt({ context: "verb, removes a device source" })`Remove`}
           </MenuItem>
         </MenuPopup>
       </Menu>
@@ -403,11 +398,11 @@ export function DeviceSourcesSettings(props: {
   rows.push({
     key: "local",
     shared: false,
-    title: gt("Local simulators"),
+    title: gt`Local simulators`,
     description:
       members.length > 1
-        ? gt("Simulators and emulators installed on each environment's own machine.")
-        : gt("Simulators and emulators installed on this environment's machine."),
+        ? gt`Simulators and emulators installed on each environment's own machine.`
+        : gt`Simulators and emulators installed on this environment's machine.`,
     environments: active.map((member) => {
       const local = member.state?.hosts.find((host) => host.kind === "local");
       const status = local
@@ -423,7 +418,7 @@ export function DeviceSourcesSettings(props: {
             ? {
                 ...status,
                 action: {
-                  label: gt("Refresh"),
+                  label: gt`Refresh`,
                   run: () => void list({ environmentId: member.environmentId, input: {} }),
                 },
               }
@@ -465,7 +460,7 @@ export function DeviceSourcesSettings(props: {
         if (!held)
           return { environmentId: member.environmentId, label: member.label, added: false };
         const status = testing
-          ? ({ tone: "pending", label: gt("Testing connection") } as const)
+          ? ({ tone: "pending", label: gt`Testing connection` } as const)
           : hostStatus(member.state, held.host.id, m);
         return {
           environmentId: member.environmentId,
@@ -476,9 +471,9 @@ export function DeviceSourcesSettings(props: {
             status?.tone === "error" && member.state?.supportsHostRetry
               ? {
                   ...status,
-                  label: gt("Can't connect"),
+                  label: gt`Can't connect`,
                   action: {
-                    label: gt("Retry"),
+                    label: gt`Retry`,
                     run: () => retry(member.environmentId, held.host.id),
                   },
                 }
@@ -622,7 +617,7 @@ export function DeviceSourcesSettings(props: {
   );
 
   return (
-    <SettingsSection id="device-sources" title={gt("Device sources")} headerAction={addMenu}>
+    <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
       {rows.map((row) => (
         <DeviceSourceRow key={row.key} row={row} />
       ))}
@@ -686,10 +681,10 @@ function PlatformIcon(props: {
 }) {
   const gt = useGT();
   const headingLabels = {
-    Connected: gt("Connected"),
-    Available: gt("Available", { $context: "device platform status" }),
-    "Not available": gt("Not available"),
-    "Not added": gt("Not added"),
+    Connected: gt`Connected`,
+    Available: gt({ context: "device platform status" })`Available`,
+    "Not available": gt`Not available`,
+    "Not added": gt`Not added`,
   };
   const availability = (environment: SourceEnvironment) =>
     environment.platforms?.find((candidate) => candidate.platform === props.platform);
@@ -719,14 +714,8 @@ function PlatformIcon(props: {
             type="button"
             aria-label={
               available
-                ? gt("{source}: {platform} available", {
-                    source: props.row.title,
-                    platform: props.label,
-                  })
-                : gt("{source}: {platform} not available", {
-                    source: props.row.title,
-                    platform: props.label,
-                  })
+                ? gt`${{ source: props.row.title }}: ${{ platform: props.label }} available`
+                : gt`${{ source: props.row.title }}: ${{ platform: props.label }} not available`
             }
             className={cn(
               "relative grid size-6 shrink-0 place-items-center rounded-md outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -747,9 +736,9 @@ function PlatformIcon(props: {
         <PopoverTitle>
           {available
             ? partial
-              ? gt("{platform} available on some", { platform: props.label })
-              : gt("{platform} available", { platform: props.label })
-            : gt("{platform} not available", { platform: props.label })}
+              ? gt`${{ platform: props.label }} available on some`
+              : gt`${{ platform: props.label }} available`
+            : gt`${{ platform: props.label }} not available`}
         </PopoverTitle>
         {props.row.shared ? (
           <>
@@ -801,8 +790,8 @@ function PlatformIcon(props: {
                   <dt className="text-muted-foreground">{environment.label}</dt>
                   <dd className={entry?.available ? "" : "text-muted-foreground"}>
                     {entry?.available
-                      ? gt("Available", { $context: "device platform status" })
-                      : (entry?.reason ?? gt("Not available"))}
+                      ? gt({ context: "device platform status" })`Available`
+                      : (entry?.reason ?? gt`Not available`)}
                   </dd>
                 </Fragment>
               );
@@ -810,7 +799,7 @@ function PlatformIcon(props: {
           </dl>
         ) : !available ? (
           <PopoverDescription>
-            {availability(props.known[0]!)?.reason ?? gt("Not set up on this machine.")}
+            {availability(props.known[0]!)?.reason ?? gt`Not set up on this machine.`}
           </PopoverDescription>
         ) : null}
       </PopoverPopup>

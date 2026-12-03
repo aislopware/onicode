@@ -51,7 +51,7 @@ export function CompactBrandTitle(
   const title = (
     <View
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt("Onicode, Threads")}
+      accessibilityLabel={props.accessibilityLabel ?? gt`Onicode, Threads`}
       accessible
       role="heading"
       className="flex-row items-center"

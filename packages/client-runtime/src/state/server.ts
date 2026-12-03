@@ -75,8 +75,7 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
@@ -130,10 +129,7 @@ export class ServerUpdateResumeTimeoutError extends Schema.TaggedError<ServerUpd
 
   get i18nMessage(): MarkedText {
     return [
-      msg(
-        "Could not confirm that the server resumed on onicode@{version}. Reconnect to check the update outcome.",
-        { version: this.targetVersion },
-      ),
+      msg`Could not confirm that the server resumed on onicode@${{ version: this.targetVersion }}. Reconnect to check the update outcome.`,
     ];
   }
 }
@@ -150,9 +146,7 @@ export class ServerUpdateProgressIncompleteError extends Schema.TaggedError<Serv
 
   get i18nMessage(): MarkedText {
     return [
-      msg("The onicode@{version} update ended before the server accepted the restart.", {
-        version: this.targetVersion,
-      }),
+      msg`The onicode@${{ version: this.targetVersion }} update ended before the server accepted the restart.`,
     ];
   }
 }
@@ -185,11 +179,11 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
     const version = this.targetVersion;
     switch (this.status) {
       case "committed":
-        return [msg("The onicode@{version} update committed.", { version })];
+        return [msg`The onicode@${{ version }} update committed.`];
       case "rolled-back":
-        return [msg("The onicode@{version} update rolled-back.", { version })];
+        return [msg`The onicode@${{ version }} update rolled-back.`];
       case "failed":
-        return [msg("The onicode@{version} update failed.", { version })];
+        return [msg`The onicode@${{ version }} update failed.`];
     }
   }
 }
@@ -381,7 +375,7 @@ export function serverUpdateStateForServerVersion(
     : IDLE_SERVER_UPDATE_STATE;
 }
 
-function serverUpdateFailureMessage(error: unknown, resolve: MFunctionType = mFallback): string {
+function serverUpdateFailureMessage(error: unknown, resolve: M = mFallback): string {
   return error instanceof Error
     ? (thrownErrorMessage(error, resolve) ?? error.message)
     : resolve(msg("Server update failed."));
@@ -401,7 +395,7 @@ export function serverUpdateFailure(error: unknown): {
 
 export function serverUpdateFailureText(
   state: Extract<ServerUpdateState, { status: "failed" }>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return state.i18nMessage === undefined
     ? state.message

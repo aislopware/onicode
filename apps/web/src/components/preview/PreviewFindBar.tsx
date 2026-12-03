@@ -88,7 +88,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
         variant="popover"
         size="lg"
         role="search"
-        aria-label={gt("Find in page")}
+        aria-label={gt`Find in page`}
         className="w-full"
       >
         {/* Native search inputs clear on Escape even during IME composition. */}
@@ -98,8 +98,8 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
           role="searchbox"
           size="sm"
           value={query}
-          aria-label={gt("Find in page")}
-          placeholder={gt("Find in page")}
+          aria-label={gt`Find in page`}
+          placeholder={gt`Find in page`}
           maxLength={200}
           spellCheck={false}
           autoComplete="off"
@@ -119,7 +119,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Previous match")}
+            aria-label={gt`Previous match`}
             disabled={navigationDisabled}
             onClick={() => step(false)}
           >
@@ -128,13 +128,13 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Next match")}
+            aria-label={gt`Next match`}
             disabled={navigationDisabled}
             onClick={() => step(true)}
           >
             <ChevronDownIcon />
           </Button>
-          <Button size="icon-xs" variant="ghost" aria-label={gt("Close find")} onClick={onClose}>
+          <Button size="icon-xs" variant="ghost" aria-label={gt`Close find`} onClick={onClose}>
             <XIcon />
           </Button>
         </InputGroupAddon>

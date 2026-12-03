@@ -99,7 +99,7 @@ export function SettingsDiagnosticsRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Diagnostics")}>
+    <SettingsScreen title={gt`Diagnostics`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -109,7 +109,7 @@ export function SettingsDiagnosticsRouteScreen() {
       >
         <ErrorReportingSection />
 
-        <SettingsSection title={gt("Startup crashes")}>
+        <SettingsSection title={gt`Startup crashes`}>
           {state.status === "loading" ? (
             <View className="items-center gap-3 px-6 py-8">
               <AppActivityIndicator />
@@ -120,14 +120,14 @@ export function SettingsDiagnosticsRouteScreen() {
           ) : state.status === "unavailable" ? (
             <EmptyState
               icon="exclamationmark.triangle"
-              title={gt("Crash log unavailable")}
-              detail={gt("Startup crash records are only kept in store and TestFlight builds.")}
+              title={gt`Crash log unavailable`}
+              detail={gt`Startup crash records are only kept in store and TestFlight builds.`}
             />
           ) : records.length === 0 ? (
             <EmptyState
               icon="checkmark.circle"
-              title={gt("No startup crashes")}
-              detail={gt("Nothing has taken the app down during launch in the last 7 days.")}
+              title={gt`No startup crashes`}
+              detail={gt`Nothing has taken the app down during launch in the last 7 days.`}
             />
           ) : (
             records.map((record, index) => (
@@ -137,10 +137,10 @@ export function SettingsDiagnosticsRouteScreen() {
         </SettingsSection>
 
         <View className="gap-3">
-          <SettingsSection title={gt("Actions")}>
+          <SettingsSection title={gt`Actions`}>
             <SettingsActionRow
               icon={copied ? "checkmark" : "doc.on.doc"}
-              label={copied ? gt("Copied") : gt("Copy crash report")}
+              label={copied ? gt`Copied` : gt`Copy crash report`}
               disabled={state.status !== "ready"}
               onPress={() => void copyReport()}
             />
@@ -175,16 +175,14 @@ function ErrorReportingSection() {
 
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Error reports")}>
+      <SettingsSection title={gt`Error reports`}>
         <SettingsSwitchRow
           icon="exclamationmark.triangle"
-          label={gt("Send error reports")}
+          label={gt`Send error reports`}
           subtitle={
             crashReportingAvailable
-              ? gt(
-                  "Send crashes, errors, sampled performance traces, and a screen replay around each error to the publisher of this Onicode build. Replays mask all text and media.",
-                )
-              : gt("This build of Onicode does not send error reports.")
+              ? gt`Send crashes, errors, sampled performance traces, and a screen replay around each error to the publisher of this Onicode build. Replays mask all text and media.`
+              : gt`This build of Onicode does not send error reports.`
           }
           value={crashReportingAvailable && saved === true}
           disabled={!crashReportingAvailable || saved === null}
@@ -196,10 +194,8 @@ function ErrorReportingSection() {
           <>
             <SettingsSwitchRow
               icon="iphone.radiowaves.left.and.right"
-              label={gt("Shake to report a bug")}
-              subtitle={gt(
-                "Shake the device to describe a problem and send it with error reports.",
-              )}
+              label={gt`Shake to report a bug`}
+              subtitle={gt`Shake the device to describe a problem and send it with error reports.`}
               value={shakeEnabled}
               disabled={!AsyncResult.isSuccess(preferences)}
               onValueChange={(value) => {
@@ -208,7 +204,7 @@ function ErrorReportingSection() {
             />
             <SettingsActionRow
               icon="ladybug"
-              label={gt("Report a bug")}
+              label={gt`Report a bug`}
               onPress={() => void openBugReport({ screenshot: false })}
             />
           </>

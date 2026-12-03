@@ -1,5 +1,5 @@
 import { thrownErrorMessage, translatableError } from "@onicode/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
@@ -296,14 +296,14 @@ export default function LargeTextViewer(props: {
       const staged = await text;
       if (clipboardSession.current === session) {
         session.staged = staged;
-        toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
+        toastManager.add({ type: "info", title: gt`File ready to copy. Press Copy again.` });
       }
     } catch (cause) {
       if (clipboardSession.current === session) {
         toastManager.add({
           type: "error",
-          title: gt("Could not copy file"),
-          description: thrownErrorMessage(cause, messages) ?? gt("Try again."),
+          title: gt`Could not copy file`,
+          description: thrownErrorMessage(cause, messages) ?? gt`Try again.`,
         });
       }
     }
@@ -330,19 +330,10 @@ export default function LargeTextViewer(props: {
         {!meta.complete
           ? null
           : props.delimiter
-            ? `${gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-                count: rowCount,
-                formatted: rowCount.toLocaleString(locale),
-              })} · ${gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
-                count: columnCount,
-                formatted: columnCount.toLocaleString(locale),
-              })}`
-            : gt("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
-                count: meta.count,
-                formatted: meta.count.toLocaleString(locale),
-              })}
+            ? `${gt`${plural({ count: rowCount }, { one: part`${{ formatted: rowCount.toLocaleString(locale) }} row`, other: part`${{ formatted: rowCount.toLocaleString(locale) }} rows` })}`} · ${gt`${plural({ count: columnCount }, { one: part`${{ formatted: columnCount.toLocaleString(locale) }} column`, other: part`${{ formatted: columnCount.toLocaleString(locale) }} columns` })}`}`
+            : gt`${plural({ count: meta.count }, { one: part`${{ formatted: meta.count.toLocaleString(locale) }} line`, other: part`${{ formatted: meta.count.toLocaleString(locale) }} lines` })}`}
         {meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, locale, messages)}`
+          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, locale, messages)}`
           : null}
       </div>
       {!meta.complete ? (

@@ -102,6 +102,7 @@ describe("ThemeImportDialog", () => {
           onImportedMany={() => {}}
         />
       </I18nProvider>,
+      { locale: false },
     );
     await userEvent.fill(page.getByRole("searchbox"), "night");
     await expect.element(page.getByText("acme · 1.2M downloads", { exact: true })).toBeVisible();
@@ -375,6 +376,7 @@ it("names an oversized file in a batch import in the UI language", async () => {
         onImportedMany={() => {}}
       />
     </I18nProvider>,
+    { locale: false },
   );
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   await userEvent.upload(input, [
@@ -414,6 +416,7 @@ it("names a duplicated theme in the UI language", async () => {
         />
       </SharedTooltipProvider>
     </I18nProvider>,
+    { locale: false },
   );
 
   await page.getByRole("button", { name: "Onicode duplizieren" }).click();

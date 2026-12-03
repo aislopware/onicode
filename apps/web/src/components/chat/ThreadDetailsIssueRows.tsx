@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { issueAssigneesLabel } from "@onicode/client-runtime/issue-presentation";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@onicode/contracts";
-import { T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MessageSquareIcon } from "~/icons";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -64,7 +64,7 @@ function LinkedIssueRowImpl({
     href: link.url,
     target: "_blank",
     rel: "noopener noreferrer",
-    "aria-label": gt("Issue {key}: {title}", { key: link.displayKey, title }),
+    "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -87,9 +87,7 @@ function LinkedIssueRowImpl({
     detail !== null && detail.commentCount > 0 ? (
       <span
         role="img"
-        aria-label={gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-          count: detail.commentCount,
-        })}
+        aria-label={gt`${plural({ count: detail.commentCount }, { one: part`${{ count: detail.commentCount }} comment`, other: part`${{ count: detail.commentCount }} comments` })}`}
         className="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
       >
         <MessageSquareIcon aria-hidden className="size-3" />

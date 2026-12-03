@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@onicode/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "~/icons";
 import { useState } from "react";
 
@@ -87,17 +87,11 @@ export function WorktreeBaseBranchPicker({
   const statusText =
     branches.error ??
     (branches.isLoadingFirstPage
-      ? gt("Loading refs…")
+      ? gt`Loading refs…`
       : branches.isFetchingNextPage
-        ? gt("Loading more refs…")
+        ? gt`Loading more refs…`
         : hasNextPage
-          ? gt(
-              "{total, plural, one {Showing {shown} of {total} refs} other {Showing {shown} of {total} refs}}",
-              {
-                shown: branches.refs.length,
-                total: String(branches.data?.totalCount),
-              },
-            )
+          ? gt`${plural({ total: branches.data?.totalCount ?? 0 }, { one: part`Showing ${{ shown: branches.refs.length }} of ${{ total: String(branches.data?.totalCount) }} refs`, other: part`Showing ${{ shown: branches.refs.length }} of ${{ total: String(branches.data?.totalCount) }} refs` })}`
           : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);

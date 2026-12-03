@@ -95,7 +95,7 @@ export function SnapShotCopyButton({
         render={
           <Button
             ref={ref}
-            aria-label={gt("Copy snapshot")}
+            aria-label={gt`Copy snapshot`}
             disabled={copied}
             onClick={(event) => {
               event.stopPropagation();
@@ -149,7 +149,7 @@ export function SnapShotContentsButton({
   const includesAccessibility = snapShotIncludesAccessibility(source);
   const ContentsIcon = includesAccessibility ? TextIcon : ImageIcon;
   const accessibilityDetails = snapShotAccessibilityDetails(source);
-  const tooltip = includesAccessibility ? gt("Accessibility data") : gt("No accessibility data");
+  const tooltip = includesAccessibility ? gt`Accessibility data` : gt`No accessibility data`;
 
   return (
     <Popover>
@@ -160,9 +160,7 @@ export function SnapShotContentsButton({
               render={
                 <Button
                   aria-label={
-                    includesAccessibility
-                      ? gt("View accessibility data")
-                      : gt("No accessibility data")
+                    includesAccessibility ? gt`View accessibility data` : gt`No accessibility data`
                   }
                   className={className}
                   onClick={(event) => event.stopPropagation()}
@@ -246,7 +244,7 @@ export function SnapShotAttachmentDetails({
           />
         </div>
         <div className="truncate text-3xs leading-3.5 text-white/70">
-          {source.windowTitle || gt("Captured window")}
+          {source.windowTitle || gt`Captured window`}
         </div>
       </div>
     </div>

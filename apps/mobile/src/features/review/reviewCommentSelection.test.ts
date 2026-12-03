@@ -1,4 +1,4 @@
-import { decodeOptions, mFallback } from "gt-react-native";
+import { mFallback, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
 import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
@@ -202,20 +202,17 @@ describe("review comment serialization", () => {
   });
 
   it("shows a review comment's line range in the app language", () => {
-    // Like the real catalogue lookup: only an encoded message keeps the context its key needs.
-    const french = ((message: string, options?: Record<string, unknown>) => {
-      const vars = decodeOptions(message);
-      if (vars?.$_source === "line" && vars.$context === "review comment range") return "ligne";
-      if (
-        vars?.$_source === "{count, plural, one {{count} line} other {{count} lines}}" &&
-        vars.$context === "review comment range"
-      ) {
-        return `${String(vars.count)} lignes`;
+    // Like the real catalogue lookup: only a message object keeps the context its key needs.
+    const range = JSON.stringify([["start"], " to ", ["end"]]);
+    const french = ((message: string | Msg, values?: Record<string, unknown>) => {
+      if (typeof message !== "string" && message.context === "review comment range") {
+        return message.tree === "line" ? "ligne" : `${String(message.values.count)} lignes`;
       }
-      return vars?.$_source === "{start} to {end}" &&
-        vars.$context === "a range of lines in a file or diff"
-        ? `${String(vars.start)} à ${String(vars.end)}`
-        : mFallback(message, options);
+      return typeof message !== "string" &&
+        message.context === "a range of lines in a file or diff" &&
+        JSON.stringify(message.tree) === range
+        ? `${String(message.values.start)} à ${String(message.values.end)}`
+        : mFallback(message, values);
     }) as NonNullable<Parameters<typeof parseReviewCommentMessageSegments>[1]>;
     const [segment] = parseReviewCommentMessageSegments(
       [

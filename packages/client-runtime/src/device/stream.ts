@@ -11,8 +11,7 @@ import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
 
@@ -79,10 +78,9 @@ type WebRtcSettings = typeof webRtcSettingsSchema.Type;
 const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
 );
-const leaseEnded = (reason: string, resolve: MFunctionType) =>
-  resolve(msg("Device lease ended: {reason}", { reason }));
+const leaseEnded = (reason: string, resolve: M) => resolve(msg`Device lease ended: ${{ reason }}`);
 /** Socket and decoder text is not a catalog message; marking it keeps braces out of ICU. */
-const verbatim = (text: string, resolve: MFunctionType) => resolve(msg("{text}", { text }));
+const verbatim = (text: string, resolve: M) => resolve(msg`${{ text }}`);
 const decodeTransportLocked = Schema.decodeUnknownOption(
   Schema.Struct({
     error: Schema.Literal("stream_transport_locked"),
@@ -418,7 +416,7 @@ export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
   events: DeviceStreamEvents,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): DeviceStreamClient {
   const { access, platform, deviceId } = target;
   const sink = "present" in output ? output : createCanvasFrameSink(output);
@@ -661,7 +659,7 @@ export function createDeviceStreamClient(
     if (!isCurrent() || epoch !== decoderEpoch) return false;
     if (!support.supported) {
       if (platform === "android")
-        fail(resolve(msg("This browser cannot decode {codec}.", { codec: config.codec })));
+        fail(resolve(msg`This browser cannot decode ${{ codec: config.codec }}.`));
       return false;
     }
     try {
@@ -670,7 +668,7 @@ export function createDeviceStreamClient(
       return true;
     } catch (cause) {
       if (platform === "android")
-        fail(resolve(msg("Video decoder: {message}", { message: (cause as Error).message })));
+        fail(resolve(msg`Video decoder: ${{ message: (cause as Error).message }}`));
       return false;
     }
   };
@@ -823,18 +821,14 @@ export function createDeviceStreamClient(
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode this device's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else if (target.videoOnly)
                   setStatus(
                     "error",
                     resolve(
-                      msg("This browser cannot decode the Duo panel's {codec} stream.", {
-                        codec: avcCodecString(chunk.payload),
-                      }),
+                      msg`This browser cannot decode the Duo panel's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
                   );
                 else fallBackToMjpeg();
@@ -1075,9 +1069,7 @@ export function createDeviceStreamClient(
         // Any other refusal means this serve-sim will not stream WebRTC.
         if (mjpegIfWebRtcStalls && response.status !== 409) return webRtcToMjpeg();
         return retry(
-          resolve(
-            msg("Device stream offer failed ({status}). Retrying…", { status: response.status }),
-          ),
+          resolve(msg`Device stream offer failed (${{ status: response.status }}). Retrying…`),
         );
       }
       const answer = decodeWebRtcAnswer(await response.json());
@@ -1257,7 +1249,7 @@ export function createDeviceStreamClient(
       if (event.code === 4001)
         return fail(
           leaseEnded(
-            event.reason || resolve(msg("ended", { $context: "device lease end reason" })),
+            event.reason || resolve(msg({ context: "device lease end reason" })`ended`),
             resolve,
           ),
         );

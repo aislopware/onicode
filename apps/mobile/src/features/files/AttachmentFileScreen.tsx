@@ -119,8 +119,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           id: "preview",
           title:
             renderedMode === "table"
-              ? gt("Table", { $context: "file view mode" })
-              : gt("Preview", { $context: "file view mode" }),
+              ? gt({ context: "file view mode" })`Table`
+              : gt({ context: "file view mode" })`Preview`,
           icon: renderedMode === "table" ? "tablecells" : "eye",
           inline: true,
           onPress: () => setRendered(true),
@@ -129,7 +129,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     renderedMode
       ? ({
           id: "source",
-          title: gt("Source", { $context: "file view mode, raw source text" }),
+          title: gt({ context: "file view mode, raw source text" })`Source`,
           icon: "doc.text",
           inline: true,
           onPress: () => setRendered(false),
@@ -138,7 +138,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     content && activeMode === "source"
       ? ({
           id: "word-wrap",
-          title: appearance.codeWordBreak ? gt("Disable word wrap") : gt("Enable word wrap"),
+          title: appearance.codeWordBreak ? gt`Disable word wrap` : gt`Enable word wrap`,
           icon: "text.alignleft",
           inline: false,
           onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
@@ -147,7 +147,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     content
       ? ({
           id: "copy",
-          title: content.truncated ? gt("Copy preview") : gt("Copy contents"),
+          title: content.truncated ? gt`Copy preview` : gt`Copy contents`,
           icon: "doc.on.doc",
           inline: false,
           onPress: () => copyTextWithHaptic(content.text),
@@ -156,7 +156,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     uri
       ? ({
           id: "share",
-          title: sharing ? gt("Opening share sheet…") : gt("Save or share"),
+          title: sharing ? gt`Opening share sheet…` : gt`Save or share`,
           icon: "square.and.arrow.up",
           inline: false,
           disabled: sharing,
@@ -166,7 +166,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     uri
       ? ({
           id: "open-viewer",
-          title: gt("Open in file viewer"),
+          title: gt`Open in file viewer`,
           icon: "arrow.up.left.and.arrow.down.right",
           inline: false,
           onPress: () => {
@@ -178,7 +178,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     draftKey
       ? ({
           id: "remove",
-          title: gt("Remove from draft"),
+          title: gt`Remove from draft`,
           icon: "trash",
           inline: false,
           destructive: true,
@@ -188,7 +188,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   ].filter((action) => action !== null);
   const selectedAction = activeMode === "source" ? "source" : "preview";
   const fileMenu: AppBarMenu = {
-    title: gt("File actions"),
+    title: gt`File actions`,
     icon: "ellipsis",
     items: [
       ...(renderedMode
@@ -223,13 +223,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const subtitle =
     sizeBytes > 0
       ? draftKey
-        ? gt("Draft attachment · {size}", {
-            size: formatAttachmentSize(sizeBytes, locale, messages),
-          })
-        : gt("Attachment · {size}", { size: formatAttachmentSize(sizeBytes, locale, messages) })
+        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, locale, messages) }}`
+        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, locale, messages) }}`
       : draftKey
-        ? gt("Draft attachment")
-        : gt("Attachment");
+        ? gt`Draft attachment`
+        : gt`Attachment`;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
 

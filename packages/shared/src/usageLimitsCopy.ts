@@ -4,8 +4,7 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part, type M, type Msg } from "gt-i18n";
 
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
@@ -23,10 +22,10 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
-  Record<string, { readonly label: string; readonly description: string }>
+  Record<string, { readonly label: string | Msg; readonly description: string | Msg }>
 > = {
   totalPercentUsed: {
-    label: msg("Overall", { $context: "usage limit covering the whole plan" }),
+    label: msg({ context: "usage limit covering the whole plan" })`Overall`,
     description: msg("All usage on your plan this billing cycle."),
   },
   autoPercentUsed: {
@@ -40,11 +39,7 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
 };
 
 /** @public */
-export function cursorUsageWindowDetails(
-  id: string,
-  pool: LimitPool,
-  resolve: MFunctionType = mFallback,
-) {
+export function cursorUsageWindowDetails(id: string, pool: LimitPool, resolve: M = mFallback) {
   const details = cursorUsageWindowDetailsBase(id, pool);
   const copy = CURSOR_USAGE_WINDOW_COPY[id];
   if (!details || !copy) return details;
@@ -58,17 +53,17 @@ export function cursorUsageWindowDetails(
 /** @public */
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   return collectExternalUsageLinksWith(presentations, (provider, environment) =>
-    resolve(msg("{provider} on {environment}", { provider, environment })),
+    resolve(msg`${{ provider }} on ${{ environment }}`),
   );
 }
 
 /** @public */
 export function limitsNotice(
   limits: ServerProviderUsageLimits,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   if (limits.needsUsageAccess) {
     return resolve(msg("Allow usage access to show this agent's limits."));
@@ -85,7 +80,7 @@ export function limitsNotice(
 /** @public */
 export function collectLimitNotices(
   presentations: LimitPresentations,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
@@ -113,10 +108,7 @@ export function collectLimitNotices(
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
         notices.add(
           resolve(
-            msg("{source}: No Codex, Claude, or Grok accounts. Skipped {providers}.", {
-              source: label(environmentLabel, source.label),
-              providers: source.unreadProviders.join(", "),
-            }),
+            msg`${{ source: label(environmentLabel, source.label) }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers: source.unreadProviders.join(", ") }}.`,
           ),
         );
       } else if (
@@ -124,11 +116,7 @@ export function collectLimitNotices(
         0
       ) {
         notices.add(
-          resolve(
-            msg("{source}: No accounts reported.", {
-              source: label(environmentLabel, source.label),
-            }),
-          ),
+          resolve(msg`${{ source: label(environmentLabel, source.label) }}: No accounts reported.`),
         );
       }
       for (const account of source.accounts) {
@@ -143,14 +131,14 @@ export function collectLimitNotices(
 }
 
 /** @public */
-export function formatDuration(ms: number, resolve: MFunctionType = mFallback): string {
+export function formatDuration(ms: number, resolve: M = mFallback): string {
   const remaining = Math.max(0, ms);
   const days = Math.floor(remaining / DAY);
   const hours = Math.floor((remaining % DAY) / HOUR);
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
-  if (days > 0) return resolve(msg("{days}d {hours}h", { days, hours }));
-  if (hours > 0) return resolve(msg("{hours}h {minutes}m", { hours, minutes }));
-  return resolve(msg("{minutes}m", { minutes }));
+  if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
+  if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
+  return resolve(msg`${{ minutes }}m`);
 }
 
 /** @public */
@@ -159,7 +147,7 @@ export function resetCreditChoices(
   input: ProviderConsumeResetCreditInput,
   now: number,
   compact = false,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<ResetCreditChoice> {
   const expiresIn = (at: string | undefined) =>
     at ? formatDuration(Date.parse(at) - now, resolve) : null;
@@ -173,20 +161,14 @@ export function resetCreditChoices(
           ? resolve(msg("No reset credits banked"))
           : compact
             ? expires
-              ? resolve(msg("{count} banked · expires in {expires}", { count, expires }))
-              : resolve(msg("{count} banked", { count }))
+              ? resolve(msg`${{ count }} banked · expires in ${{ expires }}`)
+              : resolve(msg`${{ count }} banked`)
             : expires
               ? resolve(
-                  msg(
-                    "{count, plural, one {{count} reset credit banked · next expires in {expires}} other {{count} reset credits banked · next expires in {expires}}}",
-                    { count, expires },
-                  ),
+                  msg`${plural({ count }, { one: part`${{ count }} reset credit banked · next expires in ${{ expires }}`, other: part`${{ count }} reset credits banked · next expires in ${{ expires }}` })}`,
                 )
               : resolve(
-                  msg(
-                    "{count, plural, one {{count} reset credit banked} other {{count} reset credits banked}}",
-                    { count },
-                  ),
+                  msg`${plural({ count }, { one: part`${{ count }} reset credit banked`, other: part`${{ count }} reset credits banked` })}`,
                 ),
       actionLabel: resolve(msg("Use reset")),
       confirmDescription: resolve(
@@ -207,7 +189,7 @@ export function resetCreditChoices(
 export function formatResetsIn(
   window: ServerProviderUsageWindow,
   now: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   style: "full" | "in" | "refill" = "full",
 ): string | null {
   const countdown = resetCountdown(window, now);
@@ -216,10 +198,8 @@ export function formatResetsIn(
   if (countdown.kind === "momentarily") return resolve(msg("Resets momentarily"));
   const duration = formatDuration(countdown.ms, resolve);
   if (style === "in") {
-    return resolve(
-      msg("in {duration}", { duration, $context: "time until a usage window resets" }),
-    );
+    return resolve(msg({ context: "time until a usage window resets" })`in ${{ duration }}`);
   }
-  if (style === "refill") return resolve(msg("↻ {duration}", { duration }));
-  return resolve(msg("resets in {duration}", { duration }));
+  if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
+  return resolve(msg`resets in ${{ duration }}`);
 }

@@ -135,7 +135,7 @@ export function Host() {
           message: presented.request.message ?? undefined,
           confirmText: "",
         }}
-        alertActions={presented.request.buttons ?? [{ text: gt("OK") }]}
+        alertActions={presented.request.buttons ?? [{ text: gt`OK` }]}
         dismissable={presented.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
           dismiss(presented.id);
@@ -166,7 +166,7 @@ export function SignInDialog(props: SignInDialogProps) {
   const gt = useGT();
   return (
     <DialogPresentation
-      request={{ title: props.title, message: props.message, confirmText: gt("Sign in") }}
+      request={{ title: props.title, message: props.message, confirmText: gt`Sign in` }}
       inputInitialValue=""
       signIn
       onCancel={props.onCancel}
@@ -197,7 +197,7 @@ function DialogPresentation(props: DialogPresentationProps) {
     cursorColor: colors["--color-focus"],
   };
   const actions = props.alertActions ?? [
-    { text: props.request.cancelText ?? gt("Cancel"), onPress: props.onCancel },
+    { text: props.request.cancelText ?? gt`Cancel`, onPress: props.onCancel },
     {
       text: props.request.confirmText,
       style: props.request.destructive ? ("destructive" as const) : ("default" as const),
@@ -285,7 +285,7 @@ function DialogPresentation(props: DialogPresentationProps) {
               >
                 <OutlinedTextField.Label>
                   <Text style={bodyTypography}>
-                    {props.signIn ? gt("Username") : props.request.title}
+                    {props.signIn ? gt`Username` : props.request.title}
                   </Text>
                 </OutlinedTextField.Label>
                 {props.inputPlaceholder ? (
@@ -310,7 +310,7 @@ function DialogPresentation(props: DialogPresentationProps) {
                   colors={fieldColors}
                 >
                   <OutlinedTextField.Label>
-                    <Text style={bodyTypography}>{gt("Password")}</Text>
+                    <Text style={bodyTypography}>{gt`Password`}</Text>
                   </OutlinedTextField.Label>
                 </OutlinedTextField>
               ) : null}

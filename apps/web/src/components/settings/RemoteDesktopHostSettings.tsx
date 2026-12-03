@@ -77,7 +77,7 @@ export function RemoteDesktopHostSettings(props: {
         resetAction={
           enabled ? (
             <SettingResetButton
-              ariaLabel={gt("Reset screen sharing to default")}
+              ariaLabel={gt`Reset screen sharing to default`}
               onClick={() => updateSettings({ remoteDesktopHostEnabled: false })}
             />
           ) : null

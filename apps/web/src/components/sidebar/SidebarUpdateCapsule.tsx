@@ -84,12 +84,12 @@ function localStatusLabel(
   resolve: MessageResolver,
 ) {
   const seconds = restartSecondsLeft(run, now);
-  if (seconds !== null) return resolve(msg("restarts in {seconds}s", { seconds }));
+  if (seconds !== null) return resolve(msg`restarts in ${{ seconds }}s`);
   if (run.phase === "installing") return resolve(msg("restarting"));
   if (local?.status === "downloading") {
     return local.percent === null
       ? resolve(msg("downloading"))
-      : resolve(msg("downloading {percent}%", { percent: Math.floor(local.percent) }));
+      : resolve(msg`downloading ${{ percent: Math.floor(local.percent) }}%`);
   }
   return resolve(msg("restarts after the servers"));
 }
@@ -119,7 +119,7 @@ function UpdateCapsuleGlyph({
         drainMs={reducedMotion ? undefined : drain.ms}
       >
         <span className="text-xs font-medium tabular-nums">
-          {m(msg("{seconds}s", { seconds: restartSeconds ?? 0 }))}
+          {m(msg`${{ seconds: restartSeconds ?? 0 }}s`)}
         </span>
       </UpdateProgressRing>
     );
@@ -227,26 +227,17 @@ export function SidebarUpdateCapsule({
   }, [countdownAtMount]);
 
   const headline = view.slow
-    ? gt("{summary}. {machine}: {status}, {elapsed}", {
-        summary: view.title,
-        machine: view.label,
-        status: view.slow.status,
-        elapsed: view.slow.elapsed,
-      })
+    ? gt`${{ summary: view.title }}. ${{ machine: view.label }}: ${{ status: view.slow.status }}, ${{ elapsed: view.slow.elapsed }}`
     : view.label;
   // Said once per step: a countdown or a percentage read out every tick would drown the reader.
   const announcement =
     view.glyph === "countdown"
-      ? gt("Restart in {seconds}s", { seconds: UPDATE_RESTART_DELAY_MS / 1000 })
+      ? gt`Restart in ${{ seconds: UPDATE_RESTART_DELAY_MS / 1000 }}s`
       : view.glyph === "downloading"
-        ? gt("Downloading")
+        ? gt`Downloading`
         : headline;
   const actionLabel =
-    view.action === "later"
-      ? gt("Restart later")
-      : view.action === "retry"
-        ? gt("Retry")
-        : gt("Dismiss");
+    view.action === "later" ? gt`Restart later` : view.action === "retry" ? gt`Retry` : gt`Dismiss`;
   const runAction = () => {
     if (view.action === "later") postponeUpdateRestart();
     else if (view.action === "retry") {
