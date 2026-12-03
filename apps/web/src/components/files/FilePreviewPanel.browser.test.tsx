@@ -2804,7 +2804,7 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
 });
 
 it("does not carry the copied indicator to another file", async () => {
-  using _settings = setup();
+  await using _settings = setup();
   state.file = {
     relativePath: "alpha.txt",
     contents: "alpha\n",
