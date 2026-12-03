@@ -6153,3 +6153,4 @@ a9ee66e158	take	test(web): wait for editor focus before undo in the citation com
 85b26f0901	take	fix(web): terminal URLs and paths inside Markdown emphasis drop their closing marks (#47426)
 44e0256703	take	fix(web): branch picker shows no branch when HEAD is detached (#47434)
 337735ac26	take	fix(web): opening a changed file from its menu keeps a leading space in its name (#47410)
+91e00d967d	take	fix(shared): keep GitHub PR headings that look like GitLab note anchors in the summary (#47436)
