@@ -300,6 +300,19 @@ describe("resolveNewThreadEnvMode", () => {
     expect(resolveNewThreadEnvMode({ ...newProject, newProjectsRoot: undefined })).toBe("worktree");
   });
 
+  it("treats a backslash in a POSIX projects root as part of a folder name", () => {
+    const posixRoot = { ...newProject, newProjectsRoot: "/tmp/onicode\\demo/projects" };
+    expect(
+      resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/onicode\\demo/projects/child" }),
+    ).toBe("local");
+    expect(
+      resolveNewThreadEnvMode({
+        ...posixRoot,
+        workspaceRoot: "/tmp/onicode\\demo/projects/a/nested",
+      }),
+    ).toBe("worktree");
+  });
+
   it("lets a project override, or a onicode.json the environment defers to, keep worktree mode", () => {
     for (const projectSettings of [
       resolveProjectSettings(
