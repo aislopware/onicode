@@ -5993,3 +5993,4 @@ f55d915110	take	dropped OpenCode2Client.ts fillCompactionRecents hunk (unneeded 
 cd2af94304	take	adapted ThreadRelationshipsControl.tsx preserving currentSubagentModel, relationshipPopup, and AgentElapsed environmentId while resolving childThread and provider driver
 c9cfe9e2c4	take	fix(web): chat terminal toggle shortcut ignores presses while a menu or dialog is open (#47079)
 cd8961e80d	take	kept Onicode's useComposerContextImport.ts (already checks countReservedAttachments unconditionally via pastedRestores); ported regression tests
+329a024b0e	take	kept Onicode's ZipPackage (fflate) and adapted openVsxThemes.browser.test.ts to use zipFixture and @noble/hashes/sha2.js instead of JSZip
