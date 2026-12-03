@@ -1,4 +1,6 @@
-import type { IssueCommentAudience } from "@onicode/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId, type IssueCommentAudience } from "@onicode/contracts";
+import { AtomRegistry } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -91,47 +93,46 @@ function setup() {
   return root;
 }
 
-it.each([
-  { typedDuringSend: false, nextAudience: "internal" },
-  { typedDuringSend: true, nextAudience: "public" },
-])(
-  "starts the next comment internal after a customer reply, unless text was typed during the send ($typedDuringSend)",
-  async ({ typedDuringSend, nextAudience }) => {
-    const root = setup();
-    const sent: Array<IssueCommentAudience | undefined> = [];
-    let posted = Promise.withResolvers<boolean>();
-    const onSubmit = (_body: string, audience?: IssueCommentAudience) => {
-      sent.push(audience);
-      return posted.promise;
-    };
-    act(() => {
-      root.render(
+it("starts the next comment internal after a customer reply and ignores edits while posting", async () => {
+  const root = setup();
+  const registry = AtomRegistry.make();
+  const sent: Array<IssueCommentAudience | undefined> = [];
+  let posted = Promise.withResolvers<boolean>();
+  const onSubmit = (_body: string, audience?: IssueCommentAudience) => {
+    sent.push(audience);
+    return posted.promise;
+  };
+  act(() => {
+    root.render(
+      <RegistryContext.Provider value={registry}>
         <IssueCommentComposer
           ownerKey="issue"
+          environmentId={EnvironmentId.make("env-1")}
+          issueUrl="https://example.atlassian.net/browse/SUP-12"
           label="Issue"
           blocked={null}
-          posting={false}
           audiences
           bottomInset={0}
           onSubmit={onSubmit}
           onHeightChange={() => {}}
           onFocusChange={() => {}}
-        />,
-      );
-    });
-    act(() => state.pickAudience!("public"));
-    act(() => state.type!("Thanks, fixed."));
-    await act(async () => state.send!());
-    if (typedDuringSend) act(() => state.type!("Thanks, fixed. One more"));
-    await act(async () => {
-      posted.resolve(true);
-      await posted.promise;
-    });
+        />
+      </RegistryContext.Provider>,
+    );
+  });
+  act(() => state.pickAudience!("public"));
+  act(() => state.type!("Thanks, fixed."));
+  await act(async () => state.send!());
+  // Native editor input arriving while posting is ignored by issueCommentDraftAtom.
+  act(() => state.type!("Thanks, fixed. One more"));
+  await act(async () => {
+    posted.resolve(true);
+    await posted.promise;
+  });
 
-    posted = Promise.withResolvers<boolean>();
-    if (!typedDuringSend) act(() => state.type!("Next"));
-    await act(async () => state.send!());
-    expect(sent).toEqual(["public", nextAudience]);
-    await act(async () => posted.resolve(false));
-  },
-);
+  posted = Promise.withResolvers<boolean>();
+  act(() => state.type!("Next"));
+  await act(async () => state.send!());
+  expect(sent).toEqual(["public", "internal"]);
+  await act(async () => posted.resolve(false));
+});
