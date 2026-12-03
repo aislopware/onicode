@@ -6091,3 +6091,4 @@ d5e6c77bdd	take	merged CommandPalette.composition.browser.test.tsx preserving On
 5814405acd	take	fix(web): undo after answering an agent question no longer clears the draft (#47277)
 acb45eb218	take	fix(web): a pasted image keeps its place after visiting another thread (#47273)
 401585c314	take	merged side-chat reconnect retry dedupe preserving Onicode SideChatSource signature, raceAllFirst, and session-close interrupt test
+c71ceb0b61	take	ported stashed prompt image-save wait and merged new GT v12 key across 11 web catalogs
