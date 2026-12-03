@@ -12,7 +12,11 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { FilesystemBrowseResult } from "@onicode/contracts";
+import {
+  FilesystemBrowseResult,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
+} from "@onicode/contracts";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -40,6 +44,8 @@ const layerTest = Layer.empty.pipe(
 );
 
 const encodeFilesystemBrowseResult = Schema.encodeEffect(FilesystemBrowseResult);
+const decodeProjectListEntriesInput = Schema.decodeUnknownEffect(ProjectListEntriesInput);
+const encodeProjectListEntriesResult = Schema.encodeEffect(ProjectListEntriesResult);
 
 const makeTempDir = Effect.fn(function* (opts?: { prefix?: string; git?: boolean }) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1335,6 +1341,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           { name: "normal", fullPath: path.join(cwd, "normal") },
           { name: "padded ", fullPath: path.join(cwd, "padded ") },
         ]);
+      }),
+    );
+
+    it.effect("keeps trailing spaces in listed paths on the wire", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir({ prefix: "onicode-workspace-list-padded-" });
+        yield* writeTextFile(cwd, "dir /notes ", "x");
+
+        const input = yield* decodeProjectListEntriesInput({ cwd, directoryPath: "dir " });
+        const listed = yield* workspaceEntries.list(input);
+        const encoded = yield* encodeProjectListEntriesResult(listed);
+
+        expect(encoded.entries.map((entry) => entry.path)).toEqual(["dir /notes "]);
       }),
     );
 

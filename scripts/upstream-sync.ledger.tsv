@@ -5746,3 +5746,4 @@ d0e786c630	take	kept Onicode's NonBlankString on PullRequestReviewThread.path (m
 3950315236	take	kept Onicode's shared pastedMarkdownLinks.ts (serves both web and mobile): placed sameWebUrl there and imported it in markdown-clipboard.ts; fixed upstream-sync's broken t3.codes/T3.CODES test URL translations to example.com
 a4ae535e8d	take	clean port
 9790b7918d	take	clean port
+f44640c005	take	kept Onicode's NonBlankString on ProjectEntry/ProjectContentMatch/ProjectIgnoredFile (matching 6ae2b5146f): older mobile clients decode padded paths while server WorkspaceEntries/WorkspaceSearchIndex exclude blank-only names
