@@ -4899,6 +4899,7 @@
   "fb34cb404c4930dc": "Stash again once its chip resolves.",
   "cfc4f3582964bf84": "Still compressing a pasted image.",
   "70b12bc1e1a26abb": "Stash again once it finishes compressing.",
+  "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "f6b1ef37f7587664": "Attach dropped files again or remove them before stashing",
   "120167bbfb6d5939": "Wait for file uploads before stashing this prompt",
   "410dded6e21c280d": "Stash is full",

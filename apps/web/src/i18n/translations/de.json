@@ -4900,6 +4900,7 @@
   "fb34cb404c4930dc": "Lege erneut ab, sobald der Chip aufgelöst ist.",
   "cfc4f3582964bf84": "Ein eingefügtes Bild wird noch komprimiert.",
   "70b12bc1e1a26abb": "Lege erneut ab, sobald die Komprimierung abgeschlossen ist.",
+  "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
   "f6b1ef37f7587664": "Hänge abgelegte Dateien erneut an oder entferne sie, bevor du ablegst",
   "120167bbfb6d5939": "Warte auf die Datei-Uploads, bevor du diesen Prompt ablegst",
   "410dded6e21c280d": "Ablage ist voll",

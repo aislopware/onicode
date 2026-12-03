@@ -4897,6 +4897,7 @@
   "fb34cb404c4930dc": "Vuelve a guardarlo en el stash cuando se resuelva su chip.",
   "cfc4f3582964bf84": "Aún se está comprimiendo una imagen pegada.",
   "70b12bc1e1a26abb": "Vuelve a guardarlo en el stash cuando termine de comprimirse.",
+  "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "f6b1ef37f7587664": "Vuelve a adjuntar los archivos soltados o quítalos antes de guardarlo en el stash",
   "120167bbfb6d5939": "Espera a que se suban los archivos antes de guardar este prompt en el stash",
   "410dded6e21c280d": "El stash está lleno",

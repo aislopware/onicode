@@ -11,6 +11,7 @@ import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { isMacPlatform } from "../../lib/utils";
@@ -25,7 +26,7 @@ import {
   countPreparingComposerImages,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
-import { ToastProvider } from "../ui/toast";
+import { ToastProvider, toastManager } from "../ui/toast";
 import { useComposerStash } from "./useComposerStash";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 
@@ -471,6 +472,50 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(moveToStash).not.toHaveBeenCalled();
   expect(promptRef.current).toBe("Queued follow-up with a screenshot");
+});
+
+it("reports a failed file upload instead of asking to wait when stashing", async () => {
+  const target = DraftId.make("stash-failed-upload");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  const file = {
+    id: "stash-failed-file",
+    type: "file" as const,
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5,
+    file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+  };
+  const uploadingFile = { ...file, id: "stash-uploading-file" };
+  const previousUploads = useAttachmentUploadStore.getState().uploadsByImageId;
+  using _uploads = {
+    [Symbol.dispose]: () =>
+      useAttachmentUploadStore.setState({ uploadsByImageId: previousUploads }),
+  };
+  useAttachmentUploadStore.setState({
+    uploadsByImageId: {
+      [uploadingFile.id]: { status: "uploading", environmentId, progress: 0 },
+      [file.id]: { status: "failed", environmentId, reason: "Upload failed" },
+    },
+  });
+  const promptRef = { current: "Summarize these notes" };
+  const input: StashInput = {
+    ...stashInput(target, promptRef),
+    readAttachmentDraft: () => ({ images: [], files: [uploadingFile, file] }),
+  };
+  await using _screen = await render(<Harness input={input} />);
+  using toast = vi.spyOn(toastManager, "add").mockImplementation(() => "stash-toast");
+
+  await act(pressStashShortcut);
+
+  expect(toast).toHaveBeenCalledWith({
+    type: "error",
+    title: "Retry or remove failed file uploads before stashing this prompt",
+  });
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(promptRef.current).toBe("Summarize these notes");
 });
 
 it("restores a stashed code fragment with its first-line indentation", async () => {
