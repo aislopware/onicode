@@ -5990,3 +5990,4 @@ f09ee99ad8	take	kept Onicode's OfficeArchive/TestArchive (odfCommonStyles + addO
 8c1f751027	take	fix(search): persist recent thread open order across reloads and reconnects (#47069)
 c557dab67b	take	adopted isSideChatShortcutTarget with isInSideChatPane fallback so both Combobox popups and ARIA-owned controlled popovers resolve to the side chat; preserved all Onicode stash tests in useComposerStash.browser.test.tsx
 f55d915110	take	dropped OpenCode2Client.ts fillCompactionRecents hunk (unneeded on @opencode-ai/sdk ^1.19.6), adapted OpenCode2Client.test.ts compaction assertion to summary, and preserved msg_oni_ prefix in OpenCode2AdapterV2.test.ts
+cd2af94304	take	adapted ThreadRelationshipsControl.tsx preserving currentSubagentModel, relationshipPopup, and AgentElapsed environmentId while resolving childThread and provider driver
