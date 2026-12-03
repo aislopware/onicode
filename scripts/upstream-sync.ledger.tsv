@@ -5729,3 +5729,4 @@ af284ac21f	take	kept Onicode's draft-only sourceControlProvider check with orEls
 918359656f	take	clean port
 afa3003f7d	take	adapted await desktop() calls in WorkflowRunsView.browser.test.tsx; regenerated web i18n and synced 38705c4188d2be27 across all 10 non-en locales
 2f3a5eade7	take	clean port
+a2ba869f2a	take	kept Onicode's graphemeFloor in turnDetailAnnouncement.ts: already keeps joined emoji whole; took upstream's test
