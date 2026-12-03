@@ -6358,3 +6358,4 @@ a45309f77f	skip	--note Already fixed on Onicode (0 [aria-invalid] selectors in a
 9b85186ca9	take	fix(pi): preserve literal whitespace in session directory overrides (#47855)
 e2f72ba19a	take	Expose isCurrent on Onicode's captureProjectView so submitBrowseFolder shares the same snapshot
 4fec70c4ba	take	Fix Control+k to ControlOrMeta+k and close palette in finally in scenario
+d1bdc102c2	take	fix(server): read EPUB chapters with nonstandard filenames (#47861)
