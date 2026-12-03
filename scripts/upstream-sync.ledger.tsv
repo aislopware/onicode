@@ -5684,3 +5684,4 @@ e4134b7a6a	take	fix(mobile): pasting a cut file chip back into a draft keeps the
 1b3e6101d8	take	fix(web): keep the next workflow file open after deletion (#46393)
 a213b7ecce	take	fix(web): Enter selects the first matching ref in Diff panel base-ref picker (#46400)
 78743efcae	take	fix(web): file picker Enter opens the highlighted row (#46394)
+313b7a55f1	skip	kept Onicode's icon-row SidebarHostPressureWarning: Onicode renders host pressure warnings as a size=icon button in the sidebar icon row rather than a full-width notice pill
