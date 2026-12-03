@@ -8,8 +8,16 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const project = await onicode.project("demo");
-    const first = await onicode.thread({ project, title: "First panel thread", messages: ["Start"] });
-    const second = await onicode.thread({ project, title: "Second panel thread", messages: ["Start"] });
+    const first = await onicode.thread({
+      project,
+      title: "First panel thread",
+      messages: ["Start"],
+    });
+    const second = await onicode.thread({
+      project,
+      title: "Second panel thread",
+      messages: ["Start"],
+    });
     await browser.setViewport({ width: 1440, height: 900 });
     await onicode.open(first);
     const openTabs = async () => {

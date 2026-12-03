@@ -38,7 +38,13 @@ test(
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
         previous = (yield* client["server.getConfig"]({})).settings.workflowsEnabled;
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
-        yield* makeState(ONICODE_HOME).cli(["workflow", "start", "closed-tab-report", "--key", "one"]);
+        yield* makeState(ONICODE_HOME).cli([
+          "workflow",
+          "start",
+          "closed-tab-report",
+          "--key",
+          "one",
+        ]);
       }).pipe(Effect.scoped),
     );
 
