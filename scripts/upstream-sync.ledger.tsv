@@ -6346,3 +6346,4 @@ e82da03f76	take	Keep Onicode graphemeFloor/Intl.Segmenter truncate and extend He
 ba712c2186	take	Keep Onicode's media player it.each alongside new Escape right-panel test
 ec008688d9	take	Preserve panelRef + forwardedRightPanelOpen vs activeRightPanelOpen in ReopenClosedViewShortcut and keep usagePageOpen in commandPaletteCommands
 0dd30d0261	take	fix(scripts): check:changed passes each changed test once on Windows (#47884)
+8246c8ffad	take	Drop unused trimAsciiWhitespace import and match Onicode's Unicode ellipsis 'Search refs…' in browser test and scenario
