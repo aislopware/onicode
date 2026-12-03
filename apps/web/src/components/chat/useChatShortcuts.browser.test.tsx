@@ -2,9 +2,10 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/cont
 import { compileResolvedKeybindingRule } from "@onicode/shared/keybindings";
 import { useEffect, useState } from "react";
 import { expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { compileResolvedKeybindingsConfig } from "@onicode/shared/keybindings";
+import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -404,6 +405,21 @@ it("lends app commands its context only outside a side chat pane", async () => {
   await userEvent.click(screen.getByLabelText("Message main chat"));
   await userEvent.keyboard("{Control>}{Alt>}N{/Alt}{/Control}");
   expect(ran).toEqual(["new"]);
+});
+
+it("leaves the right panel alone while a context menu has focus", async () => {
+  const ran: string[] = [];
+  await using _screen = await render(<ChatWithSideChatPane ran={ran} />, options);
+  const menu = showContextMenuFallback([{ id: "close", label: "Close" }]);
+  try {
+    await expect.element(page.getByRole("menu", { name: "Context menu" })).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
+    expect(ran).toEqual(["stop"]);
+  } finally {
+    dismissContextMenu();
+    await menu;
+  }
 });
 
 it.each([
