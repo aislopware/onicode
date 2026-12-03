@@ -5157,7 +5157,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           "reconcileOutlivingSubagents must reactivate the worker under Turn 1 once the drain releases",
         );
         assert.equal(
-          reactivatedInTurn1?.type === "subagent.updated" ? reactivatedInTurn1.subagent.runId : null,
+          reactivatedInTurn1?.type === "subagent.updated"
+            ? reactivatedInTurn1.subagent.runId
+            : null,
           RunId.make("run-antigravity-wake-1"),
         );
 
