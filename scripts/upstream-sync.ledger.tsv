@@ -6228,3 +6228,4 @@ a52a0f7b38	take	fix(shared): keep Javanese stacked initials intact in project mo
 b45cf48111	take	adapted: add Thai/Lao AM vowels to Hermes joinsPrevious fallback while keeping Intl.Segmenter graphemeFloor
 2366bf47a2	take	adapted: preserve ThreadFeed config and add finally cleanup for defaultProjectScripts in e2e scenario
 974e833c6e	take	fix(web): keep horizontal wheel gestures from moving the chat minimap vertically (#47588)
+b67b49ab26	take	adapted: keep guardCheckoutMove busy test matrix in GitManager.test.ts and clean up fake glab + Unicode ellipsis in scenario
