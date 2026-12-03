@@ -5999,3 +5999,4 @@ aa75b46f10	take	fix(web): reloaded drafts keep typed underscores (#47082)
 ea39e0a47d	take	kept Onicode's OfficeArchive/TestArchive and ODF continued-list logic while adopting superscript/subscript support
 68abffde90	take	fix(web): an upload named preview-annotation- no longer shows as an annotation's screenshot (#47081)
 4c08096996	take	fix(web): show contiguous TAR members as files (#47092)
+ce6587c9b4	take	fix(web): Gradle build script paths open at the line that follows them (#47088)
