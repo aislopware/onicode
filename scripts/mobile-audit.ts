@@ -244,7 +244,7 @@ const readCaptureSet = Effect.fn("mobileAudit.readCaptureSet")(function* (
   };
 });
 
-export const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
+export const runCompare: (input: {
   readonly before: string;
   readonly after: string;
   readonly out: string;
@@ -252,7 +252,9 @@ export const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   readonly afterLabel: string;
   readonly all: boolean;
   readonly failOnRegression: boolean;
-}) {
+}) => Effect.Effect<void, Error, FileSystem.FileSystem | Path.Path> = Effect.fn(
+  "mobileAudit.compare",
+)(function* (input) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const cwd = yield* HostProcess.WorkingDirectory;
