@@ -28,7 +28,7 @@ test(
 
       await browser.keyboard.press("ControlOrMeta+Shift+A");
       await browser
-        .locator('[data-slot="menu-popup"]')
+        .locator('[data-slot="menu-popup"], [data-slot="popover-popup"]')
         .filter({ hasText: "Allow commands and edits without prompts." })
         .waitFor();
 
