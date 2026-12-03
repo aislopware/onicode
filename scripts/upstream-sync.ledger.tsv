@@ -6214,3 +6214,4 @@ eff4756384	take	test(web): tooltip fade test waits for the fade-in before it scr
 58787ed50b	take	adopted upstream's fuller WebhookDedupeTemplate filter message listing all four placeholder roots and updated scheduledTask.test.ts
 789da86a63	take	test(mobile): ZIP preview test no longer flakes when a busy runner reads slowly (#47609)
 6f2838cb26	take	adapted: kept Onicode waitForPeer option in environment unlink command
+d75aa2aa2e	take	fix(mcp): keep preview error text valid at the character limit (#47559)
