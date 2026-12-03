@@ -6079,3 +6079,4 @@ cb1ea9a213	take	ported move threads & workspace recovery; stripped guest-share/c
 7538a0f53a	take	fix(web): return focus to Edit title when cancelling PR title edit (#47232)
 4c42b0d573	skip	skip: already fixed on Onicode in 6fc8aa79c4c (WorkflowEngine.pullRequestsSince + WorkflowForge.listPage with safer LOOK_PAGES=10 cap)
 5815f4ac7a	take	fix(server): a removed provider instance no longer leaves its per-project switch behind (#47250)
+d6923c86c6	take	merged dictation accessibility focus into ThreadComposer.tsx preserving Onicode prompt recall, native image paste, and hasEditingAttachments
