@@ -6301,3 +6301,4 @@ f94cd88464	take	fix(server): a scheduled task no longer fires several times for 
 2cd4074925	take	fix(server): finish worktree recovery that a stopped turn interrupted (kept Onicode's checkWorktreeSource, projections.getThreadShell, 4-arg withWorkspaceLease, and cleaned up writeFakeCli sidecars + pause marker in scenario finally)
 c5651d74d6	take	fix(contracts): allow Space key in preview_act press input (#47738)
 d771f9f201	take	fix(web): Restore device defaults also resets sidebar thread rows and thread details (#47764)
+f6fe575b1b	take	fix(contracts): allow 4096-char paths in filesystem.getMetadata (preserved FilesystemBrowseResult import in filesystem.test.ts)
