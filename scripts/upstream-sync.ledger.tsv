@@ -5869,3 +5869,4 @@ dec756c460	take	kept Onicode's WORKFLOWS_GUIDE_URL and useMessages() arg in Work
 c453288890	take	fix(web): RTF previews show LibreOffice raised and lowered text as superscript and subscript (#46767)
 33ce5713b4	take	merged imports/tests in useChatShortcuts, IssuesPage, WorkflowsPage; added finally cleanup (keybinding, workflow file, workflowsEnabled) and app.baseUrl fallback in both new scenarios for chained desktop runs
 a989ee859b	take	added finally cleanup (remove keyboard-report.ts, restore workflowsEnabled) to workflow-panels-restore-the-right-focus-target.e2e.ts for chained desktop runs
+77d0753fd0	take	kept Onicode's mobile shownTrigger/resolveComposerMenuTrigger caret-move guard in use-composer-command-menu.ts while adopting detectComposerMenuTrigger

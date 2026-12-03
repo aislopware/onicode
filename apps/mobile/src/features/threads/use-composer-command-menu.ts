@@ -21,6 +21,7 @@ const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@onicode/contracts";
 import {
   formatComposerContextReference,
+  isInsideMarkdownCode,
   threadContextRecord,
 } from "@onicode/shared/composerContextReferences";
 import { environmentComposerContext, pullRequestComposerContext } from "../../lib/composerContext";
@@ -86,13 +87,18 @@ function composerSelectionAtEnd(draftMessage: string): ComposerEditorSelection {
   return { start: draftMessage.length, end: draftMessage.length };
 }
 
+const NO_PROVIDER_SESSION_VIEWS: ReadonlyArray<ProviderSessionView> = [];
+
+export function detectComposerMenuTrigger(text: string, cursor: number) {
+  const trigger = detectComposerTrigger(text, cursor);
+  return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
+}
+
 /**
  * A caret placed by an insertion (chips, pasted context) wins while the draft
  * still has the text it was placed in. Otherwise the composer's own caret is
  * clamped to the draft, and a caret from another owner starts at the end.
  */
-const NO_PROVIDER_SESSION_VIEWS: ReadonlyArray<ProviderSessionView> = [];
-
 export function resolveComposerMenuSelection(input: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -395,7 +401,7 @@ export function useComposerCommandMenu({
 
   const caretTrigger =
     enabled && selection.start === selection.end
-      ? detectComposerTrigger(draftMessage, selection.end)
+      ? detectComposerMenuTrigger(draftMessage, selection.end)
       : null;
   // The native editors report an edit's text and caret in one batch, so an unchanged draft means only the caret moved.
   const [shownTrigger, setShownTrigger] = useState<ComposerMenuTriggerState>(() => ({
