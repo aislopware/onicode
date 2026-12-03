@@ -21,7 +21,7 @@ export function startedFreshRun(run: OrchestrationV2Run): boolean {
 }
 
 // Collected in one pass: an hourly fresh-session schedule leaves thousands of fresh runs to check.
-// A compacted thread's command read loads the prompts of every fresh-context run.
+// A command read loads the prompts of every fresh-context run.
 // A run's first message decides: a steering restart points the run at the steer instead.
 function scheduledRunIds(
   turnItems: OrchestrationV2ThreadProjection["turnItems"],

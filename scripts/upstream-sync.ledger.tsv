@@ -6056,3 +6056,4 @@ cd6d356e9e	take	merged codeRanges(unclosed) preserving oni-context: scheme and p
 2372ad71fa	take	fix(server): restore missing worktrees before queueing auto fresh-context or output-schema sends (#47169)
 06d024e5be	take	merged useChatShortcuts.browser.test.tsx keeping Onicode side-chat context test and @onicode imports
 7a32a31930	take	fix(shared): match dotted capital I in PR composer suggestions (#47162)
+02fe7262e0	take	merged bounded command projection reads preserving Onicode queue-capture, steerMissedRunId, and scheduledFreshRunOrdinals
