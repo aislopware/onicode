@@ -6224,3 +6224,4 @@ f75db5be1b	take	ported cleanly; preserved ThreadRouteScreen steer imports and On
 a19b9187b3	take	adapted: preserve Onicode extractedTextPath sidecar assertions in userInputAttachments.test.ts
 de8a8b5e3b	take	fix(web): resolve reference links defined inside blockquotes while chat replies stream (#47579)
 ab091dfedd	take	adapted: preserve queued-run.start idempotency guard via single-runId fallback when narrowed runs omit selectedRunId
+a52a0f7b38	take	fix(shared): keep Javanese stacked initials intact in project monograms (#47584)
