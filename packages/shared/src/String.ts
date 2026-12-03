@@ -21,6 +21,8 @@ const splitsPair = (text: string, at: number) =>
   isLowSurrogate(text.charCodeAt(at)) && isHighSurrogate(text.charCodeAt(at - 1));
 const codePointStart = (text: string, at: number) => (splitsPair(text, at) ? at - 1 : at);
 const codePointEnd = (text: string, at: number) => at + (splitsPair(text, at + 1) ? 2 : 1);
+const isUnicodeMark = (text: string, at: number) =>
+  /\p{M}/u.test(String.fromCodePoint(text.codePointAt(at) ?? 0));
 const joinsPrevious = (text: string, at: number) => {
   const point = text.codePointAt(at) ?? 0;
   return (
@@ -32,22 +34,11 @@ const joinsPrevious = (text: string, at: number) => {
   );
 };
 
-/** Bounds of the user-perceived character holding `text[index]`, for `0 < index < length`. */
-function graphemeAt(text: string, index: number): { start: number; end: number } {
-  const segments = graphemes();
-  if (segments === null) {
-    let start = codePointStart(text, index);
-    if (isRegionalIndicator(text, start)) {
-      let run = start;
-      while (isRegionalIndicator(text, run - 2)) run -= 2;
-      if ((start - run) % 4 !== 0) start -= 2;
-      return { start, end: start + (isRegionalIndicator(text, start + 2) ? 4 : 2) };
-    }
-    while (start > 0 && joinsPrevious(text, start)) start = codePointStart(text, start - 1);
-    let end = codePointEnd(text, start);
-    while (end < text.length && joinsPrevious(text, end)) end = codePointEnd(text, end);
-    return { start, end };
-  }
+function segmentClusterAt(
+  segments: Intl.Segmenter,
+  text: string,
+  index: number,
+): { start: number; end: number } {
   for (let reach = GRAPHEME_WINDOW; ; reach *= 2) {
     let from = Math.max(0, index - reach);
     if (splitsPair(text, from)) from--;
@@ -71,6 +62,38 @@ function graphemeAt(text: string, index: number): { start: number; end: number }
       return { start, end };
     }
   }
+}
+
+/** Bounds of the user-perceived character holding `text[index]`, for `0 < index < length`. */
+function graphemeAt(text: string, index: number): { start: number; end: number } {
+  const segments = graphemes();
+  if (segments === null) {
+    let start = codePointStart(text, index);
+    if (isRegionalIndicator(text, start)) {
+      let run = start;
+      while (isRegionalIndicator(text, run - 2)) run -= 2;
+      if ((start - run) % 4 !== 0) start -= 2;
+      return { start, end: start + (isRegionalIndicator(text, start + 2) ? 4 : 2) };
+    }
+    while (start > 0 && joinsPrevious(text, start)) start = codePointStart(text, start - 1);
+    let end = codePointEnd(text, start);
+    while (end < text.length && joinsPrevious(text, end)) end = codePointEnd(text, end);
+    return { start, end };
+  }
+  let { start, end } = segmentClusterAt(segments, text, index);
+  // UAX #29 leaves some spacing marks (such as Myanmar U+102B) in their own cluster; keep them
+  // with their base, matching the fallback above.
+  while (start > 0 && isUnicodeMark(text, start)) {
+    const previous = segmentClusterAt(segments, text, codePointStart(text, start - 1)).start;
+    if (previous >= start) break;
+    start = previous;
+  }
+  while (end < text.length && isUnicodeMark(text, end)) {
+    const next = segmentClusterAt(segments, text, end).end;
+    if (next <= end) break;
+    end = next;
+  }
+  return { start, end };
 }
 
 // Nothing below U+0300 joins the character beside it, except CR LF.

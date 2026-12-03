@@ -5749,3 +5749,4 @@ a4ae535e8d	take	clean port
 f44640c005	take	kept Onicode's NonBlankString on ProjectEntry/ProjectContentMatch/ProjectIgnoredFile (matching 6ae2b5146f): older mobile clients decode padded paths while server WorkspaceEntries/WorkspaceSearchIndex exclude blank-only names
 17d59c0dbe	take	clean port
 8983bb4047	take	clean port
+f15a4c1480	take	kept Onicode's graphemeFloor in cli/thread.ts and fixed Intl.Segmenter splitting of \p{M} spacing marks (Myanmar U+102B) in packages/shared/src/String.ts so Node/web match Hermes; took upstream's tests and added String.test.ts coverage

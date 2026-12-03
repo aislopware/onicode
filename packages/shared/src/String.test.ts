@@ -59,6 +59,7 @@ describe("truncate", () => {
       expect(hermesCeil("😀x", 1)).toBe(2);
       expect(hermesCeil("👍🏽!", 2)).toBe(4);
       expect(hermesCeil("👩\u200d👦!", 3)).toBe(5);
+      expect(hermesCeil("aကာb", 2)).toBe(3);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
@@ -115,5 +116,8 @@ describe("graphemeFloor and graphemeCeil", () => {
     expect([graphemeFloor(tones, 80), graphemeCeil(tones, 3)]).toEqual([0, tones.length]);
     const family = `👩${"\u200d👩".repeat(30)}`;
     expect([graphemeFloor(family, 69), graphemeCeil(family, 69)]).toEqual([0, family.length]);
+    // Spacing marks that UAX #29 puts in their own cluster (e.g. Myanmar tall AA U+102B) stay with their base.
+    expect([graphemeFloor("a\u1000\u102Bb", 2), graphemeCeil("a\u1000\u102Bb", 2)]).toEqual([1, 3]);
+    expect([graphemeFloor("a\u1000\u102Bb", 1), graphemeCeil("a\u1000\u102Bb", 1)]).toEqual([1, 1]);
   });
 });
