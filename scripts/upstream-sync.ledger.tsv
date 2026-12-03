@@ -6263,3 +6263,4 @@ b429a6bc75	take	adapted: renumber migration 126 to 138 and preserve timedOut and
 917d6d64b4	take	adapted: strip removed guestShareDialog assertions from threadOverlayRetention.test.ts
 6c2d160ad4	take	adapted: preserve connectTailnet import in linkedThreadView.ts and mock connectTailnet in linkedThreadView.test.ts
 3723edaba5	take	fix(web): worktree setup progress clears after reconnecting once setup has ended (#47540)
+2650c4ac43	take	adapted: keep isHostPath import in packages/shared/src/fileLinks.ts
