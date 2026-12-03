@@ -5974,3 +5974,4 @@ cb525f4802	take	adapted: preserved panelTabVariants and panel-tab-label (moved f
 cf475c4ca1	take	clean take: preserved ~/icons SearchIcon and onicode/no-unreasoned-state-sync
 af3c88cc7a	take	clean take: preserved graphemeFloor in ComposerStashMenu.tsx
 498a3b6d77	take	clean take: verified zero GuestPendingMessages in ChatView.tsx
+23fad9519a	take	adapted: preserved TOOLTIP_DELAY_MS and TOOLTIP_WARM_MS imports in shared-tooltip.tsx

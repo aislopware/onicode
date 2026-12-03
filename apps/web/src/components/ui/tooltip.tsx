@@ -265,6 +265,8 @@ function TooltipRow({
 
 /** The enclosing TooltipScrollDismissArea's tracker, for triggers that bypass TooltipTrigger. */
 const useTooltipScrollTracker = () => use(TooltipScrollContext)?.tracker ?? null;
+/** Whether the enclosing TooltipScrollDismissArea keeps a closing tooltip where it opened. */
+const useTooltipHoldPositionOnExit = () => use(TooltipScrollContext)?.holdPositionOnExit ?? false;
 
 export {
   TOOLTIP_DELAY_MS,
@@ -276,5 +278,6 @@ export {
   TooltipDescription,
   TooltipRow,
   TooltipScrollDismissArea,
+  useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 };
