@@ -6025,3 +6025,4 @@ c4d445b8c2	take	preserved Onicode's RefreshAllPass/rebuildMissing/probeUnprobed 
 a681dd5d20	take	kept onKeyDown={requestContextMenuOnMenuKey} alongside onAuxClick on <a> render path in MarkdownFileLink.tsx
 1eaa6e76aa	take	kept Onicode's wordProperty and deferred text-box heading loop in documentTextWorker.ts while gating XHTML headings via hasXhtmlHeadingText; combined EPUB heading tests and kept Onicode's floating text-box heading deferral expectation for ODT Revenue table
 be3cc6c193	take	fix(web): expanded tool lists no longer crash the thread at fractional zoom (#47145)
+c0d2c4d040	take	fix(web): terminal URLs inside brackets drop their closing Markdown emphasis (#47133)
