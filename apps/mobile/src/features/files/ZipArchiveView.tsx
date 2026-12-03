@@ -22,7 +22,7 @@ import { File } from "expo-file-system";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Keyboard, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppBar } from "../../components/ui/AppBar";
@@ -44,6 +44,7 @@ import {
   writeGeneratedAttachmentFile,
 } from "../../lib/attachmentDownload";
 import { attachmentDocumentPresentation } from "../../lib/attachmentDocumentPresentation";
+import { isAudioSupportedOnPlatform } from "../../lib/filePreview";
 import {
   createComposerFileAttachment,
   removePersistedComposerAttachmentFile,
@@ -760,7 +761,12 @@ function ZipEntryView(props: {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const { mimeType } = entry;
-  const previewKind = filePreviewKind({ name: entry.name, mimeType });
+  const rawPreviewKind = filePreviewKind({ name: entry.name, mimeType });
+  const previewKind =
+    rawPreviewKind === "audio" &&
+    !isAudioSupportedOnPlatform({ name: entry.name, mimeType }, Platform.OS)
+      ? "unsupported"
+      : rawPreviewKind;
   const isText = previewKind === "text" || previewKind === "markdown" || previewKind === "html";
   // Archive HTML is shown as source: a rendered page could load its sibling files.
   const kind = previewKind === "html" ? "text" : previewKind;

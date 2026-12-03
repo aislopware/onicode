@@ -14,6 +14,7 @@ import {
   mediaReferenceFileName,
 } from "@onicode/client-runtime/media-reference";
 import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { isAudioSupportedOnPlatform } from "./filePreview";
 import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
 
@@ -41,6 +42,7 @@ export function resolveMarkdownMediaPreview(
     readonly workspaceRoot: string | null | undefined;
     readonly captured?: boolean;
     readonly imageEmbed?: boolean;
+    readonly platform?: string;
   },
 ):
   | { readonly kind: "image"; readonly source: FilePreviewSource }
@@ -70,13 +72,15 @@ export function resolveMarkdownMediaPreview(
         audioMimeTypeFromExtension(extension) !== null)
     ) {
       const audioMimeType = audioMimeTypeFromExtension(extension);
-      const kind = audioMimeType
-        ? "audio"
-        : extension === ".pdf"
-          ? "pdf"
-          : classified._tag === "WorkspaceFile"
-            ? "file"
-            : "document";
+      const kind =
+        audioMimeType &&
+        isAudioSupportedOnPlatform({ name, mimeType: audioMimeType }, input.platform ?? "ios")
+          ? "audio"
+          : extension === ".pdf"
+            ? "pdf"
+            : classified._tag === "WorkspaceFile"
+              ? "file"
+              : "document";
       const mimeType =
         audioMimeType ??
         (kind === "file" ? "text/plain" : DOCUMENT_MIME_TYPES[extension]) ??

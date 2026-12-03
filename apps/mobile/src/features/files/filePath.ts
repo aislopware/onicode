@@ -7,6 +7,8 @@ import {
   isWorkspaceVideoPreviewPath,
 } from "@onicode/shared/filePreview";
 
+import { isAudioSupportedOnPlatform } from "../../lib/filePreview";
+
 function isWindowsAbsolutePath(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
 }
@@ -111,8 +113,8 @@ export function isVideoPreviewFile(path: string): boolean {
   return isWorkspaceVideoPreviewPath(path);
 }
 
-export function isAudioPreviewFile(path: string): boolean {
-  return isWorkspaceAudioPreviewPath(path);
+export function isAudioPreviewFile(path: string, platform = "ios"): boolean {
+  return isWorkspaceAudioPreviewPath(path) && isAudioSupportedOnPlatform({ name: path }, platform);
 }
 
 export function isSvgImagePreviewFile(path: string): boolean {
@@ -148,13 +150,14 @@ export function needsWorkspaceFileContents(input: {
   readonly relativePath: string | null;
   readonly metadataKind: FilesystemEntryMetadata["kind"] | undefined;
   readonly activeMode: "preview" | "source";
+  readonly platform?: string;
 }): boolean {
   const path = input.relativePath;
   return (
     input.metadataKind !== "directory" &&
     path !== null &&
     !isVideoPreviewFile(path) &&
-    !isAudioPreviewFile(path) &&
+    !isAudioPreviewFile(path, input.platform) &&
     !isZipPreviewFile(path) &&
     !isEpubPreviewFile(path) &&
     (input.activeMode === "source" ||
