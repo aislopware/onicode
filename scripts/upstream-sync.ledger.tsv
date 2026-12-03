@@ -6202,3 +6202,4 @@ a75ee02e66	take	fix(web): a slower pull request reference no longer replaces a n
 d03a5a3d12	take	fix(web): ignore stale environment connections (#47274)
 ca36afaeb1	take	fix(shared): keep quoted palette phrases working with decomposed accents (#47534)
 54e81819cb	take	adapted: kept Onicode remainingRestoreSlots() while tracking dedup keys across stashed images in useComposerStash.ts
+edcae71838	take	adapted: added try/finally cleanup for fake gt binary in partially-removed-pull-request-labels scenario
