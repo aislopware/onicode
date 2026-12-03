@@ -5710,3 +5710,4 @@ ec29fb35d5	take	fix(mobile): show PR filter colors for labels named constructor 
 855cd2d2c4	take	fix(web): keep context menu open when leaving submenu onto parent menu (#46453)
 cab0426e6b	take	kept Onicode's multi-repo draft workspaceRoot in DiffPanel.tsx and ChatMarkdownMedia urlRevision while adopting upstream's branchDiffPreview.dataUpdatedAt cache-busting and refetch assertion in DiffPanel.browser.test.tsx
 4244492908	take	fix(web): fold a stopped turn once a newer turn has run (#46425)
+9b8873a986	take	kept Onicode's icon-row SidebarHostPressureWarning inside SidebarUtilityMenu; wrapped remaining SidebarFooter notices in upstream spacing div
