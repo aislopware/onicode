@@ -6010,3 +6010,4 @@ bf478ca81e	take	retargeted @pierre/diffs patch hunk from 1.7.0-beta.4 to 1.7.2 a
 e9143bfe81	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
 75b8e0a3a8	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
 91c162cf0e	take	kept Onicode's shared graphemeCeil in ThreadSearch.ts; ported long-whitespace trailing emoji tests
+3e0efbd7e6	take	fix(client-runtime): preserve mark-unread and watermark retries when retrying failed opens (#47102)
