@@ -6149,3 +6149,4 @@ c4c1e43ee1	take	fix(web): unchanged or blank PR title submit returns focus to Ed
 7870397686	take	fix(server): workflow reload uses the current version of imported helpers (#47429)
 fcfe62c99c	take	adapted: kept threadLinkCandidates and 4-tuple table in ThreadLinkPicker.logic.test.ts, adding Greek final sigma row
 a9ee66e158	take	test(web): wait for editor focus before undo in the citation comment test (#47446)
+15ccd2a96d	take	fix(web): keep byte-order mark changes visible when ignoring whitespace (#47430)
