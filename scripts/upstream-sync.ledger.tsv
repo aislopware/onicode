@@ -6206,3 +6206,4 @@ edcae71838	take	adapted: added try/finally cleanup for fake gt binary in partial
 37b55b5ccc	take	fix(server): reload ignore rules after watcher changes (#47311)
 5c142e5d33	take	adapted: preserved Onicode parsedSources cache and definitions tracking alongside maskBacktickTags in threadLinks.ts
 0e45890967	take	fix(cli): skip the npx install prompt when --token-only is passed (#47542)
+3aedfe59ee	take	adapted: composed Effect.scoped with withSharedProjectReads and preserved seedClientWatch/checksPassed/headSha in PullRequestWatchService + added withSharedProjectReads to runtimeLayer.test.ts mocks

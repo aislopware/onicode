@@ -3788,6 +3788,11 @@ export const OrchestrationV2Command = Schema.Union([
      * when CI passed on a head the last watch never saw.
      */
     headSha: Schema.optional(TrimmedNonEmptyString),
+    /**
+     * With `watching`, the start time of the link's last ended watch (null: none) when the caller
+     * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
+     */
+    expectedEndedWatch: Schema.optional(Schema.NullOr(IsoDateTime)),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,
