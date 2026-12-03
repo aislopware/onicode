@@ -5982,3 +5982,4 @@ a721f86336	take	test(client-runtime): approval text split test no longer times o
 3f2afb0d7e	take	kept Onicode's peekOniProjectFile { projectFile, current } & refresh options; adopted upstream 5s REFRESH_WAIT_MS + lastRead fallback and extended oniProjectFileDefaults.test.ts
 e4b3586f72	take	renumbered migration 124 to 136_PullRequestThreadIndex; kept Onicode's getPullRequestLinkKeys (no includeArchived option) and aligned both getThreadsWithPullRequests and getPullRequestLinkKeys to walk migration 136's partial index
 6a13142fd7	take	fix(web): limit style invalidation during right-panel resize (#47013)
+699b871d75	take	kept Onicode's shared graphemeFloor/graphemeCeil in ThreadSearch.ts (already prevents flag/ZWJ splits); ported regression tests
