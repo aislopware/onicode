@@ -236,7 +236,8 @@ describe("preview stream host setup", () => {
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
     });
-    const command = "sudo /opt/onicode/bin/onicode browser setup --base-dir /srv/a-long-server-home/.onicode";
+    const command =
+      "sudo /opt/onicode/bin/onicode browser setup --base-dir /srv/a-long-server-home/.onicode";
     FakeSocket.current.message(JSON.stringify({ type: "hostSetup", need: "libraries", command }));
     FakeSocket.current.dispatchEvent(
       Object.assign(new Event("close"), {
