@@ -6361,3 +6361,4 @@ e2f72ba19a	take	Expose isCurrent on Onicode's captureProjectView so submitBrowse
 d1bdc102c2	take	fix(server): read EPUB chapters with nonstandard filenames (#47861)
 ea96d22eeb	skip	Absent EAS mobile release workflow (.github/workflows/release-mobile.yml removed in Onicode)
 912b9483d6	take	fix(dev): keep watching after an existing nested source directory is swapped (#47863)
+16a2033d58	take	Keep LETTER_MARK base tracking alongside COMBINING_ACCENT skip in foldSearchField; fix Control+k to ControlOrMeta+k and close palette in finally

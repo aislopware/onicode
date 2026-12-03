@@ -16,6 +16,8 @@ const LETTER = /\p{L}/u;
 const COMBINING_MARKS = /\p{M}/gu;
 // Accents with no composed form ("ẹ́", "е́") survive NFC; Indic and Thai vowel signs are not among them.
 const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
+// A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
+const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const APOSTROPHE = /['’]/;
@@ -130,15 +132,21 @@ function isWordStart(
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
   const characters = Array.from(source);
+  // A decomposed accent takes its letter's place, so "Cafe\u0301Tools" splits as "CaféTools" does.
+  let beforePrevious = "";
+  let previous = "";
   let index = 0;
   let base = "";
   for (const [position, character] of characters.entries()) {
-    const previous = characters[position - 1] ?? "";
     const next = characters[position + 1] ?? "";
-    if (isWordStart(characters[position - 2] ?? "", previous, character, next, base)) {
+    if (isWordStart(beforePrevious, previous, character, next, base)) {
       wordStarts[index] = 1;
     }
     if (!LETTER_MARK.test(character)) base = character;
+    if (!COMBINING_ACCENT.test(character) || previous === "") {
+      beforePrevious = previous;
+      previous = character;
+    }
     index += character.length;
   }
   return { text: foldInPlace(source), wordStarts };
@@ -160,8 +168,6 @@ function prepareSearchField(source: string): SearchField {
 const QUOTE_OR_SPACE = /["'`“”‘’\s]/;
 const DOUBLE_QUOTE = /["“”]/;
 const WHITESPACE = /\s/;
-// A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
-const COMBINING_ACCENT = /[\u0300-\u036f]/;
 
 // Without the quotes and spaces around a query, so its words never start or end with a
 // quote: 'fix sidebar'. A loop: a pattern for mixed runs backtracks on a long run of quotes.
@@ -476,6 +482,8 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
         next > separator && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
     }
     if (end === -1) continue;
+    // A separate accent belongs to the last word: "cafe" does not end a word in "caféteria".
+    while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
     const endsWord =
       end >= text.length || field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!);
     if (endsWord) return { start, end };
