@@ -5874,3 +5874,4 @@ a989ee859b	take	added finally cleanup (remove keyboard-report.ts, restore workfl
 f0471c8639	take	kept Onicode's isCodexFinalAnswerItem guard in CodexAdapterV2.ts while adding retriedFinalAnswers.delete
 caec30f855	take	fix(web): cancel tab drags when switching threads (#46792)
 abf106f196	take	fix(server): suppress prompt suggestions that repeat prompts with attachments (#46759)
+89ba000739	take	fix(mobile): show the correct unit for a single cache-write token (#46787)
