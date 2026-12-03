@@ -5814,3 +5814,4 @@ a5a39fa840	take	omitted ChatView.browser.test.tsx hunk because Onicode already i
 f174ae4e9e	take	adopted upstream's TaskFolders.laysOutFolder (layout?.create !== undefined) and TaskFolders.requireSomeRepository (incl. WorktreeMcpService guard) over hasWorktreeLayout; kept Onicode's OrchestratorMcpService multi-repo delegation logic over ThreadLaunchService.childWorktreeRepositories
 9c5fc7276d	take	clean port
 9485d30c19	take	clean port
+75d3e79762	take	clean port
