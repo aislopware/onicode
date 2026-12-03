@@ -5962,3 +5962,4 @@ a14352667e	take	adapted: kept thread/questionWork handling in useComposerContext
 b33c330829	skip	already applied in #279 port (addComposerFilesToDraft stub updated to { committedIds: [] })
 a0fb9d12b1	take	fix(web): Issues Labels and Assignee filters focus their search field when opened from the keyboard (#46974)
 175adb2147	take	adapted: preserved CODEX_CHILD_WAKING_TOOLS/hasCodexTurnLineageIn/codexSubagentCardNode and cwd destructuring in CodexAdapterV2.ts
+1860e6d0fe	take	fix(web): list v7 TAR folders marked by a trailing slash as folders (#46962)
