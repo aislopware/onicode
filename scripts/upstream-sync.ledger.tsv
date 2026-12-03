@@ -5912,3 +5912,4 @@ f2d53fd149	take	dropped removed feedbackRequest.ts and unused feedback i18n key 
 f5689ae8ee	take	fix(web): long history load errors no longer overflow the timeline horizontally (#46835)
 fc6ba3dab8	take	fix(shared): keep Myanmar and Balinese conjuncts intact in automatic project monograms (#46882)
 7bf5d11525	take	kept Onicode's HighlighterDisposedError/isHighlighterNull/disposeHighlighter imports in syntaxHighlighting.{ts,test.ts}
+0192cf0d77	take	fix(client-runtime): typed home project paths with dot segments are collapsed (#46889)
