@@ -6124,3 +6124,4 @@ ab3ca68a09	take	adapted: exported isInsideKeybindingCapture in dispatcher.ts and
 43dc7ddc92	take	fix(server): legacy custom models survive an enabled-only default instance (#47368)
 e904272b11	take	adapted: updated trimLeadingPattern to PATH_QUERY_PREFIX_PATTERN inside Onicode queryCharsOf helper
 dcc96ebd84	take	adapted: upgraded largeText.worker.ts catch to text-not-utf8 and merged 11 GT v12 web locales
+689a3c801a	take	fix(mobile): keep a Codex follow-up label from turning into a heading (#47369)
