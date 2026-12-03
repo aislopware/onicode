@@ -52,7 +52,8 @@ without replaying its transitions.
 
 On desktop, choose **Create theme** to adjust a palette, or import an Onicode or VS Code
 theme. The theme editor's color picker lets you select an area of the app to find the color to
-change. Export your theme as JSON to share it.
+change. Export your theme as JSON to share it. An imported VS Code theme also colors code with its
+syntax colors.
 
 ### Custom CSS
 

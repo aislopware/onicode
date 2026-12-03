@@ -154,7 +154,7 @@ describe("theme backgrounds", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
 
-    applyThemeColorPreview(ONICODE_CODE_LIGHT_THEME_COLORS, "light");
+    applyThemeColorPreview(ONICODE_CODE_LIGHT_THEME_COLORS, "light", undefined);
     await vi.advanceTimersByTimeAsync(0);
     expect(t.properties.has(BACKGROUND)).toBe(false);
   });
