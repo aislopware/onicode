@@ -368,6 +368,7 @@ type ChatMarkdownAssetResource = Extract<
     readonly _tag:
       | "attachment"
       | "workspace-file"
+      | "draft-workspace-file"
       | "media-file"
       | "draft-workspace-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
