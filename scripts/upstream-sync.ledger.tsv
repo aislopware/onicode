@@ -5972,3 +5972,4 @@ cb525f4802	take	adapted: preserved panelTabVariants and panel-tab-label (moved f
 21625d3c50	take	adapted: kept graphemeCeil/graphemeFloor with SNIPPET_LEAD bound guard in ThreadSearch.ts; added search cleanup in finally in thread-search-keeps-joined-emoji.e2e.ts
 163dc77593	take	adapted: ported blockIndent/neverCloses/indented-code FlowLineKind onto incremental markdownChunks.ts
 cf475c4ca1	take	clean take: preserved ~/icons SearchIcon and onicode/no-unreasoned-state-sync
+af3c88cc7a	take	clean take: preserved graphemeFloor in ComposerStashMenu.tsx
