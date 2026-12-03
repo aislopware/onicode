@@ -5964,3 +5964,4 @@ a0fb9d12b1	take	fix(web): Issues Labels and Assignee filters focus their search 
 175adb2147	take	adapted: preserved CODEX_CHILD_WAKING_TOOLS/hasCodexTurnLineageIn/codexSubagentCardNode and cwd destructuring in CodexAdapterV2.ts
 1860e6d0fe	take	fix(web): list v7 TAR folders marked by a trailing slash as folders (#46962)
 7bd15af508	take	adapted: applied inFootnoteList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT onto incremental markdownChunks.ts
+b3037c50b9	take	adapted: replaced new JSZip() with new TestArchive() in FilePreviewPanel.test.ts
