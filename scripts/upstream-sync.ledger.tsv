@@ -6292,3 +6292,4 @@ eb157fa9e2	skip	Removed T3 release pipeline (scripts/resolve-previous-release-ta
 46b51ce6d4	take	fix(server): pull_request_merge no longer reports a finished merge as a failed call (kept Onicode's .pipe(oneProjectRead))
 8ccce44431	take	fix(client-runtime): highlight Node --print scripts read from stdin or paired with -e (#47728)
 94b7882e01	take	fix(mobile): preserve Windows directory separators before ampersands in Markdown links (#47712)
+e36111b64a	take	fix(server): non-directory or unsearchable cwd fails to spawn as it does natively on Linux (#47744)
