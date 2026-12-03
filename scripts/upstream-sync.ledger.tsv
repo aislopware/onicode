@@ -6159,3 +6159,4 @@ a855a8a85d	take	fix(web): Shift+Cmd+Enter steers a side chat's queued message (#
 250aaf8158	take	adapted: merge WorkspaceFolders.list hasCommits check with Onicode classifyAll tuple and keep both WorkspaceFolders.test.ts tests
 fc20fd8a01	take	adapted: keep Unicode ellipsis Search refs… and IME test in WorktreeBaseBranchPicker.browser.test.tsx
 37f7e4dae9	take	fix(web): let Escape close the media preview before stopping a thread (#47400)
+0d5a0f20d3	take	fix(web): show exact whole percentages during attachment upload (#47441)
