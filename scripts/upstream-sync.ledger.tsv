@@ -6100,3 +6100,4 @@ a0d15a07fe	take	adopted upstream selection + git commit --dry-run --only over ma
 d1651a4543	take	preserved Onicode PR-link startup test alongside new stash-leave test in ChatView.browser.test.tsx
 f12298a646	take	fix(web): keep focus in image preview after saving a drawing (#47305)
 ffc7ba5153	take	mapped evals/workflow-authoring/grade.ts to Onicode migration numbers (114,119,122,123,124,126,127,128,134,135,137), kept detailCut in WorkflowStore.ts, omitted removed hook rate-limit in WorkflowEngine.ts
+7d8c5d9886	take	kept try/catch with dynamic encoding in largeText.worker.ts and added Escape cleanup in large-gbk-draft-attachment-previews.e2e.ts
