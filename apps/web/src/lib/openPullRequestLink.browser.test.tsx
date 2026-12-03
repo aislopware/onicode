@@ -200,9 +200,15 @@ it("opens a pull request linked on the Issues page beside its issues", async () 
   expect(screen.router?.state.location.pathname).toBe("/issues");
 });
 
-it("opens a thread's pull request beside it when its project is a folder with no remote", async () => {
+it("opens a thread's pull request beside it only when its remote-less project tracks folders", async () => {
   setup();
-  state.projects = [{ ...project, repositoryIdentity: null }];
+  state.projects = [
+    {
+      ...project,
+      repositoryIdentity: null,
+      trackedFolders: [{ path: "/repo/effect", name: "effect" }],
+    },
+  ];
   await using screen = await render(
     <AppAtomRegistryProvider>
       <ThreadPullRequestLink />
@@ -214,4 +220,19 @@ it("opens a thread's pull request beside it when its project is a folder with no
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
   expect(state.openLink).not.toHaveBeenCalled();
+
+  setup();
+  state.projects = [{ ...project, repositoryIdentity: null }];
+  const defaults: boolean[] = [];
+  screen.container.addEventListener(
+    "click",
+    (nativeEvent) => {
+      defaults.push(nativeEvent.defaultPrevented);
+      nativeEvent.preventDefault();
+    },
+    { once: true },
+  );
+  await screen.getByRole("link", { name: "Pull request" }).click();
+  expect(defaults).toEqual([false]);
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });

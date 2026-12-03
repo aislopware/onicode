@@ -41,7 +41,9 @@ export function pullRequestFileLinkRoute(
 export function nativePullRequestDestination(
   url: string,
   context: { environmentId: string; projectId: string } | null,
-  projects: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">>,
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity" | "trackedFolders">
+  >,
   configLoaded: (environmentId: EnvironmentId) => boolean,
 ) {
   if (!context) return null;

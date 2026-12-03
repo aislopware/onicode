@@ -140,8 +140,13 @@ describe("resolveChangeRequestLinkTarget", () => {
     ).toBeNull();
   });
 
-  it("opens a thread's pull request under its own multi-repo folder project, which has no remote", () => {
-    const folder = { id: ProjectId.make("folder"), environmentId: local, repositoryIdentity: null };
+  it("opens a thread's pull request under its own multi-repo folder project, not a plain folder", () => {
+    const folder = {
+      id: ProjectId.make("folder"),
+      environmentId: local,
+      repositoryIdentity: null,
+      trackedFolders: [{ path: "/folder/app", name: "app" }],
+    };
     expect(
       resolveChangeRequestLinkTarget({
         url,
@@ -152,6 +157,27 @@ describe("resolveChangeRequestLinkTarget", () => {
         lendHostProject: true,
       }),
     ).toEqual({ project: folder, host: "github.com", repository: "acme/app", number: 7 });
+
+    for (const plain of [
+      { id: ProjectId.make("plain"), environmentId: local, repositoryIdentity: null },
+      {
+        id: ProjectId.make("empty-tracked"),
+        environmentId: local,
+        repositoryIdentity: null,
+        trackedFolders: [],
+      },
+    ]) {
+      expect(
+        resolveChangeRequestLinkTarget({
+          url,
+          projects: [plain],
+          configLoaded: loaded,
+          environmentId: local,
+          projectId: plain.id,
+          lendHostProject: true,
+        }),
+      ).toBeNull();
+    }
   });
 
   it("finds the checked-out repository in any environment that reads change requests", () => {
