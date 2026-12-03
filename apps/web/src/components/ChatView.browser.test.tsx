@@ -24,6 +24,7 @@ import {
   type ThreadIssueLink,
 } from "@onicode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
+import { formatThreadLink } from "@onicode/shared/threadLinks";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -848,6 +849,61 @@ it.each([
     await vi.waitFor(() =>
       expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
     );
+  },
+);
+
+const PASTED_PICTURE = '<img src="https://example.com/shot.png">';
+it.each([
+  { kind: "beside the picture", html: "thread-and-picture" },
+  { kind: "and only the picture in its HTML", html: "picture" },
+] as const)(
+  "pasting a chat message with a thread link $kind keeps the text, chip and picture",
+  async ({ html }) => {
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory(`paste-${html}-target`, 1);
+    const linked = threadWithHistory(`paste-${html}-source`, 1);
+    using _environment = installFakeEnvironment([thread, linked]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    using _uploads = acceptAttachmentUploads();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    const link = formatThreadLink({ environmentId: ENVIRONMENT_ID, threadId: linked.id });
+    const href = link.slice(1, -1);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `See ${link}`);
+    clipboardData.setData(
+      "text/html",
+      html === "picture"
+        ? PASTED_PICTURE
+        : `<p>See <a href="${href}">${linked.title}</a></p>${PASTED_PICTURE}`,
+    );
+    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+
+    await vi.waitFor(() => expect(editor.element().textContent).toMatch(/^See \S/));
+    await expect
+      .element(editor.getByRole("link"))
+      .toHaveAttribute("href", `/${ENVIRONMENT_ID}/${linked.id}`);
+    const preview = page.getByRole("button", { name: "Preview shot.png", exact: true });
+    await vi.waitFor(() => expect(preview.elements()).toHaveLength(1));
+    await expect.element(preview).toBeEnabled();
   },
 );
 
