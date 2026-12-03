@@ -226,7 +226,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests"
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
 >;
 
 export type ProjectionPullRequestLinkKey = Pick<
@@ -9907,6 +9907,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       lineage: thread.lineage,
                       settledOverride: thread.settledOverride,
                       settledAt: thread.settledAt,
+                      ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
                       pullRequests: thread.pullRequests ?? [],
                     }),
                   }),

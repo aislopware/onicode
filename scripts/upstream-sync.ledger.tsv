@@ -5785,3 +5785,4 @@ d9a78c22cf	take	discarded upstream pnpm-lock.yaml conflict and regenerated clean
 010955fdcc	take	clean port
 a269a67418	take	restored patches/@cursor__sdk@1.5.3.patch verbatim from upstream blob to bypass translateText minified-symbol corruption; kept Onicode package.json and pnpm-workspace.yaml versions (no Clerk/alchemy); regenerated pnpm-lock.yaml cleanly via vp i
 2c8b5d1b83	take	clean port
+b3a0a027ae	take	kept Onicode's resilient decodeListedThreadPayload + Option.match in ProjectionStore.ts while adding handoff
