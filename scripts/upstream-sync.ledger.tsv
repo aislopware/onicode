@@ -6365,3 +6365,4 @@ ea96d22eeb	skip	Absent EAS mobile release workflow (.github/workflows/release-mo
 8828a8c34b	take	Swap JSZip to fflate zipSync/strToU8 in AttachmentFilePreview test and keep border-border in BinaryViewer
 f1da8a0348	skip	Upstream-only .github/VOUCHED.td contributor registry
 2d8b4ca8de	take	Keep Onicode's blocks + fast-path '[' check in visitLinkTails and extractMarkdownLinkHrefs
+94451e985f	take	Cleanly ported all 11 mobile locales; verified ComposerEditor.ios.test.tsx and i18n:check
