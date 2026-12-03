@@ -881,14 +881,18 @@ function scanMarkdown(
     if (piece.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return piece;
     const refs: string[] = [];
     let block: string[] = [];
-    for (let at = start; at <= end; at++) {
-      if (at < end && bodyLines[at] === 1) {
-        block.push(textLines[at]!);
-      } else if (block.length > 0) {
-        refs.push(...extractFootnoteRefs(block.join("\n"), null));
-        block = [];
-      }
+    const flush = () => {
+      if (block.length === 0) return;
+      refs.push(...extractFootnoteRefs(block.join("\n"), null));
+      block = [];
+    };
+    for (let at = start; at < end; at++) {
+      // A heading line always ends a paragraph, so its code spans cannot pair across it.
+      if (bodyLines[at] === 2) flush();
+      if (bodyLines[at]) block.push(textLines[at]!);
+      if (bodyLines[at] !== 1) flush();
     }
+    flush();
     return refs.length > 0 ? { ...piece, footnoteRefs: refs } : piece;
   };
   for (let index = 0; index < textLines.length; index++) {
@@ -1245,7 +1249,7 @@ function scanMarkdown(
           !blank &&
           !isSpanningBlockOpen(line)
         ) {
-          bodyLines[index] = 1;
+          bodyLines[index] = ATX_HEADING.test(line) ? 2 : 1;
         }
       }
     }
