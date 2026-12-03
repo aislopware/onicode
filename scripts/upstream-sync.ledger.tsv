@@ -5825,3 +5825,4 @@ eca5cb0c0f	take	clean port
 2ad902fd9a	take	clean port
 ccda2f1651	take	clean port
 8eac85d87c	take	clean port
+8184b938cb	take	kept Onicode's return-to-thread.ts pure helper split; appended useOpenThread delegating to isNearestThreadRoute in thread-inspector-navigation.ts; kept useMessages in IssueRouteScreen.tsx
