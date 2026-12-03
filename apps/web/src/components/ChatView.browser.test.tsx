@@ -34,6 +34,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { openCommandPalette } from "~/commandPaletteBus";
+import { useCommandPaletteThreadActions } from "~/components/CommandPaletteThreadActions";
+import { I18nProvider } from "~/i18n/I18nProvider";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -54,7 +57,7 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore, writePromptStashStorageForTest } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { environmentThreadDetails } from "~/state/threads";
 import {
@@ -1019,6 +1022,62 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   family.release();
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread" }), { timeout: 5_000 })
+    .toBeVisible();
+});
+
+it("refreshes command palette thread actions when an older settled thread's family read lands", async () => {
+  await page.viewport(1400, 900);
+  const thread = { ...threadWithHistory("older-settled-palette", 1), olderSettled: true as const };
+  using _environment = installFakeEnvironment([thread]);
+  using family = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+    Effect.sync(() => threadFamily(thread.id)),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  function PaletteActionsProbe() {
+    const items = useCommandPaletteThreadActions({
+      threadRef: ref,
+      projectCwd: "/workspace/render",
+    });
+    return (
+      <div data-testid="palette-thread-actions">{items.map((item) => item.title).join("|")}</div>
+    );
+  }
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await using _probe = await render(
+    <I18nProvider>
+      <AppAtomRegistryProvider>
+        <PaletteActionsProbe />
+      </AppAtomRegistryProvider>
+    </I18nProvider>,
+  );
+  await expect
+    .element(page.getByText("older-settled-palette: question 0"), { timeout: 5_000 })
+    .toBeVisible();
+  await family.called;
+  await expect.element(page.getByTestId("palette-thread-actions")).toHaveTextContent("");
+  openCommandPalette({ query: "Pin thread" });
+  await expect.element(page.getByRole("option", { name: "Pin thread" })).not.toBeInTheDocument();
+
+  family.release();
+  await expect
+    .element(page.getByTestId("palette-thread-actions"), { timeout: 5_000 })
+    .toMatchTextContent(/Pin thread/);
+  await expect
+    .element(page.getByRole("option", { name: /Pin thread/ }), { timeout: 5_000 })
     .toBeVisible();
 });
 

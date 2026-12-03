@@ -8,6 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@onicode/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
@@ -67,6 +68,17 @@ function failureToast(title: string, error: unknown) {
       description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
     }),
   );
+}
+
+/** Reactive snapshot passed by render-time callers so `readMenu` stays pure. */
+export interface ThreadActionMenuSnapshot {
+  readonly thread: EnvironmentThreadShell | null;
+  readonly configLoaded: boolean;
+  readonly autoSettleOptOut: boolean;
+  readonly canOperate: boolean;
+  readonly canTriage: boolean;
+  readonly canMoveThreads: boolean;
+  readonly canTurnIntoProject: boolean;
 }
 
 export function useThreadActionMenu(input: {
@@ -132,15 +144,18 @@ export function useThreadActionMenu(input: {
   });
 
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
-  const readMenu = () => {
+  const readMenu = (snapshot?: ThreadActionMenuSnapshot) => {
     if (threadRef === null) return null;
-    const thread = readThreadShell(threadRef);
+    const thread = snapshot !== undefined ? snapshot.thread : readThreadShell(threadRef);
     if (!thread) return null;
     const now = new Date();
-    const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const configLoaded =
+      snapshot?.configLoaded ?? readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
       settlement: configLoaded,
-      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      autoSettleOptOut:
+        snapshot?.autoSettleOptOut ??
+        readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -148,8 +163,10 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const items = buildThreadActionMenuItems({
-      canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-      canTriage: threadTriagePermitted(threadRef.environmentId),
+      canOperate:
+        snapshot?.canOperate ??
+        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+      canTriage: snapshot?.canTriage ?? threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
       canRename: onStartRename !== undefined,
       branch: thread.branch ?? null,
@@ -165,8 +182,9 @@ export function useThreadActionMenu(input: {
       supports,
       snoozePresets,
       canContinueElsewhere:
-        threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
-      canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        threadCanStartHandoff(thread.handoff) &&
+        (snapshot?.canMoveThreads ?? readCanMoveThreads(threadRef.environmentId)),
+      canTurnIntoProject: snapshot?.canTurnIntoProject ?? canTurnThreadIntoProject(threadRef),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
