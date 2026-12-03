@@ -6227,3 +6227,4 @@ ab091dfedd	take	adapted: preserve queued-run.start idempotency guard via single-
 a52a0f7b38	take	fix(shared): keep Javanese stacked initials intact in project monograms (#47584)
 b45cf48111	take	adapted: add Thai/Lao AM vowels to Hermes joinsPrevious fallback while keeping Intl.Segmenter graphemeFloor
 2366bf47a2	take	adapted: preserve ThreadFeed config and add finally cleanup for defaultProjectScripts in e2e scenario
+974e833c6e	take	fix(web): keep horizontal wheel gestures from moving the chat minimap vertically (#47588)
