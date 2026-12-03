@@ -191,7 +191,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     readonly runId: RunId;
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
-    const startedOn = router.state.location.href;
+    const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const result = await forkThreadFromRun({
@@ -225,8 +225,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    // A user who has gone elsewhere since the press is not moved again; the fork is in the sidebar.
-    if (router.state.location.href !== startedOn) return;
+    // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
+    if (router.latestLocation.pathname !== sourcePathname) return;
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),
