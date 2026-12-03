@@ -6236,3 +6236,4 @@ b67b49ab26	take	adapted: keep guardCheckoutMove busy test matrix in GitManager.t
 b2930e0e62	take	fix(server): refreshing a merge request worktree keeps other branches' upstreams (#47593)
 f83f829ce7	take	fix(server): read EPUB chapters stored as .xht files (#47699)
 0246b60a7b	take	fix(devices): SSH device hosts on macOS find Android Studio's Java (#45648)
+c6cc028483	take	fix(server): task folder lookups no longer queue behind event writes (#46480)
