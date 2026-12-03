@@ -6095,3 +6095,4 @@ c71ceb0b61	take	ported stashed prompt image-save wait and merged new GT v12 key 
 30c61ac2f1	take	used fresh JSX element factory across render/rerender in IssueDetailPanel.browser.test.tsx
 b3f84fd0a9	skip	skip: telemetry/analytics surface (AnalyticsService, ToolFailures, withToolAnalytics) removed in Onicode
 a3ec5c2e55	take	kept oni_background_wait/Onicode branding and recomputed agentContextBudget.json against Onicode baseline (7399/9171/68567)
+71f2b6a06f	take	wrapped finishImageCompression in finally in late-file-pick-keeps-focus-in-current-thread.e2e.ts
