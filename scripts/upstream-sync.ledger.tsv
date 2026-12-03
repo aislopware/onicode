@@ -5780,3 +5780,4 @@ fda1c3015d	take	kept Onicode's issueSurfaceRef workspace preservation on IssuesP
 d4489c5ae8	take	applied trailing-punctuation guard to shared sameWebUrl in packages/shared/src/pastedMarkdownLinks.ts (covers web and mobile); fixed upstream-sync's broken Onicode.CODES/t3.codes test URL pairs to example.com so tests actually assert punctuation handling
 d9a78c22cf	take	discarded upstream pnpm-lock.yaml conflict and regenerated cleanly via vp i against Onicode's expo-image ~58.0.19
 768e755253	take	clean port
+28f0c938cd	take	kept act import in ComposerCommandMenu.browser.test.tsx while adding Dialog imports and test
