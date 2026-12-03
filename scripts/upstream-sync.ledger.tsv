@@ -6112,3 +6112,4 @@ e846e1f127	take	kept findMath parameter in composerInlineTokens.ts and merged tr
 057a851ef0	take	fix(web): keep focus in Publish repository dialog on Next (#47328)
 86d49cbe48	take	fix(web): keep valid caret-prefixed reference links across PR attachments (#47334)
 837e80a2f9	take	kept ~/icons in IssueThreadLinks.tsx, swapped IssueThreadLinks stub for useEnvironmentScope mock, and used Unicode ellipsis in IssueDetailPanel.browser.test.tsx
+91dc3c4e7c	take	kept TimelinePreviewHarness and drag/scroll tests while appending composer suggestion menu overlay test in ThreadPreviewMiniPlayer.browser.test.tsx
