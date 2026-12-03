@@ -6278,3 +6278,4 @@ ddb9d3ec86	take	test(server): update failed-recreate restore test for on-disk se
 7d4b3c502b	take	perf(server): cut shell snapshot and enrichment query overhead (adopted upstream workspaceRoots DB filter + kept Onicode's changedRoots set for favicon-only refreshes; awaited post-synchronized enrichment refresh in ws.test.ts)
 4e2e266b3d	take	fix(server): commit on new branch stops when another checkout switches branches (adopted upstream startPoint check inside Onicode's guardCheckoutMove; kept refuseCaseVariantBranch; cleaned up writeFakeCli sidecars in scenario finally)
 e94846ea4f	take	fix(web): keep display math intact while chat replies stream (#47697)
+3c2bd92901	take	fix(client-runtime): completed git actions keep their result when the connection drops (added finally dataset cleanup in desktop scenario)
