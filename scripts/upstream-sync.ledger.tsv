@@ -5833,3 +5833,4 @@ fafe64b436	take	fix(web): ignore insight openers inside Markdown comments (#4671
 ed721f7fb8	take	adapted to Onicode's newer Ghostty formatter API (ghostty_formatter_set): set FORMATTER_OPT.unwrap from unwrap and reset scratch to 1 before FORMATTER_OPT.trim
 af4760cad1	take	fix(server): remove retained partial voice downloads when deleting a model (#46715)
 ec128fa4f9	take	adapted AssetAccess.ts: kept Onicode networkPathReachedBy guard and upgraded canonicalPath across resolveCanonicalOutsideFile, resolveCanonicalWorkspaceFile, and finalizeWorkspaceFileAsset canonicalBase
+2a314357ad	take	fix(server): click timeouts no longer quote a long target ending in half an emoji (#46713)
