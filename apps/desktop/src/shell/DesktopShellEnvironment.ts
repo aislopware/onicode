@@ -434,6 +434,7 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
       { concurrency: 2 },
     );
     const mergedPath = mergePaths("win32", [
+      trimNonEmpty(config.env.ONICODE_PREPEND_PATH),
       trimNonEmpty(profile.PATH),
       trimNonEmpty(knownWindowsCliDirs(config.env).join(";")),
       trimNonEmpty(noProfile.PATH),
@@ -508,6 +509,7 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
         ? yield* readLaunchctlPath(config.env)
         : Option.none<string>();
     const mergedPath = mergePaths(config.platform, [
+      nonEmptyPath(config.env.ONICODE_PREPEND_PATH),
       nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath)),
       readEnvPath(config.env),
     ]);
@@ -792,7 +794,11 @@ export const make = Effect.gen(function* () {
         const cachedPath = cached.PATH;
         if (cachedPath) {
           cached.PATH = Option.getOrElse(
-            mergePaths(environment.platform, [Option.some(cachedPath), readEnvPath(inherited)]),
+            mergePaths(environment.platform, [
+              nonEmptyPath(inherited.ONICODE_PREPEND_PATH),
+              Option.some(cachedPath),
+              readEnvPath(inherited),
+            ]),
             () => cachedPath,
           );
         }

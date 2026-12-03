@@ -6,12 +6,13 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
+import { runPromise } from "./onicode.ts";
 
 test(
   "Opening a diff file from its context menu keeps its leading space",
   WEB,
-  async ({ onicode, app, browser, screen }) => {
+  async ({ onicode, desktop, app, browser, screen }) => {
     const file = " notes.txt";
     const editorArgs = `${ONICODE_HOME}/editor-args.txt`;
     const project = await onicode.project("demo", {
@@ -56,7 +57,10 @@ test(
       );
       return null;
     }, file);
-    await screen.getByRole("menuitem", "Open with", { exact: true }).hover();
+    // Diff file context menus are native menus in the desktop app.
+    await expect
+      .poll(() => desktop.contextMenu(), { message: "no context menu opened" })
+      .not.toBeNull();
     await app.screenshot("open-with-on-diff-file");
     // The fake editor renames its args file into place, so each arrival is complete.
     // The server also probes it with `--version`; wait for the launch that opens a file.
@@ -74,7 +78,7 @@ test(
       }),
     );
     await watching.promise;
-    await screen.getByRole("menuitem", "Cursor", { exact: true }).tap();
+    await desktop.chooseContextMenuItem("Open with", "Cursor");
 
     expect(Option.getOrUndefined(await openedPath)).toBe(`${project}/${file}`);
   },

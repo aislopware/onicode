@@ -5,7 +5,8 @@ import * as Schema from "effect/Schema";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
+import { makeState, runPromise } from "./onicode.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -14,7 +15,7 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "Deleting the last thread removes its confirmed worktree",
   WEB,
-  async ({ onicode, app, screen }) => {
+  async ({ onicode, desktop, app, screen }) => {
     const project = await onicode.project("demo");
     const title = "Worktree thread";
     const git = async (...args: string[]) =>
@@ -65,8 +66,10 @@ test(
     await git("--git-dir=.", "worktree", "repair", worktree);
 
     await onicode.open(decodeThread(started.stdout));
+    // Thread actions is a native menu in the desktop app.
     await screen.getByRole("button", `Thread actions for ${title}`).tap();
-    await screen.getByRole("menuitem", "Delete", { exact: true }).tap();
+    await expect.poll(() => desktop.contextMenu()).not.toBeNull();
+    await desktop.chooseContextMenuItem("Delete");
     const dialog = screen.getByRole("alertdialog");
     await dialog.getByText(`Delete thread "${title}"?`, { exact: false }).waitFor();
     await dialog.getByRole("button", "Confirm", { exact: true }).tap();

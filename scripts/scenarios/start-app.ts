@@ -259,6 +259,8 @@ const startApp = Effect.fn("startApp")(function* (input: {
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
       (yield* HostProcess.Platform) === "win32" ? ";" : ":",
     ),
+    // Keep scenario shims ahead of package-manager node_modules/.bin and login-shell PATH refreshes.
+    ONICODE_PREPEND_PATH: path.join(input.home, "bin"),
     ONICODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
   };

@@ -78,8 +78,11 @@ function applyLoginShellEnvironment(
     withoutStale(env.PATH),
     platform,
   );
-  if (mergedPath) {
-    env.PATH = mergedPath;
+  const finalPath = env.ONICODE_PREPEND_PATH
+    ? mergePathEntries(env.ONICODE_PREPEND_PATH, mergedPath, platform)
+    : mergedPath;
+  if (finalPath) {
+    env.PATH = finalPath;
   }
   if (shellPath && shellEnvironment.__MISE_DIFF) {
     env.__MISE_DIFF = shellEnvironment.__MISE_DIFF;
@@ -171,7 +174,11 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     for (const [key, value] of Object.entries(repairedEnvironment)) {
       if (value === undefined) continue;
       if (key === "PATH") {
-        setWindowsPath(env, value);
+        const prependPath = env.ONICODE_PREPEND_PATH?.trim();
+        setWindowsPath(
+          env,
+          prependPath ? (mergePathValues(prependPath, value, "win32") ?? value) : value,
+        );
       } else {
         env[key] = value;
       }

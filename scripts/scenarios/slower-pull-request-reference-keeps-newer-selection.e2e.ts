@@ -173,8 +173,10 @@ test(
       return null;
     });
     await app.screenshot("pull-request-panel-after-both-lookups");
-    expect(await browser.evaluate(() => new URLSearchParams(location.search).get("number"))).toBe(
-      "42",
-    );
+    expect(
+      await browser.evaluate(() =>
+        new URLSearchParams(location.search || location.hash.split("?")[1] || "").get("number"),
+      ),
+    ).toBe("42");
   },
 );
