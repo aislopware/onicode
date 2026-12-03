@@ -6333,3 +6333,4 @@ c5ad70ec33	take	fix(preview): streamed remote browser tabs no longer cap at one 
 33369749ea	take	fix(server): Codex threads resumed or forked keep the selected reasoning effort (#47811)
 ac52b02cc9	take	fix(contracts): preserve literal repository paths in review RPCs (#47804)
 c670bedae6	take	fix(server): event-log pruning no longer rereads every command receipt each pass (#47862)
+5ae07fe180	take	fix(web): a slow commit link no longer opens Diff after you leave the thread (#47806)
