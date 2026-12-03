@@ -6219,3 +6219,4 @@ d75aa2aa2e	take	fix(mcp): keep preview error text valid at the character limit (
 f0b8fd2658	take	adapted: replace chipOnFoldRow with upstream chipCarried/worktreeSetupCardMode while preserving ThreadFeed
 57fbce7570	take	adapted: upgrade DOT_FROM_LOWERCASED_I to upstream COMBINING_ACCENTS stripCombiningAccents
 f75db5be1b	take	ported cleanly; preserved ThreadRouteScreen steer imports and Onicode mobile scenario helper names
+2c29830e37	take	fix(shared): honor fullwidth sentence terminators in prose direction votes (#47567)
