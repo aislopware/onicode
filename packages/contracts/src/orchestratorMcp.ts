@@ -725,7 +725,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionMode),
   /** The checkout the thread works in here, already prepared. Omit for the project root. */
   worktreePath: Schema.optional(TrimmedNonEmptyString),
-  branch: Schema.optional(TrimmedNonEmptyString),
+  branch: Schema.optional(GitRefName),
   /**
    * The thread's git work, uploaded with oni_attachment_prepare_upload: a
    * bundle of its branch and working tree. It lands in a new worktree here,
