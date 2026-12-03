@@ -5855,3 +5855,4 @@ bdda9cec07	take	wrapped planForwardNavigation in useStableCallback to preserve O
 0e90d9d93a	take	merged useComposerStash.browser.test.tsx imports, single attachmentUploadQueue mock, and adapted new test to Onicode stashInput helper
 39bc9cf775	take	fix(shared): open Codex citations to percent-encoded file URLs (#46754)
 3763606d20	take	kept both itemRow helper and HIDDEN_BY_MODAL in ComposerCommandMenu.tsx
+f8e946ca5b	take	fix(metrics): retry client seed when provider model catalog is not yet advertised (#46508)
