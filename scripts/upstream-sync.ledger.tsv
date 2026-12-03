@@ -5694,3 +5694,4 @@ b8008aae5e	take	adapted test: matched Onicode's unicode ellipsis in Search refsâ
 e5384f2bb1	take	adopted upstream over Onicode's local mobile draft ref guard: shared issueCommentDraftAtom preserves unsent comments across issue switches on both desktop and mobile and blocks edits while posting; imported appAtomRegistry in web platform.ts and updated IssueCommentComposer tests
 3fb0a0d4e1	skip	removed surface: infra/relay
 ba71e5c41b	take	test(server): keep the workflow folder-recovery test off real I/O (#46429)
+85a49ec6ef	take	fix(web): keep search input focus when clicking content search option toggles (#46417)
