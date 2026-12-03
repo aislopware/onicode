@@ -28,7 +28,7 @@ function createTestController() {
 
 describe("createSwipeableScrollGateController", () => {
   it.effect(
-    "settles list scrolling and re-enables swipes via fallback when onScrollEndDrag is dropped",
+    "settles via fallback when onScrollEndDrag is dropped and re-arms if a stationary drag resumes",
     () =>
       Effect.gen(function* () {
         vi.useFakeTimers();
@@ -65,10 +65,20 @@ describe("createSwipeableScrollGateController", () => {
         expect(isGateEnabled()).toBe(true);
         yield* Fiber.join(waiter);
         expect(yield* Ref.get(idle)).toBe(true);
+
+        // If the finger was only held stationary and resumes dragging, the gate re-arms until end-drag.
+        controller.onScroll(80);
+        expect(isListScrolling()).toBe(true);
+        expect(isGateEnabled()).toBe(false);
+
+        controller.onScrollEndDrag();
+        vi.advanceTimersByTime(160);
+        expect(isListScrolling()).toBe(false);
+        expect(isGateEnabled()).toBe(true);
       }).pipe(Effect.scoped),
   );
 
-  it("settles normally after onScrollEndDrag and keeps momentum fallback at 400ms", () => {
+  it("ignores a late momentum end after a new drag catches a fling and keeps normal settle timers", () => {
     vi.useFakeTimers();
     const { controller, isGateEnabled } = createTestController();
     try {
@@ -81,13 +91,22 @@ describe("createSwipeableScrollGateController", () => {
       expect(isListScrolling()).toBe(false);
       expect(isGateEnabled()).toBe(true);
 
-      // Dropped onMomentumScrollEnd settles after 400ms from the last momentum scroll event.
+      // Catching a fling mid-momentum must not let the previous fling's end unlock the new drag.
       controller.onScrollBeginDrag(100);
       controller.onScroll(120);
       controller.onScrollEndDrag();
       controller.onMomentumScrollBegin();
+      controller.onScrollBeginDrag(140);
+      controller.onScroll(160);
+      controller.onMomentumScrollEnd();
+      expect(isListScrolling()).toBe(true);
+      expect(isGateEnabled()).toBe(false);
+
+      // Dropped onMomentumScrollEnd settles after 400ms from the last momentum scroll event.
+      controller.onScrollEndDrag();
+      controller.onMomentumScrollBegin();
       vi.advanceTimersByTime(300);
-      controller.onScroll(150);
+      controller.onScroll(190);
       vi.advanceTimersByTime(399);
       expect(isListScrolling()).toBe(true);
       vi.advanceTimersByTime(1);

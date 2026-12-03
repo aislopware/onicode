@@ -17,7 +17,28 @@ const CANONICAL_AUDIO_MIME: Readonly<Record<string, string>> = {
   "audio/x-opus": "audio/ogg",
 };
 
-const EXPLICITLY_UNPLAYABLE_FALLBACK_MIME = new Set(["audio/aiff", "audio/x-aiff"]);
+const EXPLICITLY_UNPLAYABLE_FALLBACK_MIME = new Set([
+  "audio/aiff",
+  "audio/x-aiff",
+  "audio/aifc",
+  "audio/x-aifc",
+]);
+
+function audioExtensionMimeType(name: string): string | null {
+  // Check the literal filename first so `#` and `?` in real paths (e.g. `notes/speech#1.aiff`)
+  // are not truncated; only strip query/fragment suffixes when the literal suffix is not an audio extension.
+  const lookup = (candidate: string): string | null => {
+    const dot = candidate.lastIndexOf(".");
+    if (dot < 0) return null;
+    const ext = candidate.slice(dot).toLowerCase();
+    if (ext === ".aif" || ext === ".aifc") return "audio/aiff";
+    return audioMimeTypeFromExtension(ext);
+  };
+  const literal = lookup(name);
+  if (literal !== null) return literal;
+  const stripped = name.split(/[?#]/, 1)[0] ?? "";
+  return stripped === name ? null : lookup(stripped);
+}
 
 /**
  * Checks whether the browser audio element can decode `file`.
@@ -29,9 +50,7 @@ export function canPlayAudioWith(
   canPlayType: (type: string) => string,
 ): boolean {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-  const basename = file.name.split(/[?#]/, 1)[0] ?? "";
-  const dot = basename.lastIndexOf(".");
-  const extensionType = dot >= 0 ? audioMimeTypeFromExtension(basename.slice(dot)) : null;
+  const extensionType = audioExtensionMimeType(file.name);
   if (mime?.startsWith("audio/")) {
     if (canPlayType(mime) !== "") return true;
     const canonical = CANONICAL_AUDIO_MIME[mime];

@@ -202,22 +202,25 @@ export function summarizeTraceEvents(
     byName.set(name, entry);
   };
   for (const event of events) {
-    const name = event.name;
-    if (!name) continue;
     const threadKey = `${event.pid ?? "?"}:${event.tid ?? "?"}`;
-    if (event.ph === "X") {
-      record(name, event.dur ?? 0);
-    } else if (event.ph === "B") {
-      const stack = openScopes.get(threadKey) ?? [];
-      stack.push({ name, ts: event.ts ?? 0 });
-      openScopes.set(threadKey, stack);
-    } else if (event.ph === "E") {
+    // Chromium/Perfetto duration-end (`E`) events routinely omit `name` and pop the top `B` frame.
+    if (event.ph === "E") {
       const stack = openScopes.get(threadKey);
       const started = stack?.pop();
       if (started) {
         const durUs = event.ts !== undefined && started.ts > 0 ? event.ts - started.ts : 0;
         record(started.name, durUs);
       }
+      continue;
+    }
+    const name = event.name;
+    if (!name) continue;
+    if (event.ph === "X") {
+      record(name, event.dur ?? 0);
+    } else if (event.ph === "B") {
+      const stack = openScopes.get(threadKey) ?? [];
+      stack.push({ name, ts: event.ts ?? 0 });
+      openScopes.set(threadKey, stack);
     } else if (event.ph === "I" || event.ph === "i") {
       record(name, 0);
     }
@@ -447,13 +450,22 @@ export class FrozenBrowserWatchdog implements Reporter {
         const browser = providerBrowser(page, file?.project ?? frozen[0]?.[0].project);
         if (browser && !sampledBrowsers.has(browser)) {
           sampledBrowsers.add(browser);
-          const browserCdp = await withinMs(
-            browser.newBrowserCDPSession().catch(() => undefined),
-            CDP_DIAGNOSTIC_TIMEOUT_MS,
+          let timedOut = false;
+          const sessionPromise = browser.newBrowserCDPSession().then(
+            (session) => {
+              if (timedOut) {
+                void session.detach?.().catch(() => undefined);
+                return undefined;
+              }
+              return session;
+            },
+            () => undefined,
           );
+          const browserCdp = await withinMs(sessionPromise, CDP_DIAGNOSTIC_TIMEOUT_MS);
           if (browserCdp) {
             lines.push(...(await collectBrowserStallDiagnostics(browserCdp)));
           } else {
+            timedOut = true;
             lines.push("    browser CDP session unavailable or timed out");
           }
         }

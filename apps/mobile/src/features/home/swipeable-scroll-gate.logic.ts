@@ -21,9 +21,10 @@ export function createSwipeableScrollGateController(input: {
     }
   };
 
+  // Releases scrolling/swipe gates without clearing `dragging`: if a user holds their finger
+  // stationary past DRAG_SETTLE_FALLBACK_MS and then resumes dragging, `onScroll` re-arms both.
   const settleScroll = () => {
     clearSettle();
-    dragging = false;
     momentum = false;
     input.setGateEnabled(true);
     input.setListScrolling(false, scrollOwner);
@@ -44,6 +45,7 @@ export function createSwipeableScrollGateController(input: {
     },
     onScroll(offsetY: number) {
       if (dragging) {
+        input.setListScrolling(true, scrollOwner);
         if (input.isGateEnabled() && Math.abs(offsetY - dragStartY) > 4) {
           input.setGateEnabled(false);
         }
@@ -64,6 +66,8 @@ export function createSwipeableScrollGateController(input: {
       scheduleSettle(MOMENTUM_SETTLE_FALLBACK_MS);
     },
     onMomentumScrollEnd() {
+      // Ignore a late momentum-end from a previous fling that the user caught with a new drag.
+      if (dragging) return;
       settleScroll();
     },
     dispose() {

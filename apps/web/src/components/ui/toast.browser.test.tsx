@@ -19,6 +19,8 @@ describe("toastManager", () => {
     resetBufferedToasts();
 
     await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
+    toastManager.add({ type: "info", title: "Sentinel toast" });
+    await expect.element(page.getByText("Sentinel toast")).toBeVisible();
 
     expect(page.getByText("Leaked between tests").query()).toBeNull();
   });

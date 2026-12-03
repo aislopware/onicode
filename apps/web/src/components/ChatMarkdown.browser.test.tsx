@@ -205,7 +205,12 @@ it("renders unplayable inline and Markdown audio as a file chip instead of a bro
     .element(markdownDirect.getByRole("link", { name: "Open speech.aiff" }))
     .toHaveAttribute("href", "https://example.com/speech.aiff");
 
-  await using markdownWorkspace = await renderText("![speech](speech.aiff)");
+  await using markdownWorkspace = await renderText("![speech](speech.aiff)", {
+    threadRef: {
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+    },
+  });
   expect(markdownWorkspace.container.querySelector("audio")).toBeNull();
   await expect.element(markdownWorkspace.getByText("speech.aiff")).toBeVisible();
 });

@@ -1451,6 +1451,10 @@ describe("inline file previews", () => {
     expect(
       inlineFilePreviewKind({ name: "speech.aif", mimeType: "audio/x-aiff" }, "android"),
     ).toBeNull();
+    expect(
+      inlineFilePreviewKind({ name: "speech.aifc", mimeType: "audio/x-aifc" }, "android"),
+    ).toBeNull();
+    expect(inlineFilePreviewKind({ name: "speech#1.aiff" }, "android")).toBeNull();
     expect(inlineFilePreviewKind({ name: "sound.mp3", mimeType: "audio/mpeg" }, "android")).toBe(
       "audio",
     );
