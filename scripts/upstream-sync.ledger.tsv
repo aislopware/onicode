@@ -5932,3 +5932,4 @@ b5c30ad04a	take	fix(web): closing an editor during a failing autosave retries th
 2860af130a	take	ported listCloser raw-HTML check onto Onicode's incremental splitMarkdownBlocks and added trailing newlines for streaming splitMarkdown in markdownChunks.test.ts
 20a0e5f388	take	kept Onicode's readShortcutContext/registerShortcutContext effect in useChatShortcuts.ts and updated it to sideChatOwnerFor(event.target) !== null
 75a1642c41	take	clean take; preserved <oni_code_instructions> in fx_transcript.ndjson and existing imports in testkit/fixtures/index.ts
+e46ce4e732	take	fix(web): going back from an archive file keeps the file list (#46910)
