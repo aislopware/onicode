@@ -6345,3 +6345,4 @@ e378a3dcaa	take	Keep useFormattingLocale + locale arg in composerChipSizeSuffix 
 e82da03f76	take	Keep Onicode graphemeFloor/Intl.Segmenter truncate and extend Hermes fallback with Indic conjuncts + ZWNJ
 ba712c2186	take	Keep Onicode's media player it.each alongside new Escape right-panel test
 ec008688d9	take	Preserve panelRef + forwardedRightPanelOpen vs activeRightPanelOpen in ReopenClosedViewShortcut and keep usagePageOpen in commandPaletteCommands
+0dd30d0261	take	fix(scripts): check:changed passes each changed test once on Windows (#47884)
