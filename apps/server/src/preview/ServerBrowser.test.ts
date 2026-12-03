@@ -1675,6 +1675,30 @@ it.effect("a first still that never returns does not stall the tab's later captu
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("retries the first viewer still after load if the initial capture failed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const firstFailed = Promise.withResolvers<void>();
+      heldStill = () => {
+        heldStill = null;
+        firstFailed.resolve();
+        return Promise.reject(new Error("navigation in flight"));
+      };
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* Effect.promise(() => firstFailed.promise);
+      const pendingFrame = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((output) => output._tag === "frame"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      contexts[0]!.page.emit("load");
+      const frame = yield* Fiber.join(pendingFrame);
+      expect(Option.isSome(frame)).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps a tab's zoom when its viewer resizes", () =>
   Effect.scoped(
     Effect.gen(function* () {

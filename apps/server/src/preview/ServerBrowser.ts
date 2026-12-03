@@ -3882,8 +3882,11 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
-    const pushStill = async () => {
+    let detached = false;
+    let frameSent = false;
+    const pushStill = async (onlyIfUnpainted = false) => {
       const data = await withCaptureLock(tab, async () => {
+        if (detached || (onlyIfUnpainted && frameSent)) return null;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           return await Promise.race([
@@ -3896,8 +3899,26 @@ const make = Effect.gen(function* () {
           clearTimeout(timer);
         }
       }).catch(() => null);
-      if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      if (data && !detached) {
+        frameSent = true;
+        viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      }
     };
+    // A viewer that attaches while the initial navigation is still committing can miss
+    // its first still; retry once load settles if no frame has arrived yet.
+    const onLoad = () => {
+      if (!detached && !frameSent) void pushStill(true);
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        tab.page.on("load", onLoad);
+      }),
+      () =>
+        Effect.sync(() => {
+          detached = true;
+          tab.page.off("load", onLoad);
+        }),
+    );
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -3907,6 +3928,7 @@ const make = Effect.gen(function* () {
     let screencastStarted = false;
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;
+      frameSent = true;
       if (framesInFlight > 0) mayHaveDropped = true;
       framesInFlight += 1;
       const arrivedAt = Date.now();
@@ -3953,7 +3975,7 @@ const make = Effect.gen(function* () {
     yield* Effect.promise(() => startScreencast(1));
     // An idle page does not repaint for a new screencast, so the viewer
     // starts from a still unless a live frame beat it.
-    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(pushStill));
+    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(() => pushStill(true)));
     return {
       output,
       input: (raw: unknown) =>
