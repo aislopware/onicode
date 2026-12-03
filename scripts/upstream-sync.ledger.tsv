@@ -6131,3 +6131,4 @@ be955bb442	take	fix(web): reopened Publish wizard no longer shows a dismissed at
 32a5288f5e	take	fix(web): Escape from the PR title buttons closes the editor, not the right panel (#47377)
 b5e6e124dd	take	adapted: kept anchorOpenHandlers import alongside LRUCache in PullRequestSummaryTab.tsx
 e573bc473e	take	adapted: kept duringRewind/setDuringRewind alongside cleanupLock in CheckpointRollbackService.test.ts
+762f9972da	take	fix(web): Changes breakdown follows edits that move between files (#47385)
