@@ -805,9 +805,13 @@ const blocksNativeAutolink = (character: string | undefined) =>
  * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
  * ending each where web does.
  */
-export function markdownWithNativeAutolinks(markdown: string): string {
+export function markdownWithNativeAutolinks(
+  markdown: string,
+  options?: { readonly mathTokenPrefix?: string },
+): string {
   if (!/[^\0-\x7f]/u.test(markdown) || !/https?:\/\//i.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
+  const mathTokenPrefix = options?.mathTokenPrefix;
   const edits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode) => {
     if (node.type === "link") {
@@ -830,27 +834,37 @@ export function markdownWithNativeAutolinks(markdown: string): string {
     // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
     const inlineBlock =
       node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
-    if (
-      inlineBlock &&
-      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
-    )
-      return;
+    if (inlineBlock) {
+      const slice = source.slice(node.position?.start.offset, node.position?.end.offset);
+      if (
+        /\$|\\[([]/.test(slice) ||
+        (mathTokenPrefix !== undefined && slice.includes(mathTokenPrefix))
+      )
+        return;
+    }
     if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
   };
   visit(autolinkParser.runSync(autolinkParser.parse(source), source));
   return applyMarkdownEdits(markdown, edits);
 }
 
-export function markdownForNativeParsing(markdown: string): string {
+export function markdownForNativeParsing(
+  markdown: string,
+  options?: { readonly mathTokenPrefix?: string },
+): string {
   // Before raw HTML flattens to Markdown, so a call inside it stays literal as on desktop and
   // GitHub, and as in the pieces of a split reply or file, which number before rendering.
   return markdownWithImageParagraphs(
-    markdownWithNativeAutolinks(normalizedMarkdown(markdownWithFootnotes(markdown))),
+    markdownWithNativeAutolinks(normalizedMarkdown(markdownWithFootnotes(markdown)), options),
   );
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
+}
+
+export function parseNativeMarkdownDocument(nativeMarkdown: string): Root {
+  return parser.parse(nativeMarkdown);
 }
 
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {

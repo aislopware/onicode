@@ -298,6 +298,16 @@ it("uses the web math representation around a selected passage", () => {
     "\\[\nE\n\\] 成立",
     "\\(p\\) 成立",
   ]);
+  // Wrapped CJK autolinks in an earlier math-free paragraph must not shift offsets for later math or code blocks.
+  expect(
+    texts("参见https://a.com\n\n参见https://b.com $$E$$ 成立。另外 $p$ 成立。", "\uFFFC 成立"),
+  ).toEqual(["\\[\nE\n\\] 成立", "\\(p\\) 成立"]);
+  expect(
+    texts(
+      "参见https://a.com，见https://b.com，见https://c.com\n\n```sh\n$ a\n```\n\nUse $y$ here.",
+      "Use \uFFFC here",
+    ),
+  ).toEqual(["Use \\(y\\) here"]);
   // A no-break space does not separate display math for md4c.
   expect(texts("**Note:**\u00a0$$x$$ holds. Also $y$ holds.", "\uFFFC holds")).toEqual([
     "\\[\nx\n\\] holds",

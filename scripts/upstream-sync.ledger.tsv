@@ -5804,7 +5804,7 @@ a7256d6823	take	clean port
 4eac693d82	take	merged imports in projects.test.ts keeping findProjectByPath and listedBrowseDirectoryPath
 c3ceff560c	take	kept Onicode's odfCommonStyles and addOdfStyles in extendedDocumentPreview.ts while adding odfStyleMarks; swapped JSZip to TestArchive in FilePreviewPanel.test.ts
 eec16a099a	take	clean port
-14b32cce64	take	clean port of WorkflowDefinitionEditor.tsx and desktop e2e scenario (will verify standalone + chained in Wave 1 gate)
+14b32cce64	take	clean port of WorkflowDefinitionEditor.tsx and desktop e2e scenario (server.getConfig.settings adapted in 049388c7d0b; verified standalone and chained in Wave 1 gate)
 b21923b3b8	skip	kept Onicode's inline segmented ComposerPickerFooter (#809): no nested PermissionsMenu popup exists
 725a98df12	take	kept Onicode's @opencode-ai/sdk@^1.19.6 and retargeted upstream's O(n) SSE patch to patches/@opencode-ai__sdk@1.19.6.patch; kept Onicode's pnpm-workspace.yaml overrides/patches (no knip@6.34.0) and regenerated pnpm-lock.yaml cleanly via vp i
 a5a39fa840	take	omitted ChatView.browser.test.tsx hunk because Onicode already imports ~/index.css globally and sets page.viewport(1400, 900) in that test
