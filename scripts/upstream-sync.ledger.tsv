@@ -6009,3 +6009,4 @@ bf478ca81e	take	retargeted @pierre/diffs patch hunk from 1.7.0-beta.4 to 1.7.2 a
 63f7006a05	take	fix(server): clip workflow source without adding a broken character (#47104)
 e9143bfe81	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
 75b8e0a3a8	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
+91c162cf0e	take	kept Onicode's shared graphemeCeil in ThreadSearch.ts; ported long-whitespace trailing emoji tests
