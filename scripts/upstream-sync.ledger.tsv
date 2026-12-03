@@ -5958,3 +5958,4 @@ c08a5895be	take	fix(server): Windows servers no longer crash detecting a Linux l
 c6f3ce5a45	take	adapted: kept Onicode remainingRestoreSlots/countHeldComposerSlots in useComposerStash.ts; took upstream preparing-image limit tests
 a14352667e	take	adapted: kept thread/questionWork handling in useComposerContextImport.ts, updated Onicode stubs to { committedIds }
 181bd02092	take	adapted: renumbered migration 123_WorkflowRunTagIndex -> 135_WorkflowRunTagIndex in Migrations.ts, reconcileV2PreviewMigration.test.ts, and workflow tests
+84b81a0da4	take	fix(metrics): fail server startup waits as soon as the server exits (#46978)
