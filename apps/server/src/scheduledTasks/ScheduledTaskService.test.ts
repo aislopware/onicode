@@ -429,7 +429,9 @@ it.effect.each([
   { status: "cancelled", error: "The run was cancelled.", heldWarning: false },
   // The held occurrence was resumed and its turn completed, so the warning is stale.
   { status: "completed", error: null, heldWarning: true },
-] as const)("a run that ends $status after its message was accepted records it", (outcome) =>
+  // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
+  { status: "cancelled", error: null, heldWarning: true, messageRunId: "run:1" },
+] as const)("an accepted run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
@@ -452,8 +454,23 @@ it.effect.each([
                       { id: "run:1", status: "completed", userMessageId: "message:earlier" },
                       { ...run, userMessageId },
                     ],
-                    messages: [{ id: userMessageId, runId: "run:2" }],
+                    messages: [
+                      {
+                        id: userMessageId,
+                        runId: "messageRunId" in outcome ? outcome.messageRunId : "run:2",
+                      },
+                    ],
                     turnItems: [
+                      ...("messageRunId" in outcome
+                        ? [
+                            {
+                              type: "user_message",
+                              messageId: userMessageId,
+                              runId: outcome.messageRunId,
+                              inputIntent: "promoted_queued_to_steer",
+                            },
+                          ]
+                        : []),
                       {
                         type: "error",
                         status: "failed",

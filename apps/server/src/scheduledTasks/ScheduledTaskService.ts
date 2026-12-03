@@ -1058,6 +1058,14 @@ export const layer = Layer.effect(
       });
       if (timedOut || run === null || !ThreadManagementService.isTerminalRunStatus(run.status))
         return;
+      const clearHeldWarning = () =>
+        sql`
+          UPDATE scheduled_tasks
+          SET last_run_status = 'succeeded', last_run_error = NULL
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
+          RETURNING task_id
+        `;
       // A queued message promoted to a steer joins the active run, whose outcome is not this task's.
       // A run the message started is, also once a restart continued it or replaced its prompt.
       // Asked of the message itself: a steer that restarted a turn made that turn carry its id.
@@ -1077,17 +1085,13 @@ export const layer = Layer.effect(
       if (
         sent?.type === "user_message" &&
         (sent.inputIntent === "steer" || sent.inputIntent === "promoted_queued_to_steer")
-      )
-        return;
-      if (run.status === "completed") {
-        const cleared = yield* sql`
-          UPDATE scheduled_tasks
-          SET last_run_status = 'succeeded', last_run_error = NULL
-          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
-            AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
-          RETURNING task_id
-        `;
+      ) {
+        const cleared = yield* clearHeldWarning();
         if (cleared.length > 0) yield* notifyChanged;
+        return;
+      }
+      if (run.status === "completed") {
+        const cleared = yield* clearHeldWarning();
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -1096,11 +1100,19 @@ export const layer = Layer.effect(
             AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
           RETURNING task_id
         `;
-        if (removed.length > 0) yield* notifyChanged;
+        if (cleared.length > 0 || removed.length > 0) yield* notifyChanged;
         return;
       }
       // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
       // thread holds tens of thousands of items.
+      // A queued message promoted to a steer cancels its run and joins the active one.
+      if (run.status === "cancelled" && owner !== run.id) {
+        if (owner != null) {
+          const cleared = yield* clearHeldWarning();
+          if (cleared.length > 0) yield* notifyChanged;
+        }
+        return;
+      }
       const { turnItems } = yield* threadManagement.getProjectThreadRecords(thread, ["turnItems"], {
         turnItemRunId: run.id,
         turnItemTypes: ["error"],
