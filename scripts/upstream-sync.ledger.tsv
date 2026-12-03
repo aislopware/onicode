@@ -5853,3 +5853,4 @@ bdda9cec07	take	wrapped planForwardNavigation in useStableCallback to preserve O
 5a6bb70d53	take	kept Onicode's normalizeTrackedFolderName in trackedFolders.logic.ts while adopting resolveProjectPathForDispatch(rawPath, null, input.platform)
 57c1ddc8b2	take	kept Onicode's rounded-sm thumbnail styling in TimelineWorkEntryRow.tsx
 0e90d9d93a	take	merged useComposerStash.browser.test.tsx imports, single attachmentUploadQueue mock, and adapted new test to Onicode stashInput helper
+39bc9cf775	take	fix(shared): open Codex citations to percent-encoded file URLs (#46754)
