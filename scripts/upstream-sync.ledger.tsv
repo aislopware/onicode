@@ -6283,3 +6283,4 @@ f3e735b5cf	take	fix(web): Changes keeps where you scroll while patches are loadi
 59b69dff53	take	fix(client-runtime): routed worktrees start from a base branch created outside the app (adapted multi-environment scenario to Onicode desktop second-environment.ts, hash routing, List view, ENVIRONMENT_LABEL, and finally teardown)
 2872c5b710	take	fix(client-runtime): opening the branch picker offline keeps its saved branches (kept Onicode's lastLocalOnly + refreshLocalStatusAndRefsForPicker assertions in vcs.test.ts; adapted multi-environment scenario to Onicode desktop second-environment.ts, ENVIRONMENT_LABEL, List view, and finally teardown)
 1b5100705a	take	fix(server): device quick start examples work in PowerShell (#47719)
+917962892c	take	fix(oxlint): catch destructured process runtime reads (#47667)
