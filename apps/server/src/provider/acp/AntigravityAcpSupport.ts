@@ -143,6 +143,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
+      // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
+      acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "onicode", title: "Onicode", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),

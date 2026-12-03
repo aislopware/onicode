@@ -6369,3 +6369,4 @@ f1da8a0348	skip	Upstream-only .github/VOUCHED.td contributor registry
 dfba2c3b05	take	fix(mobile): keep CR-delimited code fences from closing chat folds early (#47865)
 3067c49847	take	fix(web): keep escaped-bracket footnotes across PR attachments (#47870)
 84cb0f411a	take	Use graphemeFloor for optional maxLength searchString, port route search test into pullRequestsRouteSearch.browser.test.ts, clean localStorage preferences in scenario finally
+bb7885f76d	take	fix(acp): Antigravity threads keep the user's HTTP MCP servers (#47463)
