@@ -47,8 +47,8 @@ the parent conversation with the subagent's name, so you can respond without swi
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.
-**Auto** uses automatic review on Codex, Claude, Cursor, Grok, Antigravity, and fx; providers without
-an equivalent, including OpenCode, fall back to asking. On Grok and Antigravity, actions their review
+**Auto** uses automatic review on Codex, Claude, Grok Build, Antigravity, and fx; providers without
+an equivalent, including OpenCode, fall back to asking. On Antigravity, actions its review
 does not approve come to you for approval. On fx, prompts it still sends also come to you.
 
 Antigravity offers **Auto** only when your Antigravity sign-in provides its Auto mode; some accounts,
@@ -61,9 +61,7 @@ runs in **Supervised**.
 Onicode offers no **Auto-accept edits** for fx, and **Full access** only with fx 0.0.14 or later. An fx
 thread set to a mode its fx lacks runs in **Supervised**.
 
-Grok offers no **Auto-accept edits**. A Grok thread already set to it runs in **Supervised**. Grok
-file-change approvals offer **Allow all edits this session**. Its command approvals have no
-session-wide choice, because Grok would remember that command for the whole project.
+Grok Build enables the SDK sandbox in restricted modes where supported; see [Windows permission limits](./providers-grok.md#capabilities-and-limits).
 
 ACP Registry agents run their own tools in their own mode; Onicode answers their approval requests
 by the permission mode. See [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).

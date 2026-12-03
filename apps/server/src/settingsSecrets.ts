@@ -19,7 +19,6 @@ import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@onicode/provider-acp-registry/client";
 import { commandCodeClient } from "@onicode/provider-command-code/client";
 import { cursorClient } from "@onicode/provider-cursor/client";
-import { grokClient } from "@onicode/provider-grok/client";
 import { kiroClient } from "@onicode/provider-kiro/client";
 import { museClient } from "@onicode/provider-muse/client";
 import { openCodeClient } from "@onicode/provider-opencode/client";
@@ -39,7 +38,6 @@ const providerSecretFields = new Map([
   ["antigravity", secretSettingsFields(AntigravitySettings)],
   ...[
     cursorClient,
-    grokClient,
     kiroClient,
     commandCodeClient,
     museClient,

@@ -67,7 +67,7 @@ export const CursorDriver: ProviderDriver<
 > = {
   driverKind: DRIVER_KIND,
   metadata: {
-    displayName: "Cursor",
+    displayName: "Grok Build",
     supportsMultipleInstances: true,
   },
   configSchema: CursorSettings,
@@ -132,14 +132,14 @@ export const CursorDriver: ProviderDriver<
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Could not open the Cursor credential store.",
+            detail: "Could not open the Grok Build credential store.",
             cause,
           }),
       ),
     );
     const auth = yield* makeCursorAuth({
       instanceId,
-      displayName: () => liveDisplayName || "Cursor",
+      displayName: () => liveDisplayName || "Grok Build",
       enabled,
       ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
       store: credentials.store,
@@ -153,7 +153,8 @@ export const CursorDriver: ProviderDriver<
                   new ProviderSetupError({
                     instanceId,
                     operation: "start",
-                    detail: provider.message ?? "Could not verify the Cursor sign-in. Try again.",
+                    detail:
+                      provider.message ?? "Could not verify the Grok Build sign-in. Try again.",
                   }),
                 ),
           ),
@@ -211,7 +212,7 @@ export const CursorDriver: ProviderDriver<
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build Cursor orchestration adapter.",
+            detail: "Failed to build Grok Build orchestration adapter.",
             cause,
           }),
       ),
@@ -319,7 +320,7 @@ export const CursorDriver: ProviderDriver<
           new ProviderDriverError({
             driver: DRIVER_KIND,
             instanceId,
-            detail: "Failed to build Cursor snapshot.",
+            detail: "Failed to build Grok Build snapshot.",
             cause,
           }),
       ),
@@ -350,7 +351,7 @@ export const CursorDriver: ProviderDriver<
                     new ProviderDriverError({
                       driver: DRIVER_KIND,
                       instanceId,
-                      detail: `Failed to discover Cursor skills for '${cwd}'`,
+                      detail: `Failed to discover Grok Build skills for '${cwd}'`,
                       cause,
                     }),
                 ),

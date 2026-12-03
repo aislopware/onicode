@@ -5688,3 +5688,4 @@ a213b7ecce	take	adapted test: matched Onicode's unicode ellipsis in Search refsâ
 efdbdb9080	take	fix(web): Enter no longer saves a queued edit left with only its reply (#46409)
 74f1a764cb	take	test(server): drive the clock until a recovered workflow folder watch reloads (#46416)
 b8008aae5e	take	adapted test: matched Onicode's unicode ellipsis in Search refsâ€¦ placeholder and stubbed refreshLocalStatusAndRefsForPicker
+2576936451	take	adapted Grok ACP -> Grok Build SDK migration: stripped removed apps/marketing/* and missing scripts/release-smoke.ts; kept Onicode's commandCode provider, UsageAccessReads default claudeAgent path, ProviderSessionManager detach helpers, ReplayRuntimeInstructions opensWithSlashCommand, ONICODE_ACP_* mock vars, driver liveDisplayName, and inlined AcpAdapterV2 extractSubagentWait test; added checkCompatible mock to CheckpointRollbackService.test.ts reservation test; regenerated pnpm-lock.yaml and web i18n keys

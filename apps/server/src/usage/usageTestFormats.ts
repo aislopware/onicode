@@ -1,7 +1,7 @@
 import type { UsageProviderKind } from "@onicode/contracts";
 import type { TranscriptUsageFormat } from "@onicode/provider-core/server/usage";
 import { piUsageFormat } from "@onicode/provider-pi/server/usage";
-import { grokUsageFormat } from "@onicode/provider-grok/server/usage";
+import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import { museUsageFormat } from "@onicode/provider-muse/server/usage";
 
 import { claudeUsageFormat } from "../provider/Drivers/claudeUsage.ts";

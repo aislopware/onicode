@@ -48,7 +48,7 @@ Onicode's own `computer` or `browser` server replaces one of yours with that nam
 both run side by side.
 
 These servers come on top of the ones each agent loads from its own config, which Onicode never
-edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
+edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Onicode starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.

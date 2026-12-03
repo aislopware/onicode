@@ -868,9 +868,6 @@ importers:
       '@onicode/provider-fx':
         specifier: workspace:*
         version: link:../../packages/provider-fx
-      '@onicode/provider-grok':
-        specifier: workspace:*
-        version: link:../../packages/provider-grok
       '@onicode/provider-kiro':
         specifier: workspace:*
         version: link:../../packages/provider-kiro
@@ -1437,9 +1434,6 @@ importers:
       '@onicode/provider-fx':
         specifier: workspace:*
         version: link:../provider-fx
-      '@onicode/provider-grok':
-        specifier: workspace:*
-        version: link:../provider-grok
       '@onicode/provider-kiro':
         specifier: workspace:*
         version: link:../provider-kiro
@@ -1795,43 +1789,6 @@ importers:
         version: 1.8.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.1)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
 
   packages/provider-fx:
-    dependencies:
-      '@onicode/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@onicode/provider-acp':
-        specifier: workspace:*
-        version: link:../provider-acp
-      '@onicode/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
-      '@onicode/shared':
-        specifier: workspace:*
-        version: link:../shared
-      effect:
-        specifier: 4.1.7
-        version: 4.1.7(patch_hash=eca58993801b2681500afba78da973110d0d6311df77564258edc4bf8a46544c)
-    devDependencies:
-      '@effect/platform-node':
-        specifier: 4.1.7
-        version: 4.1.7(effect@4.1.7(patch_hash=eca58993801b2681500afba78da973110d0d6311df77564258edc4bf8a46544c))(redis@6.4.0(@opentelemetry/api@1.10.0))
-      '@effect/vitest':
-        specifier: 4.1.7
-        version: 4.1.7(patch_hash=3752ba7dcfe5449546ba77a5297613e1d0e31a87d1806a6d941a899e26770501)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(effect@4.1.7(patch_hash=eca58993801b2681500afba78da973110d0d6311df77564258edc4bf8a46544c))(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.1)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
-      '@onicode/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
-      '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
-      effect-acp:
-        specifier: workspace:*
-        version: link:../effect-acp
-      vite-plus:
-        specifier: 1.8.0
-        version: 1.8.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.1)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
-
-  packages/provider-grok:
     dependencies:
       '@onicode/contracts':
         specifier: workspace:*
