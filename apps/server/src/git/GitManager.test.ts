@@ -44,6 +44,7 @@ import {
   GitCommandError,
   MessageId,
   NodeId,
+  PullRequestOperationError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -4107,6 +4108,61 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect(
+    "truncates toast descriptions and hook output without cutting a combining mark off its letter",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("onicode-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
+          `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(499)}e\u0301bbbb'\n`,
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split mark\n");
+        const { manager } = yield* makeManager();
+        const events: GitActionProgressEvent[] = [];
+
+        const result = yield* runStackedAction(
+          manager,
+          {
+            cwd: repoDir,
+            action: "commit",
+            commitMessage: `${"a".repeat(68)}e\u0301bbbb`,
+          },
+          {
+            actionId: "action-mark-toast",
+            progressReporter: {
+              publish: (event) =>
+                Effect.sync(() => {
+                  events.push(event);
+                }),
+            },
+          },
+        );
+
+        expect(result.toast.description).toBe(`${"a".repeat(68)}...`);
+        const hookLines = events
+          .filter(
+            (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
+              event.kind === "hook_output",
+          )
+          .map((event) => event.text);
+        expect(hookLines).toContain("a".repeat(499));
+
+        // Myanmar KA plus vowel sign AA: Intl.Segmenter puts a boundary between them.
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split spacing mark\n");
+        const spacing = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(68)}\u1000\u102Bbbbb`,
+        });
+
+        expect(spacing.toast.description).toBe(`${"a".repeat(68)}...`);
+      }),
+  );
+
+  it.effect(
     "truncates a typed commit subject without cutting a mark outside the BMP off its letter",
     () =>
       Effect.gen(function* () {
@@ -4127,6 +4183,85 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("truncates a typed commit subject and hook output without splitting a flag", () =>
+    Effect.gen(function* () {
+      const flag = "\uD83C\uDDEF\uD83C\uDDF5";
+      const repoDir = yield* makeTempDir("onicode-git-manager-");
+      yield* initRepo(repoDir);
+      NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
+        `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(498)}${flag}bbbb'\n`,
+        { mode: 0o755 },
+      );
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split flag\n");
+      const { manager } = yield* makeManager();
+      const events: GitActionProgressEvent[] = [];
+
+      const split = yield* runStackedAction(
+        manager,
+        {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(67)}${flag}bbbb`,
+        },
+        {
+          actionId: "action-flag-toast",
+          progressReporter: {
+            publish: (event) =>
+              Effect.sync(() => {
+                events.push(event);
+              }),
+          },
+        },
+      );
+
+      expect(split.toast.description).toBe(`${"a".repeat(67)}...`);
+      const hookLines = events
+        .filter(
+          (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
+            event.kind === "hook_output",
+        )
+        .map((event) => event.text);
+      expect(hookLines).toContain("a".repeat(498));
+
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole flag\n");
+      const intact = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit",
+        commitMessage: `${"a".repeat(65)}${flag}bbbb`,
+      });
+
+      expect(intact.toast.description).toBe(`${"a".repeat(65)}${flag}...`);
+    }),
+  );
+
+  it.effect("truncates a typed commit subject without splitting a joined emoji", () =>
+    Effect.gen(function* () {
+      const technologist = "👩‍💻";
+      const repoDir = yield* makeTempDir("onicode-git-manager-");
+      yield* initRepo(repoDir);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split joined emoji\n");
+      const { manager } = yield* makeManager();
+
+      const split = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit",
+        commitMessage: `${"a".repeat(67)}${technologist}bbbb`,
+      });
+
+      expect(split.toast.description).toBe(`${"a".repeat(67)}...`);
+
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole joined emoji\n");
+      const intact = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit",
+        commitMessage: `${"a".repeat(64)}${technologist}bbbb`,
+      });
+
+      expect(intact.toast.description).toBe(`${"a".repeat(64)}${technologist}...`);
+    }),
+  );
   it.effect("lowercases a capitalized Conventional Commits description", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("onicode-git-manager-");
@@ -6318,21 +6453,52 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { repository: "aislopware/sample-app", number: 7, action: "draft" },
       ]);
 
-      // A draft of a PR the host does not list yet fails, so a retry drafts it.
+      // A draft of a PR the host does not list yet is still an opened PR, with the reason.
       const unlisted = yield* makeManager({
         providerScenario: { prListSequence: [[], []], createsDraftChangeRequests: false },
       });
-      const notListed = yield* Effect.flip(
-        unlisted.manager.createPullRequest({
+      const notListed = yield* unlisted.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        draft: true,
+      });
+      expect(notListed).toMatchObject({
+        status: "created",
+        notDrafted: expect.stringContaining("does not list it yet"),
+      });
+      expect(created(unlisted.providerCalls)).toHaveLength(1);
+
+      // A host with no draft conversion, such as Forgejo, returns the PR it opened and why it
+      // is not a draft, instead of failing after the PR exists.
+      const noDrafts = yield* makeManager({
+        providerScenario: { prListSequence: [[], [open]], createsDraftChangeRequests: false },
+        pullRequests: {
+          runAction: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "runAction",
+                detail: "This host cannot draft a change request.",
+              }),
+            ),
+        },
+      });
+      expect(
+        yield* noDrafts.manager.createPullRequest({
           cwd: repoDir,
           projectId: ProjectId.make("project-1"),
           title: "Feature",
           body: "Body",
           draft: true,
         }),
-      );
-      expect(notListed.message).toContain("does not list it yet");
-      expect(created(unlisted.providerCalls)).toHaveLength(1);
+      ).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        notDrafted: expect.stringContaining("This host cannot draft a change request."),
+      });
+      expect(created(noDrafts.providerCalls)).toHaveLength(1);
 
       // A new PR asked for as a draft is opened as one, never ready first.
       const newActions: Array<PullRequestActionInput> = [];
@@ -6387,6 +6553,45 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(labelledPr.labelsAdded).toBe(true);
       expect(labelled).toMatchObject([{ number: 7, labels: ["bug"], applied: true }]);
+
+      // A host failure after the push says the branch was pushed, and a retry that none was needed.
+      NodeFS.writeFileSync(NodePath.join(repoDir, "limited.txt"), "limited\n");
+      yield* runGit(repoDir, ["add", "limited.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Rate limited"]);
+      const { service: github } = createFakeSourceControlProvider();
+      const limited = yield* makeManager({
+        sourceControlProvider: {
+          ...github,
+          listChangeRequests: (input) =>
+            Effect.fail(
+              new SourceControlProviderFailure({
+                provider: github.kind,
+                operation: "listChangeRequests",
+                cwd: input.cwd,
+                detail:
+                  "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
+              }),
+            ),
+        },
+      });
+      const createLimited = Effect.flip(
+        limited.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        }),
+      );
+      expect(yield* createLimited).toMatchObject({
+        _tag: "GitPullRequestNotOpenedError",
+        message:
+          "Pushed feature/unpushed to origin/feature/unpushed, but could not open the pull request.",
+        cause: { operation: "listChangeRequests" },
+      });
+      expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
+      expect(yield* createLimited).toMatchObject({
+        message: "feature/unpushed needed no push, but could not open the pull request.",
+      });
     }),
   );
 

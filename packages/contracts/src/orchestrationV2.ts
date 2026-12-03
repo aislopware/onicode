@@ -4650,6 +4650,8 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     ),
     nextCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
+    /** The page ends before the request's cursor: rows between them are not in it. */
+    detached: Schema.optionalKey(Schema.Literal(true)),
     idTable: IdTableMarker,
   }),
   () => null,

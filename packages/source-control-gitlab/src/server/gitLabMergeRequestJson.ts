@@ -947,13 +947,15 @@ export function decodeDiscussionsJson(
     let side: "left" | "right";
     let path: string | null;
     let line: number | null | undefined;
+    const nonBlank = (value: string | null | undefined) =>
+      value && value.trim().length > 0 ? value : null;
     if (position.position_type === "text") {
       side = position.new_line === null || position.new_line === undefined ? "left" : "right";
-      path = trimmed(side === "left" ? position.old_path : position.new_path);
+      path = nonBlank(side === "left" ? position.old_path : position.new_path);
       line = side === "left" ? position.old_line : position.new_line;
     } else if (position.position_type === "file" || position.position_type === "image") {
       side = "right";
-      path = trimmed(position.new_path) ?? trimmed(position.old_path);
+      path = nonBlank(position.new_path) ?? nonBlank(position.old_path);
       line = null;
     } else {
       continue;
@@ -1041,7 +1043,13 @@ export function decodeNotesJson(
       body,
       createdAt: value.created_at,
       url: null,
-      path: trimmed(value.position?.new_path) ?? trimmed(value.position?.old_path),
+      path:
+        (value.position?.new_path && value.position.new_path.trim().length > 0
+          ? value.position.new_path
+          : null) ??
+        (value.position?.old_path && value.position.old_path.trim().length > 0
+          ? value.position.old_path
+          : null),
       reviewState: null,
     });
   }
@@ -1159,6 +1167,13 @@ function mergeRequestPatch(entries: ReadonlyArray<unknown>): GitLabMergeRequestP
       `diff --git ${quoteGitPatchPath(`a/${value.old_path}`)} ${quoteGitPatchPath(`b/${value.new_path}`)}`,
       ...(value.new_file === true ? [`new file mode ${value.b_mode ?? "100644"}`] : []),
       ...(value.deleted_file === true ? [`deleted file mode ${value.a_mode ?? "100644"}`] : []),
+      ...(value.new_file !== true &&
+      value.deleted_file !== true &&
+      value.a_mode &&
+      value.b_mode &&
+      value.a_mode !== value.b_mode
+        ? [`old mode ${value.a_mode}`, `new mode ${value.b_mode}`]
+        : []),
       ...(value.renamed_file === true
         ? [
             // GitLab has no similarity score; Pierre needs this header to keep the rename.

@@ -23,6 +23,7 @@ import {
 import { bootstrapRemoteBearerSession } from "@onicode/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@onicode/client-runtime/environment";
 import { EnvironmentRpcRequestObserver } from "@onicode/client-runtime/rpc";
+import { clearIssueCommentDraftsEnvironment } from "@onicode/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
   type DesktopBridge,
@@ -52,6 +53,7 @@ import {
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 import {
   desktopLocalConnectionId,
@@ -817,6 +819,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
     clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
       return Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
+        clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),

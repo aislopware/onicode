@@ -7,6 +7,7 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@onicode/shared/composerPullRequestMatches";
+import { foldPullRequestCompletionSearch } from "@onicode/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@onicode/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -187,16 +188,17 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    const words = (query ?? "").normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
+    const words = foldPullRequestCompletionSearch(query ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
     const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
       (entry) =>
         entry.projectId === input.projectId &&
         entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
         words.every((word) =>
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`
-            .normalize("NFC")
-            .toLowerCase()
-            .includes(word),
+          foldPullRequestCompletionSearch(
+            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+          ).includes(word),
         ),
     );
     const unique = new Map<string, (typeof found)[number]>();

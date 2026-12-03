@@ -692,13 +692,20 @@ function ThreadRouteContent(
     if (!selectedThread) {
       return undefined;
     }
-    if (!history.hasMoreHistory && history.error === null) {
+    const gaps = history.gaps ?? [];
+    if (!history.hasMoreHistory && history.error === null && gaps.length === 0) {
       return undefined;
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),
+      gaps,
+      onLoadGap: (gapSeamItemId: string) =>
+        loadEarlierHistory({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, gapSeamItemId },
+        }),
       onLoadEarlier: () => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -708,7 +715,8 @@ function ThreadRouteContent(
       onLoadThrough: (throughEntryId: string) => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, throughEntryId },
+          // The feed draws gaps, so a message far back loads as the page around it.
+          input: { threadId: selectedThread.id, throughEntryId, detach: true },
         });
       },
     };

@@ -757,7 +757,6 @@
     "@onicode/provider-core": "workspace:*",
     "@onicode/provider-cursor": "workspace:*",
     "@onicode/provider-fx": "workspace:*",
-    "@onicode/provider-grok": "workspace:*",
     "@onicode/provider-kiro": "workspace:*",
     "@onicode/provider-muse": "workspace:*",
     "@onicode/provider-opencode": "workspace:*",

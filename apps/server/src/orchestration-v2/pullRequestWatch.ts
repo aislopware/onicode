@@ -108,6 +108,7 @@ export function evaluatePullRequestWatch(
   // A read cut short may have left it out, and one they could not finish carries a placeholder.
   const missing = (name: string) => !checks.some((check) => check.name === name);
   const dropped = cutShort && failedBefore.some(missing);
+  let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     // An unfinished baseline read keeps the seed below for the next one.
@@ -116,7 +117,8 @@ export function evaluatePullRequestWatch(
       (checksBaseline && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
-    if (newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
+    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
     if (!approvalAnnounced && awaiting.length > 0) {
@@ -229,8 +231,10 @@ export function evaluatePullRequestWatch(
           ? [...new Set([...owedBefore, ...failedBefore, ...failedChecks, ...pendingAdvisory])]
           : pendingAdvisory;
     } else if (finished) {
-      // Skipped-only checks pass nothing, so after a failure they still finish.
-      if (owes) {
+      // Skipped-only checks pass nothing, so after a failure they still finish. A failure first
+      // told after the other checks finished gets the summary now; when every check failed, the
+      // failed wake already lists all of CI.
+      if (owes || (toldFailed && failed.length < checks.length && !settled)) {
         changes.push(
           settled && passedNow
             ? { kind: "checks-passed", count: checks.length, required: false }

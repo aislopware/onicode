@@ -180,7 +180,7 @@ function parentPathOf(input: string): string | undefined {
 
 function toProjectEntry(item: MixedItem, hostIsWindows: boolean): ProjectEntry | null {
   const normalizedPath = trimDirectorySeparator(toPosixPath(item.item.relativePath, hostIsWindows));
-  if (!normalizedPath) {
+  if (!normalizedPath || normalizedPath.trim().length === 0) {
     return null;
   }
 
@@ -192,12 +192,16 @@ function toProjectEntry(item: MixedItem, hostIsWindows: boolean): ProjectEntry |
 
 function toFileEntry(item: FileItem, hostIsWindows: boolean): ProjectEntry | null {
   const normalizedPath = trimDirectorySeparator(toPosixPath(item.relativePath, hostIsWindows));
-  return normalizedPath ? { path: normalizedPath, kind: "file" } : null;
+  return normalizedPath && normalizedPath.trim().length > 0
+    ? { path: normalizedPath, kind: "file" }
+    : null;
 }
 
 function toDirectoryEntry(item: DirItem, hostIsWindows: boolean): ProjectEntry | null {
   const normalizedPath = trimDirectorySeparator(toPosixPath(item.relativePath, hostIsWindows));
-  return normalizedPath ? { path: normalizedPath, kind: "directory" } : null;
+  return normalizedPath && normalizedPath.trim().length > 0
+    ? { path: normalizedPath, kind: "directory" }
+    : null;
 }
 
 function isLoneFuzzyPath(query: string): boolean {

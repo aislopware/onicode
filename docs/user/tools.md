@@ -42,13 +42,34 @@ ask an agent to set its keys again. Onicode never changes a value you write: a k
 file stays there in plain text and reaches the server as written. Your paired devices and the
 agents on this environment can read it too.
 
+Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
+a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
+them yourself. Give that client's ID and secret under `oauth`, the secret as a `${NAME}` variable or
+saved by an agent like any other key:
+
+```json
+{
+  "mcpServers": {
+    "gmail": {
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "oauth": {
+        "clientId": "1234-abc.apps.googleusercontent.com",
+        "clientSecret": "${GMAIL_CLIENT_SECRET}"
+      }
+    }
+  }
+}
+```
+
+Only Claude and Codex use `oauth`; other agents connect to the server without it.
+
 Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
 `onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,
 Onicode's own `computer` or `browser` server replaces one of yours with that name. On OpenCode 2.x
 both run side by side.
 
 These servers come on top of the ones each agent loads from its own config, which Onicode never
-edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
+edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Onicode starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.

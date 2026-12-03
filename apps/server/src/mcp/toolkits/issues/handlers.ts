@@ -226,7 +226,7 @@ const make = Effect.gen(function* () {
             createdAt: comment.createdAt,
             ...(comment.internal === true ? { internal: true } : {}),
           })),
-          commentsTruncated: detail.commentsCursor !== null,
+          commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
           ...(detail.commentAudiences === true ? { commentAudiences: true } : {}),
           linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
             url: pullRequest.url,

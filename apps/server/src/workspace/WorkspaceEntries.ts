@@ -507,10 +507,13 @@ export const make = Effect.gen(function* () {
             : child.isFile()
               ? "file"
               : linkKinds.get(child.name);
-          if (kind === undefined) return [];
+          const entryPath = target.relativePath
+            ? `${target.relativePath}/${child.name}`
+            : child.name;
+          if (kind === undefined || entryPath.trim() === "") return [];
           return [
             {
-              path: target.relativePath ? `${target.relativePath}/${child.name}` : child.name,
+              path: entryPath,
               kind,
             },
           ];

@@ -59,6 +59,22 @@ describe("restoring pasted Markdown links", () => {
       html: '<pre><code>pub fn new(v: <a href="https://doc.rust-lang.org/std/vec/struct.Vec.html">Vec</a>&lt;<a href="https://doc.rust-lang.org/std/primitive.u8.html">u8</a>&gt;) -&gt; Self</code></pre>',
       expected: "pub fn new(v: Vec<u8>) -> Self",
     },
+    {
+      case: "bare web addresses that URL normalization rewrites",
+      plain:
+        "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
+      html: '<p>See <a href="https://example.com/">https://example.com</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://example.com/docs">https://EXAMPLE.COM/docs</a>, <a href="https://example.com/docs">https://example.com:443/docs</a>, <a href="http://example.com/docs">http://example.com:80/docs</a>, <a href="https://example.com/?q=1">https://example.com?q=1</a>, and <a href="https://example.com/#top">https://example.com#top</a>.</p>',
+      expected:
+        "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
+    },
+    {
+      case: "URL-shaped labels whose destination differs or cannot autolink bare",
+      plain:
+        "Check https://example.com, https://example.com/docs, http://example.com, https://EXAMPLE.COM/docs., and https://example.com/a b.",
+      html: '<p>Check <a href="https://example.org/other">https://example.com</a>, <a href="https://example.com/docs/">https://example.com/docs</a>, <a href="https://example.com/">http://example.com</a>, <a href="https://example.com/docs.">https://EXAMPLE.COM/docs.</a>, and <a href="https://example.com/a%20b">https://example.com/a b</a>.</p>',
+      expected:
+        "Check [https://example.com](https://example.org/other), [https://example.com/docs](https://example.com/docs/), [http://example.com](https://example.com/), [https://EXAMPLE.COM/docs.](https://example.com/docs.), and [https://example.com/a b](https://example.com/a%20b).",
+    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
@@ -77,6 +93,32 @@ describe("restoring pasted Markdown links", () => {
       ],
     });
   });
+});
+
+describe("copying rendered Markdown links", () => {
+  it.each(["Guide", "https://example.com/?q=&amp;copy;"])(
+    "round trips literal entity names in the destination of %s",
+    (label) => {
+      const container = document.createElement("div");
+      container.innerHTML = `<p>See <a href="https://example.com/?q=&amp;copy;">${label}</a> now</p>`;
+      const range = document.createRange();
+      range.selectNodeContents(container.firstChild!);
+      const paragraph = markdownTree(serializeRenderedMarkdownFragment(range.cloneContents()))
+        .children[0];
+      expect(paragraph).toMatchObject({
+        tagName: "p",
+        children: [
+          { type: "text", value: "See " },
+          {
+            tagName: "a",
+            properties: { href: "https://example.com/?q=&copy;" },
+            children: [{ type: "text", value: container.querySelector("a")!.textContent }],
+          },
+          { type: "text", value: " now" },
+        ],
+      });
+    },
+  );
 });
 
 describe("copying rendered Markdown tables", () => {

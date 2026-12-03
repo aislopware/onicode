@@ -83,6 +83,8 @@ export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
   readonly throughEntryId?: string;
   readonly workAnchorId?: string;
+  readonly detach?: boolean;
+  readonly gapSeamItemId?: string;
 };
 
 type McpSignInTarget = { readonly threadId: ThreadId; readonly server: string };
@@ -184,6 +186,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
+      input.detach === undefined && input.gapSeamItemId === undefined
+        ? undefined
+        : {
+            ...(input.detach === undefined ? {} : { detach: input.detach }),
+            ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
+          },
     );
   });
 

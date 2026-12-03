@@ -3,6 +3,7 @@ import {
   type PastedTextRun,
   type ProseParagraph,
   restoreMarkdownLinkRuns,
+  sameWebUrl,
 } from "@onicode/shared/pastedMarkdownLinks";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
@@ -194,8 +195,17 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
+  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
+  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
+  let cap = Infinity;
   return `${items
-    .map(({ item, number }) => serializeListItem(item, ordered, number, inTableCell))
+    .map(({ item, number }, index) => {
+      if (index === 0 || item.hasAttribute("value")) {
+        cap = number <= 999_999_999 ? 999_999_999 : Infinity;
+        return serializeListItem(item, ordered, number, inTableCell);
+      }
+      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+    })
     .join("\n")}\n\n`;
 }
 
@@ -293,7 +303,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
-  const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
+  const destination = escapeTablePipes(
+    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    inTableCell,
+  );
   // A label trimmed of trailing space can end in a backslash that would escape the bracket, and a
   // drive path shows an escaped one as written.
   const ended = label.replace(/(?<!\\)(?:\\\\)*\\$/, (run) => "&#92;".repeat(run.length));
@@ -319,7 +332,8 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (!label) return "";
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  if (shown === href) return escapeTablePipes(href, inTableCell);
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && (shown === href || sameWebUrl(shown, href));
+  if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
     return shown;

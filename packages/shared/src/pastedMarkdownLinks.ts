@@ -1,6 +1,7 @@
 import { decodeString } from "micromark-util-decode-string";
 import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { parseUrl } from "./url.ts";
 
 export interface PastedTextRun {
   readonly text: string;
@@ -9,10 +10,11 @@ export interface PastedTextRun {
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, brackets, tag or autolink starts, and emphasis or strikethrough runs (user remark-gfm
-// sets singleTilde: false). `\[…\]` reads as display math, so a closing bracket stays bare and a
-// label's brackets go out as character references.
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|<(?=[A-Za-z/!?])|\*+|_+|~{2,}/g;
+// backticks, brackets, tag or autolink starts, character references, and emphasis or strikethrough
+// runs (user remark-gfm sets singleTilde: false). `\[…\]` reads as display math, so a closing
+// bracket stays bare and a label's brackets go out as character references.
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[\]]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 
 // A drive path shows backslash escapes as written, and `\[` there still reads as math.
 const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;
@@ -116,6 +118,10 @@ function linkDestination(href: string): string | undefined {
     .replace(/[\s\p{Cc}<>]/gu, encodeURIComponent);
 }
 
+export const sameWebUrl = (label: string, href: string): boolean =>
+  /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
+  parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
+
 /**
  * Restores link destinations only when the visible runs and the plain clipboard describe the
  * same text. The plain rendition owns line breaks and spacing.
@@ -137,7 +143,7 @@ export function restoreMarkdownLinkRuns(plain: string, runs: Iterable<PastedText
     const href = linkDestination(run.href);
     if (href === undefined) continue;
     const label = plain.slice(start, end);
-    if (label === href) continue;
+    if (label === href || sameWebUrl(label, href)) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     const destination = href.replaceAll("&", "&amp;").replace(/[\\()]/g, "\\$&");
     parts.push(

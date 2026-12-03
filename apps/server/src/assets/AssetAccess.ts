@@ -57,6 +57,7 @@ import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
@@ -1051,7 +1052,16 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     }
     case SOURCE_CONTROL_MEDIA_ASSET: {
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
-      if (media === null) {
+      const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+      // A host whose driver is off cannot serve the signed URL; failing here lets clients load
+      // the original URL directly.
+      if (
+        media === null ||
+        !drivers.some(
+          ({ driver, instance }) =>
+            driver.kind === media.definition.kind && instance.fetchMedia !== undefined,
+        )
+      ) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;

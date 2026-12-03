@@ -3812,6 +3812,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               name: "reports",
               transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
             },
+            {
+              name: "gmail",
+              transport: {
+                type: "http",
+                url: "https://gmailmcp.googleapis.com/mcp/v1",
+                headers: [],
+                oauth: {
+                  clientId: "client-id",
+                  clientSecret: { value: "client-secret", sensitive: true },
+                },
+              },
+            },
           ],
           disabledSkills: ["grill-me"],
           fingerprint: "a",
@@ -3865,6 +3877,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         command: "reports-mcp",
         args: [],
         env: { ONICODE_THREAD_ID: `thread-${scenario}` },
+      });
+      // A client the user registered with Google, which offers no self-registration.
+      assert.deepEqual(config["mcp_servers.gmail"], {
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        http_headers: {},
+        oauth: { client_id: "client-id", client_secret: "client-secret" },
       });
       assert.isUndefined(config.mcp_servers);
       assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
@@ -16930,6 +16948,95 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
         yield* Effect.flip(harness.runtime.startTurn(input));
         yield* harness.runtime.startTurn(input);
+        yield* harness.until(() => providerGoals(harness.events).at(-1) === "active");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect.each(["paused", "clear", "active", "blocked"])("failed wake after %s", (kind) =>
+      Effect.gen(function* () {
+        const text = "Child finished";
+        const wakeTurn = "worker-wake-turn";
+        const threadId = nativeThreadId;
+        const activeGoal = codexGoal("active", 11);
+        const goalUpdate = (goal: ReturnType<typeof codexGoal>) =>
+          notification("goal updated", "thread/goal/updated", { threadId, turnId: null, goal });
+        const next = { nativeThreadId, nativeTurnId: "next-turn", prompt: text };
+        const transcript = makeCodexReplayTranscript({
+          scenario: "durable-goal-failed-wake-activation",
+          entries: [
+            ...sessionStart,
+            ...request(
+              3,
+              "thread/goal/get",
+              { threadId: nativeThreadId },
+              { goal: codexGoal("paused", 10) },
+            ),
+            ...withReplayRequestId(
+              codexReplayPreamble({ nativeThreadId, nativeTurnId: wakeTurn, prompt: text }).slice(
+                5,
+              ),
+              4,
+            ),
+            {
+              type: "expect_outbound",
+              label: "resume goal",
+              frame: {
+                id: 5,
+                method: "thread/goal/set",
+                params: { threadId: nativeThreadId, status: "active" },
+              },
+            },
+            ...(kind === "clear" ? [notification(kind, "thread/goal/cleared", { threadId })] : []),
+            ...(kind === "active" || kind === "blocked" ? [goalUpdate(codexGoal(kind, 11))] : []),
+            goalUpdate(codexGoal("paused", 11)),
+            notification("wake done", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: wakeTurn, status: "completed" }),
+            }),
+            {
+              type: "emit_inbound",
+              label: "resume goal failed",
+              frame: { id: 5, error: { code: -32603, message: "goal update failed" } },
+            },
+            ...withReplayRequestId(codexReplayPreamble(next).slice(5), 6),
+            ...request(7, "thread/goal/set", { threadId, status: "active" }, { goal: activeGoal }),
+            goalUpdate(activeGoal),
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        const waitingGoal = {
+          objective,
+          status: "paused" as const,
+          tokensUsed: 10,
+          tokenBudget: null,
+          timeUsedSeconds: 3,
+          resumeOnWake: true as const,
+        };
+        const input = yield* goalTurnInput(
+          { ...harness, providerThread: { ...harness.providerThread, goal: waitingGoal } },
+          text,
+        );
+        const failure = yield* Effect.flip(harness.runtime.startTurn(input));
+        assert.include(String(failure.cause), "goal update failed");
+        yield* harness.firstTerminal;
+
+        const update = harness.events.findLast((event) => event.type === "provider_thread.updated");
+        const latestGoal = update?.providerThread.goal;
+        assert.equal(latestGoal?.status, "paused");
+        if (kind === "clear" || kind === "active")
+          return assert.isUndefined(latestGoal?.resumeOnWake);
+        assert.equal(latestGoal?.resumeOnWake, true);
+        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, text));
         yield* harness.until(() => providerGoals(harness.events).at(-1) === "active");
       }).pipe(
         Effect.scoped,

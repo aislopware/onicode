@@ -34,16 +34,7 @@ const REPLAY = { instanceId: "devReplay", model: "showcase" };
 // first enabled real provider. Every provider it could fall back to is off, so none runs.
 // Codex, the default, is also a command that only fails, in case one is started regardless.
 // Mirror of TEXT_GENERATION_FALLBACK_DRIVERS in shared/serverSettings.
-const REAL_PROVIDERS = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "muse",
-  "pi",
-  "opencode",
-  "antigravity",
-];
+const REAL_PROVIDERS = ["codex", "claudeAgent", "cursor", "muse", "pi", "opencode", "antigravity"];
 
 /**
  * The name every scenario server takes. Left to itself a server reports the host's name, which

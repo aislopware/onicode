@@ -9,7 +9,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 ### Core concepts
 
 - **Host (environment) and clients**: An Onicode **server** runs on the machine that holds your code and provider CLIs (your laptop, desktop, workstation, or VPS). Your desktop app and phone are **clients** connected to one or more environments.
-- **Onicode is not a harness**: It drives the agent harnesses you already have: Claude Code, Codex, Cursor, Grok Build, Google Antigravity, OpenCode, Kiro, Command Code, Pi, Muse Code, fx, or any [ACP](./providers-acp.md) agent. You can switch providers or models mid-thread and let one agent delegate tasks to another.
+- **Onicode is not a harness**: It drives the agent harnesses you already have: Claude Code, Codex, Grok Build, Google Antigravity, OpenCode, Kiro, Command Code, Pi, Muse Code, fx, or any [ACP](./providers-acp.md) agent. You can switch providers or models mid-thread and let one agent delegate tasks to another.
 - **Projects**: A project points to a folder on an environment (a single Git repository, a [folder with several repositories](./multi-repo-projects.md), or a plain folder). You can also start threads [without a project](./thread-sidebar.md#start-without-a-project).
 - **Threads and worktrees**: Each task gets its own **thread**. Run a thread in the project's main checkout, or choose **New worktree** to give it its own Git branch and working directory, so several agents can work in parallel without stepping on each other.
 - **Permission modes**: Choose per thread whether an agent asks before acting (**Supervised**), approves file edits itself (**Auto-accept edits**), uses the provider's automatic review (**Auto**), or runs without prompts (**Full access**).
@@ -83,8 +83,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 
 - [Codex](./providers-codex.md): ChatGPT sign-in, several accounts, image generation, and Daybreak.
 - [Claude](./providers-claude.md): several accounts, compaction, skills, MCP sign-in, Claude in Chrome, and routers.
-- [Cursor](./cursor.md): signing in and what Cursor supports.
-- [Grok Build](./providers-grok.md): Grok CLI setup, `XAI_API_KEY`, and permission modes.
+- [Grok Build](./providers-grok.md): SDK sign-in, existing threads, MCP/plugins, and permissions.
 - [Antigravity](./providers-antigravity.md): the managed runtime, sign-in methods, skills, and subagents.
 - [OpenCode](./providers-opencode.md): OpenCode 2, local or external servers, compaction, and approvals.
 - [Kiro](./providers-kiro.md): custom agents and permission modes.

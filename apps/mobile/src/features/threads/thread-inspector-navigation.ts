@@ -49,3 +49,13 @@ export function useOpenThreadInspector() {
     return true;
   };
 }
+/** Goes back to `thread` when it is the nearest thread route, so it is not stacked twice. */
+export function useOpenThread() {
+  const navigation = useNavigation();
+  return (thread: { readonly environmentId: string; readonly threadId: string }) =>
+    navigation.dispatch(
+      isNearestThreadRoute(navigation.getState()?.routes, thread)
+        ? StackActions.popTo("Thread", thread, { merge: true })
+        : StackActions.push("Thread", thread),
+    );
+}

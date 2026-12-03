@@ -17,6 +17,25 @@ import { isImeKeyDown } from "../../lib/imeKeyDown";
 const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 
+// Deleting the last entry closes the menu before the held key stops repeating.
+function suppressHeldBackspace(composerForm: HTMLFormElement | null) {
+  const heldKey = new AbortController();
+  const capture = { capture: true, signal: heldKey.signal };
+  const onBackspace = (event: KeyboardEvent) => {
+    if (event.key !== "Backspace") return;
+    // A fresh press also clears the listener if the browser missed the keyup.
+    if (event.type === "keyup" || !event.repeat) {
+      heldKey.abort();
+      return;
+    }
+    if (!(event.target instanceof Node && composerForm?.contains(event.target))) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("keydown", onBackspace, capture);
+  window.addEventListener("keyup", onBackspace, capture);
+}
+
 function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
@@ -130,11 +149,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "Enter") {
-      // Let buttons inside the drawer handle Enter natively instead of restoring.
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+      // Enter on a restore button follows the highlight, which can move without focus.
       if (
         drawer.contains(target) &&
         target instanceof Element &&
-        target.closest("button[aria-label]")
+        target.closest("button[aria-label]:not([data-stash-restore])")
       ) {
         return;
       }
@@ -148,6 +168,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
+      suppressHeldBackspace(composerFormRef.current);
       onDelete(highlightedEntry);
     }
   });

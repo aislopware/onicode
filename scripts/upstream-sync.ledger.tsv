@@ -5678,3 +5678,153 @@ c4afcda4a5	take	test conflict: merged imports; queuedEditInput(target, promptRef
 ca38eab688	take	kept Onicode's watchDirectoryPath (no per-path 1s probe, as in 69f1d31f80/2aec607976): the folder watch recovers through pollUnreportedChanges on the folder and definition-file identity, which re-registers the watches and rescans; a failed watch rescans once; dropped upstream's directoryMissing Ref (a missing folder reads as its own identity); upstream's tests taken unchanged
 4cb9eef7aa	take	adopted upstream's stop design over Onicode's sequential stopSteps from 6fc8aa79c4c (one stop per attempt with a 30s timeout, 4 at a time, its own 30s recovery loop that runs with no definitions, late-recorded launches, identity-matched step closing); dropped Onicode's per-step backoff since stops no longer block the sweep and upstream's test wants a returning peer stopped at once; kept Onicode's one-day give-up, its local gone-run final mapping, thread_not_interruptible as final, and cleanup waiting until every agent step is stopped or let go (cancelStopReady = no running agent step, no CANCEL_STOP_PASS mark): onEnd must not race an agent still at work
 1b9758917a	take	fix(server): preserve branch names when moving threads (#46364); wire-compatible: GitRefName still decodes every trimmed branch an older peer sends
+182822130e	take	fix(shared): keep Malayalam conjuncts intact in project monograms (#46392)
+00f30d5320	take	adapted to Onicode's refactored pullRequestWatch.ts (finished/owes): kept missing/dropped and added toldFailed check in else-if(finished)
+e4134b7a6a	take	fix(mobile): pasting a cut file chip back into a draft keeps the file (#46398)
+1b3e6101d8	take	fix(web): keep the next workflow file open after deletion (#46393)
+a213b7ecce	take	adapted test: matched Onicode's unicode ellipsis in Search refs… placeholder (fix in follow-up commit)
+78743efcae	take	fix(web): file picker Enter opens the highlighted row (#46394)
+313b7a55f1	skip	kept Onicode's icon-row SidebarHostPressureWarning: Onicode renders host pressure warnings as a size=icon button in the sidebar icon row rather than a full-width notice pill
+efdbdb9080	take	fix(web): Enter no longer saves a queued edit left with only its reply (#46409)
+74f1a764cb	take	test(server): drive the clock until a recovered workflow folder watch reloads (#46416)
+b8008aae5e	take	adapted test: matched Onicode's unicode ellipsis in Search refs… placeholder and stubbed refreshLocalStatusAndRefsForPicker
+2576936451	take	adapted Grok ACP -> Grok Build SDK migration: stripped removed apps/marketing/* and missing scripts/release-smoke.ts; kept Onicode's commandCode provider, UsageAccessReads default claudeAgent path, ProviderSessionManager detach helpers, ReplayRuntimeInstructions opensWithSlashCommand, ONICODE_ACP_* mock vars, driver liveDisplayName, and inlined AcpAdapterV2 extractSubagentWait test; added checkCompatible mock to CheckpointRollbackService.test.ts reservation test; regenerated pnpm-lock.yaml and web i18n keys
+55d1f810ca	take	fix(server): a delegated child's run started by a sibling counts as its parent's work (#46390)
+6993471505	take	fix(mobile): nested corners follow their container's radius (#46391)
+e5384f2bb1	take	adopted upstream over Onicode's local mobile draft ref guard: shared issueCommentDraftAtom preserves unsent comments across issue switches on both desktop and mobile and blocks edits while posting; imported appAtomRegistry in web platform.ts and updated IssueCommentComposer tests
+3fb0a0d4e1	skip	removed surface: infra/relay
+ba71e5c41b	take	test(server): keep the workflow folder-recovery test off real I/O (#46429)
+85a49ec6ef	take	fix(web): keep search input focus when clicking content search option toggles (#46417)
+8d8409ed5e	take	adapted: kept Onicode's ./pastedMarkdownLinks export in packages/shared/package.json, kept markdownWithFootnotes wrapper in apps/mobile/src/lib/markdownDocument.ts, and kept Onicode's footnote/CJK tests without non-existent markdownWithTextDirection
+cb97e2dc08	take	kept Onicode's shared pastedMarkdownLinks.ts split: added HTML character reference escaping to INLINE_MARKDOWN in packages/shared/src/pastedMarkdownLinks.ts instead of apps/web/src/markdown-clipboard.ts
+9c71170305	take	adapted: kept Onicode's addComposerImagesToDraft signature without re-adding removed addComposerImage; updated addComposerFilesToDraft return type in intake hook/tests; kept toastManager import in PreviewView.browser.test.tsx; added desktop ~/environments/primary/target mock to new ChatView.previewAttach.browser.test.tsx; regenerated and translated web i18n keys
+10c0ada6ee	take	fix(shared): match both Greek sigma forms in linked pull request suggestions (#46412)
+4faed2aec0	take	adapted: kept Onicode's extraWorkspaceRoots project scope in AntigravitySkills.ts and extraRoots test while adding profileDirectory/config/skills.json
+f03e5116b2	take	fix(web): Space and Shift+Space no longer skip rows in large file previews (#46434)
+a5031e5e6d	take	fix(web): keys pressed with a context menu open no longer type into the composer (#46440)
+b09e680eeb	take	adapted: updated Onicode's docs/user/thread-sidebar.md without restoring upstream heading, deleted obsolete hover-pin scenario, and regenerated web i18n catalogs
+8bfed053bd	take	adapted: kept Onicode's ESC-sequence test row alongside upstream's NUL-padded rows in notebookOutput.test.ts; changed Control+p to ControlOrMeta+p in notebook-erases-with-nul-padding.e2e.ts for macOS desktop
+ec29fb35d5	take	fix(mobile): show PR filter colors for labels named constructor or __proto__ (#43913)
+130c545c34	take	adapted: kept Onicode's commentAudiences alongside commentsUnavailable in apps/server/src/mcp/toolkits/issues/handlers.ts; verified web+mobile i18n and AgentContextBudget
+13342c72d8	take	adapted: ported nested list-fence & indented-list-code algorithm onto Onicode's incremental markdownChunks.ts (index/textLines/resume/footnoteStart/bodyLines); changed Control+p to ControlOrMeta+p in markdown-reference-after-list-fence.e2e.ts for macOS desktop
+855cd2d2c4	take	fix(web): keep context menu open when leaving submenu onto parent menu (#46453)
+cab0426e6b	take	kept Onicode's multi-repo draft workspaceRoot in DiffPanel.tsx and ChatMarkdownMedia urlRevision while adopting upstream's branchDiffPreview.dataUpdatedAt cache-busting and refetch assertion in DiffPanel.browser.test.tsx
+4244492908	take	fix(web): fold a stopped turn once a newer turn has run (#46425)
+9b8873a986	take	kept Onicode's icon-row SidebarHostPressureWarning inside SidebarUtilityMenu; wrapped remaining SidebarFooter notices in upstream spacing div
+1570be59ac	take	kept Onicode's threadShowsConnection perf fast-path in packages/client-runtime/src/state/threadShell.ts while adding remoteWorkAtom and remoteWorking
+772bc61c01	take	adapted: updated Onicode's measured codexAdditionalContextBytes in agentContextBudget.json (9174 -> 9171) and resolved evals/mcp-tool-use/README.md table padding
+af284ac21f	take	kept Onicode's draft-only sourceControlProvider check with orElseSucceed fallback in GitManager.ts while skipping redundant summary lookup when createsDraftChangeRequests is explicitly false; adopted upstream's notDrafted/rateLimitReset/GitPullRequestNotOpenedError handling
+951ac71a85	take	fix(source-control): private TanStack Source PR images load (#46476)
+87e2c1b38b	take	fix(client-runtime): a failed opening route no longer ends the shell subscription (#46475)
+4d1ac6e92b	take	kept Onicode's generalized latestContinuation in ThreadManagementService.ts and Orchestrator.ts refactors (startNextQueuedRunAfterCommit, decided, Effect.fnUntraced without parentTaskSyncRetries) while adopting interruptRunFollowingRestart and workflow restart deadline enforcement; added model stub to Workflows.test.ts
+772e3d4d69	take	clean port
+46a13b949d	take	clean port
+1a080490da	take	clean port
+6cb0e70e8c	take	clean port
+97811c91c1	take	clean port
+4e8bee3c50	take	adapted useComposerStash.browser.test.tsx imports and stashInput helper; regenerated web i18n and synced fe58cbefbe807434 across all 10 non-en locales
+6bdd718504	take	added prompt-stash localStorage/store cleanup in scenario finally block for chained desktop scenario runs
+347f551f11	take	clean port
+7c888d3368	take	clean port
+918359656f	take	clean port
+afa3003f7d	take	adapted await desktop() calls in WorkflowRunsView.browser.test.tsx; regenerated web i18n and synced 38705c4188d2be27 across all 10 non-en locales
+2f3a5eade7	take	clean port
+a2ba869f2a	take	kept Onicode's graphemeFloor in turnDetailAnnouncement.ts: already keeps joined emoji whole; took upstream's test
+4754535fec	take	clean port
+a8ee725f51	take	added prompt-stash and held-key cleanup in scenario finally block for chained desktop runs
+b16c455ab2	take	clean port
+f5b0d08b54	take	clean port
+5048c80d2a	take	kept Onicode's replyContextId and !isSaving in useQueuedRunEdit.ts (already supports stashing edited queued replies); took upstream's unreferenced stale-reply assertion in useQueuedRunEdit.browser.test.tsx
+2fa9cfc810	take	guarded onlyEnabled and projectServerEntry for server.oauth in environment/handlers.ts (with tests), kept missingVariables and project-override tool docs, kept Codex reports/ONICODE_THREAD_ID test alongside gmail OAuth, updated agentContextBudget.json mcpToolListJsonBytes to 68570, appended secrets.ndjson OAuth case cleanly
+aef9eb97b4	take	clean port
+f0db28b47a	take	clean port
+2c5bbcd1ac	take	clean port
+d0e786c630	take	kept Onicode's NonBlankString on PullRequestReviewThread.path (matching 6ae2b5146f/fa51871bc0): older mobile clients decode padded filenames without breaking on whitespace-only names; parsers skip blank-only paths and TanStack Source test adapted
+565abcc722	take	clean port
+8dd95ca52a	take	clean port
+179e6c3e51	take	added defensive held-key and prompt-stash cleanup in scenario finally block for chained runs
+3950315236	take	kept Onicode's shared pastedMarkdownLinks.ts (serves both web and mobile): placed sameWebUrl there and imported it in markdown-clipboard.ts; fixed upstream-sync's broken t3.codes/T3.CODES test URL translations to example.com
+a4ae535e8d	take	clean port
+9790b7918d	take	clean port
+f44640c005	take	kept Onicode's NonBlankString on ProjectEntry/ProjectContentMatch/ProjectIgnoredFile (matching 6ae2b5146f): older mobile clients decode padded paths while server WorkspaceEntries/WorkspaceSearchIndex exclude blank-only names
+17d59c0dbe	take	clean port
+8983bb4047	take	clean port
+f15a4c1480	take	kept Onicode's graphemeFloor in cli/thread.ts and fixed Intl.Segmenter splitting of \p{M} spacing marks (Myanmar U+102B) in packages/shared/src/String.ts so Node/web match Hermes; took upstream's tests and added String.test.ts coverage
+062b288826	take	renumbered migration 122_WorkflowOpenedRunReceipts.ts to 134_WorkflowOpenedRunReceipts.ts; updated Migrations.ts, both manifest arrays in reconcileV2PreviewMigration.test.ts, and workflow test migration chains
+a32c694d81	take	clean port
+c1014376b1	take	resolved destructuring conflict for leadingSpaceDiffAtom in PullRequestCodeTab.browser.test.tsx
+dcd1c7ccae	take	adapted browser-dialog-keeps-whole-emoji.e2e.ts to run against a paired headless second environment (with dialog dismiss and unpair cleanup) so desktop exercises ServerBrowserSurface
+f875b27e5a	take	resolved import conflict in ThreadDetailsUsage.tsx keeping useFormattingLocale and KeyboardEvent while adding useId
+7bd56e0a63	take	clean port
+adf6562ced	take	clean port
+65dc8c26aa	take	clean port
+4bc422f01a	take	kept desktop-only wording in docs/user/appearance.md, debounced previewCss + collection preservation in ThemeEditorPanel.tsx, ONICODE_CODE_LIGHT_THEME_COLORS in themeBackground.test.ts; extracted leaf apps/web/src/themeSyntaxState.ts to break diffRendering->themePalette->state/server->composerDraftStore->diffRendering import cycle
+4230a155b5	take	clean port
+ff548acc95	take	clean port
+42f4bcf63f	take	clean port
+286cd6d7ee	take	kept Onicode's graphemeFloor in GitManager.ts (Myanmar U+102B fixed in String.ts in #72); took upstream's combining mark, Myanmar, flag, and joined-emoji tests
+a1181e85c7	take	clean port
+9b27e5a424	take	clean port
+9eba01ec86	take	resolved ring-2 vs ring-1 conflict in PullRequestRow.tsx by adopting shared PULL_REQUEST_PAGE_ROW_CLASS while keeping onIntent handlers
+ae9bc1bdf0	take	kept Onicode's shortenTitle in AgentSessionScanner.ts, switching from bare Intl.Segmenter to shared graphemeFloor (fixed for Myanmar U+102B in #72) with VISIBLE_CHARACTER check; took upstream's joined-emoji test
+8adc39c567	take	clean port
+3abbeba582	take	clean port
+cd5733feec	take	stripped T3 Connect relay signer/remoteAuthorization from threadHistoryHttp.ts and threads.ts; omitted unported OrchestrationV2ThreadHistoryPage.subagents and mergeOlderSubagentsIntoProjection; kept Onicode's readSubagentModels/withSubagentModel alongside upstream's sync decode in ProjectionStore.ts; kept Onicode's inset focus ring in MessagesTimeline.tsx and setupFoldRowId/recycleItems={false} (dropping guest-pending) in ThreadFeed.tsx
+4f3c1a30ac	take	clean port
+cb92d66394	take	clean port
+6db544bf21	take	clean port
+62cf1fe15b	take	clean port
+4861433a57	take	kept Onicode's body.issue.id case and error-message assertion in scheduledTask.test.ts while adding upstream's spaced-key cases
+f7a9d6998c	take	clean port
+fda1c3015d	take	kept Onicode's issueSurfaceRef workspace preservation on IssuesPage and unified workspace + lowercased host between issuePanelReference and issueSurfaceRef so hover prefetch matches the panel cache key
+d4489c5ae8	take	applied trailing-punctuation guard to shared sameWebUrl in packages/shared/src/pastedMarkdownLinks.ts (covers web and mobile); fixed upstream-sync's broken Onicode.CODES/t3.codes test URL pairs to example.com so tests actually assert punctuation handling
+d9a78c22cf	take	discarded upstream pnpm-lock.yaml conflict and regenerated cleanly via vp i against Onicode's expo-image ~58.0.19
+768e755253	take	clean port
+28f0c938cd	take	kept act import in ComposerCommandMenu.browser.test.tsx while adding Dialog imports and test
+7b0d949173	take	kept Onicode's mx field and serializeMalformedRecords in usageScanCache.ts while adding fi/fileId
+010955fdcc	take	clean port
+a269a67418	take	restored patches/@cursor__sdk@1.5.3.patch verbatim from upstream blob to bypass translateText minified-symbol corruption; kept Onicode package.json and pnpm-workspace.yaml versions (no Clerk/alchemy); regenerated pnpm-lock.yaml cleanly via vp i
+2c8b5d1b83	take	clean port
+b3a0a027ae	take	kept Onicode's resilient decodeListedThreadPayload + Option.match in ProjectionStore.ts while adding handoff
+789784b810	take	clean port
+d3293dde7e	take	kept Onicode's tab.nudging cleanup in DesktopBrowserHost.ts alongside setViewerSize(tab, null); kept Onicode's useViewportValue + hiddenFitScale in HostedBrowserWebview.tsx composing watchedSize inside hiddenSizeIn
+2bc37d9718	take	clean port
+48440cadef	take	clean port
+60c4a838fb	take	clean port
+ec97f79c12	take	adopted upstream's Effect.tapError partial retention over Onicode's Effect.onError cleanup in SpeechModelStore.ts so interrupted/dropped voice model downloads resume instead of restarting from 0
+c246a87a55	take	clean port
+817e784003	take	clean port
+85471b3681	take	clean port
+99d0fc3c4a	take	clean port
+cccd989557	take	kept Onicode's composerEditorRef.current?.isInert() alongside upstream's context-menu/dialog/sheet guards in useComposerStash.ts; adapted test to use stashInput and stub isInert: () => false
+0d0c744248	take	clean port
+a7256d6823	take	clean port
+89df751cbf	take	clean port
+81ddaaa0e9	take	clean port; wire-compatible 2048-char limit
+4eac693d82	take	merged imports in projects.test.ts keeping findProjectByPath and listedBrowseDirectoryPath
+c3ceff560c	take	kept Onicode's odfCommonStyles and addOdfStyles in extendedDocumentPreview.ts while adding odfStyleMarks; swapped JSZip to TestArchive in FilePreviewPanel.test.ts
+eec16a099a	take	clean port
+14b32cce64	take	clean port of WorkflowDefinitionEditor.tsx and desktop e2e scenario (server.getConfig.settings adapted in 049388c7d0b; verified standalone and chained in Wave 1 gate)
+b21923b3b8	skip	kept Onicode's inline segmented ComposerPickerFooter (#809): no nested PermissionsMenu popup exists
+725a98df12	take	kept Onicode's @opencode-ai/sdk@^1.19.6 and retargeted upstream's O(n) SSE patch to patches/@opencode-ai__sdk@1.19.6.patch; kept Onicode's pnpm-workspace.yaml overrides/patches (no knip@6.34.0) and regenerated pnpm-lock.yaml cleanly via vp i
+a5a39fa840	take	omitted ChatView.browser.test.tsx hunk because Onicode already imports ~/index.css globally and sets page.viewport(1400, 900) in that test
+36983d658e	take	stripped removed env.ts/isElectron and WorkflowPane electron prop from WorkflowRunsView.tsx and WorkflowsPage.tsx; adapted await desktop() in WorkflowRunsView.browser.test.tsx; regenerated and synced 2 web i18n keys across all 11 locales
+3ff55a4e30	take	kept Onicode's shared restoreMarkdownLinkRuns delegation and ended trailing-backslash escape in markdownAnchor; added &amp; destination escaping and bare-URL entity guard in markdown-clipboard.ts
+3ed86fdbe6	take	clean port
+f174ae4e9e	take	adopted upstream's TaskFolders.laysOutFolder (layout?.create !== undefined) and TaskFolders.requireSomeRepository (incl. WorktreeMcpService guard) over hasWorktreeLayout; kept Onicode's OrchestratorMcpService multi-repo delegation logic over ThreadLaunchService.childWorktreeRepositories
+9c5fc7276d	take	clean port
+9485d30c19	take	clean port
+75d3e79762	take	clean port
+dad1199131	take	clean port; wire-compatible JSDoc update only
+a2fc74de70	take	clean port
+978b6ce15d	take	clean port
+882392ab7a	take	clean port
+eca5cb0c0f	take	clean port
+72d1b5227a	take	clean port
+2e424655e3	take	clean port; wire-compatible 2048-char limit
+2ad902fd9a	take	clean port
+ccda2f1651	take	clean port
+8eac85d87c	take	clean port
+8184b938cb	take	kept Onicode's return-to-thread.ts pure helper split; appended useOpenThread delegating to isNearestThreadRoute in thread-inspector-navigation.ts; kept useMessages in IssueRouteScreen.tsx
+6c0cd0b21b	take	clean port
+03e9365d37	take	kept Onicode's input.picked guard in CommandPalette.tsx while passing input.platform on the typed-path branch

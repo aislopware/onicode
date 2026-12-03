@@ -6,6 +6,8 @@ import { assistantMarkdownBlocks } from "./assistantMarkdownBlocks";
 import {
   markdownForNativeParsing,
   parseMarkdownDocument,
+  parseNativeMarkdownDocument,
+  splitLeadingBom,
   withReferenceDefinitions,
   type MarkdownNode,
 } from "./markdownDocument";
@@ -130,8 +132,13 @@ function citationText(
     cursor = formula.end;
   }
   prose += markdown.slice(cursor);
-  const nativeProse = markdownForNativeParsing(prose);
+  const nativeProse = markdownForNativeParsing(
+    prose,
+    formulas.length > 0 ? { mathTokenPrefix: marker } : undefined,
+  );
+  const [, nativeSource] = splitLeadingBom(nativeProse);
   const tree = parseMarkdownDocument(prose);
+  const nativeTree = mathRenderingEnabled ? parseNativeMarkdownDocument(nativeProse) : tree;
   const tokenPattern = new RegExp(`${marker}(\\d+)\ue001`, "g");
   // md4c moves a top-level paragraph's own display math to its own view when a neighbour is the
   // paragraph edge, a line break, or whitespace-only text (`isIsolatedDisplayMath`).
@@ -140,12 +147,12 @@ function citationText(
   // or broken at a line; no text means the neighbour is a formula, a sibling, or the edge.
   // md4c may read a bare URL as text, so blank text next to one stays attached to be safe.
   const bareLink = (node?: MarkdownNode) =>
-    node?.type === "link" && !"[<".includes(nativeProse[node.position?.start.offset ?? 0] ?? "[");
+    node?.type === "link" && !"[<".includes(nativeSource[node.position?.start.offset ?? 0] ?? "[");
   const separates = (text: string, pattern: RegExp, last: boolean, sibling?: MarkdownNode) =>
     text === ""
       ? last && (sibling === undefined || sibling.type === "break")
       : pattern.test(text) && (text.includes("\n") || !last || !bareLink(sibling));
-  for (const block of tree.children) {
+  for (const block of nativeTree.children) {
     if (block.type !== "paragraph") continue;
     for (const [childIndex, child] of block.children.entries()) {
       if (child.type !== "text") continue;
@@ -284,7 +291,7 @@ function citationText(
           (formula.source.startsWith("$") && unflanked(index)),
       ) ||
       authoredDetached ||
-      UNCERTAIN_PROSE.test(withoutCodeBlocks(tree, nativeProse)));
+      UNCERTAIN_PROSE.test(withoutCodeBlocks(nativeTree, nativeSource)));
   // Without a reliable native form, match the web's text as before formulas were selectable.
   if (uncertainAttachments) {
     const webText = expandAttachments(text, expansions);

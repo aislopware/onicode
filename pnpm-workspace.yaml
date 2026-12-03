@@ -98,7 +98,7 @@ overrides:
   expo-audio: 58.0.12
   expo-network: 58.0.6
   expo-paste-input: 0.2.2
-  "@cursor/sdk": 1.5.2
+  "@cursor/sdk": 1.5.3
   expo-sharing: 58.0.24
   expo-widgets: 58.0.30
   "@ff-labs/fff-node": 0.11.0
@@ -117,6 +117,7 @@ overrides:
   react-native-pdf-jsi: 6.2.1
   app-builder-lib: 26.18.1
   electron-updater: 6.8.12
+  "@opencode-ai/sdk": 1.19.6
   expo-modules-core: 58.2.0
   expo-file-system: 58.0.15
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
@@ -197,6 +198,10 @@ packageExtensions:
   "@effect/vitest@*":
     dependencies:
       vite-plus: "catalog:"
+  # Our patch makes react-native-image-viewing's Android item import expo-image.
+  "react-native-image-viewing@*":
+    peerDependencies:
+      expo-image: "*"
 
 patchedDependencies:
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
@@ -259,7 +264,7 @@ patchedDependencies:
   react-native-pdf-jsi@6.2.1: patches/react-native-pdf-jsi@6.2.1.patch
   # Local agents expose agent.resume() (the protocol's ResumeAction), report startup progress,
   # offer background shells to the host, and refresh a cached model list on a miss.
-  "@cursor/sdk@1.5.2": patches/@cursor__sdk@1.5.2.patch
+  "@cursor/sdk@1.5.3": patches/@cursor__sdk@1.5.3.patch
   # A scenario screenshot no longer waits forever on the frame an Electron <webview> leaves in
   # its embedder: Playwright gets no script context for it, so its mask locator never resolves.
   "@e2e-dev/web@0.17.0": patches/@e2e-dev__web@0.17.0.patch
@@ -283,6 +288,9 @@ patchedDependencies:
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
+  # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
+  "@opencode-ai/sdk@1.19.6": patches/@opencode-ai__sdk@1.19.6.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -377,3 +385,9 @@ minimumReleaseAgeExclude:
   - "@transcribe-cpp/linux-x64-cpu-vulkan@0.5.2"
   - "@transcribe-cpp/win32-x64-cpu-vulkan@0.5.2"
   - transcribe-cpp@0.5.2
+  - "@cursor/sdk-darwin-arm64@1.5.3"
+  - "@cursor/sdk-darwin-x64@1.5.3"
+  - "@cursor/sdk-linux-arm64@1.5.3"
+  - "@cursor/sdk-linux-x64@1.5.3"
+  - "@cursor/sdk-win32-x64@1.5.3"
+  - "@cursor/sdk@1.5.3"

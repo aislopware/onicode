@@ -4604,10 +4604,12 @@ describe("parseAgentSessionTranscript", () => {
   });
 
   it.each([
-    ["an emoji", `${"a".repeat(99)}🚀 then deploy`, 99],
-    ["a flag", `${"a".repeat(98)}🇻🇳 then deploy`, 98],
-    ["a skin-tone emoji", `${"a".repeat(97)}👍🏽 then deploy`, 97],
-  ])("does not split %s when shortening a long first message into a title", (_, prompt, kept) => {
+    ["an emoji", "🚀", 99],
+    ["a flag", "🇻🇳", 98],
+    ["a skin-tone emoji", "👍🏽", 97],
+    ["a joined emoji", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", 97],
+  ])("does not split %s when shortening a long first message into a title", (_name, emoji, pad) => {
+    const prompt = `${"a".repeat(pad)}${emoji} then deploy`;
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -4622,7 +4624,7 @@ describe("parseAgentSessionTranscript", () => {
       lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
     });
 
-    expect(thread?.title).toBe("a".repeat(kept));
+    expect(thread?.title).toBe("a".repeat(pad));
   });
 
   it("titles a session after the first message with something visible to show", () => {

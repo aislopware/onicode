@@ -6,11 +6,12 @@ import type {
   ProjectId,
   ScopedThreadRef,
 } from "@onicode/contracts";
-import { issueLinkWorkspace, resolveIssueLinkTarget } from "@onicode/client-runtime/issue-links";
+import { resolveIssueLinkTarget } from "@onicode/client-runtime/issue-links";
 import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
+import { issuePanelReference } from "../components/issue/useIssueIntentPrefetch";
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
@@ -23,15 +24,14 @@ import { environmentPresentations } from "../state/presentation";
 
 /** What an issue tab reads, keeping the workspace its link named. */
 export function issueSurfaceRef(surface: IssueSurface): IssueRef {
-  const workspace = issueLinkWorkspace(surface.url);
-  return {
+  return issuePanelReference({
     projectId: surface.projectId as ProjectId,
     tracker: surface.tracker as IssueTrackerKind,
-    ...(surface.host ? { host: surface.host } : {}),
+    host: surface.host,
     scope: surface.scope,
     key: surface.key,
-    ...(workspace === undefined ? {} : { workspace }),
-  };
+    url: surface.url,
+  });
 }
 
 /**
