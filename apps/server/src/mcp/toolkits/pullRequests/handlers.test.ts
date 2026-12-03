@@ -1773,6 +1773,30 @@ describe("source control tools", () => {
           expect(JSON.stringify(Ref.getUnsafe(client.request)?.inputRequests)).toContain(
             "Push feature/sibling and run this repository's hook files .husky/pre-push and .git/hooks/pre-push (contents digest-s)?",
           );
+
+          // Windows Git emits forward-slash worktree paths while Node hook resolution uses backslashes.
+          const winHarness = yield* makeHarness({
+            thread: { ...lowerThread(), worktreePath: "C:\\workspace\\worktree" },
+            git: {
+              createPullRequest: () =>
+                Effect.fail(
+                  new GitManager.GitPushHooksUnapprovedError({
+                    cwd: "C:/workspace/sibling-worktree",
+                    branch: "feature/sibling",
+                    files: ["c:\\workspace\\sibling-worktree\\.husky\\pre-push"],
+                    commands: [],
+                    digest: "digest-win",
+                  }),
+                ),
+            },
+          });
+          const winClient = asClient(true);
+          yield* winHarness
+            .call("pull_request_create", { ...args, head: "feature/sibling" })
+            .pipe(winClient.provide, Effect.flip);
+          expect(JSON.stringify(Ref.getUnsafe(winClient.request)?.inputRequests)).toContain(
+            "Push feature/sibling and run this repository's hook file .husky\\\\pre-push (contents digest-w)?",
+          );
         }),
     );
 
