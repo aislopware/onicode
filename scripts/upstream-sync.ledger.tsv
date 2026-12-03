@@ -5791,3 +5791,4 @@ d3293dde7e	take	kept Onicode's tab.nudging cleanup in DesktopBrowserHost.ts alon
 2bc37d9718	take	clean port
 48440cadef	take	clean port
 60c4a838fb	take	clean port
+ec97f79c12	take	adopted upstream's Effect.tapError partial retention over Onicode's Effect.onError cleanup in SpeechModelStore.ts so interrupted/dropped voice model downloads resume instead of restarting from 0
