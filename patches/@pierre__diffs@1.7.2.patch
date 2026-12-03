@@ -324,7 +324,20 @@ diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
 index 48568bd..f27123f 100644
 --- a/dist/utils/parsePatchFiles.js
 +++ b/dist/utils/parsePatchFiles.js
-@@ -339,7 +339,7 @@ function parsePatchFiles(data, options = {}) {
+@@ -94,5 +94,11 @@ function _processFile(fileDiffString, { cacheKey, disableLineMatching = false, i
+ 			for (const line of lines) {
+ 				if (line.startsWith("diff --git")) {
+-					const filenameMatch = line.trim().match(GIT_DIFF_HEADER_FILENAMES);
++					const header = trimLineEnd(line);
++					const samePath = header.slice(13, header.length / 2 + 5);
++					if (header === `diff --git a/${samePath} b/${samePath}`) {
++						currentFile.name = detachString(samePath);
++						continue;
++					}
++					const filenameMatch = header.match(GIT_DIFF_HEADER_FILENAMES);
+ 					if (filenameMatch == null) {
+ 						if (throwOnError) throw Error("parsePatchContent: invalid git diff header");
+@@ -339,7 +345,7 @@ function parsePatchFiles(data, options = {}) {
  	return patches;
  }
  function decodeDiffFileName(value, stripGitPrefix = false) {

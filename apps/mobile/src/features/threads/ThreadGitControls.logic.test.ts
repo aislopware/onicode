@@ -19,3 +19,13 @@ it("keeps flag emoji whole at both cuts of a long branch name", () => {
     "feature/1234…1234567",
   );
 });
+
+it("keeps combining marks with their letter at both cuts of a long branch name", () => {
+  expect(compactMenuBranchLabel("br/परीक्षणशाखाबदलावनयापेजसंपादकमनक")).toBe("br/परीक्षणशा…जसंपादकमनक");
+  expect(compactMenuBranchLabel("br/abcdefghe\u0301-ijklmnopqrstuvwxyz")).toBe(
+    "br/abcdefgh…pqrstuvwxyz",
+  );
+  expect(compactMenuBranchLabel("br/abcdefgha\u0302\u0309\u0301pqrstuvwxy")).toBe(
+    "br/abcdefgh…pqrstuvwxy",
+  );
+});

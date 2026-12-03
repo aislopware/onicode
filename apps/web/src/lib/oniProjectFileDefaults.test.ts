@@ -1,6 +1,8 @@
 import { EnvironmentId, type ProjectReadFileResult } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 const testState = await vi.hoisted(async () => {
   const { AsyncResult, Atom, AtomRegistry } = await import("effect/reactivity");
@@ -21,9 +23,8 @@ vi.mock("~/components/files/projectFilesQueryState", () => ({
     data: ProjectReadFileResult | null,
   ) => data,
 }));
-vi.mock("@onicode/client-runtime/state/runtime", () => ({ executeAtomQuery: vi.fn() }));
 
-import { peekOniProjectFile } from "./oniProjectFileDefaults";
+import { peekOniProjectFile, readOniProjectFile } from "./oniProjectFileDefaults";
 
 const environmentId = EnvironmentId.make("environment-project-file");
 const worktreeFile: ProjectReadFileResult = {
@@ -58,4 +59,44 @@ it("peeks a loaded onicode.json as current only while it is fresh and not refetc
     AsyncResult.success(worktreeFile, { timestamp: 0 }),
   );
   expect(peekOniProjectFile(environmentId, "/repo")?.current).toBe(false);
+});
+
+describe("readOniProjectFile", () => {
+  it.each([
+    [
+      "takes a refresh that finds no file",
+      AsyncResult.success({ ...worktreeFile, contents: "", exists: false }),
+      null,
+    ],
+    [
+      "keeps the last file when a refresh fails",
+      AsyncResult.failure<ProjectReadFileResult | null, never>(Cause.die("read failed"), {
+        previousSuccess: Option.some(AsyncResult.success(worktreeFile)),
+      }),
+      { defaultThreadEnvMode: "worktree" },
+    ],
+  ])("%s", async (_, settled, expected) => {
+    testState.registry.set(
+      testState.projectFile,
+      AsyncResult.waiting(AsyncResult.success(worktreeFile)),
+    );
+    const read = readOniProjectFile(environmentId, "/repo");
+    testState.registry.set(testState.projectFile, settled);
+    await expect(read).resolves.toEqual(expected);
+  });
+
+  it("keeps the last file when a refresh never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      testState.registry.set(
+        testState.projectFile,
+        AsyncResult.waiting(AsyncResult.success(worktreeFile)),
+      );
+      const read = readOniProjectFile(environmentId, "/repo");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(read).resolves.toEqual({ defaultThreadEnvMode: "worktree" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -19,6 +19,7 @@ import {
 } from "./composerFocusRedirect";
 import { composerShortcutCommands } from "./composerShortcuts";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
+import { isInSideChatPane } from "../../lib/sideChatPane";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
 type ChatShortcutHandler = (context: {
@@ -54,6 +55,11 @@ function trackPopupOwner(target: EventTarget | null) {
 }
 
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
+
+/** Whether a key event belongs to a side chat: pressed in its pane or in a composer popup it opened. */
+export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
+  return sideChatOwnerFor(target) !== null || isInSideChatPane(target);
+}
 
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
@@ -135,8 +141,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-    const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
-    if (isCloseOrToggle && document.querySelector(OPEN_LAYER) !== null) return;
+    const isBlockedByOpenLayer =
+      command === "rightPanel.close" ||
+      command === "rightPanel.toggle" ||
+      command === "terminal.toggle";
+    if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??

@@ -5978,3 +5978,73 @@ af3c88cc7a	take	clean take: preserved graphemeFloor in ComposerStashMenu.tsx
 ff26e6a632	take	adapted: kept canFastSettleDelegated in ThreadSettlementService.ts and omitted removed guest-link test
 e903c8517a	take	adapted: replaced app.t3.codes URL with formatThreadLink (oni-thread://v3), added desktop viewport, preserved 5-case upload-wait test in ChatView.browser.test.tsx
 a721f86336	take	test(client-runtime): approval text split test no longer times out on busy runners (#47062)
+3ea0fd1dd6	take	kept Onicode's OfficeArchive/TestArchive (fflate) and odfCommonStyles/addOdfStyles helpers while adopting paragraph-style mark lookup
+3f2afb0d7e	take	kept Onicode's peekOniProjectFile { projectFile, current } & refresh options; adopted upstream 5s REFRESH_WAIT_MS + lastRead fallback and extended oniProjectFileDefaults.test.ts
+e4b3586f72	take	renumbered migration 124 to 136_PullRequestThreadIndex; kept Onicode's getPullRequestLinkKeys (no includeArchived option) and aligned both getThreadsWithPullRequests and getPullRequestLinkKeys to walk migration 136's partial index
+6a13142fd7	take	fix(web): limit style invalidation during right-panel resize (#47013)
+699b871d75	take	kept Onicode's shared graphemeFloor/graphemeCeil in ThreadSearch.ts (already prevents flag/ZWJ splits); ported regression tests
+e7204fd4ce	take	fix(web): editing an attached image cancels a message waiting to send (#47054)
+71eadb564f	take	adapted bodyLines/startsDefinition context in incremental markdownChunks.ts
+7e2b094714	take	resolved adjacent test insertion conflict in wordsHast.test.ts
+f09ee99ad8	take	kept Onicode's OfficeArchive/TestArchive (odfCommonStyles + addOdfStyles) while loading styles for ODP previews
+8c1f751027	take	fix(search): persist recent thread open order across reloads and reconnects (#47069)
+c557dab67b	take	adopted isSideChatShortcutTarget with isInSideChatPane fallback so both Combobox popups and ARIA-owned controlled popovers resolve to the side chat; preserved all Onicode stash tests in useComposerStash.browser.test.tsx
+f55d915110	take	dropped OpenCode2Client.ts fillCompactionRecents hunk (unneeded on @opencode-ai/sdk ^1.19.6), adapted OpenCode2Client.test.ts compaction assertion to summary, and preserved msg_oni_ prefix in OpenCode2AdapterV2.test.ts
+cd2af94304	take	adapted ThreadRelationshipsControl.tsx preserving currentSubagentModel, relationshipPopup, and AgentElapsed environmentId while resolving childThread and provider driver
+c9cfe9e2c4	take	fix(web): chat terminal toggle shortcut ignores presses while a menu or dialog is open (#47079)
+cd8961e80d	take	kept Onicode's useComposerContextImport.ts (already checks countReservedAttachments unconditionally via pastedRestores); ported regression tests
+329a024b0e	take	kept Onicode's ZipPackage (fflate) and adapted openVsxThemes.browser.test.ts to use zipFixture and @noble/hashes/sha2.js instead of JSZip
+4ce01933e9	take	fix(server): over-limit messages from workflows are refused before they are stored (#47087)
+aa75b46f10	take	fix(web): reloaded drafts keep typed underscores (#47082)
+ea39e0a47d	take	kept Onicode's OfficeArchive/TestArchive and ODF continued-list logic while adopting superscript/subscript support
+68abffde90	take	fix(web): an upload named preview-annotation- no longer shows as an annotation's screenshot (#47081)
+4c08096996	take	fix(web): show contiguous TAR members as files (#47092)
+ce6587c9b4	take	fix(web): Gradle build script paths open at the line that follows them (#47088)
+74a0ccb817	take	fix(server): find unaccented messages with accented queries in scan mode (#47091)
+8d0fb4be8a	take	kept effect subpath imports (effect/Cause, effect/Schema) in UsageModelDialog.browser.test.tsx
+11193d8e6f	take	fix(shared): detect model option changes when repeated IDs change precedence (#47083)
+b6ac305e95	take	kept Onicode's shared graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts; ported combining-mark boundary tests (used 3-char br/ prefix to preserve exact cut indices)
+aa6c98f935	take	fix(web): assemble multi-segment JPEG ICC profiles by sequence number when detecting Display P3 (#47086)
+bf478ca81e	take	retargeted @pierre/diffs patch hunk from 1.7.0-beta.4 to 1.7.2 and regenerated pnpm-lock.yaml via vp i
+63f7006a05	take	fix(server): clip workflow source without adding a broken character (#47104)
+e9143bfe81	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
+75b8e0a3a8	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
+91c162cf0e	take	kept Onicode's shared graphemeCeil in ThreadSearch.ts; ported long-whitespace trailing emoji tests
+3e0efbd7e6	take	fix(client-runtime): preserve mark-unread and watermark retries when retrying failed opens (#47102)
+515b8c978f	skip	kept Onicode inline segmented ComposerPickerFooter (#809) with no nested PermissionsMenu popover (same divergence as #128)
+9968d94fe7	take	fix(web): terminal links open bash, PHP and Perl error paths at their line (#47119)
+c62790181d	take	aligned shortened setup command fallback to "sudo onicode browser setup" (no npx)
+946d88b47d	take	fix(mobile): honor SVG pixel dimensions with a leading plus or decimal point (#47098)
+f96d66dfdb	take	kept Onicode's 1.2.0-oni.34 enriched-markdown fork tarball (5 fork-only features; 1.2.0-oni.35 ready for Track B) and superior copiedComposerContextText; ported attachContextClipboard rich-HTML preservation, hasContextFragmentAttribute false-positive fix, ComposerPasteTest.kt, and parseEnrichedMarkdown.test-support.ts (dual-compat for oni.34 & oni.35+)
+f9ed85a897	take	kept Onicode's 4 providerInstallation.ts guards (FiberHandle interruption, deleted-instance entry check, Effect.ignoreCause isolation, requesting-instance priority) and all 3 Onicode tests while adopting lifetime antigravityInstallation.changes watcher; deduped driverScope in AntigravityDriver.ts, updated 3rd AntigravityInstallation mock in AntigravityDriver.test.ts and docs/user/providers-antigravity.md
+8aa5803e8f	take	fix(server): preserve literal replacement characters in clipped tool diffs (#47108)
+8e77ecedef	take	fix(server): daemons a Codex thread starts end when its app-server exits (#47123)
+2b2bc06316	take	fix(desktop): SnapShot setup ignores slash-dashed Niri include paths (#47117)
+c4d445b8c2	take	preserved Onicode's RefreshAllPass/rebuildMissing/probeUnprobed in ProviderRegistry.ts layered with cacheGenerationRef; kept desktop-only SidebarUpdatePill.tsx (no isElectron) and UpdateEverythingDialog.tsx props (no title/notes/disabledReason/busy/confirmLabel); provider-grok already deleted in Wave 1
+54380745e8	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
+a681dd5d20	take	kept onKeyDown={requestContextMenuOnMenuKey} alongside onAuxClick on <a> render path in MarkdownFileLink.tsx
+1eaa6e76aa	take	kept Onicode's wordProperty and deferred text-box heading loop in documentTextWorker.ts while gating XHTML headings via hasXhtmlHeadingText; combined EPUB heading tests and kept Onicode's floating text-box heading deferral expectation for ODT Revenue table
+be3cc6c193	take	fix(web): expanded tool lists no longer crash the thread at fractional zoom (#47145)
+c0d2c4d040	take	fix(web): terminal URLs inside brackets drop their closing Markdown emphasis (#47133)
+3c17dbfacd	take	preserved overscroll-contain and spoken languages context in VoiceSettingsPanel.tsx; took new keyboard-open scenario
+909eeee779	skip	not applicable in Onicode: DesktopUpdates.ts:1108 has no releaseNotesOfOfferedVersion nightly/GitHub-feed filter and already passes info.releaseNotes directly for managed update mirrors
+63c054ed3c	take	fix(server): failed Antigravity edits keep the tool's error (#47152)
+5cac91c4a6	take	preserved excludePaths in captureScopeBaselineLocked when adding lock-free skipBaselineAfterRepeatedTimeouts fast path
+bbde8dc3c2	take	fix(web): use plus for project new-thread buttons (#44842)
+3f6d0dd3a7	take	fix(desktop): capture inline favicons with percent-encoded base64 (#47137)
+0b591c77e5	take	mocked Onicode's readProjects, readThreadShell, appAtomRegistry, and environmentPresentations.serverConfigsAtom in openIssueLink.test.ts
+c3faadd76b	take	preserved Onicode's threadTitleText, 2-arg connectionTone, and onSteerNextQueued in ThreadRouteScreen.tsx
+b0ba1b7963	take	preserved Onicode's Option.isSome React Compiler memoization, threadTitleText, 2-arg connectionTone, and onSteerNextQueued in ThreadRouteScreen.tsx; merged key 2efbbd9bb89efd31 across all 11 mobile locales
+d089b47919	take	preserved Onicode's extra state imports in ThreadComposer.tsx and fuller prose in docs/user/composer.md while adding project folder @-mention docs
+2f3b4e0d6b	take	passed displayedPlan.markdown in ProposedPlanCard.tsx; dropped duplicate markdownStyles in ThreadFeed.tsx; kept itemizedFeedRunIds alongside threadFeedEntryMatchesSource in threadActivity.ts; preserved fuller composer.md prose
+cd9cda589b	take	replaced missing MoveUpRightIcon with ArrowUpRightIcon, kept @onicode/shared/annotationStroke and annotatedImageType (dropped unused annotatedFileName) in ImageAnnotationOverlay.tsx; adapted ZoomableImage.tsx to Onicode's bounds + zoomableImageFit; merged 4 web i18n keys across all 11 locales
+8f21b05b34	take	resolved test insertion conflict in CodexAdapterV2.test.ts
+90e07c699e	take	fix(mobile): stop large reviews freezing when a file is folded (#47128)
+59af88ffcb	take	kept Onicode's already-wrapped handleThreadClick = useStableCallback(...) in Sidebar.tsx (no double-wrap); wrapped attemptSettle in attemptSettleStable; dropped duplicate I18nProvider import in Sidebar.browser.test.tsx
+c27ae19937	take	fix(mobile): keep image filenames when Android shares a photo with another file (#47147)
+fb9f6d004c	take	kept Onicode's colorPrimaries/items/pitm helpers alongside upstream's paddingBytes in imageCompression.test.ts
+c57dd425b0	take	fix(forgejo): issue detail opens on the newest comments (#47143)
+7d25181413	take	preserved noteDepth === undefined guard on RTF \page alongside \pagebb in extendedDocumentPreview.ts
+4453c5a11e	take	fix(desktop): removing a SnapShot shortcut leaves compact Niri configs valid (#47134)
+a45c42d4b3	take	swapped new JSZip().file(...) to new TestArchive().set(...) in FilePreviewPanel.test.ts
+1e6e7d745a	take	preserved useLocation import alongside Effect and AtomRegistry in ReopenClosedViewShortcut.tsx

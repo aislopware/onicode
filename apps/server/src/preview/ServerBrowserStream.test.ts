@@ -409,7 +409,16 @@ it.effect.each([
     }),
     need: "libraries",
   },
-])("tells viewers the command that sets up the host ($need)", ({ error, need }) =>
+  {
+    error: new PreviewBrowserHost.PreviewBrowserLibrariesError({
+      setupCommand:
+        "sudo /home/a-long-username/.local/share/onicode/bin/onicode browser setup --base-dir /home/a-long-username/.onicode",
+      libraries: ["libnss3.so"],
+    }),
+    need: "libraries",
+    command: "sudo onicode browser setup",
+  },
+])("tells viewers the command that sets up the host ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
@@ -433,11 +442,13 @@ it.effect.each([
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const closed = Promise.withResolvers<{ code: number; reason: string }>();
+    const messages: string[] = [];
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const socket = new WebSocket(
           `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
         );
+        socket.addEventListener("message", (event) => messages.push(String(event.data)));
         socket.addEventListener("close", (event) =>
           closed.resolve({ code: event.code, reason: event.reason }),
         );
@@ -449,7 +460,10 @@ it.effect.each([
     expect(code).toBe(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE);
     expect(yield* decodeHostSetup(reason)).toEqual({
       need,
-      command: "sudo onicode browser setup",
+      command: command ?? "sudo onicode browser setup",
     });
+    expect(messages.map((message) => JSON.parse(message))).toEqual([
+      { type: "hostSetup", need, command: error.setupCommand },
+    ]);
   }),
 );
