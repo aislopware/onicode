@@ -5810,3 +5810,4 @@ b21923b3b8	skip	kept Onicode's inline segmented ComposerPickerFooter (#809): no 
 a5a39fa840	take	omitted ChatView.browser.test.tsx hunk because Onicode already imports ~/index.css globally and sets page.viewport(1400, 900) in that test
 36983d658e	take	stripped removed env.ts/isElectron and WorkflowPane electron prop from WorkflowRunsView.tsx and WorkflowsPage.tsx; adapted await desktop() in WorkflowRunsView.browser.test.tsx; regenerated and synced 2 web i18n keys across all 11 locales
 3ff55a4e30	take	kept Onicode's shared restoreMarkdownLinkRuns delegation and ended trailing-backslash escape in markdownAnchor; added &amp; destination escaping and bare-URL entity guard in markdown-clipboard.ts
+3ed86fdbe6	take	clean port
