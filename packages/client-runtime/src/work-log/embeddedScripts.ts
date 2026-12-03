@@ -142,6 +142,8 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--env-file",
       "--env-file-if-exists",
       "--experimental-loader",
+      "--title",
+      "--inspect-port",
     ]),
     stdin: "without-script-file",
   },
