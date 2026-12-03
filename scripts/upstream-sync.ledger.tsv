@@ -6296,3 +6296,4 @@ e36111b64a	take	fix(server): non-directory or unsearchable cwd fails to spawn as
 26e8ab6fa9	skip	T3 hosted docs publishing via Blume (apps/docs, apps/marketing, T3-branded images and app.t3.codes/T3 Connect references)
 530f0ed423	take	fix(client-runtime): highlight fish -c scripts after value-taking options (#47743)
 8fc71a2eec	take	fix(web): keep standalone tool rows expanded across thread switches (#47746)
+f94cd88464	take	fix(server): a scheduled task no longer fires several times for one slot when the clock steps back (#47722)
