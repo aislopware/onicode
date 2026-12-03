@@ -6055,3 +6055,4 @@ b4b58d231c	take	ported GT v12 upgrade; dropped Onicode-versioned GT patches, ada
 cd6d356e9e	take	merged codeRanges(unclosed) preserving oni-context: scheme and per-mode cache in composerContextReferences.ts
 2372ad71fa	take	fix(server): restore missing worktrees before queueing auto fresh-context or output-schema sends (#47169)
 06d024e5be	take	merged useChatShortcuts.browser.test.tsx keeping Onicode side-chat context test and @onicode imports
+7a32a31930	take	fix(shared): match dotted capital I in PR composer suggestions (#47162)
