@@ -151,6 +151,11 @@ describe("link round trips", () => {
     expect(promptLinkAppPath("onicode://app/index.html")).toBeNull();
   });
 
+  it("normalizes a trailing slash on hosted new-thread prompt links", () => {
+    const web = "https://box.tailnet.ts.net";
+    expect(promptLinkAppPath(`${web}/new/?prompt=hi`, web)).toBe("/new?prompt=hi");
+  });
+
   it("maps links in browsers without URL.canParse, such as Safari before 17", () => {
     const canParse = URL.canParse;
     Reflect.deleteProperty(URL, "canParse");
