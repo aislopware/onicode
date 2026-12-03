@@ -1368,7 +1368,7 @@ function scanMarkdown(
       pieceLines = 0;
       chars = 0;
       closes = null;
-      listCodeIndent = 0;
+      blockIndent = 0;
       openedStandaloneBlock = false;
       listContentIndent = Infinity;
       nestedListIndents.length = 0;
