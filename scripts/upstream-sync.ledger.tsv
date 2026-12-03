@@ -5959,3 +5959,4 @@ c6f3ce5a45	take	adapted: kept Onicode remainingRestoreSlots/countHeldComposerSlo
 a14352667e	take	adapted: kept thread/questionWork handling in useComposerContextImport.ts, updated Onicode stubs to { committedIds }
 181bd02092	take	adapted: renumbered migration 123_WorkflowRunTagIndex -> 135_WorkflowRunTagIndex in Migrations.ts, reconcileV2PreviewMigration.test.ts, and workflow tests
 84b81a0da4	take	fix(metrics): fail server startup waits as soon as the server exits (#46978)
+b33c330829	skip	already applied in #279 port (addComposerFilesToDraft stub updated to { committedIds: [] })
