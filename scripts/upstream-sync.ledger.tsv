@@ -5696,3 +5696,4 @@ e5384f2bb1	take	adopted upstream over Onicode's local mobile draft ref guard: sh
 ba71e5c41b	take	test(server): keep the workflow folder-recovery test off real I/O (#46429)
 85a49ec6ef	take	fix(web): keep search input focus when clicking content search option toggles (#46417)
 8d8409ed5e	take	adapted: kept Onicode's ./pastedMarkdownLinks export in packages/shared/package.json, kept markdownWithFootnotes wrapper in apps/mobile/src/lib/markdownDocument.ts, and kept Onicode's footnote/CJK tests without non-existent markdownWithTextDirection
+cb97e2dc08	take	kept Onicode's shared pastedMarkdownLinks.ts split: added HTML character reference escaping to INLINE_MARKDOWN in packages/shared/src/pastedMarkdownLinks.ts instead of apps/web/src/markdown-clipboard.ts
