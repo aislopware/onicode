@@ -6043,3 +6043,4 @@ cd9cda589b	take	replaced missing MoveUpRightIcon with ArrowUpRightIcon, kept @on
 59af88ffcb	take	kept Onicode's already-wrapped handleThreadClick = useStableCallback(...) in Sidebar.tsx (no double-wrap); wrapped attemptSettle in attemptSettleStable; dropped duplicate I18nProvider import in Sidebar.browser.test.tsx
 c27ae19937	take	fix(mobile): keep image filenames when Android shares a photo with another file (#47147)
 fb9f6d004c	take	kept Onicode's colorPrimaries/items/pitm helpers alongside upstream's paddingBytes in imageCompression.test.ts
+c57dd425b0	take	fix(forgejo): issue detail opens on the newest comments (#47143)
