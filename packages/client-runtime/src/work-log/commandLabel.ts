@@ -723,6 +723,7 @@ type ShellCommandSplit = {
 type Heredoc = {
   readonly delimiter: string;
   readonly stripTabs: boolean;
+  readonly quoted: boolean;
 };
 
 type ShellSeparator = {
@@ -762,6 +763,7 @@ function readHeredocDelimiter(
   let delimiter = "";
   let quote: '"' | "'" | null = null;
   let escaping = false;
+  let quoted = false;
   for (; index < command.length; index += 1) {
     const character = command[index]!;
     if (escaping) {
@@ -771,6 +773,7 @@ function readHeredocDelimiter(
     }
     if (character === "\\" && quote !== "'") {
       escaping = true;
+      quoted = true;
       continue;
     }
     if (quote !== null) {
@@ -780,6 +783,7 @@ function readHeredocDelimiter(
     }
     if (character === '"' || character === "'") {
       quote = character;
+      quoted = true;
       continue;
     }
     if (/\s/u.test(character) || ";&|<>()".includes(character)) break;
@@ -787,7 +791,7 @@ function readHeredocDelimiter(
   }
 
   if (index === wordStart || quote !== null || escaping) return null;
-  return { heredoc: { delimiter, stripTabs }, end: index };
+  return { heredoc: { delimiter, stripTabs, quoted }, end: index };
 }
 
 function heredocBodyEnd(
@@ -798,16 +802,23 @@ function heredocBodyEnd(
   let cursor = start;
   for (const heredoc of heredocs) {
     let foundDelimiter = false;
+    let continued = "";
     while (cursor <= command.length) {
       const newlineIndex = command.indexOf("\n", cursor);
       const lineEnd = newlineIndex === -1 ? command.length : newlineIndex;
-      const line = command.slice(cursor, lineEnd).replace(/\r$/u, "");
+      const rawLine = command.slice(cursor, lineEnd);
+      // Shells drop a backslash-newline in an unquoted body, so a physical line alone
+      // does not end it. bash and zsh match the joined line and dash does not, so a
+      // delimiter formed across a continuation leaves the body end unknown.
+      const line = continued + rawLine.replace(/\r$/u, "");
       const comparableLine = heredoc.stripTabs ? line.replace(/^\t+/u, "") : line;
       cursor = newlineIndex === -1 ? command.length : newlineIndex + 1;
       if (comparableLine === heredoc.delimiter) {
+        if (continued !== "") return null;
         foundDelimiter = true;
         break;
       }
+      continued = !heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/u.test(rawLine) ? line.slice(0, -1) : "";
       if (newlineIndex === -1) break;
     }
     if (!foundDelimiter) return null;
