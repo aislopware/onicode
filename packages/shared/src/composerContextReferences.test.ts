@@ -25,7 +25,7 @@ import {
   toComposerContextId,
   toKindScopedComposerContextId,
 } from "./composerContextReferences.ts";
-import { hostedThreadLink } from "./threadLinks.ts";
+import { formatThreadLink } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -723,7 +723,7 @@ describe("threadLinkContextReferences", () => {
     const first = thread("env-1", "import:codex:session-1");
     const second = thread("env-2", first.threadId);
     const pasted = threadLinkContextReferences(
-      [hostedThreadLink(first), hostedThreadLink(second)].join("\n"),
+      [formatThreadLink(first), formatThreadLink(second)].join("\n"),
       [],
       ({ environmentId }) => (environmentId === first.environmentId ? "First copy" : "Second copy"),
     );
@@ -738,7 +738,7 @@ describe("threadLinkContextReferences", () => {
 
   it("keeps a chip whose own id is another pasted thread's fallback id", () => {
     const paste = (refs: ReadonlyArray<ReturnType<typeof thread>>) => {
-      const links = refs.map((ref) => hostedThreadLink(ref)).join("\n");
+      const links = refs.map((ref) => formatThreadLink(ref)).join("\n");
       const { text, records } = threadLinkContextReferences(links, [], () => "Title");
       return collectComposerContextReferences(text).map(({ contextId }) => {
         const record = records.find((record) => record.contextId === contextId)!;
