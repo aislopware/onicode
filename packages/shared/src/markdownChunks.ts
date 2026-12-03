@@ -1133,7 +1133,11 @@ function scanMarkdown(
             ? continued.slice(fenceIndent)
             : "";
         const listCloser =
-          fenceIndent && FENCE_OPEN.test(fenceContent) ? blockCloser(fenceContent) : null;
+          fenceIndent &&
+          (FENCE_OPEN.test(fenceContent) ||
+            SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent)))
+            ? blockCloser(fenceContent)
+            : null;
         const indentedListCode: boolean =
           contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
         // Indented code has no closing marker. Reprocess the first dedented line outside it.

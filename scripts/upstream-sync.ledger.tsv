@@ -5929,3 +5929,4 @@ e0064f8603	take	fix(web): clicking a cell cancels a spreadsheet jump still in pr
 b5c30ad04a	take	fix(web): closing an editor during a failing autosave retries the draft (#46896)
 364693baa4	take	fix(shared): count Cypress cy files as tests in diffs (#46923)
 891bf1afa3	take	preserved Onicode's pointer-highlight test, longItems, and Unicode ellipsis in ComposerCommandMenu.browser.test.tsx
+2860af130a	take	ported listCloser raw-HTML check onto Onicode's incremental splitMarkdownBlocks and added trailing newlines for streaming splitMarkdown in markdownChunks.test.ts
