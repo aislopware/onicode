@@ -12,7 +12,7 @@ import { focusRequestedPermission, useComposerMenuProps } from "./composerEventS
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import { resolveRuntimeModeOption, runtimeModeConfig } from "./runtimeModeConfig";
+import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
   RuntimeModeLimitsTargetContext,

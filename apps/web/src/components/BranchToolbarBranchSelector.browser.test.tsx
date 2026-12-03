@@ -168,7 +168,7 @@ it("closes an open menu when the branch picker shortcut opens and keeps an open 
   await using screen = await render(<MenuAndBranchPicker />);
   await userEvent.click(screen.getByRole("button", { name: "Actions" }));
   const item = page.getByRole("menuitem", { name: "Rename" });
-  const searchInput = page.getByPlaceholder("Search refs...");
+  const searchInput = page.getByPlaceholder("Search refs…");
   await expect.element(item).toBeVisible();
 
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");

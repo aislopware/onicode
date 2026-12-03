@@ -344,7 +344,7 @@ it.each([
   state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
   const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
   state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
-  state.project = { ...state.project, trackedFolders: [{}] };
+  state.project = { ...state.project, trackedFolders: [{ path: repository, name: "api" }] };
   state.taskFolder = Atom.make(
     AsyncResult.success({
       taskFolder: {

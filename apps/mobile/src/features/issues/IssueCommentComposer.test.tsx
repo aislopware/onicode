@@ -69,6 +69,12 @@ vi.mock("../voice-input/ComposerDictationControl", () => {
     ComposerDictationStartAction: Empty,
     ComposerDictationStatus: Empty,
     ComposerDictationToolbar: Pass,
+    useDictationAccessibilityFocus: () => ({
+      startRef: { current: null },
+      finishRef: { current: null },
+      focusStart: () => {},
+      focusFinish: () => {},
+    }),
   };
 });
 vi.mock("../voice-input/useVoiceInputController", () => ({

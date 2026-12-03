@@ -188,6 +188,7 @@ const GOAL_STATUS_TEXT = msg({ context: "thread status, working toward a goal" }
 const WAITING_STATUS_TEXT = msg({ context: "thread status" })`Waiting`;
 const WORKING_STATUS_TEXT = msg({ context: "thread status" })`Working`;
 const WOKE_TEXT = msg({ context: "thread came back from snooze" })`Woke`;
+const WAITING_TO_SYNC_TEXT = msg("Waiting to sync");
 // One element for every row; T still resolves the language when it renders.
 const SENDS_ON_RECONNECT = <T>Sends on reconnect</T>;
 
@@ -999,7 +1000,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const isRegeneratingTitle = thread.titleRegeneration != null;
   // List items keep marked text so they stay the same objects across a language switch.
-  const timeLabel = pendingSync ? gt`Waiting to sync` : props.timeLabel && m(props.timeLabel);
+  const timeLabel = pendingSync ? m(WAITING_TO_SYNC_TEXT) : props.timeLabel && m(props.timeLabel);
   const snoozeWakeLabelText =
     props.snoozeWakeLabelText === undefined ? undefined : m(props.snoozeWakeLabelText);
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);

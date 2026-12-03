@@ -879,7 +879,7 @@ it("shows the saved project name again after an empty name is rejected", async (
 
 it("returns focus to Add folder after submitting a tracked folder with Enter", async () => {
   setup();
-  state.projects = [state.projects[0]!];
+  state.projects = [{ ...state.projects[0]!, trackedFolders: [] }];
   await grant(
     primaryId,
     AsyncResult.success(session([AuthOrchestrationOperateScope, AuthFilesystemReadScope])),

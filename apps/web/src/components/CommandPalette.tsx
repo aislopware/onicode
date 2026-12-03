@@ -3483,7 +3483,10 @@ function OpenCommandPaletteDialog(props: {
           if (isCloneDestinationStep) {
             void submitAddProjectCloneFlow(resolvedAddProjectPath);
           } else {
-            void submitBrowseFolder(resolvedAddProjectPath, browsedProjectFolder.path !== undefined);
+            void submitBrowseFolder(
+              resolvedAddProjectPath,
+              browsedProjectFolder.path !== undefined,
+            );
           }
         }}
       />

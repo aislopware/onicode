@@ -476,6 +476,7 @@ it("saves the effort chosen in the picker over the previously remembered effort"
         displayName: "Codex",
         enabled: true,
         installed: true,
+        status: "ready",
         auth: { status: "authenticated" },
         models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
       },

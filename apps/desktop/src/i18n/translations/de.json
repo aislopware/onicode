@@ -4,47 +4,26 @@
   "0d4569fb5cff90e0": "Nach einer neueren Version wird gesucht…",
   "be924a534cb8ecc5": [
     "Version ",
-    [
-      "version"
-    ],
+    ["version"],
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
-  "72dea87608e4858d": [
-    "Auf ",
-    [
-      "version"
-    ],
-    " aktualisieren"
-  ],
+  "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
   "970177486355d2bb": [
-    [
-      "version"
-    ],
+    ["version"],
     " wird heruntergeladen. Onicode startet neu, wenn der Download fertig ist."
   ],
   "f3d14c5d0a733228": [
-    [
-      "version"
-    ],
+    ["version"],
     " wird heruntergeladen (",
-    [
-      "percent"
-    ],
+    ["percent"],
     " %). Onicode startet neu, wenn der Download fertig ist."
   ],
   "bf2b26aeee1552f1": [
     "Version ",
-    [
-      "version"
-    ],
+    ["version"],
     " lief auf diesem Computer korrekt. Lade sie herunter und installiere sie, um zurückzuwechseln."
   ],
-  "518893f91e445430": [
-    [
-      "version"
-    ],
-    " herunterladen"
-  ],
+  "518893f91e445430": [["version"], " herunterladen"],
   "60372d4553a730fd": "Hol dir eine andere Version von der Release-Seite.",
   "c53bda742e62e95f": "Releases öffnen",
   "c81302b093142747": "Die verwaltete Richtlinie deiner Organisation hat den Start von Onicode verhindert. Sende die folgenden Details an deinen IT-Administrator.",
@@ -54,13 +33,9 @@
   "8ac85f6f6b935f15": "Der Server hat keine Ausgabe geschrieben.",
   "726de9c1599df183": [
     "Version ",
-    [
-      "version"
-    ],
+    ["version"],
     ". Onicode versucht es im Hintergrund erneut. Logs: ",
-    [
-      "logDir"
-    ]
+    ["logDir"]
   ],
   "4f12f349194f1c68": "Das WSL-Backend ist weiterhin nicht verfügbar",
   "3427604c2e7dd385": "Onicode verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
@@ -69,54 +44,34 @@
   "1e370129c7274934": "Ein anderer Onicode-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `onicode update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `onicode service uninstall` aus und installiere ihn optional mit `onicode service install` aus einer aktuellen CLI neu. Verwende `npx onicode@latest`, wenn `onicode` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem Onicode-Home des Dienstes. Öffne Onicode dann erneut. Du kannst auch ein separates ONICODE_HOME setzen und mit dem laufenden Server koppeln.",
   "ee6d4e12581b4f9b": [
     "Der Onicode-Hintergrunddienst verwendet dieses Onicode-Home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", Port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", Version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). Stoppe ihn mit `onicode service uninstall` und übergib dabei `--base-dir` mit diesem Onicode-Home, und öffne Onicode dann erneut. Du kannst auch ein separates ONICODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "1d0190acb2c1d240": [
     "Der Onicode-Hintergrunddienst verwendet dieses Onicode-Home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", Port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). Stoppe ihn mit `onicode service uninstall` und übergib dabei `--base-dir` mit diesem Onicode-Home, und öffne Onicode dann erneut. Du kannst auch ein separates ONICODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "f03554c441c995b1": [
     "Ein anderer Onicode-Server (zum Beispiel `onicode serve` oder einer, der über SSH gestartet wurde) verwendet dieses Onicode-Home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", Port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", Version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). Wenn eine Onicode-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne Onicode erneut. Du kannst auch ein separates ONICODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "4465df00941429aa": [
     "Ein anderer Onicode-Server (zum Beispiel `onicode serve` oder einer, der über SSH gestartet wurde) verwendet dieses Onicode-Home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", Port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). Wenn eine Onicode-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne Onicode erneut. Du kannst auch ein separates ONICODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "90ccaf218f2b1927": "Bildschirmaufnahme einrichten",
@@ -129,138 +84,44 @@
   "8930286b4c6e67d8": "Keine vertrauenswürdige Stelle hat dieses Zertifikat ausgestellt.",
   "fafa28a9a0c86ad8": "Dieses Zertifikat gilt nicht für diese Adresse.",
   "534feb3050ddeb82": "Dieses Zertifikat ist abgelaufen oder noch nicht gültig.",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " möchte deine Kamera und dein Mikrofon verwenden"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " möchte dein Mikrofon verwenden"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " möchte deine Kamera verwenden"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " möchte deine Kamera und dein Mikrofon verwenden"],
+  "b1ae3d5ae4066f18": [["origin"], " möchte dein Mikrofon verwenden"],
+  "fae6dfa023d0a4a4": [["origin"], " möchte deine Kamera verwenden"],
   "a769ddf98594c8a1": "macOS hat Onicode den Zugriff auf deine Kamera und dein Mikrofon verweigert",
   "4b852be44e0cfc36": "macOS hat Onicode den Zugriff auf dein Mikrofon verweigert",
   "73de92b89abba786": "macOS hat Onicode den Zugriff auf deine Kamera verweigert",
   "c345d00924a92be1": "Öffnen",
   "744985ab3a0d1e4e": "Abbrechen",
-  "7fbe6d61df6b59b8": [
-    "Diesen ",
-    [
-      "protocol"
-    ],
-    "-Link öffnen?"
-  ],
-  "e2bde7802b0fb8b2": [
-    "Eine Seite im Browser möchte eine andere Anwendung öffnen:\n\n",
-    [
-      "url"
-    ]
-  ],
+  "7fbe6d61df6b59b8": ["Diesen ", ["protocol"], "-Link öffnen?"],
+  "e2bde7802b0fb8b2": ["Eine Seite im Browser möchte eine andere Anwendung öffnen:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Vertrauen und merken",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " hat ein nicht vertrauenswürdiges Zertifikat"
-  ],
-  "cf80c5ce72c27154": [
-    "Ausgestellt für: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "Ausgestellt von: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "Gültig: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "Fingerabdruck: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " hat ein nicht vertrauenswürdiges Zertifikat"],
+  "cf80c5ce72c27154": ["Ausgestellt für: ", ["name"]],
+  "b6276c40af82225c": ["Ausgestellt von: ", ["name"]],
+  "d6aea91e5a2a33c0": ["Gültig: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["Fingerabdruck: ", ["fingerprint"]],
   "adb80c5e0028772a": "Vertraue ihm nur, wenn du weißt, dass dieses Zertifikat zur Website gehört. Beim Löschen der Cookies dieses Browserprofils wird es vergessen.",
-  "08b5d738539b7463": [
-    "Dem Zertifikat für ",
-    [
-      "host"
-    ],
-    " konnte nicht vertraut werden"
-  ],
+  "08b5d738539b7463": ["Dem Zertifikat für ", ["host"], " konnte nicht vertraut werden"],
   "ff2606f89ab9d850": "Onicode konnte diese Genehmigung nicht speichern, daher bleibt die Seite blockiert. Prüfe, ob die Festplatte voll ist und ob ihr Datenordner beschreibbar ist, und versuche es dann erneut.",
   "68efd8afc5acda41": "Erlauben",
   "b99b41c2bbd45a69": "Blockieren",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " möchte deinen Standort erfahren"
-  ],
-  "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
-    " möchte in die Zwischenablage kopierte Texte und Bilder sehen"
-  ],
+  "50f30c68d9047924": [["origin"], " möchte deinen Standort erfahren"],
+  "d2531b5fc19c58b3": [["origin"], " möchte in die Zwischenablage kopierte Texte und Bilder sehen"],
   "e65bbe9fcd576a10": "OK",
   "4afdfa3989d77100": "Erlaube Onicode unter Systemeinstellungen › Datenschutz & Sicherheit und starte Onicode dann neu.",
-  "2605288cfd106cc8": [
-    "Vorschau · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["Vorschau · ", ["title"]],
   "5fc83e63e028cfed": "Browservorschau",
   "9a977b37cce7d9ea": "Unbenannter Passkey",
   "8cfcc2b2943aae3e": "Passkey auswählen",
   "401d077e95c45668": "Du bist auf dem neuesten Stand!",
-  "62afed319e2b9cca": [
-    "Onicode ",
-    [
-      "version"
-    ],
-    " ist derzeit die neueste verfügbare Version."
-  ],
+  "62afed319e2b9cca": ["Onicode ", ["version"], " ist derzeit die neueste verfügbare Version."],
   "6b1b0f96f8c91702": "Update wird heruntergeladen",
   "102f06fa72ce4814": "Eine neue Version von Onicode wird heruntergeladen.",
-  "20612f3f8f6ece4d": [
-    "Onicode ",
-    [
-      "version"
-    ],
-    " wird heruntergeladen."
-  ],
+  "20612f3f8f6ece4d": ["Onicode ", ["version"], " wird heruntergeladen."],
   "4517cfd4ed8eeb41": "Onicode bittet dich um einen Neustart, sobald sie bereit ist.",
   "e53efea34895f488": "Update bereit",
   "937f64587c5d0f06": "Eine neue Version von Onicode ist bereit zur Installation.",
-  "213db6e91c622b11": [
-    "Onicode ",
-    [
-      "version"
-    ],
-    " ist bereit zur Installation."
-  ],
+  "213db6e91c622b11": ["Onicode ", ["version"], " ist bereit zur Installation."],
   "f761e2921bd88c18": "Onicode startet neu, um sie zu installieren. Deine Threads und Entwürfe sind gespeichert.",
   "2a756fa33474e953": "Neu starten",
   "e821adbeb7085e2f": "Später",
@@ -269,29 +130,14 @@
   "1f5f812f6dfbddce": "Ein unbekannter Fehler ist aufgetreten. Bitte versuche es später erneut.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "f50c240922fc42a6": "Automatische Updates sind derzeit nicht verfügbar.",
-  "461d2709ee66419a": [
-    "Über ",
-    [
-      "appName"
-    ]
-  ],
+  "461d2709ee66419a": ["Über ", ["appName"]],
   "e712630fd31d1a06": "Nach Updates suchen…",
   "7bf6e8a418fd6de9": "Einstellungen…",
   "4a68edd86ac8138e": "Dienste",
-  "ea5807311cde5ccb": [
-    [
-      "appName"
-    ],
-    " ausblenden"
-  ],
+  "ea5807311cde5ccb": [["appName"], " ausblenden"],
   "ed6261c81e85b1be": "Andere ausblenden",
   "683ee862a8f20cb3": "Alle einblenden",
-  "3b81d07d6c446645": [
-    [
-      "appName"
-    ],
-    " beenden"
-  ],
+  "3b81d07d6c446645": [["appName"], " beenden"],
   "0d91c5bf1f88e860": "Datei",
   "3d4f5cfdfbc1ee83": "Entwicklertools schließen",
   "2fc9e196cf9b50a6": "Fenster schließen",

@@ -493,7 +493,8 @@ function ThemeImportBody({
             type="file"
           />
         );
-        const chooseButton = (label = gt`Choose files`) => (
+        const defaultChooseLabel = gt`Choose files`;
+        const chooseButton = (label = defaultChooseLabel) => (
           <Button disabled={isReading} size="sm" variant="outline" onClick={openFilePicker}>
             <DownloadIcon />
             {isReading ? gt`Reading…` : label}

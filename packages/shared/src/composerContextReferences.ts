@@ -180,11 +180,7 @@ let lastFenceRanges: ReadonlyArray<CodeRange> = [];
 let lastInlineUnclosedText: string | undefined;
 let lastInlineUnclosedRanges: ReadonlyArray<CodeRange> = [];
 
-function codeRanges(
-  markdown: string,
-  inline = false,
-  unclosed = false,
-): ReadonlyArray<CodeRange> {
+function codeRanges(markdown: string, inline = false, unclosed = false): ReadonlyArray<CodeRange> {
   if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return [];
   if (inline && unclosed) {
     if (markdown === lastInlineUnclosedText) return lastInlineUnclosedRanges;
