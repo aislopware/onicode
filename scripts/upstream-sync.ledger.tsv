@@ -5902,3 +5902,4 @@ acef1605fc	take	fix(web): find the shared voice dictionary by its Japanese label
 506bc367cd	take	kept threadHandoff overlay retention and test; dropped guestShareDialogState (guest shares removed in Onicode)
 4374266d29	take	fix(web): keep Shift+Arrow text selection working while the prompt stash is open (#46860)
 802a311074	take	preserved Onicode's 3 extra stash tests and used stashInput(target, promptRef) in useComposerStash.browser.test.tsx
+8a165fa452	take	kept Onicode's event-driven watchDirectoryPath (watchDirectoryReplacements.ts) over upstream's 1s Stream.tick polling loop (matching ca38eab688); took upstream's intermediate-link test
