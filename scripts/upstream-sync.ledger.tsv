@@ -6023,3 +6023,4 @@ f9ed85a897	take	kept Onicode's 4 providerInstallation.ts guards (FiberHandle int
 c4d445b8c2	take	preserved Onicode's RefreshAllPass/rebuildMissing/probeUnprobed in ProviderRegistry.ts layered with cacheGenerationRef; kept desktop-only SidebarUpdatePill.tsx (no isElectron) and UpdateEverythingDialog.tsx props (no title/notes/disabledReason/busy/confirmLabel); provider-grok already deleted in Wave 1
 54380745e8	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
 a681dd5d20	take	kept onKeyDown={requestContextMenuOnMenuKey} alongside onAuxClick on <a> render path in MarkdownFileLink.tsx
+1eaa6e76aa	take	kept Onicode's wordProperty and deferred text-box heading loop in documentTextWorker.ts while gating XHTML headings via hasXhtmlHeadingText; combined EPUB heading tests and kept Onicode's floating text-box heading deferral expectation for ODT Revenue table

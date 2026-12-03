@@ -1128,6 +1128,16 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   };
 }
 
+function hasXhtmlHeadingText(node: XmlNode): boolean {
+  const visible = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+  return text(node).some((part) => {
+    if (typeof part === "string") return visible.test(part);
+    return (
+      typeof part === "object" && "imageDescription" in part && visible.test(part.imageDescription)
+    );
+  });
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.imageDescription !== undefined) {
@@ -1148,17 +1158,21 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
       // Only the paragraph's own properties: not a text box's, nor a tracked change's old style.
       const properties = wordProperty(child, "pPr");
       const style = wordProperty(properties, "pStyle");
+      const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
           ? Number(child.attrs["outline-level"]) || 1
-          : /^h[1-6]$/.test(child.name)
+          : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
       // Word puts an anchored text box first, so the marker waits for the paragraph's own text;
       // whitespace before that text keeps only its line breaks, ahead of the marker.
-      let marker = level ? `${"#".repeat(Math.min(6, level))} ` : "";
+      let marker =
+        level && (!xhtmlHeading || hasXhtmlHeadingText(child))
+          ? `${"#".repeat(Math.min(6, level))} `
+          : "";
       let breaks = "";
       const line: Line = { open: false, boxes: 0, afterBox: false };
       for (let part of text(child, line)) {
