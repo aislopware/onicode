@@ -6923,6 +6923,7 @@
   "f6d18335a8487ec9": "Impossible de copier le lien de la {term, select, mr {merge request} cr {demande de modification} other {pull request}} dans le presse-papiers.",
   "cde5898c2d720e4d": "Rechercher des pull requests, ou label:bug",
   "0e7bc29c7ba8e55d": "Sélectionnez d’abord une pull request",
+  "c6400a503a47e986": "Ignoré dans la recherche : {qualifiers}. Utilisez {example} pour les libellés correspondants.",
   "e853db3f751bf5e4": "Chargement des pull requests…",
   "95e8cd6e769a6d4c": "Mettez à jour vos serveurs Onicode pour parcourir les pull requests.",
   "97a0009c0d4302b2": "{error} Affichage des dernières pull requests chargées.",
