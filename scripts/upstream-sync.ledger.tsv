@@ -6116,3 +6116,4 @@ e846e1f127	take	kept findMath parameter in composerInlineTokens.ts and merged tr
 abcdd69176	take	fix(preview): detect semicolon CSV when a closing quote identifies the separator (#47342)
 cdfb3c434c	take	fix(server): background pull request sync no longer delays GitLab issue and MR reads (#47351)
 7edc88f33b	take	fix(shared): index file chips rendered from inline HTML code in thread find (#47353)
+f0ec394ac6	take	kept anchorOpenHandlers/useOpenPrLink/holdScrollTop in IssueDetailPanel.tsx while adding flushSync edit-button focus restore
