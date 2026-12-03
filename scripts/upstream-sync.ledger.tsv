@@ -5838,3 +5838,4 @@ ec128fa4f9	take	adapted AssetAccess.ts: kept Onicode networkPathReachedBy guard 
 894696d0df	take	fix(server): follow a retargeted keybindings symlink without restarting (#46726)
 0ea92c479b	take	fix(acp): keep an empty config choice distinct from a literal _oni/empty value (#46727)
 5c5dfbdeec	take	fix(server): Send now on a provider disabled for the project reports why instead of doing nothing (#46734)
+facc02ea36	skip	kept Onicode's desktop-only vite.config.ts: Onicode removed the Vite server dev proxy (devProxyTarget/ONICODE_PORT), so browser tests cannot proxy to a live server
