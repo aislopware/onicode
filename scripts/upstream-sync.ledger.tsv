@@ -5858,3 +5858,4 @@ bdda9cec07	take	wrapped planForwardNavigation in useStableCallback to preserve O
 f8e946ca5b	take	fix(metrics): retry client seed when provider model catalog is not yet advertised (#46508)
 3249d18d54	take	fix(shared): preserve dot-segment IDs in assistant citations (#46749)
 00eae4b899	take	fix(web): reopen a workflow run on the first click (#46764)
+60aff83980	take	fix(web): Escape dismisses the keyboard-focused timeline minimap preview card (#46762)
