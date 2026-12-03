@@ -4262,7 +4262,8 @@ export const make = Effect.gen(function* () {
                         .pipe(
                           Effect.flatMap((head) =>
                             head.exitCode === 0 &&
-                            head.stdout.replace(/\n$/, "") === `refs/heads/${checkedOutBranch}`
+                            head.stdout.replace(/\n$/, "") ===
+                              `refs/heads/${localPullRequestBranch}`
                               ? gitCore.refreshCheckedOutBranch({
                                   cwd: worktreePath,
                                   targetCommit: target.commitSha,
