@@ -13,10 +13,15 @@ import * as Stream from "effect/Stream";
 
 import WorkflowsMigration from "../../apps/server/src/persistence/Migrations/114_Workflows.ts";
 import { workflowHooks } from "../../apps/server/src/persistence/Migrations/119_RestoreWebhooks.ts";
+import WorkflowSkippedRunsMigration from "../../apps/server/src/persistence/Migrations/122_WorkflowSkippedRuns.ts";
+import WorkflowRunIndexesMigration from "../../apps/server/src/persistence/Migrations/123_WorkflowRunIndexes.ts";
 import WorkflowRunTagsMigration from "../../apps/server/src/persistence/Migrations/124_WorkflowRunTags.ts";
 import WorkflowMailSenderMigration from "../../apps/server/src/persistence/Migrations/126_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../../apps/server/src/persistence/Migrations/127_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../../apps/server/src/persistence/Migrations/128_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../../apps/server/src/persistence/Migrations/134_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../../apps/server/src/persistence/Migrations/135_WorkflowRunTagIndex.ts";
+import WorkflowRunReferenceLookupMigration from "../../apps/server/src/persistence/Migrations/137_WorkflowRunReferenceLookup.ts";
 import type { WorkflowDefinition } from "../../apps/server/src/workflows/workflow.ts";
 import {
   type AgentResult,
@@ -82,10 +87,15 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
   yield* Effect.provide(
     WorkflowsMigration.pipe(
       Effect.andThen(workflowHooks),
+      Effect.andThen(WorkflowSkippedRunsMigration),
+      Effect.andThen(WorkflowRunIndexesMigration),
       Effect.andThen(WorkflowRunTagsMigration),
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
+      Effect.andThen(WorkflowRunReferenceLookupMigration),
     ),
     database,
   );
