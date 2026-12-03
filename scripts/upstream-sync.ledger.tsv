@@ -6343,3 +6343,4 @@ a8b0c036fa	take	fix(web): reopening a When editor right after closing it shows w
 2b49138670	take	fix(server): preserve actionable errors when replaying rejected commands (#47838)
 e378a3dcaa	take	Keep useFormattingLocale + locale arg in composerChipSizeSuffix alongside fileDisplayName
 e82da03f76	take	Keep Onicode graphemeFloor/Intl.Segmenter truncate and extend Hermes fallback with Indic conjuncts + ZWNJ
+ba712c2186	take	Keep Onicode's media player it.each alongside new Escape right-panel test
