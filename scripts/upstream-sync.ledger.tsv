@@ -5907,3 +5907,4 @@ e173215d3b	take	kept OfficeArchive in epubPreview.ts and TestArchive + Buffer.fr
 6043feb820	take	fix(web): keep typed double underscores literal in the rich text composer (#46863)
 efff167758	take	fix(shared): pasted links to same-id threads on two machines each keep their machine (#46856)
 b4fd7ba418	take	fix(web): let Escape and app shortcuts pass through the terminal font preview (#46879)
+f2d53fd149	take	dropped removed feedbackRequest.ts and unused feedback i18n key 59dd8214466eb9f2 across all 22 locales; kept all 7 web disambiguations and mobile translation refinements
