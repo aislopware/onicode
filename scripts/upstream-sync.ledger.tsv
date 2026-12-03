@@ -5966,3 +5966,4 @@ a0fb9d12b1	take	fix(web): Issues Labels and Assignee filters focus their search 
 7bd15af508	take	adapted: applied inFootnoteList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT onto incremental markdownChunks.ts
 b3037c50b9	take	adapted: replaced new JSZip() with new TestArchive() in FilePreviewPanel.test.ts
 4abc904dc6	take	fix(web): thread shortcuts no longer act behind open menus or dialogs (#46993)
+2b7b085254	take	fix(web): closing the stash with Escape returns focus to where you were (#46975)
