@@ -5707,3 +5707,4 @@ b09e680eeb	take	adapted: updated Onicode's docs/user/thread-sidebar.md without r
 ec29fb35d5	take	fix(mobile): show PR filter colors for labels named constructor or __proto__ (#43913)
 130c545c34	take	adapted: kept Onicode's commentAudiences alongside commentsUnavailable in apps/server/src/mcp/toolkits/issues/handlers.ts; verified web+mobile i18n and AgentContextBudget
 13342c72d8	take	adapted: ported nested list-fence & indented-list-code algorithm onto Onicode's incremental markdownChunks.ts (index/textLines/resume/footnoteStart/bodyLines); changed Control+p to ControlOrMeta+p in markdown-reference-after-list-fence.e2e.ts for macOS desktop
+855cd2d2c4	take	fix(web): keep context menu open when leaving submenu onto parent menu (#46453)
