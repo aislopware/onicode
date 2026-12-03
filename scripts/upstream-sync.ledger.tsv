@@ -6351,3 +6351,4 @@ ec008688d9	take	Preserve panelRef + forwardedRightPanelOpen vs activeRightPanelO
 6b6e4a5a4a	take	Cleanly ported; close dialog and clean workspaceMoveReply dataset in scenario finally
 ed910cc588	take	Cleanly ported
 6b94e86631	take	Keep ImportThreadsRow import alongside sameSnoozePresets in SettingsPanels.tsx
+afbb61924f	take	Acquire seedLock before writing SEEDED_DEV_DATABASE_MARKER
