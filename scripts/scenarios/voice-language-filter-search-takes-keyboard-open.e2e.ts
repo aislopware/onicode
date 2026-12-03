@@ -43,7 +43,8 @@ test(
 
     await onicode.open("/settings/voice");
     await screen.getByRole("combobox", "Transcribe with").tap();
-    await screen.getByRole("option").nth(1).tap();
+    // Pick the environment explicitly: macOS 26 lists Apple Speech before "On an environment".
+    await screen.getByRole("group", "On an environment").getByRole("option").first().tap();
     await screen.getByRole("button", /^Filter by language/).focus();
     await browser.keyboard.press("Enter");
     const search = browser.locator('[placeholder="Search languages"]');
