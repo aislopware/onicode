@@ -303,7 +303,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
-  const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
+  const destination = escapeTablePipes(
+    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    inTableCell,
+  );
   // A label trimmed of trailing space can end in a backslash that would escape the bracket, and a
   // drive path shows an escaped one as written.
   const ended = label.replace(/(?<!\\)(?:\\\\)*\\$/, (run) => "&#92;".repeat(run.length));
@@ -329,7 +332,8 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (!label) return "";
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  if (shown === href || sameWebUrl(shown, href)) return escapeTablePipes(shown, inTableCell);
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && (shown === href || sameWebUrl(shown, href));
+  if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
     return shown;
