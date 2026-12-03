@@ -6139,3 +6139,4 @@ f58b9a504c	take	fix(desktop): browser downloads no longer go missing from Downlo
 d0efc66a0e	take	fix(web): returning to Diff keeps the repository of the selected commit (#47399)
 c4c1e43ee1	take	fix(web): unchanged or blank PR title submit returns focus to Edit title (#47380)
 957ee04d66	take	adapted: preserved 2nd arg activeCwd in isRelativePathInsideFolder(match.section.relativePath, activeCwd) in DiffPanel.tsx
+865dd0ed0c	take	fix(web): link Bash errors that name a script without a directory (#47398)
