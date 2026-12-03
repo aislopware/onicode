@@ -6103,3 +6103,4 @@ ffc7ba5153	take	mapped evals/workflow-authoring/grade.ts to Onicode migration nu
 7d8c5d9886	take	kept try/catch with dynamic encoding in largeText.worker.ts and added Escape cleanup in large-gbk-draft-attachment-previews.e2e.ts
 fa2ebe4442	take	fix(web): project icons in thread link chips no longer flash full size while loading (#47310)
 577a081a0c	take	kept motion-reduce:transition-none and +16px while raising panel popover z-index to z-50
+b65250713f	take	fix(server): Send now on a queued command already first explains why nothing happens (#47323)
