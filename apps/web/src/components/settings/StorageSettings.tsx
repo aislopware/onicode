@@ -55,6 +55,7 @@ import {
 } from "./useScopedSettings";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
@@ -233,7 +234,7 @@ function RetentionControl({
                   const shown =
                     draft !== null && input.value === new Intl.NumberFormat(locale).format(draft);
                   if (enabling === "draft" && shown) commit(draft);
-                  input.blur();
+                  commitNumberFieldOnEnter(event);
                 } else if (event.key === "Escape" && (held || typeof enabling === "string")) {
                   // An unhandled Escape closes the settings page.
                   event.preventDefault();

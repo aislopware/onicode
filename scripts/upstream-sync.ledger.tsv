@@ -6167,3 +6167,4 @@ fc20fd8a01	take	adapted: keep Unicode ellipsis Search refs… and IME test in Wo
 d03f33c777	take	fix(web): the pull request label picker applies alongside a typed label (#47460)
 3983cff73c	take	adapted: keep contextFromOld split-view param and guide-excerpt unnumbered old-line handling in diffExcerpt/reviewCommentContext
 0f899d88b5	take	adapted: placed countLineBreaks in largeFilePreviewRoute.ts and updated nextShownFileText CR/LF boundary in fullFileText.ts
+0adaffcaa6	take	fix(web): keep focus in retention days input after Enter (#47473)
