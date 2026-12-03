@@ -2636,7 +2636,9 @@ effectIt.effect("finishes the submodules of a recreation a stopped turn left unf
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-recreate-stop-" });
+    const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "oni-recreate-stop-",
+    });
     const worktreePath = path.join(worktreesDir, "project", "restore");
     const adminDir = path.join(worktreesDir, "admin");
     const runSetup = vi.fn(() => Effect.succeed({ status: "no-script" as const }));

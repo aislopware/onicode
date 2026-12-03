@@ -146,12 +146,7 @@ test(
     } finally {
       await runPromise(
         Effect.forEach(
-          [
-            wrapper,
-            `${ONICODE_HOME}/bin/git-stub.mjs`,
-            `${ONICODE_HOME}/bin/git-env.json`,
-            pause,
-          ],
+          [wrapper, `${ONICODE_HOME}/bin/git-stub.mjs`, `${ONICODE_HOME}/bin/git-env.json`, pause],
           (file) => fs.remove(file, { force: true }),
         ),
       );
