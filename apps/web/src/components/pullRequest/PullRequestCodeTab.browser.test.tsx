@@ -20,6 +20,7 @@ const {
   diffAtom,
   whitespaceOnlyDiffAtom,
   onlyTestFilesDiffAtom,
+  leadingSpaceDiffAtom,
   testFileDiffAtom,
   testFileFirstDiffAtom,
   pagedDiffAtom,
@@ -76,6 +77,24 @@ const {
     onlyTestFilesDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
     ),
+    leadingSpaceDiffAtom: Atom.make(
+      AsyncResult.success({
+        ...firstPage,
+        patch: [" note.txt", "note.txt"]
+          .map((path) =>
+            [
+              `diff --git a/${path} b/${path}`,
+              "new file mode 100644",
+              "--- /dev/null",
+              `+++ b/${path}`,
+              "@@ -0,0 +1 @@",
+              `+Added ${JSON.stringify(path)}`,
+              "",
+            ].join("\n"),
+          )
+          .join(""),
+      }),
+    ),
     testFileDiffAtom: Atom.make(() =>
       AsyncResult.success({
         patch:
@@ -107,6 +126,7 @@ const mocks = vi.hoisted(() => ({
   withTestFile: false,
   onlyTestFiles: false,
   whitespaceOnly: false,
+  withLeadingSpaceFile: false,
   refreshed: false,
   testChanged: false,
   testFileFirst: false,
@@ -163,6 +183,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         if (mocks.testFileFirst) return testFileFirstDiffAtom;
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
+        if (mocks.withLeadingSpaceFile) return leadingSpaceDiffAtom;
         return mocks.withTestFile ? testFileDiffAtom : diffAtom;
       }) as never,
     },
@@ -235,6 +256,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
   mocks.whitespaceOnly = false;
+  mocks.withLeadingSpaceFile = false;
   mocks.refreshed = false;
   mocks.testChanged = false;
   mocks.testFileFirst = false;
@@ -255,7 +277,7 @@ const tab = (
     reference={detail}
     detail={{
       ...detail,
-      changedFiles: mocks.paged ? (mocks.shortPages ? 4 : 41) : 1,
+      changedFiles: mocks.paged ? (mocks.shortPages ? 4 : 41) : mocks.withLeadingSpaceFile ? 2 : 1,
       capabilities: { ...detail.capabilities, viewedFiles: "host" },
     }}
     selectedCommitOid={null}
@@ -294,6 +316,35 @@ it("can show test files again from the narrow Code tab empty state", async () =>
   await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Show test files", exact: true }).click();
   await expect.element(screen.getByText("a.test.ts", { exact: true }).first()).toBeVisible();
+});
+
+it("folds only the diff whose title has a leading space", async () => {
+  setup({ paged: false });
+  mocks.withLeadingSpaceFile = true;
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
+
+  const toggles = screen.getByRole("button", { name: /^(Expand|Collapse) diff$/ });
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "true");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
+  const titles = await vi.waitFor(() => {
+    const elements = toggles
+      .elements()
+      .map((toggle) =>
+        toggle.closest("diffs-container")?.shadowRoot?.querySelector<HTMLElement>("[data-title]"),
+      );
+    expect(elements.map((title) => title?.textContent)).toEqual([" note.txt", "note.txt"]);
+    return elements;
+  });
+
+  await act(() => {
+    titles[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  });
+
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "false");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {
