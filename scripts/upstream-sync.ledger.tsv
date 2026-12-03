@@ -6063,3 +6063,4 @@ e97a6990bb	take	fix(web): the worktree Repositories filter focuses its search fi
 ed4188ec64	take	fix(web): open TAR archives whose headers use signed-byte checksums (#47192)
 b84f101956	take	fix(web): handle context menu rejection in side thread trigger (#46983)
 3bd2820ba6	take	preserved joinNativeImagesToDraft wrapper while adding skipImageReferencesWithoutText: true; updated threadOutboxManager.load mock to { status: 'complete' }
+836b9382ad	take	adapted claudeCursorBeforeCompaction to use Onicode's claudeCompactsSession helper
