@@ -200,11 +200,17 @@ export function PullRequestsScreen(
       ),
     [result.entries, controls, query, result.data, connectedKey],
   );
-  const facets = pullRequestListFacets(result.entries);
-  const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });
-  if (knownFacets.environmentId !== environmentId || knownFacets.source !== facets) {
+  const facets = useMemo(() => pullRequestListFacets(result.entries), [result.entries]);
+  // Key on the memoized `result.entries` reference rather than the derived `facets` object so a
+  // compiler scope change cannot trigger a render-phase `setKnownFacets` loop.
+  const [knownFacets, setKnownFacets] = useState({
+    environmentId,
+    source: result.entries,
+    ...facets,
+  });
+  if (knownFacets.environmentId !== environmentId || knownFacets.source !== result.entries) {
     setKnownFacets((previous) => ({
-      source: facets,
+      source: result.entries,
       environmentId,
       authors: distinctIgnoringCase([
         ...(previous.environmentId === environmentId ? previous.authors : []),
