@@ -1484,19 +1484,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       appendReference: questionAttachmentTarget === null,
     });
 
-  const stageComposerFilesInDraft = (files: ComposerFileAttachment[]) => {
-    const addedIds = addComposerFilesToDraft(files);
-    // A file that restores a needs-reattach marker takes the marker's slot instead of appending.
-    const draftFileIds = new Set(
-      useComposerDraftStore
-        .getState()
-        .getComposerDraft(attachmentDraftTarget)
-        ?.files.map((file) => file.id),
-    );
-    const committedIds = files.filter((file) => draftFileIds.has(file.id)).map((file) => file.id);
-    return { addedIds, committedIds };
-  };
-
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
     releaseAttachmentUpload(imageId);
@@ -3156,7 +3143,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setThreadError,
       countReservedAttachments,
       addComposerImagesToDraft,
-      addComposerFilesToDraft: stageComposerFilesInDraft,
+      addComposerFilesToDraft,
       removeComposerImageFromDraft,
       insertAttachmentReferences,
     });

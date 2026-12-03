@@ -111,7 +111,9 @@ export function useComposerContextImport(input: {
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
+  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+    readonly committedIds: ReadonlyArray<string>;
+  };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   /** Attachments a queued message being edited keeps; they share its limit. */
   readonly existingAttachmentCount?: number | undefined;
@@ -304,14 +306,10 @@ export function useComposerContextImport(input: {
         sizeBytes: file.size,
         file,
       };
-      const accepted = thread
+      const { committedIds } = thread
         ? useComposerDraftStore.getState().addFiles(thread, [attachment])
         : addComposerFilesToDraft([attachment]);
-      // A file that replaced a reattach marker is not among the appended ids.
-      const landed =
-        accepted.includes(localId) ||
-        (getComposerDraft(destination)?.files.some(({ id }) => id === localId) ?? false);
-      if (!landed) {
+      if (!committedIds.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
       } else if (thread) {
         // In the draft now, so its reserved slot goes before another moved import checks.

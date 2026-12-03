@@ -1,4 +1,7 @@
-import { threadContextRecord } from "@onicode/shared/composerContextReferences";
+import {
+  threadContextRecord,
+  toKindScopedComposerContextId,
+} from "@onicode/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import { useEffect } from "react";
 import {
@@ -71,6 +74,7 @@ it.each([
   { kind: "file", edit: "switch" },
   { kind: "image", edit: "reload" },
   { kind: "file", edit: "cached" },
+  { kind: "file", edit: "marker" },
   { kind: "image", edit: "cached" },
   { kind: "file", edit: "question" },
   { kind: "image", edit: "question" },
@@ -119,6 +123,19 @@ it.each([
     [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironmentId, new Map()),
   };
   let expectedPrompt = "";
+  if (edit === "marker") {
+    store.addFiles(target, [
+      {
+        type: "file",
+        id: "marker",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: null,
+      },
+    ]);
+  }
+  using toast = vi.spyOn(toastManager, "add");
   const downloaded = deferred<Response>();
   const requested = deferred<void>();
   const settled = deferred<void>();
@@ -197,11 +214,13 @@ it.each([
   } satisfies ComposerContextRecord;
   const annotated = edit === "annotation" || edit === "delete-annotation";
   let pastedPrompt = "";
+  let pastedContextId: string | undefined;
   await act(async () => {
     const remapped = importer.importContextRecords(
       annotated ? [attachment, annotation] : [attachment],
       sourceEnvironmentId,
     );
+    pastedContextId = remapped.get(contextId);
     pastedPrompt = formatInlineContextReference({
       kind: annotated ? "preview-annotation" : kind,
       contextId: remapped.get(annotated ? annotation.contextId : contextId)!,
@@ -218,6 +237,7 @@ it.each([
       edit !== "annotation" &&
       edit !== "retain" &&
       edit !== "cached" &&
+      edit !== "marker" &&
       !question &&
       edit !== "switch" &&
       edit !== "reload"
@@ -275,6 +295,7 @@ it.each([
   expect(pendingDraftWork.has(target)).toBe(false);
   expect(pendingDraftWork.has(composerTargetKey(thread))).toBe(false);
   expect(countMovedQuestionImports(composerTargetKey(thread))).toBe(0);
+  if (edit !== "stopped-question-full") expect(toast).not.toHaveBeenCalled();
   // A deleted chip's image is never prepared for saving.
   if (kind === "image" && (edit === "delete" || edit === "delete-annotation")) {
     expect(reader).not.toHaveBeenCalled();
@@ -289,6 +310,12 @@ it.each([
   const draft = store.getComposerDraft(stopped ? thread : target);
   expect(draft?.prompt ?? "").toBe(expectedPrompt);
   const attachments = (kind === "file" ? draft?.files : draft?.images) ?? [];
+  if (edit === "marker") {
+    expect(draft!.files.map((file) => toKindScopedComposerContextId("file", file.id))).toEqual([
+      pastedContextId,
+    ]);
+    expect(await draft!.files[0]?.file?.text()).toBe("notes");
+  }
   if (kind === "image" && edit === "retain")
     expect(draft?.images[0]?.source).toEqual(
       attachment.kind === "image" ? attachment.source : undefined,
@@ -300,6 +327,7 @@ it.each([
       edit === "reload" ||
       edit === "annotation" ||
       edit === "cached" ||
+      edit === "marker" ||
       (question && !answered && edit !== "stopped-question-full")
       ? ["notes.txt"]
       : [],
@@ -341,7 +369,7 @@ it.each(["same", "other-environment"] as const)(
           pendingUserInputs: [],
           composerContextRecords: new Map([[first.contextId, { kind: "thread", record: first }]]),
           composerImages: [],
-          addComposerFilesToDraft: () => [],
+          addComposerFilesToDraft: () => ({ committedIds: [] }),
         }}
         ready={(value) => {
           importer = value;
@@ -710,7 +738,7 @@ it("pasting back a removed queued attachment counts against the queued message's
         pendingUserInputs: [],
         composerContextRecords: new Map(),
         composerImages: [],
-        addComposerFilesToDraft: () => [],
+        addComposerFilesToDraft: () => ({ committedIds: [] }),
         existingAttachmentCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
         removedQueuedAttachments: [{ attachment: removed, contextIds: [contextId] }],
         onRestoreQueuedAttachment,
@@ -800,7 +828,7 @@ it("points a pasted terminal excerpt at the draft's own chip when the same rows 
         pendingUserInputs: [],
         composerContextRecords: new Map(),
         composerImages: [],
-        addComposerFilesToDraft: () => [],
+        addComposerFilesToDraft: () => ({ committedIds: [] }),
       }}
       ready={(value) => {
         importer = value;
