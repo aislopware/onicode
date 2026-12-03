@@ -16,7 +16,13 @@ export type ZipEntry = {
   directory: boolean;
   date: Date;
   size: number;
-  read(onChunk: (chunk: Uint8Array) => void): Promise<void>;
+  read(
+    onChunk: (chunk: Uint8Array) => void,
+    options?: {
+      readonly signal?: AbortSignal | undefined;
+      readonly abortCheckIntervalMs?: number;
+    },
+  ): Promise<void>;
 };
 
 export class UnreadableZipEntryError extends Schema.TaggedError<UnreadableZipEntryError>()(
@@ -213,22 +219,45 @@ function zipEntry(bytes: Uint8Array, view: DataView, offset: number, shift: numb
       ),
     ),
     size,
-    async read(onChunk: (chunk: Uint8Array) => void) {
+    async read(
+      onChunk: (chunk: Uint8Array) => void,
+      options?: {
+        readonly signal?: AbortSignal | undefined;
+        readonly abortCheckIntervalMs?: number;
+      },
+    ) {
+      const signal = options?.signal;
+      const abortCheckIntervalMs = options?.abortCheckIntervalMs ?? 50;
+      let lastYield = signal ? Date.now() : 0;
       let emitted = 0;
       const emit = (chunk: Uint8Array) => {
+        signal?.throwIfAborted();
         if ((emitted += chunk.length) > size) throw damagedEntry();
-        for (let at = 0; at < chunk.length; at += CHUNK_BYTES)
+        for (let at = 0; at < chunk.length; at += CHUNK_BYTES) {
+          signal?.throwIfAborted();
           onChunk(chunk.subarray(at, at + CHUNK_BYTES));
+        }
       };
       const inflate = compression === 8 ? new Inflate(emit) : null;
       let position = 0;
       do {
+        signal?.throwIfAborted();
         const slice = data.subarray(position, (position += INFLATE_SLICE_BYTES));
         if (inflate) inflate.push(slice, position >= data.length);
         else emit(slice);
-        if (position < data.length && position % YIELD_EVERY_BYTES === 0)
+        if (
+          position < data.length &&
+          (position % YIELD_EVERY_BYTES === 0 ||
+            (signal !== undefined && Date.now() - lastYield > abortCheckIntervalMs))
+        ) {
           await new Promise((resolve) => setTimeout(resolve, 0));
+          if (signal !== undefined) {
+            lastYield = Date.now();
+            signal.throwIfAborted();
+          }
+        }
       } while (position < data.length);
+      signal?.throwIfAborted();
       if (emitted !== size) throw damagedEntry();
     },
   } satisfies ZipEntry;
