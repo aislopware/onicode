@@ -216,5 +216,29 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "editorsUpdated":
+      return Option.map(current, (projection) => {
+        const {
+          availableEditors: _editors,
+          shellRevealInFileManager: _reveal,
+          shellRevealInFileManagerKind: _revealKind,
+          ...rest
+        } = projection.config;
+        const nextConfig: ServerConfig = {
+          ...rest,
+          availableEditors: event.payload.availableEditors,
+          ...(event.payload.shellRevealInFileManager === undefined
+            ? {}
+            : { shellRevealInFileManager: event.payload.shellRevealInFileManager }),
+          ...(event.payload.shellRevealInFileManagerKind === undefined
+            ? {}
+            : { shellRevealInFileManagerKind: event.payload.shellRevealInFileManagerKind }),
+        };
+        return {
+          config: reuseUnchanged(projection.config, nextConfig),
+          latestEvent: event,
+          source: "live",
+        };
+      });
   }
 }

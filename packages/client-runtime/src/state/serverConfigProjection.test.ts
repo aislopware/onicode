@@ -170,3 +170,42 @@ describe("applyServerConfigProjection hostPressureUpdated", () => {
     expect(Option.getOrThrow(ended).config.hostPressure).toBeUndefined();
   });
 });
+
+describe("applyServerConfigProjection editorsUpdated", () => {
+  it("applies late editor discovery without replacing the rest of the config", () => {
+    const initial = applyServerConfigProjection(Option.none(), {
+      type: "snapshot",
+      version: 1,
+      config: {
+        availableEditors: [],
+        providers: [],
+        settings: { defaultAutoPull: true },
+        environment: { capabilities: {} },
+      },
+    } as unknown as ServerConfigStreamEvent);
+    const updated = applyServerConfigProjection(initial, {
+      type: "editorsUpdated",
+      version: 1,
+      payload: {
+        availableEditors: ["cursor", "file-manager"],
+        shellRevealInFileManager: true,
+        shellRevealInFileManagerKind: "finder",
+      },
+    } as ServerConfigStreamEvent);
+    const resolved = Option.getOrThrow(updated);
+    expect(resolved.config.availableEditors).toEqual(["cursor", "file-manager"]);
+    expect(resolved.config.shellRevealInFileManager).toBe(true);
+    expect(resolved.config.shellRevealInFileManagerKind).toBe("finder");
+    expect(resolved.config.settings).toEqual({ defaultAutoPull: true });
+
+    const cleared = applyServerConfigProjection(updated, {
+      type: "editorsUpdated",
+      version: 1,
+      payload: { availableEditors: ["cursor"] },
+    } as ServerConfigStreamEvent);
+    const clearedConfig = Option.getOrThrow(cleared).config;
+    expect(clearedConfig.availableEditors).toEqual(["cursor"]);
+    expect(clearedConfig.shellRevealInFileManager).toBeUndefined();
+    expect(clearedConfig.shellRevealInFileManagerKind).toBeUndefined();
+  });
+});

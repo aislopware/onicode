@@ -947,6 +947,23 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Warm editor discovery on startup so the first client snapshot usually carries editors already.
+  Layer.effectDiscard(
+    ExternalLauncher.ExternalLauncher.pipe(
+      Effect.flatMap((launcher) =>
+        ServerActivation.forkParked(
+          launcher.resolveAvailableEditors().pipe(
+            Effect.flatMap((editors) =>
+              editors.includes("file-manager")
+                ? launcher.resolveFileManagerRevealKind().pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+            Effect.ignore,
+          ),
+        ),
+      ),
+    ),
+  ),
 )
   .pipe(
     Layer.provide(
