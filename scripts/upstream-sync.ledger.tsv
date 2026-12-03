@@ -6297,3 +6297,4 @@ e36111b64a	take	fix(server): non-directory or unsearchable cwd fails to spawn as
 530f0ed423	take	fix(client-runtime): highlight fish -c scripts after value-taking options (#47743)
 8fc71a2eec	take	fix(web): keep standalone tool rows expanded across thread switches (#47746)
 f94cd88464	take	fix(server): a scheduled task no longer fires several times for one slot when the clock steps back (#47722)
+61a69e5594	take	fix(mobile): clean up server process resources (omitted --no-browser in environment.ts and preserved EXPO_PUBLIC_ONI_BEHAVIOR_PROBE in session.ts)
