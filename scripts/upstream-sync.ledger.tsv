@@ -6085,3 +6085,4 @@ bba81027ff	take	retargeted @effect/platform-node-shared proxyProcess stdio patch
 e597032f90	take	fix(web): branch picker shortcut closes open popups before opening (#47260)
 909351f92e	take	fix(web): use the first nonblank line as the CSV preview header (#47254)
 fe0a64883c	take	merged auxclick assertion onto pageLink(4) in PdfViewer.browser.test.tsx
+50b07ed8c5	take	fix(web): warn about an invalid keybindings file present at startup (#47263)
