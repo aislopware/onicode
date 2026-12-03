@@ -197,7 +197,7 @@ export const ReadIssueResult = Schema.Struct({
       internal: Schema.optional(Schema.Boolean),
     }),
   ),
-  /** Older comments exist beyond the page returned. */
+  /** True when older comments remain or comments could not be read. */
   commentsTruncated: Schema.Boolean,
   /** A new comment here is an internal note unless its audience is public. */
   commentAudiences: Schema.optional(Schema.Boolean),
