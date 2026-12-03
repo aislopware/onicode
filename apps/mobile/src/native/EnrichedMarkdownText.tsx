@@ -34,9 +34,9 @@ import { useImageRevisions } from "./useImageRevisions";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
 import {
+  attachComposerContextClipboard,
   copiedComposerContextText,
   replaceClipboardText,
-  writeComposerContextClipboard,
 } from "../lib/composerContextClipboard";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
@@ -419,7 +419,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         );
         if (copied === null) return;
         const written = copied.hasContext
-          ? writeComposerContextClipboard(copied.text, contextFragment)
+          ? attachComposerContextClipboard(copied.text, contextFragment, text)
           : replaceClipboardText(copied.text);
         written.catch((error: unknown) =>
           console.error("Failed to copy the message's context to the clipboard.", error),
