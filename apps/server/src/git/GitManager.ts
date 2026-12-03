@@ -4256,27 +4256,12 @@ export const make = Effect.gen(function* () {
                   : // Another thread may be working there, or have switched it off the branch.
                     guardCheckoutMove(
                       worktreePath,
-                      gitCore
-                        .execute({
-                          operation: "GitManager.preparePullRequestThread.reusedBranch",
-                          cwd: worktreePath,
-                          args: ["symbolic-ref", "--quiet", "HEAD"],
-                          allowNonZeroExit: true,
-                          timeoutMs: 5_000,
-                        })
-                        .pipe(
-                          Effect.flatMap((head) =>
-                            head.exitCode === 0 &&
-                            head.stdout.replace(/\n$/, "") ===
-                              `refs/heads/${localPullRequestBranch}`
-                              ? gitCore.refreshCheckedOutBranch({
-                                  cwd: worktreePath,
-                                  targetCommit: target.commitSha,
-                                  resetWhenHeadCommit: upstreamCommitBeforeFetch,
-                                })
-                              : Effect.succeed({ moved: false, onTarget: false }),
-                          ),
-                        ),
+                      gitCore.refreshCheckedOutBranch({
+                        cwd: worktreePath,
+                        branch: localPullRequestBranch,
+                        targetCommit: target.commitSha,
+                        resetWhenHeadCommit: upstreamCommitBeforeFetch,
+                      }),
                     ),
               ),
             ),
@@ -4391,6 +4376,7 @@ export const make = Effect.gen(function* () {
         return yield* gitCore
           .refreshCheckedOutBranch({
             cwd,
+            branch: localPullRequestBranch,
             targetCommit: target.commitSha,
             resetWhenHeadCommit: publishedHead ? headCommit : upstreamCommitBeforeFetch,
           })
