@@ -143,6 +143,13 @@ describe("restoring pasted Markdown links from clipboard HTML", () => {
         "See https://example.com, https://de.wikipedia.org/wiki/Straße, https://EXAMPLE.COM/docs, https://example.com:443/docs, http://example.com:80/docs, https://example.com?q=1, and https://example.com#top.",
     },
     {
+      case: "bare URLs ending in autolink-trimmed punctuation as explicit links",
+      plain: "Check https://EXAMPLE.COM/docs. and https://EXAMPLE.COM/docs)",
+      html: '<p>Check <a href="https://example.com/docs.">https://EXAMPLE.COM/docs.</a> and <a href="https://example.com/docs)">https://EXAMPLE.COM/docs)</a></p>',
+      expected:
+        "Check [https://EXAMPLE.COM/docs.](https://example.com/docs.) and [https://EXAMPLE.COM/docs)](https://example.com/docs\\))",
+    },
+    {
       case: "HTML that does not describe the plain text",
       plain: "Something else",
       html: '<a href="https://example.com/">Guide</a>',

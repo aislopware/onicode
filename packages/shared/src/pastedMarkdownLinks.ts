@@ -119,7 +119,7 @@ function linkDestination(href: string): string | undefined {
 }
 
 export const sameWebUrl = (label: string, href: string): boolean =>
-  /^https?:\/\/[^\s\p{C}<>`"\\]+$/iu.test(label) &&
+  /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
 
 /**

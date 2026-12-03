@@ -505,6 +505,8 @@ describe("serializeRenderedMarkdownFragment", () => {
       "C:\\a\\]b",
       "C:\\work`a",
     ].map((label) => [label, "https://example.com"] as const),
+    ["https://EXAMPLE.COM/docs.", "https://example.com/docs."] as const,
+    ["https://EXAMPLE.COM/docs)", "https://example.com/docs)"] as const,
     ...[
       "support@example.com?subject=Help",
       "foo",
