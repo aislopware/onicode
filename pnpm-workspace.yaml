@@ -29,12 +29,12 @@ allowBuilds:
   workerd: true
 
 catalog:
-  "@effect/atom-react": 4.1.7
-  "@effect/graphql-generator": 4.1.7
-  "@effect/openapi-generator": 4.1.7
-  "@effect/platform-node": 4.1.7
-  "@effect/platform-node-shared": 4.1.7
-  "@effect/vitest": 4.1.7
+  "@effect/atom-react": 4.2.0
+  "@effect/graphql-generator": 4.2.0
+  "@effect/openapi-generator": 4.2.0
+  "@effect/platform-node": 4.2.0
+  "@effect/platform-node-shared": 4.2.0
+  "@effect/vitest": 4.2.0
   "@electron-webauthn/macos": 1.4.0
   "@legendapp/list": 3.9.2
   "@noble/hashes": 2.4.0
@@ -54,7 +54,7 @@ catalog:
   "@types/react": ~19.3.3
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
-  effect: 4.1.7
+  effect: 4.2.0
   electron-webauthn: 1.4.0
   lightningcss: 1.33.0
   objc-js: 1.6.0
@@ -219,7 +219,7 @@ patchedDependencies:
   expo-network@58.0.6: patches/expo-network@58.0.6.patch
   # iOS: announces an image read before its files exist, so a send can wait for it.
   expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
-  "@effect/vitest@4.1.7": patches/@effect__vitest@4.1.7.patch
+  "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   "@expo/metro-config@58.0.24": patches/@expo__metro-config@58.0.24.patch
   expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
   expo-widgets@58.0.30: patches/expo-widgets@58.0.30.patch
@@ -252,9 +252,9 @@ patchedDependencies:
   app-builder-lib@26.18.1: patches/app-builder-lib@26.18.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
-  "@effect/platform-node-shared@4.1.7": patches/@effect__platform-node-shared@4.1.7.patch
+  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
-  effect@4.1.7: patches/effect@4.1.7.patch
+  effect@4.2.0: patches/effect@4.2.0.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.12: patches/electron-updater@6.8.12.patch
@@ -329,12 +329,12 @@ minimumReleaseAgeExclude:
   - "@crowecawcaw/xa11y-win32-arm64-msvc@0.16.2"
   - "@crowecawcaw/xa11y-win32-x64-msvc@0.16.2"
   - "@crowecawcaw/xa11y@0.16.2"
-  - "@effect/atom-react@4.1.7"
-  - "@effect/graphql-generator@4.1.7"
-  - "@effect/openapi-generator@4.1.7"
-  - "@effect/platform-node-shared@4.1.7"
-  - "@effect/platform-node@4.1.7"
-  - "@effect/vitest@4.1.7"
+  - "@effect/atom-react@4.2.0"
+  - "@effect/graphql-generator@4.2.0"
+  - "@effect/openapi-generator@4.2.0"
+  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "@effect/vitest@4.2.0"
   - "@legendapp/list@3.9.2"
   - "@tiptap/core@3.35.1"
   - "@tiptap/extension-blockquote@3.35.1"
@@ -367,7 +367,7 @@ minimumReleaseAgeExclude:
   - "@tiptap/react@3.35.1"
   - "@tiptap/starter-kit@3.35.1"
   - agent-device@0.21.44
-  - effect@4.1.7
+  - effect@4.2.0
   - tldts-core@7.6.4
   - tldts@7.6.4
   - workerd@1.20261127.1
