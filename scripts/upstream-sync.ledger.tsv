@@ -6096,3 +6096,4 @@ c71ceb0b61	take	ported stashed prompt image-save wait and merged new GT v12 key 
 b3f84fd0a9	skip	skip: telemetry/analytics surface (AnalyticsService, ToolFailures, withToolAnalytics) removed in Onicode
 a3ec5c2e55	take	kept oni_background_wait/Onicode branding and recomputed agentContextBudget.json against Onicode baseline (7399/9171/68567)
 71f2b6a06f	take	wrapped finishImageCompression in finally in late-file-pick-keeps-focus-in-current-thread.e2e.ts
+a0d15a07fe	take	adopted upstream selection + git commit --dry-run --only over manual isSelected loop in GitVcsDriverCore.ts
