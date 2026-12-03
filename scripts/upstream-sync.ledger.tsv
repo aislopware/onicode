@@ -6134,3 +6134,4 @@ e573bc473e	take	adapted: kept duringRewind/setDuringRewind alongside cleanupLock
 762f9972da	take	fix(web): Changes breakdown follows edits that move between files (#47385)
 a19eab9507	take	adapted: kept Onicode nested-Map + dual-invalidation pullRequestList.ts/usePullRequestList.ts and merged upstream fallback/invalidation tests
 b43b668be3	take	adapted: kept bounded LRU markdownExtensions alongside pullRequestFootnoteExtensions WeakMap
+0da2e6319a	take	adapted: kept border-border styling while changing onPointerDown to onPointerDownCapture in ThreadTerminalDrawer.tsx
