@@ -154,4 +154,42 @@ describe("toActivity", () => {
       { oid: "abc", messageHeadline: "fix", committedDate: "1970-01-01T00:00:03.000Z" },
     ]);
   });
+
+  it("keeps leading and trailing spaces in a thread filename while dropping whitespace-only paths", () => {
+    const activity = Json.toActivity({
+      timeline: { timeline: [], next: null },
+      threads: [
+        {
+          id: 5,
+          path: " test.ts ",
+          side: "new",
+          line: 2,
+          outdated: false,
+          resolved: false,
+          comments: [{ id: 5, comment: "check this", author: "bob", at: 1_000 }],
+        },
+        {
+          id: 6,
+          path: "  ",
+          side: "new",
+          line: 3,
+          outdated: false,
+          resolved: false,
+          comments: [{ id: 6, comment: "blank path", author: "bob", at: 1_000 }],
+        },
+      ],
+      commits: {
+        baseSha: null,
+        headSha: null,
+        mergeBaseSha: null,
+        available: true,
+        commitsTruncated: false,
+        commits: [],
+      },
+      host: HOST,
+      repository: "TanStack/ai",
+      number: 9,
+    });
+    expect(activity.reviewThreads).toMatchObject([{ path: " test.ts ", line: 2, side: "right" }]);
+  });
 });
