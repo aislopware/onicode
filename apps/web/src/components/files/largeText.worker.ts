@@ -60,7 +60,7 @@ async function read(start: number, end: number, as = encoding) {
     return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
   } catch {
     // Invalid bytes past the indexed prefix; the decoder's own message is untranslated.
-    throw new PreviewError({ code: "text-binary" });
+    throw new PreviewError({ code: "text-not-utf8" });
   }
 }
 async function page(index: number) {
