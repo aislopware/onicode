@@ -5941,3 +5941,4 @@ f039a7b9be	take	fix(desktop): Linux .deb updates no longer freeze the window whi
 80f0f8ade7	take	preserved Onicode's interrupted case, dropConnection/_reconnect cleanup, viewport, and Preview shot.png check in ChatView.browser.test.tsx
 1194aa4d91	take	clean take; verified Polish snooze updates with i18n:check
 cbcdaed008	take	fix(client-runtime): highlight Node eval scripts after title and inspector port options (#46947)
+f068ca431d	take	fix(web): show an attached image whose file name starts with preview-annotation- (#46938)
