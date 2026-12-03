@@ -6194,3 +6194,4 @@ d66b65d9cd	take	fix(server): deleting a thread's worktree works when the project
 8efa474ffc	take	adapted: kept Onicode guardCheckoutMove wrapper in GitManager.ts while passing branch to refreshCheckedOutBranch, added glab finally cleanup and Search refs… in scenario
 c2710378c8	take	fix(server): new worktrees for closed pull requests start at the recorded head (#47528)
 8fce480cf2	skip	apps/marketing is removed in Onicode
+69f8c10ea7	take	fix(server): commit to main stops when the checkout moves during staging (#47526)
