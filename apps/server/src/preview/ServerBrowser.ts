@@ -625,8 +625,8 @@ const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 // Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
 // provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
-const cutDialogText = (text: string) =>
-  text.length <= 4_000 ? text : text.slice(0, graphemeFloor(text, 4_000));
+const cutText = (text: string, limit: number) =>
+  text.length <= limit ? text : text.slice(0, graphemeFloor(text, limit));
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -885,8 +885,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: cutDialogText(tab.dialog.message),
-          defaultValue: cutDialogText(tab.dialog.defaultValue),
+          message: cutText(tab.dialog.message, 4_000),
+          defaultValue: cutText(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -3661,8 +3661,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          const text = message.text.slice(0, 10_000).replace(/[\uD800-\uDBFF]$/, "");
-          await session.send("Input.insertText", { text });
+          await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
         }
         return;
       case "resize": {
