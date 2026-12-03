@@ -6106,3 +6106,4 @@ fa2ebe4442	take	fix(web): project icons in thread link chips no longer flash ful
 b65250713f	take	fix(server): Send now on a queued command already first explains why nothing happens (#47323)
 33628b99e7	take	fix(web): return focus to thread title when cancelling rename (#47315)
 51ffe1792f	take	fix(acp-registry): keep the end of long terminal login errors intact (#47326)
+fba92aeb8b	take	fix(web): make tool-call diff paths relative in workspaces with quotes or tabs (#47325)
