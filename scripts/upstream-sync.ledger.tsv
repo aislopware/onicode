@@ -5939,3 +5939,4 @@ ac11549567	take	fix(web): keep IME Enter from committing a snooze duration (#469
 43061f46c6	take	fix(web): keep terminal selections of the same rows that hold different text (#46945)
 f039a7b9be	take	fix(desktop): Linux .deb updates no longer freeze the window while installing (#46949)
 80f0f8ade7	take	preserved Onicode's interrupted case, dropConnection/_reconnect cleanup, viewport, and Preview shot.png check in ChatView.browser.test.tsx
+1194aa4d91	take	clean take; verified Polish snooze updates with i18n:check
