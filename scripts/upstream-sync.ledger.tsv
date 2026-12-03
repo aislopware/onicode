@@ -6088,3 +6088,4 @@ fe0a64883c	take	merged auxclick assertion onto pageLink(4) in PdfViewer.browser.
 50b07ed8c5	take	fix(web): warn about an invalid keybindings file present at startup (#47263)
 bb77349e6d	take	fix(web): code in a reopened draft keeps its syntax colors (#47272)
 d5e6c77bdd	take	merged CommandPalette.composition.browser.test.tsx preserving Onicode startClone mock
+5814405acd	take	fix(web): undo after answering an agent question no longer clears the draft (#47277)
