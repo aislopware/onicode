@@ -1,9 +1,9 @@
 import {
+  autolinksBare,
   escapeMarkdownProse,
   type PastedTextRun,
   type ProseParagraph,
   restoreMarkdownLinkRuns,
-  sameWebUrl,
 } from "@onicode/shared/pastedMarkdownLinks";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
@@ -332,7 +332,7 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (!label) return "";
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && (shown === href || sameWebUrl(shown, href));
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))

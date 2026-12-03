@@ -5865,3 +5865,4 @@ ba31532c4e	take	fix(shared): theme-aware Markdown images accept whitespace aroun
 ec8a72cf22	take	fix(web): Shift+Enter on a focused stash restore button no longer restores it (#46770)
 dec756c460	take	kept Onicode's WORKFLOWS_GUIDE_URL and useMessages() arg in WorkflowRunsView.tsx; adapted await desktop() in WorkflowRunsView.browser.test.tsx
 63c11eaa96	take	fix(web): preserve wrapped reference labels in quoted PR definitions (#46772)
+27d725cf24	take	adapted to Onicode's shared pastedMarkdownLinks.ts split: exported autolinksBare and applied it to both restoreMarkdownLinkRuns (packages/shared/src/pastedMarkdownLinks.ts) and serializeAnchor (apps/web/src/markdown-clipboard.ts)
