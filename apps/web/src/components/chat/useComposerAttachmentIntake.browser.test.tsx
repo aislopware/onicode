@@ -470,7 +470,6 @@ it("returns focus to the composer editor after confirming removal of a reference
       isRevertingCheckpointRef: { current: false },
       setThreadError: () => {},
       countReservedAttachments: () => images.length,
-      addComposerImage: () => [],
       addComposerImagesToDraft: () => [],
       addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
       removeComposerImageFromDraft: (id) => {
