@@ -13,6 +13,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import {
+  closeWorkflowRunTab,
   selectThreadRightPanelState,
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
@@ -567,7 +568,7 @@ function WorkflowRunPanel({
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {
-    useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+    closeWorkflowRunTab();
     onClose();
   };
   return (
