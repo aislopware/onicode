@@ -681,11 +681,34 @@ const editingCommand = (key: string, modifiers: number) => {
 const TITLE_REPORT_INTERVAL_MS = 1_000;
 const TITLE_WORLD = "oni-preview-title";
 // Observe root replacement without subscribing to body subtree mutations.
+// Keep `truncate` in sync with `truncatePreviewTitle` in packages/contracts/src/preview.ts.
 const titleChange = (reported: string) => `new Promise((resolve) => {
+  const limit = ${PREVIEW_TITLE_MAX_LENGTH};
+  let seg;
   const truncate = (title) => {
-    const cut = title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '');
-    const indicators = /\\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
-    return indicators % 4 === 2 && /^\\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
+    if (title.length <= limit) return title;
+    const before = title.charCodeAt(limit - 1);
+    const after = title.charCodeAt(limit);
+    if (before < 0x300 && after < 0x300 && !(before === 13 && after === 10)) {
+      return title.slice(0, limit);
+    }
+    seg ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    let probeEnd = Math.min(title.length, limit + 64);
+    if (probeEnd < title.length && title.charCodeAt(probeEnd) >= 0xdc00 && title.charCodeAt(probeEnd) <= 0xdfff) {
+      probeEnd++;
+    }
+    const segments = seg.segment(title.slice(0, probeEnd));
+    let cut = segments.containing(limit)?.index ?? limit;
+    while (cut > 0 && /\\p{M}/u.test(String.fromCodePoint(title.codePointAt(cut) ?? 0))) {
+      const prevIdx = cut > 1
+        && title.charCodeAt(cut - 1) >= 0xdc00 && title.charCodeAt(cut - 1) <= 0xdfff
+        && title.charCodeAt(cut - 2) >= 0xd800 && title.charCodeAt(cut - 2) <= 0xdbff
+        ? cut - 2 : cut - 1;
+      const prev = segments.containing(prevIdx)?.index ?? prevIdx;
+      if (prev >= cut) break;
+      cut = prev;
+    }
+    return title.slice(0, cut);
   };
   const changed = () => truncate(document.title) !== ${JSON.stringify(reported)};
   if (changed()) return resolve();

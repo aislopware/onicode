@@ -13,6 +13,7 @@ import {
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
+  truncatePreviewTitle,
   type PreviewAutomationLoadError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
@@ -3015,6 +3016,23 @@ it.effect("a long title is cut without splitting an emoji or flag and watched as
       }) => boolean;
       expect(titleChanged({ title: documentTitle })).toBe(false);
       expect(titleChanged({ title: "Other" })).toBe(true);
+
+      // The injected copy must stay identical to contracts' truncatePreviewTitle across complex graphemes.
+      const injectedTruncate = new Function("input", `${prelude}\nreturn truncate(input);`) as (
+        input: string,
+      ) => string;
+      for (const sample of [
+        `${"a".repeat(510)}\uD83D\uDC4D\uD83C\uDFFDEND`,
+        `${"a".repeat(505)}\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67\u200D\uD83D\uDC66END`,
+        `${"a".repeat(511)}1\uFE0F\u20E3END`,
+        `${"a".repeat(510)}\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC73\uDB40\uDC63\uDB40\uDC74\uDB40\uDC7FEND`,
+        `${"a".repeat(511)}\u1000\u102BEND`,
+        `${"a".repeat(510)}\u1780\u17D2\u1781END`,
+        `${"a".repeat(511)}\r\nEND`,
+      ]) {
+        expect(injectedTruncate(sample)).toBe(truncatePreviewTitle(sample));
+        expect(injectedTruncate(sample)).not.toBe(sample.slice(0, 512));
+      }
     }),
   ).pipe(Effect.provide(layer)),
 );
