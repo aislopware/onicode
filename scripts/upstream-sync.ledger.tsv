@@ -6192,3 +6192,4 @@ b69ee0c47a	take	fix(server): retrying worktree cleanup checks a recovered forge 
 d66b65d9cd	take	fix(server): deleting a thread's worktree works when the project is a bare repository (#47524)
 0350c44e69	take	adapted: kept win32 skipIf and Onicode AppImage mount path in invocation.test.ts
 8efa474ffc	take	adapted: kept Onicode guardCheckoutMove wrapper in GitManager.ts while passing branch to refreshCheckedOutBranch, added glab finally cleanup and Search refs… in scenario
+c2710378c8	take	fix(server): new worktrees for closed pull requests start at the recorded head (#47528)
