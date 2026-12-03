@@ -6034,3 +6034,4 @@ bbde8dc3c2	take	fix(web): use plus for project new-thread buttons (#44842)
 3f6d0dd3a7	take	fix(desktop): capture inline favicons with percent-encoded base64 (#47137)
 0b591c77e5	take	mocked Onicode's readProjects, readThreadShell, appAtomRegistry, and environmentPresentations.serverConfigsAtom in openIssueLink.test.ts
 c3faadd76b	take	preserved Onicode's threadTitleText, 2-arg connectionTone, and onSteerNextQueued in ThreadRouteScreen.tsx
+b0ba1b7963	take	preserved Onicode's Option.isSome React Compiler memoization, threadTitleText, 2-arg connectionTone, and onSteerNextQueued in ThreadRouteScreen.tsx; merged key 2efbbd9bb89efd31 across all 11 mobile locales
