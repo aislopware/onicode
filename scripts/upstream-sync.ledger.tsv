@@ -5915,3 +5915,4 @@ fc6ba3dab8	take	fix(shared): keep Myanmar and Balinese conjuncts intact in autom
 0192cf0d77	take	fix(client-runtime): typed home project paths with dot segments are collapsed (#46889)
 3c7ca38430	take	chore(evals): mcp-tool-use can send Claude calls to another endpoint (#46628)
 6b64b0cbde	take	fix(web): focus command dialog popup when its search input is disabled (#46890)
+4dafd22d2c	take	fix(web): show TAR files directly under their folder when a path contains a dot segment (#46893)
