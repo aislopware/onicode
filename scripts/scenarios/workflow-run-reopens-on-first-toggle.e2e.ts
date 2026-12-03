@@ -37,7 +37,9 @@ test(
       );
       await onicode.project("demo");
       await workflowsOn(true);
-      await runPromise(makeState(ONICODE_HOME).cli(["workflow", "start", "report", "--key", "one"]));
+      await runPromise(
+        makeState(ONICODE_HOME).cli(["workflow", "start", "report", "--key", "one"]),
+      );
 
       await browser.setViewport({ width: 640, height: 800 });
       await onicode.open("/workflows");

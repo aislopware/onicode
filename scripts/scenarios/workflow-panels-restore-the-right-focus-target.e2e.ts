@@ -27,7 +27,13 @@ test(
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
         const { workflowsEnabled } = (yield* client["server.getConfig"]({})).settings;
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
-        yield* makeState(ONICODE_HOME).cli(["workflow", "start", "keyboard-report", "--key", "one"]);
+        yield* makeState(ONICODE_HOME).cli([
+          "workflow",
+          "start",
+          "keyboard-report",
+          "--key",
+          "one",
+        ]);
         return workflowsEnabled;
       }).pipe(Effect.scoped),
     );
