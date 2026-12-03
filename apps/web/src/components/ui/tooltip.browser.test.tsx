@@ -138,12 +138,18 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
   expect(viewport.scrollTop).toBe(4);
   let fadingSamples = 0;
   let movement = 0;
+  const sample = () => {
+    if (popup.isConnected && Number(getComputedStyle(popup).opacity) > 0.05) {
+      if (popup.hasAttribute("data-ending-style")) fadingSamples++;
+      movement = Math.max(movement, Math.abs(popup.getBoundingClientRect().top - opened));
+    }
+  };
+  const observer = new MutationObserver(sample);
+  observer.observe(popup, { attributes: true, attributeFilter: ["data-ending-style"] });
+  using _observer = { [Symbol.dispose]: () => observer.disconnect() };
   await vi.waitFor(
     () => {
-      if (popup.isConnected && Number(getComputedStyle(popup).opacity) > 0.05) {
-        if (popup.hasAttribute("data-ending-style")) fadingSamples++;
-        movement = Math.max(movement, Math.abs(popup.getBoundingClientRect().top - opened));
-      }
+      sample();
       expect(popup.isConnected).toBe(false);
     },
     { interval: 5 },
