@@ -6366,3 +6366,4 @@ ea96d22eeb	skip	Absent EAS mobile release workflow (.github/workflows/release-mo
 f1da8a0348	skip	Upstream-only .github/VOUCHED.td contributor registry
 2d8b4ca8de	take	Keep Onicode's blocks + fast-path '[' check in visitLinkTails and extractMarkdownLinkHrefs
 94451e985f	take	Cleanly ported all 11 mobile locales; verified ComposerEditor.ios.test.tsx and i18n:check
+dfba2c3b05	take	fix(mobile): keep CR-delimited code fences from closing chat folds early (#47865)
