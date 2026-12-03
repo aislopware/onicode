@@ -30,6 +30,10 @@ import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@onicode/client-runtime/state/projects";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@onicode/client-runtime/state/shell";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -281,18 +285,33 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   usePreviewMiniPlayerStore.getState().removeThread(ref);
 }
 
+/** Pure predicate shared between imperative menus and reactive palette items. */
+export function canTurnThreadShellIntoProject(input: {
+  readonly thread: Pick<EnvironmentThreadShell, "worktreePath"> | null;
+  readonly project: Pick<EnvironmentProject, "workspaceRoot"> | null;
+  readonly supportsProjectFromScratch: boolean;
+  readonly scratchWorkspaceRoot: string | null | undefined;
+}): boolean {
+  if (!input.thread?.worktreePath || !input.supportsProjectFromScratch || input.project === null) {
+    return false;
+  }
+  return isScratchProject(input.project, input.scratchWorkspaceRoot ?? undefined);
+}
+
 /** A No project thread that already has its own folder, on a server that can promote it. */
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
-    return false;
-  }
-  const project = readProject({
-    environmentId: threadRef.environmentId,
-    projectId: thread.projectId,
+  if (!thread) return false;
+  return canTurnThreadShellIntoProject({
+    thread,
+    project: readProject({
+      environmentId: threadRef.environmentId,
+      projectId: thread.projectId,
+    }),
+    supportsProjectFromScratch: config?.environment.capabilities.threadProjectFromScratch === true,
+    scratchWorkspaceRoot: config?.scratchWorkspaceRoot,
   });
-  return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
 function threadOperationFailure(target: ScopedThreadRef) {

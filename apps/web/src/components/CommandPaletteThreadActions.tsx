@@ -1,4 +1,13 @@
-import type { ContextMenuItem, KeybindingCommand, ScopedThreadRef } from "@onicode/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentServerConfig } from "@onicode/client-runtime/connection";
+import { scopeProjectRef } from "@onicode/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  type ContextMenuItem,
+  type KeybindingCommand,
+  type ScopedThreadRef,
+} from "@onicode/contracts";
+import { Atom } from "effect/reactivity";
 import {
   ArchiveIcon,
   CircleCheckIcon,
@@ -21,6 +30,10 @@ import {
 } from "~/icons";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
+import { canTurnThreadShellIntoProject } from "../hooks/useThreadActions";
+import { useProject, useQuietThreadShell, useServerConfig } from "../state/entities";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../state/session";
+import { canMoveThreadsAtom } from "../state/threadHandoff";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
@@ -60,13 +73,52 @@ const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   "regenerate-title": "thread.regenerateTitle",
 };
 
+const FALSE_ATOM = Atom.make(false);
+
+const isConfigLoaded = (config: EnvironmentServerConfig | undefined) => config !== undefined;
+const supportsAutoSettleOptOut = (config: EnvironmentServerConfig | undefined) =>
+  config?.environment.capabilities.threadAutoSettleOptOut === true;
+const supportsProjectFromScratch = (config: EnvironmentServerConfig | undefined) =>
+  config?.environment.capabilities.threadProjectFromScratch === true;
+const selectScratchWorkspaceRoot = (config: EnvironmentServerConfig | undefined) =>
+  config?.scratchWorkspaceRoot ?? null;
+
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
+  const { threadRef } = input;
+  const environmentId = threadRef?.environmentId ?? null;
+  const thread = useQuietThreadShell(threadRef);
+  const project = useProject(
+    thread === null ? null : scopeProjectRef(thread.environmentId, thread.projectId),
+  );
+  const configLoaded = useServerConfig(environmentId, isConfigLoaded);
+  const autoSettleOptOut = useServerConfig(environmentId, supportsAutoSettleOptOut);
+  const projectFromScratchSupported = useServerConfig(environmentId, supportsProjectFromScratch);
+  const scratchWorkspaceRoot = useServerConfig(environmentId, selectScratchWorkspaceRoot);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canTriage = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const canMoveThreads = useAtomValue(
+    environmentId === null ? FALSE_ATOM : canMoveThreadsAtom(environmentId),
+  );
+  const canTurnIntoProject = canTurnThreadShellIntoProject({
+    thread,
+    project,
+    supportsProjectFromScratch: projectFromScratchSupported,
+    scratchWorkspaceRoot,
+  });
   const { readMenu } = useThreadActionMenu(input);
-  const menu = readMenu();
+  const menu = readMenu({
+    thread,
+    configLoaded,
+    autoSettleOptOut,
+    canOperate,
+    canTriage,
+    canMoveThreads,
+    canTurnIntoProject,
+  });
   if (!menu) return [];
 
   const toPaletteItem = (
