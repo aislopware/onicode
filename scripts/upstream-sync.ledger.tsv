@@ -6313,3 +6313,4 @@ ae203ef62e	take	fix(web): choice-only questions keep keyboard focus in the compo
 c07856e291	take	fix(shared): accept explicit HTTP preview URLs with no slash after the scheme (#47748)
 c0bc34b014	take	fix(mobile): render inline SVG data URLs with literal percent signs (#47778)
 270025fe5b	take	fix(server): extract EPUB chapters from their manifest fallbacks (#47753)
+b94204ddb3	take	fix(contracts): preserve trailing spaces in task folder repository paths (#47733)
