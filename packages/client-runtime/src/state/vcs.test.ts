@@ -568,8 +568,15 @@ describe("cached VCS refs", () => {
           input: { cwd: "/repo" },
         }),
       );
+      const pickerRefreshAndRefsResult = yield* Effect.exit(
+        atoms.refreshLocalStatusAndRefsForPicker.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
       pickerRefreshFails = false;
       expect(Exit.isFailure(pickerRefreshResult)).toBe(true);
+      expect(Exit.isFailure(pickerRefreshAndRefsResult)).toBe(true);
       expect(yield* Ref.get(clears)).toBe(4);
       expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(4);
 

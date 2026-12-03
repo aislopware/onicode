@@ -2070,7 +2070,18 @@ export function useComposerSend(input: ComposerSendInput) {
   const onSendLatest = useStableCallback(onSend);
   // The composer handle is app-wide: once this view unmounts it is another thread's or none, and
   // the draft's workspace default lands through a render this view no longer gets.
-  const isShown = () => currentRouteThreadKeyRef.current === routeThreadKey;
+  // Load-balancing refresh can retarget the same draft to another environment via flushSync,
+  // changing its scoped thread key while the user never left the draft.
+  const isShown = () => {
+    const current = currentRouteThreadKeyRef.current;
+    if (current === routeThreadKey) return true;
+    if (!draftId) return false;
+    const currentDraft = useComposerDraftStore.getState().getDraftSession(draftId);
+    return (
+      currentDraft !== null &&
+      current === scopedThreadKey(scopeThreadRef(currentDraft.environmentId, currentDraft.threadId))
+    );
+  };
   const notifyLeftBeforeSend = () => {
     // A draft sent or discarded meanwhile was the user's own doing.
     if (!draftId || detachedDraftSendState(draftId, undefined) === "gone") return;

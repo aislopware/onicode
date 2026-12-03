@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { expect } from "e2e";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
@@ -22,6 +23,42 @@ test(
         open.result.close();
         return all.result.some((value) => String(value).includes('"name":"topic"'));
       });
+    // Track online picker refresh RPCs so we never kill the remote server mid-revalidation
+    // (the first picker open records the ref digest and briefly clears+re-saves `vcs-refs`).
+    await browser.addInitScript(() => {
+      const state = { refreshReplies: 0, inFlight: new Set<string>() };
+      (window as unknown as { __vcsPickerSync?: typeof state }).__vcsPickerSync = state;
+      const NativeWebSocket = window.WebSocket;
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(...args: ConstructorParameters<typeof WebSocket>) {
+          super(...args);
+          this.addEventListener("message", (event) => {
+            if (typeof event.data !== "string") return;
+            for (const frame of [JSON.parse(event.data)].flat()) {
+              if (frame?._tag !== "Exit") continue;
+              const id = String(frame.requestId);
+              if (state.inFlight.delete(`refresh:${id}`)) {
+                state.refreshReplies += 1;
+              } else {
+                state.inFlight.delete(id);
+              }
+            }
+          });
+        }
+        override send(data: Parameters<WebSocket["send"]>[0]) {
+          if (typeof data === "string") {
+            for (const frame of [JSON.parse(data)].flat()) {
+              if (frame?.tag === "vcs.refreshStatus") {
+                state.inFlight.add(`refresh:${frame.id}`);
+              } else if (frame?.tag === "vcs.listRefs") {
+                state.inFlight.add(String(frame.id));
+              }
+            }
+          }
+          super.send(data);
+        }
+      };
+    });
     const secondHome = `${ONICODE_HOME}-second-environment`;
     const second = await startSecondEnvironment(secondHome);
     const moreActions = screen.getByRole("button", `More actions for ${ENVIRONMENT_LABEL}`);
@@ -51,7 +88,21 @@ test(
       await picker.tap();
       await screen.getByRole("option", "topic", { exact: true }).waitFor();
       await browser.keyboard.press("Escape");
-      expect(await topicSaved()).toBe(true);
+      // Wait for the picker's first local status refresh + any triggered ref reload to commit
+      // before taking the remote server offline.
+      await expect
+        .poll(async () => {
+          const settled = await browser.evaluate(() => {
+            const sync = (
+              window as unknown as {
+                __vcsPickerSync?: { refreshReplies: number; inFlight: Set<string> };
+              }
+            ).__vcsPickerSync;
+            return sync !== undefined && sync.refreshReplies > 0 && sync.inFlight.size === 0;
+          });
+          return settled && (await topicSaved());
+        })
+        .toBe(true);
 
       await second.stop();
       await screen

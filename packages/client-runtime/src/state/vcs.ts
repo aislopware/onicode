@@ -412,7 +412,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsRefreshStatus,
       execute: (input: { readonly cwd: string }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, { cwd: input.cwd, localOnly: true }),
-      ...refreshStatusInvalidation,
+      ...refreshStatusChangedRefs,
       onSuccess: (target, registry, result, startedAtRevision) =>
         invalidateCachedVcsRefsIfChanged(
           registry,

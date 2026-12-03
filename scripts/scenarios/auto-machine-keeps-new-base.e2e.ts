@@ -136,6 +136,7 @@ test(
       );
       await screen.getByRole("textbox").fill("Plan the next change");
       await screen.getByRole("button", "Submit message").tap();
+      await browser.locator('[data-message-role="user"]').first().waitFor({ timeout: 60_000 });
       await screen.getByRole("button", /^Changes vs /).waitFor({ timeout: 60_000 });
       await app.screenshot("worktree-after-automatic-routing");
       const { stdout } = await git("worktree", "list", "--porcelain", "-z");

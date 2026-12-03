@@ -1,12 +1,12 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
 
 test(
   "Finishing a workspace move leaves another thread's move dialog open",
   WEB,
-  async ({ onicode, app, browser, screen }) => {
+  async ({ onicode, app, browser, desktop, screen }) => {
     const source = await onicode.project("Source");
     await onicode.project("Destination");
     await onicode.open();
@@ -61,7 +61,7 @@ test(
       const dialog = screen.getByRole("dialog", "Move thread to project");
       const openMoveDialog = async (thread: string) => {
         await screen.getByRole("button", `Thread actions for ${thread}`).tap();
-        await screen.getByRole("menuitem", "Move to project…").tap();
+        await desktop.chooseContextMenuItem("Move to project…");
         await dialog.waitFor();
       };
       await openMoveDialog("First work");
