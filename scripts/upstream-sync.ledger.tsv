@@ -6353,3 +6353,4 @@ ed910cc588	take	Cleanly ported
 6b94e86631	take	Keep ImportThreadsRow import alongside sameSnoozePresets in SettingsPanels.tsx
 afbb61924f	take	Acquire seedLock before writing SEEDED_DEV_DATABASE_MARKER
 c764f20bf0	take	Preserve Windows capture imports and Wave 5 ONICODE_PREPEND_PATH precedence in DesktopShellEnvironment.ts
+505b494b09	take	fix(web): keep spaces next to copied chat links (#47843)

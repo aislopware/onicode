@@ -329,7 +329,9 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
     linkLabelDepth -= 1;
   }
   const label = content.trim();
-  if (!label) return "";
+  if (!label) return content;
+  // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
+  if (label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
