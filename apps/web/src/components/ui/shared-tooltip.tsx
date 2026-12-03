@@ -229,6 +229,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             anchor,
             positionAnchor: pending.current.positionAnchor,
             open: pending.current.open,
+            instant: pending.current.instant,
           };
         }
         const active = current.current;
@@ -246,7 +247,13 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         ) {
           return;
         }
-        commit({ ...content, anchor, positionAnchor: active.positionAnchor, open: active.open });
+        commit({
+          ...content,
+          anchor,
+          positionAnchor: active.positionAnchor,
+          open: active.open,
+          instant: active.instant,
+        });
       },
       hide,
       dismiss(anchor) {
