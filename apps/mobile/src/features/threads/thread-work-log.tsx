@@ -1065,32 +1065,40 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               {failureItem.failure.message}
             </Text>
           ) : null}
-          {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
-          failureItem.runId !== null &&
-          retryableRuns.has(failureItem.runId) ? (
-            <WorkspacePreparationRetryButton
-              environmentId={props.environmentId}
-              threadId={failureItem.threadId}
-              runId={failureItem.runId}
-            />
-          ) : null}
         </View>
       </WorkLogPressable>
     );
+    // Keep interactive buttons outside WorkLogPressable so iOS accessibility does not collapse
+    // them into the pressable error row.
+    const retryRunId =
+      failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+      failureItem.runId !== null &&
+      retryableRuns.has(failureItem.runId)
+        ? failureItem.runId
+        : null;
     const verificationUrl = failureItem.failure.verificationUrl;
-    return verificationUrl === undefined ? (
+    return retryRunId === null && verificationUrl === undefined ? (
       errorRow
     ) : (
       <View>
         {errorRow}
-        <View className="ml-7 mt-1.5 pb-1">
-          <Button
-            label={gt`Verify Google account`}
-            size="compact"
-            tone="secondary"
-            onPress={() => void tryOpenExternalUrl(verificationUrl, "provider-auth")}
+        {retryRunId !== null ? (
+          <WorkspacePreparationRetryButton
+            environmentId={props.environmentId}
+            threadId={failureItem.threadId}
+            runId={retryRunId}
           />
-        </View>
+        ) : null}
+        {verificationUrl !== undefined ? (
+          <View className="ml-7 mt-1.5 pb-1">
+            <Button
+              label={gt`Verify Google account`}
+              size="compact"
+              tone="secondary"
+              onPress={() => void tryOpenExternalUrl(verificationUrl, "provider-auth")}
+            />
+          </View>
+        ) : null}
       </View>
     );
   }

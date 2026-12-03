@@ -46,7 +46,9 @@ test(
     const retry = screen.getByRole("button", "Retry workspace preparation");
     await thread.tap({ timeout: 10_000 });
     await retry.waitFor({ timeout: 10_000 }).catch(async () => {
-      await thread.tap({ timeout: 5_000 }).catch(() => {});
+      if (!(await screen.getByTestId("BackButton").isVisible())) {
+        await thread.tap({ timeout: 5_000 }).catch(() => {});
+      }
       await retry.waitFor({ timeout: 20_000 });
     });
     await app.screenshot("checkout-failure-on-open");
