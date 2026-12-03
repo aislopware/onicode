@@ -114,6 +114,43 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
   expect(countPreparingComposerImages(target)).toBe(1);
 });
 
+it("keeps the stash entry when Mod+S is pressed on an image-only draft that is still compressing", async () => {
+  const target = DraftId.make("stash-preparing-image-only");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "saved" };
+  await using _screen = await render(<Harness input={stashInput(target, promptRef)} />);
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual(["saved"]);
+  });
+  expect(promptRef.current).toBe("");
+
+  addPreparingComposerImages(target, [
+    {
+      id: "pasted",
+      name: "shot.png",
+      file: new File(["png"], "shot.png", { type: "image/png" }),
+      hidden: false,
+    },
+  ]);
+  using _preparing = {
+    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["pasted"])),
+  };
+  await act(pressStashShortcut);
+
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual(["saved"]);
+  expect(promptRef.current).toBe("");
+  expect(countPreparingComposerImages(target)).toBe(1);
+});
+
 it("leaves the prompt of a composer a maximized panel made inert", async () => {
   const target = DraftId.make("stash-inert-composer");
   using _draft = {

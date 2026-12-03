@@ -5901,3 +5901,4 @@ acef1605fc	take	fix(web): find the shared voice dictionary by its Japanese label
 9e2a512c04	take	resolved 4 UI conflicts preserving useServerConfig/watchStarting/useSeenOnce/issues LegendList; replaced svg.lucide-git-merge with svg.text-violet-600 and scoped WS init stub to example/demo#42 in scenario
 506bc367cd	take	kept threadHandoff overlay retention and test; dropped guestShareDialogState (guest shares removed in Onicode)
 4374266d29	take	fix(web): keep Shift+Arrow text selection working while the prompt stash is open (#46860)
+802a311074	take	preserved Onicode's 3 extra stash tests and used stashInput(target, promptRef) in useComposerStash.browser.test.tsx
