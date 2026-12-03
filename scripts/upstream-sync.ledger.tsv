@@ -6290,3 +6290,4 @@ f3e735b5cf	take	fix(web): Changes keeps where you scroll while patches are loadi
 eb157fa9e2	skip	Removed T3 release pipeline (scripts/resolve-previous-release-tag.{ts,test.ts} deleted in Onicode)
 7b36f05276	take	fix(server): restored worktrees recover branches published to a separate push remote (preserved Onicode's head = "HEAD" default on remoteRefContainsHead)
 46b51ce6d4	take	fix(server): pull_request_merge no longer reports a finished merge as a failed call (kept Onicode's .pipe(oneProjectRead))
+8ccce44431	take	fix(client-runtime): highlight Node --print scripts read from stdin or paired with -e (#47728)
