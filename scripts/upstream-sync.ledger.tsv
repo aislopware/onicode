@@ -5846,3 +5846,4 @@ e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMc
 96d2a89d0a	take	adapted DiffPanel.browser.test.tsx: kept typed trackedFolders, merged taskFolder/assetResources/statusByCwd state setup
 8969d0bb21	take	fix(server): long pastes in the streamed browser no longer end in a broken character (#46739)
 7a9d2131fa	take	kept both Onicode settings-only reset test and upstream deleted-action refusal test in useProjectScriptSettings.browser.test.tsx
+7cf74465f2	take	fix(mobile): let Usage filter an environment whose ID is all (#46736)
