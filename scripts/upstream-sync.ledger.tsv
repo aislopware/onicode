@@ -5828,3 +5828,4 @@ ccda2f1651	take	clean port
 8184b938cb	take	kept Onicode's return-to-thread.ts pure helper split; appended useOpenThread delegating to isNearestThreadRoute in thread-inspector-navigation.ts; kept useMessages in IssueRouteScreen.tsx
 6c0cd0b21b	take	clean port
 03e9365d37	take	kept Onicode's input.picked guard in CommandPalette.tsx while passing input.platform on the typed-path branch
+97d727c236	take	fix(web): Link pull request dialog closes when leaving its thread (#46699)
