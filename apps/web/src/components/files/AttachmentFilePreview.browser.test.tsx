@@ -350,6 +350,21 @@ describe("bounded binary previews", () => {
     }
   });
 
+  it("keeps keyboard focus inside an archive preview when opening a folder", async () => {
+    const bytes = zipSync({ "docs/notes.txt": strToU8("hello") });
+    const src = URL.createObjectURL(new Blob([bytes as BlobPart]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="focus.zip" kind="archive" />);
+      const docs = screen.getByRole("button", { name: "docs" });
+      await expect.element(docs).toBeVisible();
+      (docs.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(screen.getByRole("button", { name: "Parent folder" })).toHaveFocus();
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
   it("lists the payload of a gzip file named ..gz", async () => {
     const gzip = new Blob(["sample\n"]).stream().pipeThrough(new CompressionStream("gzip"));
     const src = URL.createObjectURL(await new Response(gzip).blob());
