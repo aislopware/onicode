@@ -6072,3 +6072,4 @@ f416d9e07b	take	merged instantPosition prop in tooltip.tsx alongside Onicode col
 fb1e84b03c	take	adapted FilePreviewPanel.test.ts ODP test from JSZip to Onicode TestArchive
 902d26de33	take	fix(web): terminal paths end before Markdown emphasis marks (#47221)
 c37dcd19b1	take	fix(web): Alt-click and Shift-click on pull request links in chat act like ordinary links (#47226)
+5709d8ce89	take	fix(web): terminal URLs inside bold brackets drop their closing marks (#47222)
