@@ -54,7 +54,9 @@ test(
       expect(await topicSaved()).toBe(true);
 
       await second.stop();
-      await screen.getByText(new RegExp(`^${ENVIRONMENT_LABEL} is (reconnecting|offline)$`)).waitFor();
+      await screen
+        .getByText(new RegExp(`^${ENVIRONMENT_LABEL} is (reconnecting|offline)$`))
+        .waitFor();
       await browser.reload();
       await picker.tap();
       await screen.getByRole("option", "topic", { exact: true }).waitFor();

@@ -8366,12 +8366,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
-      const args = [
-        "branch",
-        "--",
-        input.refName,
-        ...(input.startPoint ? [input.startPoint] : []),
-      ];
+      const args = ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])];
       yield* refuseCaseVariantBranch("GitVcsDriver.createRef", input.cwd, input.refName, args);
       yield* executeGit("GitVcsDriver.createRef", input.cwd, args, {
         timeoutMs: 10_000,
