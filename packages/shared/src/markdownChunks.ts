@@ -889,10 +889,11 @@ function scanMarkdown(
       block = [];
     };
     for (let at = start; at < end; at++) {
-      // A heading line always ends a paragraph, so its code spans cannot pair across it.
-      if (bodyLines[at] === 2) flush();
+      // Headings and breaks stand alone; a list item or quote ends the paragraph before it
+      // but its own text can run on, so code spans cannot pair across these boundaries.
+      if (bodyLines[at] === 2 || bodyLines[at] === 3) flush();
       if (bodyLines[at]) block.push(textLines[at]!);
-      if (bodyLines[at] !== 1) flush();
+      if (bodyLines[at] === 0 || bodyLines[at] === 2) flush();
     }
     flush();
     return refs.length > 0 ? { ...piece, footnoteRefs: refs } : piece;
@@ -1242,6 +1243,8 @@ function scanMarkdown(
               !opensNonParagraph(itemContent)
             : !opensNonParagraph(line));
         inTable = continuesTable && paragraphOpen;
+        // Later `>` lines continue the quote's paragraph; only the first one interrupts.
+        const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
         afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
         if (
           bodyLines !== null &&
@@ -1251,7 +1254,12 @@ function scanMarkdown(
           !blank &&
           !isSpanningBlockOpen(line)
         ) {
-          bodyLines[index] = ATX_HEADING.test(line) ? 2 : 1;
+          bodyLines[index] =
+            ATX_HEADING.test(line) || (thematicBreak && !setextHeading)
+              ? 2
+              : (item && opensItem) || opensQuote
+                ? 3
+                : 1;
         }
       }
     }
