@@ -66,7 +66,6 @@ vi.mock(import("~/browser/useOpenLink"), async (original) => ({
   ...(await original()),
   useOpenLink: () => state.openLink,
 }));
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
   return {
@@ -77,6 +76,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
         : actual.useAtomCommand(command as never, options)) as never,
   };
 });
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -340,5 +343,22 @@ describe("IssueDetailPanel", () => {
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
+  });
+
+  it("returns focus to Link to thread when Escape closes the thread picker", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const linkButton = screen.getByRole("button", { name: "Link to thread" });
+    await act(() => (linkButton.element() as HTMLElement).focus());
+
+    await userEvent.keyboard("{Enter}");
+    const search = page.getByPlaceholder("Search threads or projects…");
+    await expect.element(search).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+    await expect.element(linkButton).toHaveFocus();
   });
 });
