@@ -167,6 +167,10 @@
       "types": "./src/scheduledTaskDraft.ts",
       "default": "./src/scheduledTaskDraft.ts"
     },
+    "./unconfirmed-side-chat-fork": {
+      "types": "./src/unconfirmedSideChatFork.ts",
+      "default": "./src/unconfirmedSideChatFork.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"

@@ -6329,3 +6329,4 @@ baf8956263	take	fix(provider-core): offer npm updates for a native Windows binar
 fb85642e74	take	fix(contracts): keep the exact parent path in filesystem browse results (kept PositiveInt import; FilesystemBrowseResult.parentPath already NonBlankString)
 c5ad70ec33	take	fix(preview): streamed remote browser tabs no longer cap at one frame per round trip or 10 fps (#47794)
 8e50a53372	take	fix(server): reused PR worktrees without a head ref no longer follow an unrelated nested upstream branch (#47799)
+61de182e53	take	Keep SideChatSource + onError(msg, threadRef) in web useSideChat, mock useWorkspacePageStillShows in mobile test, clean sessionStorage in scenario finally
