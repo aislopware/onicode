@@ -6137,3 +6137,4 @@ b43b668be3	take	adapted: kept bounded LRU markdownExtensions alongside pullReque
 0da2e6319a	take	adapted: kept border-border styling while changing onPointerDown to onPointerDownCapture in ThreadTerminalDrawer.tsx
 f58b9a504c	take	fix(desktop): browser downloads no longer go missing from Downloads (#47366)
 d0efc66a0e	take	fix(web): returning to Diff keeps the repository of the selected commit (#47399)
+c4c1e43ee1	take	fix(web): unchanged or blank PR title submit returns focus to Edit title (#47380)
