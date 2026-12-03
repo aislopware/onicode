@@ -6250,3 +6250,4 @@ a106061785	take	ported cleanly; preserved shortcut context wiring and composerEd
 5f000e1942	take	adapted: preserve divergenceUnknown handling in VcsStatusBroadcaster while adding refsRevision, add closed field in vcs.test.ts, and use Unicode ellipsis in scenario
 84ab3baef1	take	fix(web): Changes reopens at the very end of a diff left at the bottom (#47623)
 5faaaa4564	take	adapted: preserve Onicode checkoutState, covered ready handoff, and haltStrategy left; fix watching parameter shadowing and initialize seenState=null when existingHead===null
+128759b072	take	adapted: add trimCutPrefix onto Onicode Intl.Segmenter String.ts and wire into truncate and mobile title helper
