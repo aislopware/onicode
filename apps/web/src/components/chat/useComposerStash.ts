@@ -83,6 +83,11 @@ const OPEN_MODAL_DIALOG_SELECTOR =
   ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
 const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
+export interface QueuedMessageStashMove {
+  readonly unstash: () => void;
+  readonly clearComposer: () => void;
+}
+
 /**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
@@ -120,10 +125,10 @@ export function useComposerStash(input: {
     /** False during a save, or with attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
     /**
-     * Cancels the queued message once the stash holds it; on success clears the draft and ends the
-     * edit. False when the message stays queued, so the stash entry is rolled back.
+     * Called once the entry is written: removes the queued message, then calls `clearComposer`,
+     * or `unstash` when the message stays queued. False when the message stays queued.
      */
-    readonly moveToStash: (clearStashedDraft: () => void) => Promise<boolean>;
+    readonly onMovedToStash: (move: QueuedMessageStashMove) => Promise<boolean>;
   } | null;
 }) {
   const {
@@ -725,13 +730,11 @@ export function useComposerStash(input: {
         });
         return;
       }
-      const clearStashedDraft = () => {
-        // A queued edit's cancel can land after the user moved to another thread.
-        if (isComposerDraftTargetOpen(composerTargetKey(stashTarget))) {
-          promptRef.current = "";
-          setComposerCursor(0);
-          setComposerTrigger(null);
-        }
+      // A queued edit's cancel can settle after the user switched threads; the live refs then
+      // belong to the thread on screen.
+      const clearComposer = () => {
+        const targetOpen = isComposerDraftTargetOpen(composerTargetKey(stashTarget));
+        if (targetOpen) promptRef.current = "";
         clearComposerDraftPromptAndImages(stashTarget);
         clearComposerDraftTerminalContexts(stashTarget);
         setComposerDraftThreadContexts(stashTarget, []);
@@ -748,14 +751,24 @@ export function useComposerStash(input: {
         for (const image of images) {
           releaseAttachmentUpload(image.id);
         }
+        if (targetOpen) {
+          setComposerCursor(0);
+          setComposerTrigger(null);
+        }
       };
-      // Leaving the message queued would still send the stashed text, and stashing it after the
-      // cancel could lose it, so the entry written above is rolled back if the cancel fails.
-      if (movedQueuedMessage === null) clearStashedDraft();
-      else if (!(await movedQueuedMessage.moveToStash(clearStashedDraft))) {
-        const rollback = takeStashEntry(entryId);
-        if (durable && !rollback.durable) warnTakeNotDurable();
-        return;
+      if (movedQueuedMessage) {
+        // Written before the cancel so a failed write leaves the message queued; a refused
+        // cancel takes the entry back out.
+        const moved = await movedQueuedMessage.onMovedToStash({
+          unstash: () => {
+            const rollback = takeStashEntry(entryId);
+            if (durable && !rollback.durable) warnTakeNotDurable();
+          },
+          clearComposer,
+        });
+        if (!moved) return;
+      } else {
+        clearComposer();
       }
       if (!durable) {
         toastManager.add({
@@ -769,7 +782,6 @@ export function useComposerStash(input: {
           data: { hideCopyButton: true },
         });
       }
-
       pulseStashBadge();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
