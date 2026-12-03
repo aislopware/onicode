@@ -5841,3 +5841,4 @@ ec128fa4f9	take	adapted AssetAccess.ts: kept Onicode networkPathReachedBy guard 
 facc02ea36	skip	kept Onicode's desktop-only vite.config.ts: Onicode removed the Vite server dev proxy (devProxyTarget/ONICODE_PORT), so browser tests cannot proxy to a live server
 e5528df0b7	take	kept Onicode's single-entry code-range parse cache in composerContextReferences.ts (extended with separate fence/inline slots) and oni-context: protocol prefix
 70224ca530	take	fix(web): pull request composer closes when command palette opens (#46712)
+e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMcpService.ts (already handles flags and ZWJ emoji) and ported upstream's regression tests
