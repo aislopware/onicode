@@ -6121,3 +6121,4 @@ f0ec394ac6	take	kept anchorOpenHandlers/useOpenPrLink/holdScrollTop in IssueDeta
 db5b4ed2bf	take	adapted: added activeTargetKeyByInstanceRef so Onicode cancelProviderUpdate cancels shared installation updates from any sibling; added sibling-cancel test
 ae6ebf3b3e	take	adapted: replaced removed nightlyUpdate/stable-channel with downloadedUpdate/not-connected in SidebarUpdatePill.browser.test.tsx
 ab3ca68a09	take	adapted: exported isInsideKeybindingCapture in dispatcher.ts and set scenario viewport to 1280x800
+43dc7ddc92	take	fix(server): legacy custom models survive an enabled-only default instance (#47368)
