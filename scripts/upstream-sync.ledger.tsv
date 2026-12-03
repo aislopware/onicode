@@ -6161,3 +6161,4 @@ fc20fd8a01	take	adapted: keep Unicode ellipsis Search refs… and IME test in Wo
 37f7e4dae9	take	fix(web): let Escape close the media preview before stopping a thread (#47400)
 0d5a0f20d3	take	fix(web): show exact whole percentages during attachment upload (#47441)
 9e5c3e5f0a	take	fix(web): honor RTF Unicode fallback lengths above ten bytes (#47443)
+04d3e32c36	take	fix(server): a selected-file commit Git recorded no longer reports failure when the index is locked (#47444)
