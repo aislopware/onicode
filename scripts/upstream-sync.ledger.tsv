@@ -5700,3 +5700,4 @@ cb97e2dc08	take	kept Onicode's shared pastedMarkdownLinks.ts split: added HTML c
 9c71170305	take	adapted: kept Onicode's addComposerImagesToDraft signature without re-adding removed addComposerImage; updated addComposerFilesToDraft return type in intake hook/tests; kept toastManager import in PreviewView.browser.test.tsx; added desktop ~/environments/primary/target mock to new ChatView.previewAttach.browser.test.tsx; regenerated and translated web i18n keys
 10c0ada6ee	take	fix(shared): match both Greek sigma forms in linked pull request suggestions (#46412)
 4faed2aec0	take	adapted: kept Onicode's extraWorkspaceRoots project scope in AntigravitySkills.ts and extraRoots test while adding profileDirectory/config/skills.json
+f03e5116b2	take	fix(web): Space and Shift+Space no longer skip rows in large file previews (#46434)
