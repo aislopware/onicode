@@ -6105,3 +6105,4 @@ fa2ebe4442	take	fix(web): project icons in thread link chips no longer flash ful
 577a081a0c	take	kept motion-reduce:transition-none and +16px while raising panel popover z-index to z-50
 b65250713f	take	fix(server): Send now on a queued command already first explains why nothing happens (#47323)
 33628b99e7	take	fix(web): return focus to thread title when cancelling rename (#47315)
+51ffe1792f	take	fix(acp-registry): keep the end of long terminal login errors intact (#47326)
