@@ -476,19 +476,26 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       },
     });
     const threads = yield* store.getThreadsWithPullRequests().pipe(Effect.withTracer(tracer));
-    const [sweepQuery] = statements.filter((statement) =>
+    const linkKeys = yield* store.getPullRequestLinkKeys.pipe(Effect.withTracer(tracer));
+    const sweepQueries = statements.filter((statement) =>
       statement.includes("FROM orchestration_v2_projection_threads"),
     );
-    assert.isDefined(sweepQuery);
+    assert.lengthOf(sweepQueries, 2);
     const sql = yield* SqlClient.SqlClient;
-    // The minute sweeps walk the active shell index in order instead of scanning and sorting.
-    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
-      `EXPLAIN QUERY PLAN ${sweepQuery}`,
+    // Both active and archived-inclusive PR sweeps walk the pull request index instead of scanning every thread.
+    const activePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${sweepQueries[0]}`,
     ))
       .map((row) => row.detail)
       .join("\n");
-    assert.include(plan, "orchestration_v2_projection_threads_active_shell_idx");
-    assert.notInclude(plan, "TEMP B-TREE");
+    assert.include(activePlan, "orchestration_v2_projection_threads_pull_requests_idx");
+    assert.notInclude(activePlan, "TEMP B-TREE");
+    const linkKeysPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${sweepQueries[1]}`,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(linkKeysPlan, "orchestration_v2_projection_threads_pull_requests_idx");
     assert.deepEqual(
       threads.map((thread) => [thread.id, thread.settledOverride, thread.pullRequests?.length]),
       [
@@ -501,7 +508,7 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       [open],
     );
     assert.deepEqual(
-      (yield* store.getPullRequestLinkKeys).toSorted((left, right) => left.number - right.number),
+      linkKeys.toSorted((left, right) => left.number - right.number),
       [1, 2, 3, 4].map((number) => {
         const { host, repository, url } = pullRequestLink(number);
         return { host, repository, number, url };

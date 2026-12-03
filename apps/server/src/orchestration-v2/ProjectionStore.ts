@@ -9876,7 +9876,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
         function* (threadId) {
-          // Keep identical to migration 132's active_shell_idx expression and WHERE so sweeps walk that index.
+          // Keep the pull request filter identical to migration 136's WHERE so sweeps walk that index.
           const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
           SELECT thread_id, payload_json
           FROM orchestration_v2_projection_threads
@@ -9936,6 +9936,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    // Keep the pull request filter identical to migration 136's WHERE so archived-inclusive sweeps walk that index.
     const getPullRequestLinkKeys: ProjectionStoreV2Shape["getPullRequestLinkKeys"] = sql<{
       readonly host: string;
       readonly repository: string;
@@ -9950,6 +9951,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       FROM orchestration_v2_projection_threads AS threads,
         json_each(CASE WHEN json_valid(threads.payload_json) THEN threads.payload_json END, '$.pullRequests') AS link
       WHERE threads.deleted_at IS NULL
+        AND (CASE WHEN json_valid(threads.payload_json) THEN json_type(threads.payload_json, '$.pullRequests[0]') END) IS NOT NULL
         AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
     `.pipe(
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),

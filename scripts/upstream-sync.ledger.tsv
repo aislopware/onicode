@@ -5980,3 +5980,4 @@ e903c8517a	take	adapted: replaced app.t3.codes URL with formatThreadLink (oni-th
 a721f86336	take	test(client-runtime): approval text split test no longer times out on busy runners (#47062)
 3ea0fd1dd6	take	kept Onicode's OfficeArchive/TestArchive (fflate) and odfCommonStyles/addOdfStyles helpers while adopting paragraph-style mark lookup
 3f2afb0d7e	take	kept Onicode's peekOniProjectFile { projectFile, current } & refresh options; adopted upstream 5s REFRESH_WAIT_MS + lastRead fallback and extended oniProjectFileDefaults.test.ts
+e4b3586f72	take	renumbered migration 124 to 136_PullRequestThreadIndex; kept Onicode's getPullRequestLinkKeys (no includeArchived option) and aligned both getThreadsWithPullRequests and getPullRequestLinkKeys to walk migration 136's partial index

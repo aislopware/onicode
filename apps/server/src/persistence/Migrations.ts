@@ -146,6 +146,7 @@ import Migration0132 from "./Migrations/132_ActiveShellIndexDelegatedFrom.ts";
 import Migration0133 from "./Migrations/133_ReadableLinkAddresses.ts";
 import Migration0134 from "./Migrations/134_WorkflowOpenedRunReceipts.ts";
 import Migration0135 from "./Migrations/135_WorkflowRunTagIndex.ts";
+import Migration0136 from "./Migrations/136_PullRequestThreadIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -284,6 +285,7 @@ const migrationEntries = [
   [133, "ReadableLinkAddresses", Migration0133],
   [134, "WorkflowOpenedRunReceipts", Migration0134],
   [135, "WorkflowRunTagIndex", Migration0135],
+  [136, "PullRequestThreadIndex", Migration0136],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
