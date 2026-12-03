@@ -5805,3 +5805,4 @@ a7256d6823	take	clean port
 c3ceff560c	take	kept Onicode's odfCommonStyles and addOdfStyles in extendedDocumentPreview.ts while adding odfStyleMarks; swapped JSZip to TestArchive in FilePreviewPanel.test.ts
 eec16a099a	take	clean port
 14b32cce64	take	clean port of WorkflowDefinitionEditor.tsx and desktop e2e scenario (will verify standalone + chained in Wave 1 gate)
+b21923b3b8	skip	kept Onicode's inline segmented ComposerPickerFooter (#809): no nested PermissionsMenu popup exists
