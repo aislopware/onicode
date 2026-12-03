@@ -6257,3 +6257,4 @@ f288652064	take	fix(azure-devops): az calls no longer time out when az is slow t
 6064761a95	take	adapted: keep serverKeys 3rd argument in projectOverrideWrites call in scopedSettings.ts
 87b1c014b6	take	fix(shared): keep Sinhala conjuncts intact in automatic project monograms (#47639)
 93f2c5190d	take	fix(web): a pull request line link opens its line after a failed file load (#47643)
+754d558b18	take	fix(client-runtime): keep trailing shell separators outside unwrapped shell wrapper scripts (#47661)
