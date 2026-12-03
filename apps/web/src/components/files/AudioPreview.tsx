@@ -1,7 +1,7 @@
 import { LoaderCircleIcon, PauseIcon, PlayIcon, TriangleAlertIcon } from "~/icons";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
-import { audioMimeTypeFromExtension } from "@onicode/shared/mediaPreview";
+import { canPlayAudioWith } from "./AudioPreview.logic";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -14,11 +14,11 @@ export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElemen
 
 /** Chromium has no AIFF demuxer, so a known audio extension does not make a file playable. */
 export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
-  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-  const type = mime?.startsWith("audio/")
-    ? mime
-    : audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
-  return type == null || document.createElement("audio").canPlayType(type) !== "";
+  let audio: HTMLAudioElement | undefined;
+  return canPlayAudioWith(file, (type) => {
+    audio ??= document.createElement("audio");
+    return audio.canPlayType(type);
+  });
 }
 
 type AudioPreviewProps = {
