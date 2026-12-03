@@ -256,6 +256,48 @@ it.effect("resends late editors without rolling back updates already sent", () =
   }),
 );
 
+it.effect(
+  "sends an editorsUpdated delta instead of a second snapshot when the client opts in",
+  () =>
+    Effect.gen(function* () {
+      const targets = [{ kind: "mdns" as const, host: "test.local" }];
+      const editorsSent = yield* Deferred.make<void>();
+      const events = yield* withLateConfigDiscovery(
+        snapshotConfig({ settings: { enableProviderUpdateChecks: true } as never }),
+        Stream.empty,
+        {
+          resolveAvailableEditors: () => Effect.succeed(["cursor", "file-manager"]),
+          resolveFileManagerRevealKind: () => Effect.succeed("finder"),
+        },
+        { resolveTargets: () => Deferred.await(editorsSent).pipe(Effect.as(targets)) },
+        { resolve: () => Effect.succeed([]) },
+        { editorUpdates: true },
+      ).pipe(
+        Stream.tap((event) =>
+          event.type === "editorsUpdated" ? Deferred.succeed(editorsSent, undefined) : Effect.void,
+        ),
+        Stream.runCollect,
+      );
+
+      const [editorsEvent, remoteSnapshot] = Array.from(events);
+      assert.equal(events.length, 2);
+      assert.equal(editorsEvent?.type, "editorsUpdated");
+      if (editorsEvent?.type === "editorsUpdated") {
+        assert.deepEqual(editorsEvent.payload, {
+          availableEditors: ["cursor", "file-manager"],
+          shellRevealInFileManager: true,
+          shellRevealInFileManagerKind: "finder",
+        });
+      }
+      assert.equal(remoteSnapshot?.type, "snapshot");
+      if (remoteSnapshot?.type === "snapshot") {
+        assert.deepEqual(remoteSnapshot.config.availableEditors, ["cursor", "file-manager"]);
+        assert.equal(remoteSnapshot.config.shellRevealInFileManagerKind, "finder");
+        assert.deepEqual(remoteSnapshot.config.remoteOpenTargets, targets);
+      }
+    }),
+);
+
 it.effect("resends a reveal kind and remote targets that outlast the snapshot timeout", () =>
   Effect.gen(function* () {
     const targets = [{ kind: "mdns" as const, host: "test.local" }];

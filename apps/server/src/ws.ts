@@ -360,6 +360,7 @@ export const withLateConfigDiscovery = <E, R>(
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  options?: { readonly editorUpdates?: boolean },
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -408,7 +409,14 @@ export const withLateConfigDiscovery = <E, R>(
               ...rest
             } = current;
             const next = { ...rest, ...event.editorConfig };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
+            return [
+              next,
+              [
+                options?.editorUpdates === true
+                  ? { version: 1, type: "editorsUpdated", payload: event.editorConfig }
+                  : { version: 1, type: "snapshot", config: next },
+              ],
+            ];
           }
           case "remoteOpenTargetsResolved": {
             const next = { ...current, remoteOpenTargets: event.targets };
@@ -3750,6 +3758,7 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
+                { editorUpdates: input.editorUpdates === true },
               );
               return Stream.concat(
                 rpcInitialItems([

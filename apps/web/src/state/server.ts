@@ -36,6 +36,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
+  editorUpdates: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",

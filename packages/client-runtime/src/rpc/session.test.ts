@@ -913,7 +913,22 @@ describe("RpcSessionFactory", () => {
           providers: [{ ...status, checkedAt: "2026-04-10T00:05:00.000Z", message: "Checked" }],
         },
       };
-      const allEvents = [providerEvent, ...themeEvents, ...sourceEvents, ...settingsEvents];
+      const editorsEvent: ServerConfigStreamEventType = {
+        version: 1,
+        type: "editorsUpdated",
+        payload: {
+          availableEditors: ["cursor", "file-manager"],
+          shellRevealInFileManager: true,
+          shellRevealInFileManagerKind: "finder",
+        },
+      };
+      const allEvents = [
+        providerEvent,
+        editorsEvent,
+        ...themeEvents,
+        ...sourceEvents,
+        ...settingsEvents,
+      ];
       const observedByFastSubscriber = yield* Queue.unbounded<ServerConfigStreamEventType>();
       yield* session
         .subscribeServerConfig({ environmentThemes: true, usageLimitSources: true })
@@ -937,6 +952,9 @@ describe("RpcSessionFactory", () => {
       ]);
       expect(recovered[1]).toMatchObject({
         config: {
+          availableEditors: ["cursor", "file-manager"],
+          shellRevealInFileManager: true,
+          shellRevealInFileManagerKind: "finder",
           providers: [{ ...PROVIDER, checkedAt: "2026-04-10T00:05:00.000Z", message: "Checked" }],
         },
       });
