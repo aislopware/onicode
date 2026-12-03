@@ -6076,3 +6076,4 @@ c37dcd19b1	take	fix(web): Alt-click and Shift-click on pull request links in cha
 76c866122b	take	merged SourceControlRepositoryService and updated Onicode source-control.md SSH fallback note
 cb1ea9a213	take	ported move threads & workspace recovery; stripped guest-share/cloud context, used oni_workspace_missing & Onicode branding, added FolderXIcon to ~/icons, updated ws.test.ts ScratchThreadPromotion mocks, merged 22 GT v12 catalogs
 10c7b01208	take	ported 1Password provider id fallback and dropped unused key across 11 web GT v12 catalogs
+7538a0f53a	take	fix(web): return focus to Edit title when cancelling PR title edit (#47232)
