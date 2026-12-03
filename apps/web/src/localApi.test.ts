@@ -1,22 +1,8 @@
 import { type ConfirmDialogOptions, type ContextMenuItem } from "@onicode/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const showContextMenuFallbackMock =
-  vi.fn<
-    <T extends string>(
-      items: readonly ContextMenuItem<T>[],
-      position?: { x: number; y: number },
-    ) => Promise<T | null>
-  >();
-const dismissContextMenuMock = vi.fn<() => void>();
-
 const requestConfirmDialogMock =
   vi.fn<(message: string, options?: ConfirmDialogOptions) => Promise<boolean> | undefined>();
-
-vi.mock("./contextMenuFallback", () => ({
-  showContextMenuFallback: showContextMenuFallbackMock,
-  dismissContextMenu: dismissContextMenuMock,
-}));
 
 vi.mock("./confirmDialog", () => ({
   requestConfirmDialog: requestConfirmDialogMock,
@@ -70,5 +56,36 @@ describe("LocalApi", () => {
     const { createLocalApi } = await import("./localApi");
 
     await expect(createLocalApi().dialogs.confirm("Delete this thread?")).resolves.toBe(false);
+  });
+
+  it("tracks open native context menus until they settle", async () => {
+    const first = Promise.withResolvers<string | null>();
+    const second = Promise.withResolvers<string | null>();
+    const showContextMenu = vi
+      .fn<(...args: readonly unknown[]) => Promise<string | null>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    Object.defineProperty(testWindow(), "desktopBridge", {
+      configurable: true,
+      value: { showContextMenu },
+    });
+
+    const { createLocalApi } = await import("./localApi");
+    const { isContextMenuOpen } = await import("./contextMenuFallback");
+    const api = createLocalApi();
+    const items: readonly ContextMenuItem<"close">[] = [{ id: "close", label: "Close" }];
+
+    expect(isContextMenuOpen()).toBe(false);
+    const pendingFirst = api.contextMenu.show(items);
+    expect(isContextMenuOpen()).toBe(true);
+    first.resolve("close");
+    await expect(pendingFirst).resolves.toBe("close");
+    expect(isContextMenuOpen()).toBe(false);
+
+    const pendingSecond = api.contextMenu.show(items);
+    expect(isContextMenuOpen()).toBe(true);
+    second.reject(new Error("closed"));
+    await expect(pendingSecond).rejects.toThrow("closed");
+    expect(isContextMenuOpen()).toBe(false);
   });
 });

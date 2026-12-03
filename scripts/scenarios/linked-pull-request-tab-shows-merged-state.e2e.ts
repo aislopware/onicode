@@ -16,7 +16,11 @@ test(
   "A linked pull request tab shows the merged state from its detail",
   WEB,
   async ({ onicode, app, browser, screen }) => {
-    const project = await onicode.project("demo");
+    // Onicode requires a matching git remote (or tracked folders) before opening a PR link in-app.
+    const project = await onicode.project("demo", {
+      ".git/config":
+        '[remote "origin"]\n\turl = https://github.scenario.invalid/example/demo.git\n',
+    });
     const input = {
       project,
       title: "Linked changes",

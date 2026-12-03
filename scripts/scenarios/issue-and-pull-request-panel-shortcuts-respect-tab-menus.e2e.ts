@@ -4,12 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
+import { rpcClient, runPromise } from "./onicode.ts";
 
 test(
   "The right-panel shortcuts leave issues and pull requests open behind their tab menus",
   WEB,
-  async ({ onicode, app, browser, screen }) => {
+  async ({ onicode, desktop, app, browser }) => {
     const workspaceRoot = await onicode.project("demo");
     const projectId = await runPromise(
       Effect.gen(function* () {
@@ -47,7 +48,10 @@ test(
           );
           return null;
         });
-        await screen.getByRole("menuitem", "Close", { exact: true }).waitFor();
+        // Desktop context menus are native; wait on the main-process recorder instead of DOM menuitem.
+        await expect
+          .poll(() => desktop.contextMenu())
+          .toEqual(expect.arrayContaining([expect.objectContaining({ label: "Close" })]));
 
         for (const [shortcut, command] of [
           ["Alt+w", "close"],
@@ -57,8 +61,10 @@ test(
           await app.screenshot(`${page}-tab-menu-after-${command}`);
           await expect(tab).toBeVisible();
         }
+        await desktop.dismissContextMenus();
       }
     } finally {
+      await desktop.dismissContextMenus();
       await runPromise(
         Effect.gen(function* () {
           const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");

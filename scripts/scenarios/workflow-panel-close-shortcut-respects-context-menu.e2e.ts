@@ -5,7 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
+import { makeState, rpcClient, runPromise } from "./onicode.ts";
 
 const DEFINITION = `export default Onicode.workflow("panel-demo", {
   version: 1, payload: Schema.Struct({}),
@@ -16,7 +17,7 @@ const DEFINITION = `export default Onicode.workflow("panel-demo", {
 test(
   "The right-panel shortcuts leave the run open while its tab menu has focus",
   WEB,
-  async ({ onicode, app, browser, screen }) => {
+  async ({ onicode, desktop, app, browser, screen }) => {
     await onicode.project("demo");
     const definition = await runPromise(
       Effect.map(Path.Path, (path) => path.join(ONICODE_HOME, "workflows/panel-demo.ts")),
@@ -58,7 +59,10 @@ test(
         );
         return null;
       });
-      await screen.getByRole("menuitem", "Close", { exact: true }).waitFor();
+      // Desktop context menus are native; wait on the main-process recorder instead of DOM menuitem.
+      await expect
+        .poll(() => desktop.contextMenu())
+        .toEqual(expect.arrayContaining([expect.objectContaining({ label: "Close" })]));
       for (const [shortcut, screenshot] of [
         ["Alt+w", "close-shortcut-with-run-menu-open"],
         ["ControlOrMeta+Alt+b", "toggle-shortcut-with-run-menu-open"],
@@ -68,6 +72,7 @@ test(
         await expect(run).toBeVisible();
       }
     } finally {
+      await desktop.dismissContextMenus();
       await runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
