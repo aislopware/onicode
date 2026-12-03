@@ -1,8 +1,10 @@
+import { scopedThreadKey } from "@onicode/client-runtime/environment";
 import { offersThreadHandoff } from "@onicode/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@onicode/client-runtime/state/peerLinks";
 import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 
+import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
@@ -30,6 +32,13 @@ export const threadHandoffDialogThreadAtom = Atom.make<ScopedThreadRef | null>(n
   Atom.keepAlive,
   Atom.withLabel("thread-handoff:dialog-thread"),
 );
+
+registerThreadOverlay((threadKey) => {
+  const current = appAtomRegistry.get(threadHandoffDialogThreadAtom);
+  if (current !== null && scopedThreadKey(current) !== threadKey) {
+    appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
+  }
+});
 
 export function openThreadHandoffDialog(threadRef: ScopedThreadRef): void {
   appAtomRegistry.set(threadHandoffDialogThreadAtom, threadRef);

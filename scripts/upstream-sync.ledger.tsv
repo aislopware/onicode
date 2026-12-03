@@ -5899,3 +5899,4 @@ dbe124ded6	take	dropped removed mobile i18n key ae3b63552e352863 across 11 local
 acef1605fc	take	fix(web): find the shared voice dictionary by its Japanese label (#46849)
 19da14db03	take	kept Onicode's macOS overlay scrollbar comment beside new drag-region CSS rules
 9e2a512c04	take	resolved 4 UI conflicts preserving useServerConfig/watchStarting/useSeenOnce/issues LegendList; replaced svg.lucide-git-merge with svg.text-violet-600 and scoped WS init stub to example/demo#42 in scenario
+506bc367cd	take	kept threadHandoff overlay retention and test; dropped guestShareDialogState (guest shares removed in Onicode)
