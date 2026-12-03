@@ -5946,3 +5946,4 @@ e9ca942fec	take	pruned unused key 38705c4188d2be27 across all 11 web locales wit
 01931aa3bf	take	adopted upstream sourcePathname/latestLocation check on web and merged useTimelineRewind.browser.test.tsx; skipped mobile diff to keep Onicode's useWorkspacePageStillShows
 7680b1a45f	take	fix(web): terminal URLs end before Markdown emphasis marks (#46922)
 aa8c7c75af	take	merged upstream QueuedMessageStashMove/changedDuringCancel/error toast with Onicode rollback durability check and warning order; fixed upstream double-toast bug by passing { reportFailure: false } to cancelQueuedRun; added 2 toast i18n keys across 11 locales
+3cc41a10dd	take	kept isInert() in useComposerStash.ts; added composerFloatingLayerProps to portaled test popovers, reused existing diffs-container shadowRoot, and used stashInput in useComposerStash.browser.test.tsx
