@@ -5713,3 +5713,4 @@ cab0426e6b	take	kept Onicode's multi-repo draft workspaceRoot in DiffPanel.tsx a
 9b8873a986	take	kept Onicode's icon-row SidebarHostPressureWarning inside SidebarUtilityMenu; wrapped remaining SidebarFooter notices in upstream spacing div
 1570be59ac	take	kept Onicode's threadShowsConnection perf fast-path in packages/client-runtime/src/state/threadShell.ts while adding remoteWorkAtom and remoteWorking
 772bc61c01	take	adapted: updated Onicode's measured codexAdditionalContextBytes in agentContextBudget.json (9174 -> 9171) and resolved evals/mcp-tool-use/README.md table padding
+af284ac21f	take	kept Onicode's draft-only sourceControlProvider check with orElseSucceed fallback in GitManager.ts while skipping redundant summary lookup when createsDraftChangeRequests is explicitly false; adopted upstream's notDrafted/rateLimitReset/GitPullRequestNotOpenedError handling
