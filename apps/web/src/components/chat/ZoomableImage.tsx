@@ -91,8 +91,16 @@ export function ZoomableImage({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  const maxHeight = Math.max(1, bounds.height);
-  const fit = zoomableImageFit(bounds, naturalSize, mimeType);
+  // In short windows, move the image down to make room for the toolbar without shrinking it as much.
+  const toolbarSpace = overlay && bounds.width < 768 ? 128 : 0;
+  const availableHeight = bounds.height - toolbarSpace;
+  const toolbarOffset = Math.min(toolbarSpace, Math.max(0, 100 - availableHeight));
+  const fittedBounds =
+    toolbarSpace > 0
+      ? { width: bounds.width, height: Math.max(1, availableHeight + toolbarOffset) }
+      : bounds;
+  const maxHeight = Math.max(1, fittedBounds.height);
+  const fit = zoomableImageFit(fittedBounds, naturalSize, mimeType);
   const width = naturalSize.width * fit * zoom;
   const height = naturalSize.height * fit * zoom;
 
@@ -168,7 +176,10 @@ export function ZoomableImage({
   };
 
   return (
-    <div className={cn("min-w-0", overlay && "relative")}>
+    <div
+      className={cn("min-w-0", overlay && "relative")}
+      style={toolbarOffset > 0 ? { marginTop: toolbarOffset } : undefined}
+    >
       <div
         ref={attachViewport}
         role="region"
