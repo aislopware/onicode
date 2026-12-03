@@ -3199,6 +3199,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     draftKey: string,
   ) => {
     const bridge = window.desktopBridge;
+    let insertedAny = false;
     for (const folder of folders) {
       const path =
         folder.path === null || typeof target === "string"
@@ -3227,8 +3228,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         break;
       }
+      insertedAny = true;
     }
-    focusComposer();
+    // An insert focuses the editor next frame; focusing now would write the old prompt back.
+    if (!insertedAny) focusComposer();
   };
 
   const resolveFolderTarget = () =>
