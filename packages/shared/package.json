@@ -595,6 +595,10 @@
       "types": "./src/pastedMarkdownLinks.ts",
       "import": "./src/pastedMarkdownLinks.ts"
     },
+    "./markdownScriptPunctuationAutolinks": {
+      "types": "./src/markdownScriptPunctuationAutolinks.ts",
+      "import": "./src/markdownScriptPunctuationAutolinks.ts"
+    },
     "./fileLinks": {
       "types": "./src/fileLinks.ts",
       "import": "./src/fileLinks.ts"
