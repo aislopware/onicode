@@ -6057,3 +6057,4 @@ cd6d356e9e	take	merged codeRanges(unclosed) preserving oni-context: scheme and p
 06d024e5be	take	merged useChatShortcuts.browser.test.tsx keeping Onicode side-chat context test and @onicode imports
 7a32a31930	take	fix(shared): match dotted capital I in PR composer suggestions (#47162)
 02fe7262e0	take	merged bounded command projection reads preserving Onicode queue-capture, steerMissedRunId, and scheduledFreshRunOrdinals
+4a77a5918e	take	adapted hashed OpenCode MCP server name to onicode-<16hex> and updated stdio server test
