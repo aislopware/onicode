@@ -5812,3 +5812,4 @@ a5a39fa840	take	omitted ChatView.browser.test.tsx hunk because Onicode already i
 3ff55a4e30	take	kept Onicode's shared restoreMarkdownLinkRuns delegation and ended trailing-backslash escape in markdownAnchor; added &amp; destination escaping and bare-URL entity guard in markdown-clipboard.ts
 3ed86fdbe6	take	clean port
 f174ae4e9e	take	adopted upstream's TaskFolders.laysOutFolder (layout?.create !== undefined) and TaskFolders.requireSomeRepository (incl. WorktreeMcpService guard) over hasWorktreeLayout; kept Onicode's OrchestratorMcpService multi-repo delegation logic over ThreadLaunchService.childWorktreeRepositories
+9c5fc7276d	take	clean port
