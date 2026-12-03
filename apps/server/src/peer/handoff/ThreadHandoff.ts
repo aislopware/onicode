@@ -18,6 +18,7 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +39,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
-import { forkParked } from "../../serverActivation.ts";
+import { forkParked, ServerActivation } from "../../serverActivation.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -962,39 +963,65 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
 
-  const start_: ThreadHandoff["Service"]["start_"] = () =>
-    forkParked(
-      Effect.gen(function* () {
-        // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        const shells = yield* projections.getShellSnapshot().pipe(
-          Effect.map((snapshot) => snapshot.threads),
-          Effect.orElseSucceed(() => []),
-        );
-        yield* Effect.forEach(
-          shells.filter(
-            (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-          ),
-          (shell) => settle(shell.id),
-          { discard: true },
-        );
-        yield* threads.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "run.updated" &&
-              ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-                event.payload.status,
+  const start_: ThreadHandoff["Service"]["start_"] = Effect.fn("ThreadHandoff.start_")(
+    function* () {
+      const snapshotReady = yield* Deferred.make<void>();
+      const activation = yield* ServerActivation;
+      yield* forkParked(
+        Effect.gen(function* () {
+          // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
+          // Snapshot rows and snapshotSequence share one transaction, so streaming after that
+          // sequence catches any turn that finishes while startup settles are still running.
+          const snapshot = yield* projections.getShellSnapshot().pipe(
+            Effect.asSome,
+            Effect.orElseSucceed(() => Option.none()),
+          );
+          yield* Deferred.succeed(snapshotReady, undefined);
+          if (Option.isSome(snapshot)) {
+            yield* Effect.forEach(
+              snapshot.value.threads.filter(
+                (shell) =>
+                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
               ),
-          ),
-          Stream.map((event) => event.threadId),
-          Stream.merge(
-            Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+              (shell) => settle(shell.id),
+              { discard: true },
+            );
+          }
+          const runEvents = Option.isSome(snapshot)
+            ? threads
+                .streamStoredEventsFrom({
+                  afterSequence: snapshot.value.snapshotSequence,
+                  eventType: "run.updated",
+                  bounded: false,
+                })
+                .pipe(Stream.map((stored) => stored.event))
+            : threads.streamDomainEvents;
+          yield* runEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
+                  event.payload.status,
+                ),
             ),
-          ),
-          Stream.runForEach(settle),
-        );
-      }).pipe(Effect.ignoreCause({ log: true })),
-    );
+            Stream.map((event) => event.threadId),
+            Stream.merge(
+              Stream.tick("30 seconds").pipe(
+                Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+              ),
+            ),
+            Stream.runForEach(settle),
+          );
+        }).pipe(
+          Effect.ensuring(Deferred.succeed(snapshotReady, undefined)),
+          Effect.ignoreCause({ log: true }),
+        ),
+      );
+      if (activation === undefined) {
+        yield* Deferred.await(snapshotReady);
+      }
+    },
+  );
 
   return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
 });
