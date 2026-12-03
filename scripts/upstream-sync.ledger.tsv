@@ -6128,3 +6128,4 @@ dcc96ebd84	take	adapted: upgraded largeText.worker.ts catch to text-not-utf8 and
 93d1985f8e	take	fix(web): the sidebar rename field no longer loses its left edge (#47379)
 8e72ce7f66	take	fix(web): return focus to Add folder after tracking a repository (#47376)
 be955bb442	take	fix(web): reopened Publish wizard no longer shows a dismissed attempt's error (#47378)
+32a5288f5e	take	fix(web): Escape from the PR title buttons closes the editor, not the right panel (#47377)

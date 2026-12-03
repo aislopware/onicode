@@ -95,7 +95,17 @@ export function PullRequestTitleEditor({
     );
   }
   return (
-    <div className="space-y-2">
+    <div
+      className="space-y-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        cancelTitle();
+      }}
+    >
       <Input
         autoFocus
         size="sm"
@@ -108,10 +118,6 @@ export function PullRequestTitleEditor({
           if (event.key === "Enter") {
             event.preventDefault();
             void saveTitle(titleDraft);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            cancelTitle();
           }
         }}
       />
