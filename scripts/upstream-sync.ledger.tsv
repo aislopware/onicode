@@ -5942,3 +5942,4 @@ f039a7b9be	take	fix(desktop): Linux .deb updates no longer freeze the window whi
 1194aa4d91	take	clean take; verified Polish snooze updates with i18n:check
 cbcdaed008	take	fix(client-runtime): highlight Node eval scripts after title and inspector port options (#46947)
 f068ca431d	take	fix(web): show an attached image whose file name starts with preview-annotation- (#46938)
+e9ca942fec	take	pruned unused key 38705c4188d2be27 across all 11 web locales without duplicating 46d614fa7b4bf1e5; verified WorkflowRunsView.browser.test.tsx and i18n:check
