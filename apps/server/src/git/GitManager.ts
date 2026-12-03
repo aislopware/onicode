@@ -4648,6 +4648,17 @@ export const make = Effect.gen(function* () {
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
+    // A detached checkout is identified by its commit; an unborn one has neither.
+    const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
+      checkedOutBranch: string | null,
+    ) {
+      if (checkedOutBranch !== null) return `refs/heads/${checkedOutBranch}`;
+      return yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
+        Effect.map((resolved): string | null => resolved.commitSha),
+        Effect.orElseSucceed(() => null),
+      );
+    });
+    const startPoint = yield* readStartPoint(branch);
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
       branch,
@@ -4670,22 +4681,37 @@ export const make = Effect.gen(function* () {
 
     yield* guardCheckoutMove(
       cwd,
-      gitCore.createRef({ cwd, refName: resolvedBranch }).pipe(
-        Effect.andThen(
-          Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
-            Effect.tap(() => recordCheckout(resolvedBranch)),
-            // A failing post-checkout hook can leave HEAD on the new branch.
-            Effect.tapError(() =>
-              gitCore.readCurrentBranch(cwd).pipe(
-                Effect.flatMap((current) =>
-                  current === resolvedBranch ? recordCheckout(resolvedBranch) : Effect.void,
-                ),
-                Effect.ignore,
+      Effect.gen(function* () {
+        // Another checkout can switch HEAD while the branch name is generated.
+        const checkedOutBranch = yield* gitCore.readCurrentBranch(cwd);
+        if (
+          checkedOutBranch !== branch ||
+          (yield* readStartPoint(checkedOutBranch)) !== startPoint
+        ) {
+          return yield* new GitManagerError({
+            operation: "runFeatureBranchStep",
+            cwd,
+            detail: `${branch ?? "The starting commit"} is no longer checked out at ${cwd}. Nothing was changed.`,
+          });
+        }
+        yield* gitCore.createRef({
+          cwd,
+          refName: resolvedBranch,
+          ...(startPoint !== null ? { startPoint } : {}),
+        });
+        yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+          Effect.tap(() => recordCheckout(resolvedBranch)),
+          // A failing post-checkout hook can leave HEAD on the new branch.
+          Effect.tapError(() =>
+            gitCore.readCurrentBranch(cwd).pipe(
+              Effect.flatMap((current) =>
+                current === resolvedBranch ? recordCheckout(resolvedBranch) : Effect.void,
               ),
+              Effect.ignore,
             ),
           ),
-        ),
-      ),
+        );
+      }),
     );
 
     return {

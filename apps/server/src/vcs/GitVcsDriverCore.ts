@@ -8282,12 +8282,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
-      const args = ["branch", "--", input.refName];
+      const args = [
+        "branch",
+        "--",
+        input.refName,
+        ...(input.startPoint ? [input.startPoint] : []),
+      ];
       yield* refuseCaseVariantBranch("GitVcsDriver.createRef", input.cwd, input.refName, args);
       yield* executeGit("GitVcsDriver.createRef", input.cwd, args, {
         timeoutMs: 10_000,
         fallbackErrorDetail: "git branch create failed",
-        // `branch.autoSetupMerge=always` records HEAD's branch as the upstream.
+        // `branch.autoSetupMerge=always` records the starting branch as the upstream.
         writesSharedConfig: true,
       });
       if (input.switchRef) {
