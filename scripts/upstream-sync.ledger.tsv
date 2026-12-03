@@ -6069,3 +6069,4 @@ b84f101956	take	fix(web): handle context menu rejection in side thread trigger (
 fc5ddf3d3c	skip	skip: T3 Connect cloud relay (ManagedEndpointRuntime) removed in Onicode
 177005df62	take	preserved Onicode timedOut/inputIntent checks and added clearHeldWarning on promoted-to-steer scheduled runs
 f416d9e07b	take	merged instantPosition prop in tooltip.tsx alongside Onicode collisionAvoidance/shortcut/description props
+fb1e84b03c	take	adapted FilePreviewPanel.test.ts ODP test from JSZip to Onicode TestArchive
