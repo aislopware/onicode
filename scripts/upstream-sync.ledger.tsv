@@ -6198,3 +6198,4 @@ c2710378c8	take	fix(server): new worktrees for closed pull requests start at the
 a75ee02e66	take	fix(web): a slower pull request reference no longer replaces a newer click (#47467)
 72c5a9ea28	take	adapted: added try/finally cleanup for fake gt binary, failed-older-page marker, and cloned fixture dirs in scenario
 76a3cd4966	take	adapted: matched Onicode branchHead rev-list --left-right --count args in GitManager.test.ts and added try/finally fake glab cleanup in scenario
+77fd800de7	take	adapted: kept Onicode's beforeCommit writeProjectSettings in ProjectService.ts while wiring defaultModelSelection through ProjectCommands
