@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@onicode/shared/path";
+import { graphemeFloor } from "@onicode/shared/String";
 import { repositoryPathFromRemoteUrl } from "@onicode/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
@@ -533,17 +534,10 @@ const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 const TITLE_MAX_LENGTH = 100;
 // Format characters and marks alone, such as U+0600, draw nothing a title could show.
 const VISIBLE_CHARACTER = /[^\s\p{Cc}\p{Cf}\p{M}]/u;
-const titleSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Cuts at a grapheme boundary, so a flag, skin tone or ZWJ emoji at the limit is dropped whole.
 function shortenTitle(line: string): string {
-  if (line.length <= TITLE_MAX_LENGTH) return line;
-  let end = 0;
-  for (const { index, segment } of titleSegmenter.segment(line.slice(0, TITLE_MAX_LENGTH * 2))) {
-    if (index + segment.length > TITLE_MAX_LENGTH) break;
-    end = index + segment.length;
-  }
-  return line.slice(0, end);
+  return line.slice(0, graphemeFloor(line, TITLE_MAX_LENGTH));
 }
 
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {

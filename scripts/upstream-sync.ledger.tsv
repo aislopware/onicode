@@ -5766,3 +5766,4 @@ ff548acc95	take	clean port
 a1181e85c7	take	clean port
 9b27e5a424	take	clean port
 9eba01ec86	take	resolved ring-2 vs ring-1 conflict in PullRequestRow.tsx by adopting shared PULL_REQUEST_PAGE_ROW_CLASS while keeping onIntent handlers
+ae9bc1bdf0	take	kept Onicode's shortenTitle in AgentSessionScanner.ts, switching from bare Intl.Segmenter to shared graphemeFloor (fixed for Myanmar U+102B in #72) with VISIBLE_CHARACTER check; took upstream's joined-emoji test
