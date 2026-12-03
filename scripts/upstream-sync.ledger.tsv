@@ -6260,3 +6260,4 @@ f288652064	take	fix(azure-devops): az calls no longer time out when az is slow t
 754d558b18	take	fix(client-runtime): keep trailing shell separators outside unwrapped shell wrapper scripts (#47661)
 c91636503a	take	adapted: reuse Onicode isImeKeyDown helper in commandPaletteCommands.ts
 b429a6bc75	take	adapted: renumber migration 126 to 138 and preserve timedOut and inputIntent checks in ScheduledTaskService
+917d6d64b4	take	adapted: strip removed guestShareDialog assertions from threadOverlayRetention.test.ts
