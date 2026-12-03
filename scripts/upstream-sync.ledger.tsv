@@ -6307,3 +6307,4 @@ cb0bdcc00b	take	fix(server): workflow rescans reload a file when a helper it imp
 12a3d99aa0	skip	Only modifies removed state.devUrl web listener (Onicode has no web app and already resolves IPv6 loopback via state.host)
 ce060f9b11	take	fix(mobile): fail audit on missing candidate screens (#47653)
 8c259c2ac9	take	fix(contracts): preserve Unicode whitespace in oni_thread_import branch names (#47773)
+ae203ef62e	take	fix(web): choice-only questions keep keyboard focus in the composer (#47768)
