@@ -338,11 +338,9 @@ function sendAwayAfterPreparing({ targetKey, cancelGeneration, sendAway }: Pendi
 }
 
 /**
- * Holds a send made while the target still has images compressing, and runs it once they finish,
- * so the turn includes them. Returns false when nothing is compressing and the caller should send.
- * Leaving the target or unmounting hands the hold to `sendAway`, which runs without the composer.
- * Otherwise the held send drops when `revision` (the content it would carry) changes, or when an
- * attachment is added or a ready one removed; `attachmentIds` are the draft's own attachments.
+ * Holds a send while images compress and runs it once they finish; returns false if none are.
+ * Leaving the target or unmounting hands off to `sendAway`; otherwise changing `revision`,
+ * adding an attachment, or removing a ready one drops the hold.
  */
 export function useSubmitAfterPreparingImages(
   targetKey: string,

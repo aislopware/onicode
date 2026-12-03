@@ -116,7 +116,6 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
-  const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
