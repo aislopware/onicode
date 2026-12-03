@@ -6041,3 +6041,4 @@ cd9cda589b	take	replaced missing MoveUpRightIcon with ArrowUpRightIcon, kept @on
 8f21b05b34	take	resolved test insertion conflict in CodexAdapterV2.test.ts
 90e07c699e	take	fix(mobile): stop large reviews freezing when a file is folded (#47128)
 59af88ffcb	take	kept Onicode's already-wrapped handleThreadClick = useStableCallback(...) in Sidebar.tsx (no double-wrap); wrapped attemptSettle in attemptSettleStable; dropped duplicate I18nProvider import in Sidebar.browser.test.tsx
+c27ae19937	take	fix(mobile): keep image filenames when Android shares a photo with another file (#47147)
