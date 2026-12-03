@@ -5875,3 +5875,4 @@ f0471c8639	take	kept Onicode's isCodexFinalAnswerItem guard in CodexAdapterV2.ts
 caec30f855	take	fix(web): cancel tab drags when switching threads (#46792)
 abf106f196	take	fix(server): suppress prompt suggestions that repeat prompts with attachments (#46759)
 89ba000739	take	fix(mobile): show the correct unit for a single cache-write token (#46787)
+307fa3171b	take	kept fflate import (no JSZip) alongside node:zlib in binaryPreview.worker.test.ts
