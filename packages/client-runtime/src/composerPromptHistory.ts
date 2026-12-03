@@ -5,14 +5,43 @@ import {
   type OrchestrationMessageContext,
   ThreadContextRecord,
 } from "@onicode/contracts";
+import { collectAssistantCitations } from "@onicode/shared/assistantCitations";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@onicode/shared/composerContextReferences";
+import {
+  collectComposerInlineTokens,
+  composerMathRanges,
+  restoreTrailingTokenSpace,
+} from "@onicode/shared/composerInlineTokens";
+import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { Schema } from "effect";
 
+import { collectComposerModelMentions } from "./composerModelMentions.ts";
 import { resolveUserMessagePresentation } from "./userMessage.ts";
+
+function collectRecallInlineTokens(text: string) {
+  const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
+  const models = collectComposerModelMentions(text).filter((mention) =>
+    /\s/.test(text[mention.end] ?? ""),
+  );
+  const taken =
+    models.length === 0 ? [] : [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
+  const resolvedModels = models.filter(
+    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
+  );
+  const tokens = resolvedModels.length === 0 ? inlineTokens : [...inlineTokens, ...resolvedModels];
+  const links = [...collectAssistantCitations(text), ...collectComposerContextReferences(text)];
+  if (links.length === 0) return tokens;
+  return [
+    ...tokens.filter(
+      (token) => !links.some((link) => token.start < link.end && token.end > link.start),
+    ),
+    ...links,
+  ];
+}
 
 const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
@@ -164,15 +193,18 @@ export function recallComposerMessage(
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
-  const prompt = replaceComposerContextReferences(
-    recallableComposerPrompt(
-      message.text,
-      new Set([
-        ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
-        ...attachmentChips.keys(),
-      ]),
+  const prompt = restoreTrailingTokenSpace(
+    replaceComposerContextReferences(
+      recallableComposerPrompt(
+        message.text,
+        new Set([
+          ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+          ...attachmentChips.keys(),
+        ]),
+      ),
+      (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),
-    (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
+    collectRecallInlineTokens,
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(

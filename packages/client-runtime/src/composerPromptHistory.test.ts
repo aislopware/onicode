@@ -5,6 +5,7 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@onicode/contracts";
+import { collectComposerInlineTokens } from "@onicode/shared/composerInlineTokens";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -153,6 +154,16 @@ describe("buildComposerPromptHistoryEntries", () => {
       threadContexts: [thread],
       environmentContexts: [machine],
     });
+  });
+
+  it("gives a recalled message ending in a file chip the space that keeps it a chip", () => {
+    const [entry] = buildComposerPromptHistoryEntries([
+      { id: "m1", role: "user", text: "Check @README.md" },
+    ]);
+    expect(entry?.prompt).toBe("Check @README.md ");
+    expect(collectComposerInlineTokens(entry!.prompt).map((token) => token.source)).toEqual([
+      "@README.md",
+    ]);
   });
 
   it("skips messages sent by automations, agents, and Onicode", () => {
