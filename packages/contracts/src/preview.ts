@@ -11,11 +11,78 @@ export const ConfiguredLocalServerUrls = Schema.Array(Url).check(
   Schema.isMaxLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS),
 );
 export const PREVIEW_TITLE_MAX_LENGTH = 512;
+
+let previewTitleSegmenter: Intl.Segmenter | undefined;
+const getPreviewTitleSegmenter = (): Intl.Segmenter | null => {
+  if (typeof Intl === "undefined" || typeof Intl.Segmenter !== "function") {
+    return null;
+  }
+  // oxlint-disable-next-line onicode/no-hermes-unsupported-apis -- feature-detected above
+  return (previewTitleSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" }));
+};
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+const splitsSurrogatePair = (text: string, at: number) =>
+  at > 0 && isLowSurrogate(text.charCodeAt(at)) && isHighSurrogate(text.charCodeAt(at - 1));
+const codePointStart = (text: string, at: number) => (splitsSurrogatePair(text, at) ? at - 1 : at);
+const isRegionalIndicator = (text: string, at: number) => {
+  const low = text.charCodeAt(at + 1);
+  return at >= 0 && text.charCodeAt(at) === 0xd83c && low >= 0xdde6 && low <= 0xddff;
+};
+const isUnicodeMark = (text: string, at: number) =>
+  /\p{M}/u.test(String.fromCodePoint(text.codePointAt(at) ?? 0));
+const joinsPreviousCodePoint = (text: string, at: number) => {
+  if (at <= 0) return false;
+  if (text.charCodeAt(at - 1) === 13 && text.charCodeAt(at) === 10) return true;
+  const point = text.codePointAt(at) ?? 0;
+  return (
+    point === 0x200d ||
+    text.charCodeAt(at - 1) === 0x200d ||
+    (point >= 0x1f3fb && point <= 0x1f3ff) ||
+    (point >= 0xe0020 && point <= 0xe007f) ||
+    /\p{M}/u.test(String.fromCodePoint(point))
+  );
+};
+
+// Keep in sync with the injected copy in apps/server/src/preview/ServerBrowser.ts (`titleChange`).
 export const truncatePreviewTitle = (title: string) => {
-  const cut = title.slice(0, PREVIEW_TITLE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "");
-  // Regional indicators pair from the start of a run, so an odd run before the cut splits a flag.
-  const indicators = /\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
-  return indicators % 4 === 2 && /^\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
+  if (title.length <= PREVIEW_TITLE_MAX_LENGTH) return title;
+  const before = title.charCodeAt(PREVIEW_TITLE_MAX_LENGTH - 1);
+  const after = title.charCodeAt(PREVIEW_TITLE_MAX_LENGTH);
+  // Nothing below U+0300 joins the character beside it, except CR LF.
+  if (before < 0x300 && after < 0x300 && !(before === 13 && after === 10)) {
+    return title.slice(0, PREVIEW_TITLE_MAX_LENGTH);
+  }
+  const seg = getPreviewTitleSegmenter();
+  if (seg !== null) {
+    let probeEnd = Math.min(title.length, PREVIEW_TITLE_MAX_LENGTH + 64);
+    if (probeEnd < title.length && isLowSurrogate(title.charCodeAt(probeEnd))) {
+      probeEnd++;
+    }
+    const segments = seg.segment(title.slice(0, probeEnd));
+    let cut = segments.containing(PREVIEW_TITLE_MAX_LENGTH)?.index ?? PREVIEW_TITLE_MAX_LENGTH;
+    // UAX #29 leaves some spacing marks (such as Myanmar U+102B) in their own cluster; keep them
+    // with their base, matching packages/shared/src/String.ts and the Hermes fallback below.
+    while (cut > 0 && isUnicodeMark(title, cut)) {
+      const prevIdx = codePointStart(title, cut - 1);
+      const prev = segments.containing(prevIdx)?.index ?? prevIdx;
+      if (prev >= cut) break;
+      cut = prev;
+    }
+    return title.slice(0, cut);
+  }
+  // Hermes fallback when Intl.Segmenter is unavailable.
+  let cut = codePointStart(title, PREVIEW_TITLE_MAX_LENGTH);
+  while (cut > 0 && joinsPreviousCodePoint(title, cut)) {
+    cut = codePointStart(title, cut - 1);
+  }
+  if (isRegionalIndicator(title, cut)) {
+    let run = cut;
+    while (isRegionalIndicator(title, run - 2)) run -= 2;
+    if ((cut - run) % 4 !== 0) cut -= 2;
+  }
+  return title.slice(0, cut);
 };
 
 const Title = Schema.String.check(Schema.isMaxLength(PREVIEW_TITLE_MAX_LENGTH));

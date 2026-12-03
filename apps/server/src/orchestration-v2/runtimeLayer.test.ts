@@ -13426,6 +13426,168 @@ it.layer(
         );
       }),
   );
+
+  it.effect.each(["usage_limit", "manual"] as const)(
+    "enforces a local workflow deadline through a %s continuation",
+    (kind) =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make(`workflow-deadline-continuation:${kind}`);
+        const threadId = ThreadId.make(`workflow-deadline-continuation:${kind}`);
+
+        yield* projects.create({
+          commandId: CommandId.make(`${threadId}:project`),
+          projectId,
+          title: "Workflow continuation deadline",
+          workspaceRoot: `/tmp/workflow-deadline-continuation-${kind}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow continuation deadline",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:original`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:original`),
+          text: "Original work",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:limit-item`),
+              type: "turn-item.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:limit-item`),
+                type: "error",
+                threadId,
+                runId: source.id,
+                nodeId: source.rootNodeId!,
+                providerThreadId: source.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "usage_limit",
+                  message: "Usage limit reached.",
+                  code: null,
+                  retryable: true,
+                  resetAt,
+                },
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:failed`),
+              type: "run.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: now,
+              payload: { ...source, status: "failed", completedAt: now },
+            },
+          ],
+        });
+
+        if (kind === "usage_limit") {
+          const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          )!;
+          yield* orchestrator.dispatch(
+            limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
+          );
+          yield* TestClock.adjust("1 minute");
+          const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          )!;
+          yield* orchestrator.dispatch(
+            limitRecoveryCommand(armed, true, DateTime.toEpochMillis(yield* DateTime.now))!,
+          );
+        } else {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:manual`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:manual`),
+            text: "Continue where you left off.",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            manualContinuationOfRunId: source.id,
+          });
+        }
+        const beforeSettle = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        assert.lengthOf(beforeSettle, 2);
+        assert.equal(beforeSettle[1]?.status, "starting");
+
+        const deadline = yield* TestClock.withLive(DateTime.now);
+        const outcome = yield* settleTurn({
+          agent: {
+            step: "write",
+            turn: { threadId, turnId: source.id },
+            startedAt: DateTime.toEpochMillis(deadline) - 60_000,
+            timeoutMs: 60_000,
+            owesOutput: false,
+            onFailure: "pause",
+          },
+        }).pipe(
+          Effect.provide(
+            WorkflowAgentThreads.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+                  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+                  Layer.mock(PeerLinks.PeerLinks)({}),
+                  Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+                  Layer.mock(ServerEnvironment.ServerEnvironment)({
+                    getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),
+                  }),
+                  Layer.succeed(WorkflowForge, unavailableForge),
+                  NodeCrypto.layer,
+                  ServerSettings.layerTest(),
+                ),
+              ),
+            ),
+          ),
+          TestClock.withLive,
+        );
+
+        const afterRuns = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        assert.equal(afterRuns[1]?.status, "interrupted");
+        assert.nestedPropertyVal(outcome, "result.ending", "stopped");
+        assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");
+      }),
+  );
 });
 
 it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (it) => {

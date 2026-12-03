@@ -1,6 +1,7 @@
 import { beforeEach } from "vite-plus/test";
 import { cdp, commands, page, server } from "vite-plus/test/browser";
 
+import { resetBufferedToasts } from "../src/components/ui/toastBufferReset";
 import { initializeI18n } from "../src/i18n/initializeI18n";
 
 declare module "vite-plus/test/browser" {
@@ -48,6 +49,7 @@ beforeEach(async () => {
   await cdp().send("Emulation.setEmulatedMedia", { features: [] });
   if (window.innerWidth !== viewport.width || window.innerHeight !== viewport.height)
     await page.viewport(viewport.width, viewport.height);
+  resetBufferedToasts();
 });
 
 // The app initializes GT at startup; components using its hooks need the same here.

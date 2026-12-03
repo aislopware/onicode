@@ -16,8 +16,10 @@ import {
   ListPlusIcon,
 } from "~/icons";
 import type { MessageResolver } from "~/i18n/messages";
+import type { KeybindingShortcut } from "@onicode/contracts";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
+import { formatShortcutModifierLabel, matchesAnyShortcutModifiers } from "../../keybindings";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -47,6 +49,7 @@ interface ComposerPrimaryActionsProps {
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
+  alternateShortcuts?: ReadonlyArray<KeybindingShortcut> | undefined;
   alternateShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
   voiceInputActive?: boolean;
@@ -230,6 +233,10 @@ export function CollapsedComposerStopAction({
   );
 }
 
+const DEFAULT_ALTERNATE_SHORTCUTS: ReadonlyArray<KeybindingShortcut> = [
+  { key: "enter", modKey: true, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false },
+];
+
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
@@ -240,6 +247,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
+  alternateShortcuts,
   alternateShortcutLabel = null,
   voiceInputActive = false,
   isSendBusy,
@@ -267,15 +275,14 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? { onPointerDown: preventPointerFocus }
     : undefined;
   const shortcutModifiers = useShortcutModifierState();
+  const resolvedAlternateShortcuts = alternateShortcuts ?? DEFAULT_ALTERNATE_SHORTCUTS;
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier: isMacPlatform(navigator.platform)
-        ? shortcutModifiers.metaKey
-        : shortcutModifiers.ctrlKey,
+      alternateModifier: matchesAnyShortcutModifiers(shortcutModifiers, resolvedAlternateShortcuts),
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
@@ -410,20 +417,29 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt`Updating queued message`
               : gt`Submitting message`
             : null));
-  const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  let modifier: string | null = null;
+  for (const shortcut of resolvedAlternateShortcuts) {
+    const label = formatShortcutModifierLabel(shortcut);
+    if (label !== null) {
+      modifier = label;
+      break;
+    }
+  }
   const dispatchTooltip =
-    alternateAction === "queue"
-      ? alternateShortcutLabel
-        ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
-        : gt`Click to steer, ${{ modifier }}-click to queue`
-      : alternateShortcutLabel
-        ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
-        : gt`Click to queue, ${{ modifier }}-click to steer`;
+    modifier === null
+      ? null
+      : alternateAction === "queue"
+        ? alternateShortcutLabel
+          ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
+          : gt`Click to steer, ${{ modifier }}-click to queue`
+        : alternateShortcutLabel
+          ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
+          : gt`Click to queue, ${{ modifier }}-click to steer`;
   const submitTooltip =
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : isRunning && !isEditingQueuedMessage && canSteer && dispatchTooltip !== null
         ? dispatchTooltip
         : submitLabel);
 

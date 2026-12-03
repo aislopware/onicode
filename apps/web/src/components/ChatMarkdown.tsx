@@ -74,7 +74,12 @@ import {
   markdownImageSourceFragment,
 } from "@onicode/client-runtime/markdown-images";
 import { mediaUrlReference } from "@onicode/client-runtime/media-reference";
-import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@onicode/shared/mediaPreview";
+import {
+  mediaKindFromPath,
+  mediaMimeType,
+  mediaMimeTypeFromExtension,
+} from "@onicode/shared/mediaPreview";
+import { browserCanPlayAudio } from "./files/AudioPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -1770,13 +1775,25 @@ const CHAT_MARKDOWN_COMPONENTS = {
         (filePath ?? classifiedSrc.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) ||
         altText ||
         "Audio";
-      if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
+      const mimeType = mediaMimeType(classifiedSrc) ?? undefined;
+      if (!browserCanPlayAudio({ name, ...(mimeType === undefined ? {} : { mimeType }) })) {
+        if (filePath) {
+          const fileLinkMeta = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
+          if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, srcString);
+        }
+        if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
+          return (
+            <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind="audio" />
+          );
+        }
+      } else if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
         return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind="audio" />;
       }
       return (
         <InlineAudioPreview
           key={classifiedSrc}
           name={name}
+          {...(mimeType === undefined ? {} : { mimeType })}
           copyMarkdown={copyMarkdown}
           {...(filePath && threadRef
             ? {
