@@ -280,6 +280,47 @@ export function formatShortcutLabel(
   return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
+export function formatShortcutModifierLabel(
+  shortcut: KeybindingShortcut,
+  platform = navigator.platform,
+): string | null {
+  const modifiers = formatShortcutKeyParts(shortcut, platform).slice(0, -1);
+  if (modifiers.length === 0) return null;
+  return isMacPlatform(platform) ? modifiers.join("") : modifiers.join("+");
+}
+
+export function matchesAnyShortcutModifiers(
+  modifiers: ShortcutModifierStateLike,
+  shortcuts: ReadonlyArray<KeybindingShortcut>,
+  platform = navigator.platform,
+): boolean {
+  for (const shortcut of shortcuts) {
+    const hasModifier =
+      shortcut.modKey ||
+      shortcut.metaKey ||
+      shortcut.ctrlKey ||
+      shortcut.shiftKey ||
+      shortcut.altKey;
+    if (hasModifier && matchesKeybindingShortcutModifiers(modifiers, shortcut, platform)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function matchesCommandModifierState(
+  modifiers: ShortcutModifierStateLike,
+  keybindings: ResolvedKeybindingsConfig,
+  command: KeybindingCommand,
+  options?: ShortcutMatchOptions,
+): boolean {
+  return matchesAnyShortcutModifiers(
+    modifiers,
+    effectiveShortcutsForCommand(keybindings, command, options),
+    resolvePlatform(options),
+  );
+}
+
 export function shortcutLabelForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand | null,

@@ -261,6 +261,30 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it("falls back from AIFF audio embeds to file/document links on Android", () => {
+    expect(
+      resolveMarkdownMediaPreview("/tmp/sound.aiff", {
+        ...input,
+        imageEmbed: true,
+        platform: "android",
+      }),
+    ).toMatchObject({ kind: "file", source: { kind: "document", mimeType: "audio/aiff" } });
+    expect(
+      resolveMarkdownMediaPreview("https://cdn.example.com/sound.aiff", {
+        ...input,
+        imageEmbed: true,
+        platform: "android",
+      }),
+    ).toMatchObject({ kind: "document", source: { kind: "document", mimeType: "audio/aiff" } });
+    expect(
+      resolveMarkdownMediaPreview("/tmp/sound.mp3", {
+        ...input,
+        imageEmbed: true,
+        platform: "android",
+      }),
+    ).toMatchObject({ kind: "audio" });
+  });
+
   it("does not authorize local files without thread or draft context", () => {
     expect(
       resolveMarkdownMediaPreview("/tmp/report.pdf", {

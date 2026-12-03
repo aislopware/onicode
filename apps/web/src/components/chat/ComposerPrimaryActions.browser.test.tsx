@@ -211,4 +211,36 @@ it("previews Steer only for the modifier that sends the alternate action on macO
   await press("keydown", "Meta");
   await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
   await press("keyup", "Meta");
+
+  // Rebound to Alt+Enter: Alt previews Steer while Meta stays Queue.
+  const altEnter = {
+    key: "enter",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: true,
+    modKey: false,
+  };
+  await screen.rerender(
+    <ComposerPrimaryActions
+      {...props}
+      alternateShortcuts={[altEnter]}
+      alternateShortcutLabel="⌥Enter"
+    />,
+  );
+  await press("keydown", "Meta");
+  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await press("keyup", "Meta");
+
+  await press("keydown", "Alt");
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await press("keyup", "Alt");
+
+  // Unbound alternate shortcut never flips the button on held modifiers.
+  await screen.rerender(
+    <ComposerPrimaryActions {...props} alternateShortcuts={[]} alternateShortcutLabel={null} />,
+  );
+  await press("keydown", "Meta");
+  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await press("keyup", "Meta");
 });

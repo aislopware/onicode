@@ -6929,6 +6929,7 @@
   "f6d18335a8487ec9": "No se pudo copiar el enlace de la {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}} al portapapeles.",
   "cde5898c2d720e4d": "Busca pull requests, o label:bug",
   "0e7bc29c7ba8e55d": "Selecciona primero una pull request",
+  "c6400a503a47e986": "Ignorado en la búsqueda: {qualifiers}. Usa {example} para etiquetas coincidentes.",
   "e853db3f751bf5e4": "Cargando pull requests…",
   "95e8cd6e769a6d4c": "Actualiza tus servidores de Onicode para explorar pull requests.",
   "97a0009c0d4302b2": "{error} Se muestran las últimas pull requests cargadas.",

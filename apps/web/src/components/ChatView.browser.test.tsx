@@ -939,9 +939,7 @@ it.each([
     }
     using launch = holdRpc(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
-      background
-        ? Effect.succeed({ threadId: thread.id, projection: projectionOf(thread), resumed: false })
-        : Effect.interrupt,
+      Effect.succeed({ threadId: thread.id, projection: projectionOf(thread), resumed: false }),
     );
     const router = getRouter(
       createMemoryHistory({

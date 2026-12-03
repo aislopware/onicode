@@ -6935,6 +6935,7 @@
   "f6d18335a8487ec9": "Kunde inte kopiera länken till {term, select, mr {merge requesten} cr {ändringsbegäran} other {pull requesten}} till urklipp.",
   "cde5898c2d720e4d": "Sök pull requests eller label:bug",
   "0e7bc29c7ba8e55d": "Välj en pull request först",
+  "c6400a503a47e986": "Ignorerades i sökningen: {qualifiers}. Använd {example} för matchande etiketter.",
   "e853db3f751bf5e4": "Läser in pull requests…",
   "95e8cd6e769a6d4c": "Uppdatera dina Onicode-servrar för att bläddra bland pull requests.",
   "97a0009c0d4302b2": "{error} Visar de senast inlästa pull requests.",
