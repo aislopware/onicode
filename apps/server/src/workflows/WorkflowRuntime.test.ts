@@ -473,7 +473,7 @@ it.live("a file loads again with the current version of the helpers it imports",
     yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
     yield* fileSystem.writeFileString(
       at("demo.ts"),
-      'import { x } from "./_helpers.ts";\nOni.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
+      'import { x } from "./_helpers.ts";\nOnicode.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
     );
     const twice = `
       import * as NodeFS from "node:fs";
