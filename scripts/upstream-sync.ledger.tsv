@@ -6142,3 +6142,4 @@ c4c1e43ee1	take	fix(web): unchanged or blank PR title submit returns focus to Ed
 865dd0ed0c	take	fix(web): link Bash errors that name a script without a directory (#47398)
 93103669e6	take	adapted: kept Onicode readTrackedUpstream/pushCurrentBranch in GitVcsDriverCore.ts and returnToThreadAction in GitConfirmSheet.tsx while adding expectedBranch guards
 1bd0b30613	take	adapted: kept dark:bg-muted class while using publishedProvider.Icon in GitActionsControl.tsx
+29fc7fcb29	take	fix(server): storage cleanup removes worktrees of bare-repository projects (#47403)
