@@ -6184,3 +6184,4 @@ e75c97e750	take	fix(web): center provider initials in Usage (#47486)
 5d2df9ece6	take	fix(cli): choose browser setup packages under non-English apt locales (#47496)
 da5ae503d8	take	adapted: kept Onicode GT context 'an Onicode server to pick' in WorkflowsPage.tsx
 b69ee0c47a	take	fix(server): retrying worktree cleanup checks a recovered forge again (#47484)
+7dda56fd5f	take	fix(shared): don't highlight ignored commit SHA substrings in search excerpts (#47507)
