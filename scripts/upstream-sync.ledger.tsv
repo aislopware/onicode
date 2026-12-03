@@ -6295,3 +6295,4 @@ eb157fa9e2	skip	Removed T3 release pipeline (scripts/resolve-previous-release-ta
 e36111b64a	take	fix(server): non-directory or unsearchable cwd fails to spawn as it does natively on Linux (#47744)
 26e8ab6fa9	skip	T3 hosted docs publishing via Blume (apps/docs, apps/marketing, T3-branded images and app.t3.codes/T3 Connect references)
 530f0ed423	take	fix(client-runtime): highlight fish -c scripts after value-taking options (#47743)
+8fc71a2eec	take	fix(web): keep standalone tool rows expanded across thread switches (#47746)
