@@ -6044,3 +6044,4 @@ cd9cda589b	take	replaced missing MoveUpRightIcon with ArrowUpRightIcon, kept @on
 c27ae19937	take	fix(mobile): keep image filenames when Android shares a photo with another file (#47147)
 fb9f6d004c	take	kept Onicode's colorPrimaries/items/pitm helpers alongside upstream's paddingBytes in imageCompression.test.ts
 c57dd425b0	take	fix(forgejo): issue detail opens on the newest comments (#47143)
+7d25181413	take	preserved noteDepth === undefined guard on RTF \page alongside \pagebb in extendedDocumentPreview.ts
