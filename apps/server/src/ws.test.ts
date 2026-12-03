@@ -895,18 +895,18 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
         getAvailable: () => Effect.succeed(unresolved),
       } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
     );
-    let synchronized = false;
     const [refresh] = yield* stream.pipe(
-      Stream.tap((item) => {
-        if (item.kind !== "synchronized") return Effect.void;
-        synchronized = true;
-        return PubSub.publish(changes, {
-          workspaceRoot,
-          repositoryIdentityResolved: true,
-          enrichment: { ...unresolved, repositoryIdentityResolved: true },
-        }).pipe(Effect.andThen(TestClock.adjust("25 millis")));
-      }),
-      Stream.filter((item) => synchronized && item.kind === "snapshot"),
+      Stream.tap((item) =>
+        item.kind === "synchronized"
+          ? PubSub.publish(changes, {
+              workspaceRoot,
+              repositoryIdentityResolved: true,
+              enrichment: { ...unresolved, repositoryIdentityResolved: true },
+            }).pipe(Effect.andThen(TestClock.adjust("25 millis")))
+          : Effect.void,
+      ),
+      Stream.dropUntil((item) => item.kind === "synchronized"),
+      Stream.filter((item) => item.kind === "snapshot"),
       Stream.take(1),
       Stream.runCollect,
     );
