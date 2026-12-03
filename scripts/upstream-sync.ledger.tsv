@@ -6130,3 +6130,4 @@ dcc96ebd84	take	adapted: upgraded largeText.worker.ts catch to text-not-utf8 and
 be955bb442	take	fix(web): reopened Publish wizard no longer shows a dismissed attempt's error (#47378)
 32a5288f5e	take	fix(web): Escape from the PR title buttons closes the editor, not the right panel (#47377)
 b5e6e124dd	take	adapted: kept anchorOpenHandlers import alongside LRUCache in PullRequestSummaryTab.tsx
+e573bc473e	take	adapted: kept duringRewind/setDuringRewind alongside cleanupLock in CheckpointRollbackService.test.ts
