@@ -6065,3 +6065,4 @@ b84f101956	take	fix(web): handle context menu rejection in side thread trigger (
 3bd2820ba6	take	preserved joinNativeImagesToDraft wrapper while adding skipImageReferencesWithoutText: true; updated threadOutboxManager.load mock to { status: 'complete' }
 836b9382ad	take	adapted claudeCursorBeforeCompaction to use Onicode's claudeCompactsSession helper
 6fce38c942	take	fix(server): price Antigravity Orchestrator (Argon) usage (#47202)
+89ed8440d4	take	fix(web): mention menu highlight moves to new results (#47210)
