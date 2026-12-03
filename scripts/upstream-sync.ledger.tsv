@@ -6029,3 +6029,4 @@ c0d2c4d040	take	fix(web): terminal URLs inside brackets drop their closing Markd
 3c17dbfacd	take	preserved overscroll-contain and spoken languages context in VoiceSettingsPanel.tsx; took new keyboard-open scenario
 909eeee779	skip	not applicable in Onicode: DesktopUpdates.ts:1108 has no releaseNotesOfOfferedVersion nightly/GitHub-feed filter and already passes info.releaseNotes directly for managed update mirrors
 63c054ed3c	take	fix(server): failed Antigravity edits keep the tool's error (#47152)
+5cac91c4a6	take	preserved excludePaths in captureScopeBaselineLocked when adding lock-free skipBaselineAfterRepeatedTimeouts fast path
