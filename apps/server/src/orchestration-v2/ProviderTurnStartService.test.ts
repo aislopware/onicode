@@ -507,6 +507,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
               getById: () =>
                 Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
             }),
+            layerThreadShell(),
           ),
         ),
       ),

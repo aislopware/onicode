@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import * as NodeFS from "node:fs";
 import { writeFakeCli } from "@onicode/provider-testing/fakeCli";
 import { expect } from "e2e";
 
@@ -95,7 +95,7 @@ test(
       const checkoutHead = (await git("-C", checkoutPath, "rev-parse", "HEAD")).stdout.trim();
       expect(checkoutHead).toBe(mergeRequestHead);
     } finally {
-      rmSync(fakeGlab, { force: true });
+      NodeFS.rmSync(fakeGlab, { force: true });
     }
   },
 );

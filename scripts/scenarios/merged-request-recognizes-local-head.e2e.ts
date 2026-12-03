@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { rmSync } from "node:fs";
+import * as NodeFS from "node:fs";
 import { writeFakeCli } from "@onicode/provider-testing/fakeCli";
 import { expect } from "e2e";
 
@@ -80,7 +80,8 @@ test(
       await dialog.getByText("Changes for review", { exact: true }).waitFor();
       // The warning toast dismisses itself, so record whether it ever appears.
       await browser.evaluate(() => {
-        const seen = () => document.body.textContent?.includes("not confirmed on the latest commit");
+        const seen = () =>
+          document.body.textContent?.includes("not confirmed on the latest commit");
         new MutationObserver(() => {
           if (seen()) document.body.dataset.offHeadWarning = "shown";
         }).observe(document.body, { childList: true, characterData: true, subtree: true });
@@ -96,7 +97,7 @@ test(
       await app.screenshot("merged-request-head-already-local");
       expect(await browser.evaluate(() => "offHeadWarning" in document.body.dataset)).toBe(false);
     } finally {
-      rmSync(fakeGlab, { force: true });
+      NodeFS.rmSync(fakeGlab, { force: true });
     }
   },
 );

@@ -63,11 +63,13 @@ test(
       await git("commit", "--allow-empty", "-m", "Feature work");
 
       const input = { project, title: "Feature work", messages: ["Start"] };
-      const thread = await onicode.thread({ ...input, model: "default" }).catch((error: unknown) => {
-        if (!String(error).includes("Model default is not advertised by provider devReplay."))
-          throw error;
-        return onicode.thread(input);
-      });
+      const thread = await onicode
+        .thread({ ...input, model: "default" })
+        .catch((error: unknown) => {
+          if (!String(error).includes("Model default is not advertised by provider devReplay."))
+            throw error;
+          return onicode.thread(input);
+        });
       // Apply the external checkout while Git is pushing, after it resolved the source ref.
       await runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>

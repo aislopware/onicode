@@ -148,7 +148,9 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-environment-unlink-cli-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "oni-environment-unlink-cli-",
+        });
 
         const error = yield* runCli(["environment", "unlink", "--base-dir", baseDir, " "]).pipe(
           Effect.flip,
