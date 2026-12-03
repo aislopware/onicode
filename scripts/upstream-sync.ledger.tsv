@@ -6174,3 +6174,4 @@ e085342cca	take	fix(shared): thread search keeps the PR title when a branch PR i
 a42785f9a2	take	adapted: keep forwardedKeyboardLayout in desktop Manager.ts and resolveShortcutBinding in web keybindings.ts
 5c4a3d5ffe	take	fix(web): a reaction removed on the host no longer reappears after refresh (#47470)
 1390cf9d37	take	fix(shared): show the searchable word when a short filter is far from it (#47485)
+eb6dbbc029	take	adapted: added try/finally fake glab cleanup and Unicode ellipsis Search refs… in fork-pr-checkout scenario
