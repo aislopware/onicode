@@ -1744,6 +1744,38 @@ describe("source control tools", () => {
       }),
     );
 
+    it.effect(
+      "names hook files relative to the resolved head worktree when pushing another branch",
+      () =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: lowerThread(),
+            git: {
+              createPullRequest: () =>
+                Effect.fail(
+                  new GitManager.GitPushHooksUnapprovedError({
+                    cwd: "/workspace/sibling-worktree",
+                    branch: "feature/sibling",
+                    files: [
+                      "/workspace/sibling-worktree/.husky/pre-push",
+                      "/workspace/worktree/.git/hooks/pre-push",
+                    ],
+                    commands: [],
+                    digest: "digest-sibling",
+                  }),
+                ),
+            },
+          });
+          const client = asClient(true);
+          yield* harness
+            .call("pull_request_create", { ...args, head: "feature/sibling" })
+            .pipe(client.provide, Effect.flip);
+          expect(JSON.stringify(Ref.getUnsafe(client.request)?.inputRequests)).toContain(
+            "Push feature/sibling and run this repository's hook files .husky/pre-push and .git/hooks/pre-push (contents digest-s)?",
+          );
+        }),
+    );
+
     it.effect("names the hooks Git's configuration defines, each command on one line", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({

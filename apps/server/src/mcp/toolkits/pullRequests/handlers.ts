@@ -326,16 +326,27 @@ const pushHooksApprovalKey = (hooks: GitManager.GitPushHooksUnapprovedError) => 
 const pushHooksNamed = (
   cwd: string,
   hooks: GitManager.GitPushHooksUnapprovedError,
-): ProviderApprovalPushHooks => ({
-  branch: hooks.branch,
-  // Hooks kept in the checkout read as the person knows them, such as `.husky/pre-push`.
-  files: hooks.files.map((file) =>
-    file.startsWith(cwd) && /^[\\/]/.test(file.slice(cwd.length))
-      ? file.slice(cwd.length + 1)
-      : file,
-  ),
-  commands: hooks.commands,
-});
+): ProviderApprovalPushHooks => {
+  // Prefer the worktree that will push (e.g. a sibling `head` worktree), falling back to the
+  // thread's checkout for shared `.git/hooks` files.
+  const roots = [hooks.cwd, cwd]
+    .filter((root): root is string => root !== undefined)
+    .map((root) => root.replace(/[\\/]+$/, ""))
+    .filter((root) => root.length > 0);
+  return {
+    branch: hooks.branch,
+    // Hooks kept in the checkout read as the person knows them, such as `.husky/pre-push`.
+    files: hooks.files.map((file) => {
+      for (const root of roots) {
+        if (file.startsWith(root) && /^[\\/]/.test(file.slice(root.length))) {
+          return file.slice(root.length + 1);
+        }
+      }
+      return file;
+    }),
+    commands: hooks.commands,
+  };
+};
 
 /** What the person approves: the push, the hooks named, and the start of the approval's key. */
 const pushHooksQuestion = (
