@@ -35,6 +35,7 @@ import {
 } from "./toast.logic";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { SharedTooltipTrigger } from "./shared-tooltip";
+import { registerToastBufferReset } from "./toastBufferReset";
 
 export type ThreadToastData = {
   threadRef?: ScopedThreadRef | null;
@@ -80,7 +81,7 @@ type ToastManagerEvent = Parameters<ToastManagerListener>[0];
  * from before the first render (and while the root error view replaces the providers), so hold
  * those until a provider listens.
  */
-function createBufferedToastManager(): BaseToastManager {
+function createBufferedToastManager(): BaseToastManager & { readonly clearPending: () => void } {
   const manager = Toast.createToastManager<ThreadToastData>();
   const listeners = new Set<ToastManagerListener>();
   const pending: ToastManagerEvent[] = [];
@@ -100,6 +101,9 @@ function createBufferedToastManager(): BaseToastManager {
         listeners.delete(listener);
       };
     },
+    clearPending() {
+      pending.length = 0;
+    },
   };
 }
 
@@ -107,6 +111,12 @@ const toastManager = createBufferedToastManager();
 const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
+
+registerToastBufferReset(() => {
+  toastManager.clearPending();
+  anchoredToastManager.clearPending();
+  threadToastVisibleTimeoutRemainingMs.clear();
+});
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
