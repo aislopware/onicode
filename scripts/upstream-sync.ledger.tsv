@@ -6059,3 +6059,4 @@ cd6d356e9e	take	merged codeRanges(unclosed) preserving oni-context: scheme and p
 02fe7262e0	take	merged bounded command projection reads preserving Onicode queue-capture, steerMissedRunId, and scheduledFreshRunOrdinals
 4a77a5918e	take	adapted hashed OpenCode MCP server name to onicode-<16hex> and updated stdio server test
 b64cbc65f4	take	kept Onicode's stronger projectFaviconCache.ts (handles error, blocked, close, versionchange); added adapted projectFaviconCache.test.ts
+e97a6990bb	take	fix(web): the worktree Repositories filter focuses its search field when opened from the keyboard (#47181)
