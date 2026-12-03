@@ -5984,3 +5984,4 @@ e4b3586f72	take	renumbered migration 124 to 136_PullRequestThreadIndex; kept Oni
 6a13142fd7	take	fix(web): limit style invalidation during right-panel resize (#47013)
 699b871d75	take	kept Onicode's shared graphemeFloor/graphemeCeil in ThreadSearch.ts (already prevents flag/ZWJ splits); ported regression tests
 e7204fd4ce	take	fix(web): editing an attached image cancels a message waiting to send (#47054)
+71eadb564f	take	adapted bodyLines/startsDefinition context in incremental markdownChunks.ts
