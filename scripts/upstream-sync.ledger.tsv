@@ -6087,3 +6087,4 @@ e597032f90	take	fix(web): branch picker shortcut closes open popups before openi
 fe0a64883c	take	merged auxclick assertion onto pageLink(4) in PdfViewer.browser.test.tsx
 50b07ed8c5	take	fix(web): warn about an invalid keybindings file present at startup (#47263)
 bb77349e6d	take	fix(web): code in a reopened draft keeps its syntax colors (#47272)
+d5e6c77bdd	take	merged CommandPalette.composition.browser.test.tsx preserving Onicode startClone mock
