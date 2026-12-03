@@ -6039,3 +6039,4 @@ d089b47919	take	preserved Onicode's extra state imports in ThreadComposer.tsx an
 2f3b4e0d6b	take	passed displayedPlan.markdown in ProposedPlanCard.tsx; dropped duplicate markdownStyles in ThreadFeed.tsx; kept itemizedFeedRunIds alongside threadFeedEntryMatchesSource in threadActivity.ts; preserved fuller composer.md prose
 cd9cda589b	take	replaced missing MoveUpRightIcon with ArrowUpRightIcon, kept @onicode/shared/annotationStroke and annotatedImageType (dropped unused annotatedFileName) in ImageAnnotationOverlay.tsx; adapted ZoomableImage.tsx to Onicode's bounds + zoomableImageFit; merged 4 web i18n keys across all 11 locales
 8f21b05b34	take	resolved test insertion conflict in CodexAdapterV2.test.ts
+90e07c699e	take	fix(mobile): stop large reviews freezing when a file is folded (#47128)
