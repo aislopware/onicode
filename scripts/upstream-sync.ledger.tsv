@@ -6032,3 +6032,4 @@ c0d2c4d040	take	fix(web): terminal URLs inside brackets drop their closing Markd
 5cac91c4a6	take	preserved excludePaths in captureScopeBaselineLocked when adding lock-free skipBaselineAfterRepeatedTimeouts fast path
 bbde8dc3c2	take	fix(web): use plus for project new-thread buttons (#44842)
 3f6d0dd3a7	take	fix(desktop): capture inline favicons with percent-encoded base64 (#47137)
+0b591c77e5	take	mocked Onicode's readProjects, readThreadShell, appAtomRegistry, and environmentPresentations.serverConfigsAtom in openIssueLink.test.ts
