@@ -4119,23 +4119,6 @@ export const make = Effect.gen(function* () {
       if (input.mode === "worktree")
         yield* gitCore.checkWorktreeSource({ cwd: input.cwd, beforeFetch: true });
       const normalizedReference = normalizePullRequestReference(input.reference);
-      // From a project in a subdirectory, the main checkout is still the repository's top level.
-      const rootWorktreePath = yield* gitCore
-        .execute({
-          operation: "GitManager.preparePullRequestThread.topLevel",
-          cwd: input.cwd,
-          args: ["rev-parse", "--show-toplevel"],
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-        })
-        .pipe(
-          Effect.map((result) =>
-            result.exitCode === 0 && result.stdout.length > 1
-              ? result.stdout.replace(/\n$/, "")
-              : input.cwd,
-          ),
-          Effect.flatMap(canonicalizeExistingPath),
-        );
       const pullRequestSummary = yield* (yield* sourceControlProvider(input.cwd)).getChangeRequest({
         cwd: input.cwd,
         reference: normalizedReference,
@@ -4165,6 +4148,25 @@ export const make = Effect.gen(function* () {
           isOnPullRequestHead: yield* moveToPullRequestHead(input.cwd, pullRequestSummary.headSha),
         };
       }
+
+      // Branch worktree paths name the checkout root, which sits above a nested project's cwd.
+      // Comparing against cwd would let the shared checkout pass as another worktree.
+      const rootWorktreePath = yield* gitCore
+        .execute({
+          operation: "GitManager.preparePullRequestThread.worktreeRoot",
+          cwd: input.cwd,
+          args: ["rev-parse", "--show-toplevel"],
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+        })
+        .pipe(
+          Effect.map((result) =>
+            result.exitCode === 0 && result.stdout.length > 1
+              ? result.stdout.replace(/\n$/, "")
+              : input.cwd,
+          ),
+          Effect.flatMap(canonicalizeExistingPath),
+        );
 
       const ensureExistingWorktreeUpstream = Effect.fn("ensureExistingWorktreeUpstream")(function* (
         worktreePath: string,

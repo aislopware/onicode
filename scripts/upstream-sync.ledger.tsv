@@ -6177,3 +6177,4 @@ a42785f9a2	take	adapted: keep forwardedKeyboardLayout in desktop Manager.ts and 
 eb6dbbc029	take	adapted: added try/finally fake glab cleanup and Unicode ellipsis Search refs… in fork-pr-checkout scenario
 8c51815e0d	take	fix(web): return focus to composer after confirming image removal (#47474)
 65002403cf	take	adapted: kept Onicode's identical NonBlankString definition in packages/contracts/src/baseSchemas.ts
+6c19462a45	take	adapted: moved rev-parse --show-toplevel after local mode return while keeping allowNonZeroExit fallback, kept superset GitManager.test.ts matrix, added glab finally cleanup and Search refs… in scenario
