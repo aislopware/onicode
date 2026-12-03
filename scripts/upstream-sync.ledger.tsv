@@ -6189,3 +6189,4 @@ b69ee0c47a	take	fix(server): retrying worktree cleanup checks a recovered forge 
 0353e276be	take	adapted: kept Onicode's full footnote state isolation in extendedDocumentPreview.ts and merged all RTF footnote tests
 630ca968b9	take	fix(server): stopping Onicode mid review guide fetch no longer leaves a Git ref behind (#47516)
 1b59ab3b4b	take	adapted: kept Onicode areaNames/focusTarget scoping in workspaceFocus.ts while adding dialog focus recovery
+d66b65d9cd	take	fix(server): deleting a thread's worktree works when the project is a bare repository (#47524)
