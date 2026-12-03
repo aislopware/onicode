@@ -98,3 +98,22 @@ it("refocuses the composer on window return from a clicked area after a bare key
     false,
   );
 });
+
+it("keeps focus on a popup trigger while its popup is open on window return", async () => {
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.textContent = "Preview menu";
+  document.body.append(trigger);
+  using _trigger = { [Symbol.dispose]: () => trigger.remove() };
+
+  await userEvent.click(trigger);
+  expect(document.activeElement).toBe(trigger);
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
+    true,
+  );
+
+  trigger.setAttribute("data-popup-open", "");
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
+    false,
+  );
+});
