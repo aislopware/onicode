@@ -5862,3 +5862,4 @@ f8e946ca5b	take	fix(metrics): retry client seed when provider model catalog is n
 19094fd86d	take	omitted transition-opacity on SidebarThreadRow hover actions span to preserve Onicode's sidebar GPU performance fix; added desktop primary/target mock to Sidebar.folderRow.browser.test.tsx
 ba31532c4e	take	fix(shared): theme-aware Markdown images accept whitespace around their media query (#46763)
 049c0d6080	take	kept Onicode's incremental markdownChunks structure (bodyLines/withFootnoteRefs) and ported heading footnote scan fix
+ec8a72cf22	take	fix(web): Shift+Enter on a focused stash restore button no longer restores it (#46770)
