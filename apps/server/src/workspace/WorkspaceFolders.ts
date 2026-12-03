@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { MAX_PENDING_LINK_TARGET_PROBES, probeFolder, resolveLinkTarget } from "./linkTargets.ts";
 import { networkPathReachedBy } from "./networkLinks.ts";
@@ -498,6 +499,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+  const git = yield* GitVcsDriver.GitVcsDriver;
 
   const { exists, existsWithin, readWithin, realPath } = yield* folderProbes;
 
@@ -711,7 +713,30 @@ const make = Effect.gen(function* () {
     function* (input) {
       const project = yield* readProject(input.projectId);
       const classified = yield* classifyAll(yield* foldersOf(project));
-      return { folders: classified.map(({ folder }) => folder) };
+      return {
+        folders: yield* Effect.forEach(
+          classified,
+          ({ folder }) =>
+            folder.state !== "git"
+              ? Effect.succeed(folder)
+              : git
+                  .execute({
+                    operation: "WorkspaceFolders.list.hasCommits",
+                    cwd: folder.path,
+                    args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                    allowNonZeroExit: true,
+                  })
+                  .pipe(
+                    // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
+                    Effect.map((result) =>
+                      result.exitCode === 1 ? { ...folder, hasCommits: false } : folder,
+                    ),
+                    // Unknown: leave it to the worktree plan, which checks again.
+                    Effect.orElseSucceed(() => folder),
+                  ),
+          { concurrency: DETECTION_CONCURRENCY },
+        ),
+      };
     },
   );
 
