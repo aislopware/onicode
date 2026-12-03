@@ -5682,3 +5682,4 @@ ca38eab688	take	kept Onicode's watchDirectoryPath (no per-path 1s probe, as in 6
 00f30d5320	take	adapted to Onicode's refactored pullRequestWatch.ts (finished/owes): kept missing/dropped and added toldFailed check in else-if(finished)
 e4134b7a6a	take	fix(mobile): pasting a cut file chip back into a draft keeps the file (#46398)
 1b3e6101d8	take	fix(web): keep the next workflow file open after deletion (#46393)
+a213b7ecce	take	fix(web): Enter selects the first matching ref in Diff panel base-ref picker (#46400)
