@@ -5886,3 +5886,4 @@ e1fe44d211	take	fix(shared): palette search finds stroke letters by their plain 
 8a69a8379f	take	fix(server): a failed Claude workspace probe keeps the machine's slash commands (#46795)
 e9da1b0920	take	added self-stretch while keeping transition-opacity omitted on SidebarThreadRow hover actions span
 aa6a485a50	take	kept Onicode's unreadableMcpServers helpers in serverSettings.ts and applied readInstanceBinaryPaths inside loadSettingsFromDisk
+2a8b392b95	take	updated existing 988358208ad49792 entries in place in pl.json and ru.json without duplicating keys
