@@ -5977,3 +5977,4 @@ af3c88cc7a	take	clean take: preserved graphemeFloor in ComposerStashMenu.tsx
 23fad9519a	take	adapted: preserved TOOLTIP_DELAY_MS and TOOLTIP_WARM_MS imports in shared-tooltip.tsx
 ff26e6a632	take	adapted: kept canFastSettleDelegated in ThreadSettlementService.ts and omitted removed guest-link test
 e903c8517a	take	adapted: replaced app.t3.codes URL with formatThreadLink (oni-thread://v3), added desktop viewport, preserved 5-case upload-wait test in ChatView.browser.test.tsx
+a721f86336	take	test(client-runtime): approval text split test no longer times out on busy runners (#47062)
