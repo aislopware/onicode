@@ -6151,3 +6151,4 @@ fcfe62c99c	take	adapted: kept threadLinkCandidates and 4-tuple table in ThreadLi
 a9ee66e158	take	test(web): wait for editor focus before undo in the citation comment test (#47446)
 15ccd2a96d	take	fix(web): keep byte-order mark changes visible when ignoring whitespace (#47430)
 85b26f0901	take	fix(web): terminal URLs and paths inside Markdown emphasis drop their closing marks (#47426)
+44e0256703	take	fix(web): branch picker shows no branch when HEAD is detached (#47434)
