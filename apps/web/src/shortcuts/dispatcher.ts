@@ -58,6 +58,9 @@ export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
 }
 
+export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+}
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
@@ -110,9 +113,7 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
 
 // A shortcut recorder or a remote desktop picture takes every key typed into it.
 function isCapturedByTarget(event: KeyboardEvent): boolean {
-  return (
-    event.target instanceof Element && event.target.closest("[data-keybinding-capture]") !== null
-  );
+  return isInsideKeybindingCapture(event.target);
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {

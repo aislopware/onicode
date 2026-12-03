@@ -6120,3 +6120,4 @@ f0ec394ac6	take	kept anchorOpenHandlers/useOpenPrLink/holdScrollTop in IssueDeta
 2321fcf5f5	take	kept disposeWithTest alongside stubGlobal and set desktop viewport in folder-dropped test in ChatView.browser.test.tsx
 db5b4ed2bf	take	adapted: added activeTargetKeyByInstanceRef so Onicode cancelProviderUpdate cancels shared installation updates from any sibling; added sibling-cancel test
 ae6ebf3b3e	take	adapted: replaced removed nightlyUpdate/stable-channel with downloadedUpdate/not-connected in SidebarUpdatePill.browser.test.tsx
+ab3ca68a09	take	adapted: exported isInsideKeybindingCapture in dispatcher.ts and set scenario viewport to 1280x800
