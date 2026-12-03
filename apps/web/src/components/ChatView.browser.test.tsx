@@ -744,23 +744,25 @@ it("a new draft does not load its reserved thread before the server lists it", a
 
 it.each([
   // A refusal fails at once.
-  ["refused", Effect.fail(new LaunchRefused()), "Message not sent"],
+  ["image only", "refused", Effect.fail(new LaunchRefused()), "Message not sent"],
   // An interrupted launch waits to be resent, until the host refuses the reconnect.
-  ["interrupted", Effect.interrupt, "Message may not have been sent"],
+  ["image only", "interrupted", Effect.interrupt, "Message may not have been sent"],
+  ["text with an image", "refused", Effect.fail(new LaunchRefused()), "Message not sent"],
 ] as const)(
-  "an image-only first send of a new thread that is %s keeps the new draft",
-  async (outcome, end, title) => {
+  "a failed first send (%s, %s) keeps the new draft and lets the user copy any failed message text",
+  async (kind, outcome, end, title) => {
     await page.viewport(1400, 900);
     using _environment = installFakeEnvironment([]);
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     });
-    const draftId = DraftId.make(`draft-image-only-${outcome}`);
+    const slug = `${kind.replaceAll(" ", "-")}-${outcome}`;
+    const draftId = DraftId.make(`draft-${slug}`);
     useComposerDraftStore
       .getState()
       .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-        threadId: ThreadId.make(`thread-image-only-${outcome}`),
+        threadId: ThreadId.make(`thread-${slug}`),
       });
     using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, end);
     const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
@@ -775,6 +777,8 @@ it.each([
     // The send needs the project, which arrives with the shell snapshot.
     await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
+    // Each case starts blank, so the pasted image sits beside the text rather than inline.
+    expect(editor.element().textContent).toBe("");
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
@@ -785,6 +789,7 @@ it.each([
       );
     // The tile shows the image while it still compresses, and a send meanwhile is refused.
     await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
+    if (kind === "text with an image") await insertText("Describe this");
     await userEvent.keyboard("{Enter}");
     await launch.called;
     await userEvent.keyboard("next draft");
@@ -808,8 +813,41 @@ it.each([
 
     await expect.element(page.getByText(title)).toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    // With no text there is nothing to copy.
-    expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+    if (kind === "image only") {
+      // With no text there is nothing to copy.
+      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+      return;
+    }
+
+    const copied = new DataTransfer();
+    using _copyText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementation(async (text) => {
+        copied.setData("text/plain", text);
+      });
+    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+      for (const item of items) {
+        for (const type of item.types) {
+          const blob = await item.getType(type);
+          if (type.startsWith("image/")) copied.items.add(new File([blob], "shot.png", { type }));
+          else copied.setData(type, await blob.text());
+        }
+      }
+    });
+    await page.getByRole("button", { name: "Copy message", exact: true }).click();
+    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    await editor.click();
+    await act(() =>
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(editor.element().textContent).toContain("Describe this");
+    await vi.waitFor(() =>
+      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
+    );
   },
 );
 
