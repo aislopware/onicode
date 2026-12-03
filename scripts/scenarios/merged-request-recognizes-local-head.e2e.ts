@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
-import * as NodeFS from "node:fs";
 import { writeFakeCli } from "@onicode/provider-testing/fakeCli";
 import { expect } from "e2e";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
@@ -97,7 +98,15 @@ test(
       await app.screenshot("merged-request-head-already-local");
       expect(await browser.evaluate(() => "offHeadWarning" in document.body.dataset)).toBe(false);
     } finally {
-      NodeFS.rmSync(fakeGlab, { force: true });
+      await runPromise(
+        Effect.flatMap(FileSystem.FileSystem, (fs) =>
+          Effect.forEach(
+            [fakeGlab, `${ONICODE_HOME}/bin/glab-stub.mjs`, `${ONICODE_HOME}/bin/glab-env.json`],
+            (file) => fs.remove(file, { force: true }),
+            { discard: true },
+          ),
+        ),
+      );
     }
   },
 );
