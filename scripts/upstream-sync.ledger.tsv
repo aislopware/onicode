@@ -6107,3 +6107,4 @@ b65250713f	take	fix(server): Send now on a queued command already first explains
 33628b99e7	take	fix(web): return focus to thread title when cancelling rename (#47315)
 51ffe1792f	take	fix(acp-registry): keep the end of long terminal login errors intact (#47326)
 fba92aeb8b	take	fix(web): make tool-call diff paths relative in workspaces with quotes or tabs (#47325)
+0c46c51302	take	imported resolveLiveComposerDraftTarget in ChatComposer.tsx and added ~/environments/primary/target fake mock in ChatView.citationDraft.browser.test.tsx
