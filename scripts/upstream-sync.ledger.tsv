@@ -5925,3 +5925,4 @@ dd68947f62	take	preserved useEffect/Popover imports and used stashInput(target, 
 4265fde181	take	kept Onicode's remainingRestoreSlots() in useComposerStash.ts while taking expired reattach marker chip cleanup
 51f2c979c6	take	kept Onicode's shared graphemeFloor in ServerBrowser.ts (O(window), covers flags, ZWJ, and Myanmar U+102B fixed in #72) over upstream's local Intl.Segmenter loop; extended #76's paired-remote scenario with Dismiss cleanup
 70c9da7f83	take	kept Onicode's !hosted.failed checks inside PullRequestListFilters.tsx MenuPrimitive.List
+e0064f8603	take	fix(web): clicking a cell cancels a spreadsheet jump still in progress (#46902)
