@@ -157,9 +157,12 @@ describe("ConnectionDriver", () => {
     }),
   );
 
-  it.effect(
-    "preserves priority across already-answered late routes and drains after a late failure",
-    () =>
+  it.effect.each([
+    { routeOrder: "responsive", expected: ["unchecked-route", "first-late", "second-late"] },
+    { routeOrder: "saved", expected: ["first-late", "second-late"] },
+  ] as const)(
+    "uses $routeOrder order when preferred routes answer after the head start",
+    ({ routeOrder, expected }) =>
       Effect.gen(function* () {
         const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
         const firstLate = new BearerConnectionTarget({
@@ -236,6 +239,7 @@ describe("ConnectionDriver", () => {
             attempted.push("second-late");
             return Effect.succeed(connection);
           },
+          routeOrder,
         ).pipe(Effect.scoped, Effect.forkChild);
 
         yield* TestClock.adjust("800 millis");
@@ -244,7 +248,7 @@ describe("ConnectionDriver", () => {
         expect(exit && Exit.isSuccess(exit) ? exit.value.prepared : undefined).toBe(
           connection.prepared,
         );
-        expect(attempted).toEqual(["unchecked-route", "first-late", "second-late"]);
+        expect(attempted).toEqual(expected);
       }),
   );
 });

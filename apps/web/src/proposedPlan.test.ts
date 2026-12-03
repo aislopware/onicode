@@ -50,6 +50,13 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     expect(preview(plan, 10)).toBe([...displayedLines.slice(0, 11), "", "..."].join("\n"));
   });
 
+  it("keeps trailing code spaces when the plan title is the last block", () => {
+    const plan = "Example:\n\n    value  \n\n# Rollout";
+    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown(plan))).toBe(
+      "Example:\n\n    value  ",
+    );
+  });
+
   it("closes a cut tilde fence whose opener ends in a Unicode line separator", () => {
     const plan = ["~~~python\u2028", "a = 1", "b = 2", "~~~"].join("\n");
     expect(preview(plan, 2)).toBe(["~~~python\u2028", "a = 1", "~~~", "", "..."].join("\n"));

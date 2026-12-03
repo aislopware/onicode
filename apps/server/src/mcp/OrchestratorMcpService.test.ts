@@ -5136,6 +5136,16 @@ describe("OrchestratorMcpService provider resolution", () => {
         prompt: `${"a".repeat(78)}😀 rest`,
         title: `${"a".repeat(78)}😀`,
       },
+      {
+        name: "drops a flag the limit splits",
+        prompt: `${"a".repeat(77)}🇵🇱 rest`,
+        title: "a".repeat(77),
+      },
+      {
+        name: "drops a joined emoji the limit splits",
+        prompt: `${"a".repeat(77)}👨‍👩‍👧 rest`,
+        title: "a".repeat(77),
+      },
       ...[
         ["CR", "\r"],
         ["Unicode line separator", "\u2028"],

@@ -84,6 +84,7 @@ import {
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import type { QueuedMessageStashMove } from "./useComposerStash";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -261,7 +262,9 @@ export function useQueuedRunEdit(input: {
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const moveQueuedRunFirst = useAtomCommand(threadEnvironment.moveQueuedRunFirst);
   const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue);
-  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -440,19 +443,41 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  // The stash holds the edit before this runs, so a failed cancel only has to roll the stash back.
-  const moveEditToStash = useStableCallback(async (clearStashedDraft: () => void) => {
-    if (editing === null) return false;
-    const finishMove = queuedRunEdits.startSave(editKey);
-    if (finishMove === null) return false;
-    const { threadId, runId } = editing;
-    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
-    if (result._tag === "Failure") {
-      finishMove(false);
+  /** Cancels the queued run of an edit already written to the stash. */
+  const moveEditToStash = useStableCallback(async (move: QueuedMessageStashMove) => {
+    // Keeps the edit open, and out of the run-left-queue recovery, until the cancel settles.
+    const finishRemoval = editing === null ? null : queuedRunEdits.startSave(editKey);
+    if (editing === null || finishRemoval === null) {
+      move.unstash();
       return false;
     }
-    if (finishMove(true)) {
-      clearStashedDraft();
+    const { threadId, runId } = editing;
+    const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    if (result._tag !== "Success") {
+      move.unstash();
+      finishRemoval(false);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not move the queued message to the stash")),
+        description: m(msg("The message is still queued.")),
+      });
+      return false;
+    }
+    // Typing during the cancel is not in the stash entry; the run-left-queue recovery keeps it.
+    const changedDuringCancel = composerDraftContentChanged(
+      draftBeforeCancel,
+      useComposerDraftStore.getState().getComposerDraft(draftTarget),
+    );
+    if (changedDuringCancel) {
+      // The stash entry holds these uploads, so the recovery must not release them.
+      for (const file of draftBeforeCancel?.files ?? []) {
+        useComposerDraftStore.getState().removeFile(draftTarget, file.id);
+      }
+    }
+    if (finishRemoval(!changedDuringCancel) && !changedDuringCancel) {
+      // Clears the draft without releasing the uploads the stash entry now holds.
+      move.clearComposer();
       discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
       focusComposerSoon();
     }

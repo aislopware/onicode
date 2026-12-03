@@ -7,9 +7,9 @@
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"
     },
-    "./assembly-highlighting": {
-      "types": "./src/assemblyHighlighting.ts",
-      "default": "./src/assemblyHighlighting.ts"
+    "./highlighting-extensions": {
+      "types": "./src/highlightingExtensions.ts",
+      "default": "./src/highlightingExtensions.ts"
     },
     "./zip/bounded-zip": {
       "types": "./src/zip/boundedZip.ts",
@@ -254,6 +254,10 @@
     "./state/remote-desktop": {
       "types": "./src/state/remoteDesktop.ts",
       "default": "./src/state/remoteDesktop.ts"
+    },
+    "./state/revisionedQuery": {
+      "types": "./src/state/revisionedQuery.ts",
+      "default": "./src/state/revisionedQuery.ts"
     },
     "./state/auth": {
       "types": "./src/state/auth.ts",

@@ -92,7 +92,10 @@ You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
 reporting that address.
 
-Onicode connects over the first route that answers. Away from home, a LAN
+Onicode connects over the first route that answers. On Android, connections
+follow the saved order — for example, placing LAN and Tailscale above a public
+URL or SSH route gives direct routes time to respond before trying later routes.
+Away from home, a LAN
 address that does not answer is checked briefly and skipped. It is only tried
 again, after the other routes, if none of them connect. While connected over a
 later route, Onicode checks the earlier ones when your network changes, when you

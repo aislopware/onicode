@@ -214,7 +214,12 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
   // Cut between characters: not inside a surrogate pair, flag or ZWJ emoji, nor before a mark.
   const after = graphemeCeil(text, start);
-  start = after <= matchStart ? after : graphemeFloor(text, start);
+  if (after <= matchStart) {
+    start = after;
+  } else {
+    const before = graphemeFloor(text, start);
+    if (matchStart - before <= SNIPPET_LEAD) start = before;
+  }
   // Collapsing whitespace shortens the text, so read more of it.
   const rawEnd = graphemeCeil(text, start + SNIPPET_LENGTH * 2);
   // Emphasis and code marks do not show in a thread either.

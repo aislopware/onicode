@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -622,8 +623,10 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-// Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-const cutDialogText = (text: string) => text.slice(0, 4_000).replace(/[\uD800-\uDBFF]$/, "");
+// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
+// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
+const cutText = (text: string, limit: number) =>
+  text.length <= limit ? text : text.slice(0, graphemeFloor(text, limit));
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -905,8 +908,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: cutDialogText(tab.dialog.message),
-          defaultValue: cutDialogText(tab.dialog.defaultValue),
+          message: cutText(tab.dialog.message, 4_000),
+          defaultValue: cutText(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -3681,7 +3684,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: message.text.slice(0, 10_000) });
+          await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
         }
         return;
       case "resize": {
@@ -3902,8 +3905,11 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
-    const pushStill = async () => {
+    let detached = false;
+    let frameSent = false;
+    const pushStill = async (onlyIfUnpainted = false) => {
       const data = await withCaptureLock(tab, async () => {
+        if (detached || (onlyIfUnpainted && frameSent)) return null;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           return await Promise.race([
@@ -3916,8 +3922,26 @@ const make = Effect.gen(function* () {
           clearTimeout(timer);
         }
       }).catch(() => null);
-      if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      if (data && !detached) {
+        frameSent = true;
+        viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      }
     };
+    // A viewer that attaches while the initial navigation is still committing can miss
+    // its first still; retry once load settles if no frame has arrived yet.
+    const onLoad = () => {
+      if (!detached && !frameSent) void pushStill(true);
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        tab.page.on("load", onLoad);
+      }),
+      () =>
+        Effect.sync(() => {
+          detached = true;
+          tab.page.off("load", onLoad);
+        }),
+    );
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -3927,6 +3951,7 @@ const make = Effect.gen(function* () {
     let screencastStarted = false;
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;
+      frameSent = true;
       if (framesInFlight > 0) mayHaveDropped = true;
       framesInFlight += 1;
       const arrivedAt = Date.now();
@@ -3973,7 +3998,7 @@ const make = Effect.gen(function* () {
     yield* Effect.promise(() => startScreencast(1));
     // An idle page does not repaint for a new screencast, so the viewer
     // starts from a still unless a live frame beat it.
-    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(pushStill));
+    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(() => pushStill(true)));
     return {
       output,
       input: (raw: unknown) =>

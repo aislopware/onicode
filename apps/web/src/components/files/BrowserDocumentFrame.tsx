@@ -116,12 +116,11 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
-  const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
-        src={src}
+        src={props.src}
         title={props.title}
         positionKey={props.positionKey}
         initialView={props.initialView}

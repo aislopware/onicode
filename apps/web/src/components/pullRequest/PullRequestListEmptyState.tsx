@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { graphemeFloor } from "@onicode/shared/String";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon, SearchIcon } from "~/icons";
 
@@ -72,9 +72,7 @@ export function PullRequestListEmptyState({
 }) {
   const gt = useGT();
   const shownQuery =
-    query.length > 48
-      ? `${query.slice(0, splitsSurrogatePair(query, 48) ? 47 : 48).trimEnd()}…`
-      : query;
+    query.length > 48 ? `${query.slice(0, graphemeFloor(query, 48)).trimEnd()}…` : query;
   if (!hasProjects) {
     return (
       <Empty>

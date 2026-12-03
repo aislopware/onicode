@@ -420,8 +420,16 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
+  // Added after the driver's finalizers so it runs first: sessions learn of teardown before
+  // their processes are stopped.
+  const retired = yield* Deferred.make<void>();
+  yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
+  const created = createResult.success;
   const { instance, setPresentation } = withLivePresentation(
-    createResult.success,
+    {
+      ...created,
+      orchestrationAdapter: { ...created.orchestrationAdapter, retired: Deferred.await(retired) },
+    },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
   );

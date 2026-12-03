@@ -1833,6 +1833,17 @@ code {
   -webkit-app-region: no-drag;
 }
 
+/* A no-drag scroll strip already covers its own visible box. Resetting its
+   descendants stops Electron 44 from inheriting or collecting unclipped no-drag
+   rects for scrolled tabs over adjacent drag regions. */
+.drag-region [data-drag-region-clipped-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+.drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
 /* macOS draws overlay scrollbars that appear while scrolling and take no room (the desktop app
    asks for them unless the system setting is "Always"). Any ::-webkit-scrollbar rule would turn
    them back into an always-visible lane, so only Windows and Linux get the drawn one. */

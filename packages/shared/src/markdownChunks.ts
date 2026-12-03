@@ -30,7 +30,7 @@ const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
-  [/^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
   // "<!-->" and "<!--->" close themselves, so the closer is searched from just after "<!".
   [/^ {0,3}<!(?=--)/, /-->/],
   [/^ {0,3}<\?/, /\?>/],
@@ -47,6 +47,7 @@ const HTML_STANDALONE_TAG =
   /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t\r"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*\r?$/;
 const BLANK_LINE = /^[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
+const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
 const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
@@ -57,7 +58,7 @@ const MIN_FLOW_PARSE_COST = 512;
 const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
 // A plain line in this position cannot be a table, link definition, or block opener.
 const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
-type FlowLineKind = "paragraph";
+type FlowLineKind = "indented-code" | "paragraph";
 
 /** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
 export function markdownFlowLineLookup(source: string) {
@@ -95,10 +96,20 @@ export function markdownFlowLineLookup(source: string) {
 function classifyFlowLines(source: string) {
   const kinds = new Map<number, FlowLineKind>();
   const nodes = [...flowParser.parse(source).children];
-  for (const node of nodes) {
-    if (node.type === "paragraph" && node.position) {
-      for (let line = node.position.start.line; line <= node.position.end.line; line++) {
+  const topLevelCount = nodes.length;
+  const bomOffset = source.startsWith("\uFEFF") ? 1 : 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    const position = node.position;
+    if (node.type === "paragraph" && position) {
+      for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "paragraph");
+      }
+    } else if (node.type === "code" && position && i < topLevelCount) {
+      const first = source[(position.start.offset ?? 0) + bomOffset];
+      if (first !== " " && first !== "\t") continue;
+      for (let line = position.start.line; line <= position.end.line; line++) {
+        kinds.set(line, "indented-code");
       }
     } else if ("children" in node) nodes.push(...node.children);
   }
@@ -239,7 +250,9 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
-const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}|\t)/;
+const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
+// Narrower than continuations: inside a list, spaces then a tab stay list content.
+const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
 const FOOTNOTE_BLOCK_INTERRUPT = /^ {0,3}(?:>|[-*+](?:[ \t]|\r?$)|\d{1,9}[.)](?:[ \t]|\r?$))/;
 const definitionParser = unified().use(remarkParse);
@@ -792,8 +805,8 @@ function scanMarkdown(
   let pieceLines = 0;
   let chars = 0;
   let closes: ((line: string) => boolean) | null = null;
-  // The content column of the list item whose fence or indented code `closes` tracks; 0 outside.
-  let listCodeIndent = 0;
+  // The content column of the block (list fence or indented code) `closes` tracks; 0 outside.
+  let blockIndent = 0;
   let openedStandaloneBlock = false;
   // A cut line is outside every list and paragraph, so a resumed scan starts with neither.
   // The outermost list item's content column; a line indented less is outside every item.
@@ -881,14 +894,19 @@ function scanMarkdown(
     if (piece.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return piece;
     const refs: string[] = [];
     let block: string[] = [];
-    for (let at = start; at <= end; at++) {
-      if (at < end && bodyLines[at] === 1) {
-        block.push(textLines[at]!);
-      } else if (block.length > 0) {
-        refs.push(...extractFootnoteRefs(block.join("\n"), null));
-        block = [];
-      }
+    const flush = () => {
+      if (block.length === 0) return;
+      refs.push(...extractFootnoteRefs(block.join("\n"), null));
+      block = [];
+    };
+    for (let at = start; at < end; at++) {
+      // Headings and breaks stand alone; a list item or quote ends the paragraph before it
+      // but its own text can run on, so code spans cannot pair across these boundaries.
+      if (bodyLines[at] === 2 || bodyLines[at] === 3) flush();
+      if (bodyLines[at]) block.push(textLines[at]!);
+      if (bodyLines[at] === 0 || bodyLines[at] === 2) flush();
     }
+    flush();
     return refs.length > 0 ? { ...piece, footnoteRefs: refs } : piece;
   };
   for (let index = 0; index < textLines.length; index++) {
@@ -909,10 +927,9 @@ function scanMarkdown(
     const continued = whitespace.includes("\t")
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
-    // A line indented less than a list item's content ends the item, and with it any fence or indented code in it.
-    if (closes && listCodeIndent && !blank && indent < listCodeIndent) {
+    if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
-      listCodeIndent = 0;
+      blockIndent = 0;
       afterHeading = true;
       resetFlow(index);
     }
@@ -935,15 +952,35 @@ function scanMarkdown(
     } else if (closes !== null) {
       if (closes(continued)) {
         closes = null;
-        listCodeIndent = 0;
+        blockIndent = 0;
         closedBlock = true;
         resetFlow(index + 1);
+      } else if (
+        knownLines &&
+        !ambiguousHtml &&
+        openWrappers === 0 &&
+        closes === neverCloses &&
+        dedented &&
+        !blank
+      ) {
+        knownLines.set(index + 1, "indented-code");
       }
     } else if (index > definitionEnd && !handledAsFootnote) {
       // The last line may still be growing; "1" can become "1. item" and "#" "#tag".
       if (openWrappers > 0 && chars - wrapperStart >= WRAPPED_MAX_CHARS) openWrappers = 0;
       const startsDedentedBlock =
         dedented && !blank && (offset === 0 || afterBlankLine || afterHeading || afterClosedBlock);
+      // Outside an open container, four columns at a block boundary start indented code.
+      if (
+        knownLines &&
+        !ambiguousHtml &&
+        openWrappers === 0 &&
+        indent >= 4 &&
+        !blank &&
+        (startsDedentedBlock || knownLines.get(index) === "indented-code")
+      ) {
+        knownLines.set(index + 1, "indented-code");
+      }
       const cutPoint =
         !ambiguousHtml &&
         pieceLines > 0 &&
@@ -992,7 +1029,7 @@ function scanMarkdown(
         }
       }
       if (bodyLines !== null && !blank) {
-        if (!FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+        if (!(inFootnoteList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
           inIndentedCode = false;
           inFootnoteList = LIST_ITEM_START.test(line) || (inFootnoteList && !afterBlankLine);
         } else if (!inFootnoteList && (offset === 0 || afterBlankLine || afterHeading)) {
@@ -1126,13 +1163,20 @@ function scanMarkdown(
             ? continued.slice(fenceIndent)
             : "";
         const listCloser =
-          fenceIndent && FENCE_OPEN.test(fenceContent) ? blockCloser(fenceContent) : null;
-        const indentedListCode: boolean =
-          contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
+          fenceIndent &&
+          (FENCE_OPEN.test(fenceContent) ||
+            SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent)))
+            ? blockCloser(fenceContent)
+            : null;
+        const indentedCode: boolean =
+          !canStartBlock &&
+          !paragraphOpen &&
+          !blank &&
+          (contentColumn > 0 || offset === 0 || afterBlankLine || afterHeading || afterClosedBlock);
         // Indented code has no closing marker. Reprocess the first dedented line outside it.
-        listCodeIndent = indentedListCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
-        const closer: ReturnType<typeof blockCloser> = indentedListCode
-          ? () => false
+        blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+        const closer: ReturnType<typeof blockCloser> = indentedCode
+          ? neverCloses
           : listCloser
             ? (next: string) => listCloser(next.slice(fenceIndent))
             : blockCloser(line);
@@ -1236,6 +1280,8 @@ function scanMarkdown(
               !opensNonParagraph(itemContent)
             : !opensNonParagraph(line));
         inTable = continuesTable && paragraphOpen;
+        // Later `>` lines continue the quote's paragraph; only the first one interrupts.
+        const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
         afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
         if (
           bodyLines !== null &&
@@ -1245,7 +1291,12 @@ function scanMarkdown(
           !blank &&
           !isSpanningBlockOpen(line)
         ) {
-          bodyLines[index] = 1;
+          bodyLines[index] =
+            ATX_HEADING.test(line) || (thematicBreak && !setextHeading)
+              ? 2
+              : (item && opensItem) || opensQuote
+                ? 3
+                : 1;
         }
       }
     }
@@ -1317,7 +1368,7 @@ function scanMarkdown(
       pieceLines = 0;
       chars = 0;
       closes = null;
-      listCodeIndent = 0;
+      blockIndent = 0;
       openedStandaloneBlock = false;
       listContentIndent = Infinity;
       nestedListIndents.length = 0;

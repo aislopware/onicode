@@ -32,9 +32,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "./config.ts";
-import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
+import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
-import { resolveSymlinkTarget } from "@onicode/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@onicode/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
@@ -610,47 +609,20 @@ const make = Effect.gen(function* () {
 
     const revalidateAndEmitSafely = revalidateAndEmit.pipe(Effect.ignoreCause({ log: true }));
 
-    // `ready` completes once the watch is registered, or once it fails to be.
-    const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
-      const directory = path.dirname(filePath);
-      const resolvedFilePath = path.resolve(filePath);
-      const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
-      return fs.watch(directory, { onReady: markReady }).pipe(
-        Stream.filter((event) => path.resolve(directory, event.path) === resolvedFilePath),
-        Stream.as(undefined),
-        Stream.ensuring(Effect.sync(markReady)),
-      );
-    };
-
-    // A symlinked file (dotfiles) changes in its target's directory, which the watch below never sees.
-    const linkTargetPath = yield* resolveSymlinkTarget(keybindingsConfigPath).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.orElseSucceed(() => keybindingsConfigPathResolved),
-    );
+    // A symlinked file (dotfiles) changes through any link in its chain or in its target's
+    // directory, which the config-dir watch below never sees. Startup reloads once ready; every
+    // later restart follows a change along the link chain or target.
     const linkTargetReady = yield* Deferred.make<void>();
-    const isLinked = linkTargetPath !== keybindingsConfigPathResolved;
-    if (!isLinked) yield* Deferred.succeed(linkTargetReady, undefined);
-    const linkTargetEvents = !isLinked
-      ? Stream.empty
-      : watchDirectoryReplacements(
-          (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const registered = yield* Deferred.make<void>();
-              return Stream.merge(
-                watchFileChanges(linkTargetPath, registered).pipe(
-                  Stream.ignoreCause({ log: true }),
-                ),
-                Stream.fromEffect(
-                  Deferred.await(registered).pipe(
-                    Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
-                  ),
-                ).pipe(Stream.drain),
-              );
-            }),
-          ),
-        );
+    const watchResolvedTarget = Stream.fromEffect(
+      Deferred.succeed(linkTargetReady, undefined),
+    ).pipe(
+      Stream.filter((completedStartup) => !completedStartup),
+      Stream.as(undefined),
+    );
+    const linkTargetEvents = watchDirectoryPath(keybindingsConfigPath, watchResolvedTarget).pipe(
+      Stream.provideService(FileSystem.FileSystem, fs),
+      Stream.provideService(Path.Path, path),
+    );
 
     // Saves emit multiple events; fs.watch may fire before content is flushed.
     const keybindingsEvents = fs.watch(keybindingsConfigDir).pipe(

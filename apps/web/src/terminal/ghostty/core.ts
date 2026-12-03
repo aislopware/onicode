@@ -1083,7 +1083,8 @@ export class GhosttyTerminalCore {
     };
   }
 
-  selectionText(): string {
+  /** With `unwrap` off, each soft-wrapped row is its own line. */
+  selectionText({ unwrap = true }: { unwrap?: boolean } = {}): string {
     this.ensureActive();
     const selectionSize = this.runtime.layout("GhosttySelection").size;
     const selection = this.runtime.alloc(selectionSize);
@@ -1106,8 +1107,9 @@ export class GhosttyTerminalCore {
         this.runtime.call("ghostty_formatter_terminal_new", 0, formatterSlot, this.terminal),
       );
       formatter = this.runtime.readPointer(formatterSlot);
-      this.runtime.bytes(this.scratch, 1)[0] = 1;
+      this.runtime.bytes(this.scratch, 1)[0] = unwrap ? 1 : 0;
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.unwrap, this.scratch);
+      this.runtime.bytes(this.scratch, 1)[0] = 1;
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.trim, this.scratch);
       this.assertSuccess(
         "ghostty_formatter_set(selection)",

@@ -113,7 +113,7 @@ export function threadLinkContextReferences(
   const rewritten = replaceThreadLinks(text, (link, label) => {
     if (link.environmentId === null) return undefined;
     const candidates = threadLinkCandidates(link, link.environmentId);
-    const record =
+    const found =
       copied.find(
         (candidate): candidate is ThreadContextRecord =>
           candidate.kind === "thread" &&
@@ -128,6 +128,15 @@ export function threadLinkContextReferences(
         return known === undefined ? [] : [threadContextRecord(ref, known)];
       })[0] ??
       threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+    // Threads on two machines can share an id, as an imported provider session does.
+    const owner = `${found.environmentId}/${found.threadId}`;
+    let chipId = found.contextId;
+    for (let attempt = 0; ; attempt += 1) {
+      const taken = records.get(chipId);
+      if (taken === undefined || `${taken.environmentId}/${taken.threadId}` === owner) break;
+      chipId = toKindScopedComposerContextId("thread", `${owner}/${attempt}`);
+    }
+    const record = chipId === found.contextId ? found : { ...found, contextId: chipId };
     const contextId = accept(record);
     if (contextId === undefined) return undefined;
     records.set(record.contextId, record);
@@ -163,24 +172,34 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
 // indent is not one. Only closed fences count: chips are appended at the end of the prompt, and
 // an unclosed fence above them would run to the end and silently drop their context.
-type FenceRange = { readonly start: number; readonly end: number };
-// Several composer readers parse the same text in one edit; keep the last parse.
+type CodeRange = { readonly start: number; readonly end: number };
+// Several composer readers parse the same text in one edit; keep the last parse per mode.
 let lastFenceText: string | undefined;
-let lastFenceRanges: ReadonlyArray<FenceRange> = [];
+let lastFenceRanges: ReadonlyArray<CodeRange> = [];
+let lastInlineText: string | undefined;
+let lastInlineRanges: ReadonlyArray<CodeRange> = [];
 
-function fencedCodeRanges(markdown: string): ReadonlyArray<FenceRange> {
-  if (!markdown.includes("```") && !markdown.includes("~~~")) return [];
-  if (markdown === lastFenceText) return lastFenceRanges;
-  const ranges: Array<FenceRange> = [];
+function codeRanges(markdown: string, inline = false): ReadonlyArray<CodeRange> {
+  if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return [];
+  if (inline) {
+    if (markdown === lastInlineText) return lastInlineRanges;
+  } else if (markdown === lastFenceText) {
+    return lastFenceRanges;
+  }
+  const ranges: Array<CodeRange> = [];
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
-    if (node.type === "code") {
+    if (node.type === "code" || (inline && node.type === "inlineCode")) {
       const parserStart = node.position?.start.offset;
       const parserEnd = node.position?.end.offset;
       if (parserStart === undefined || parserEnd === undefined) return;
       const start = parserStart + sourceOffset;
       const end = parserEnd + sourceOffset;
+      if (node.type === "inlineCode") {
+        ranges.push({ start, end });
+        return;
+      }
       const source = markdown.slice(start, end);
       const opener = FENCE_OPENER.exec(source)?.[0];
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
@@ -199,9 +218,19 @@ function fencedCodeRanges(markdown: string): ReadonlyArray<FenceRange> {
     }
   };
   visit(markdownParser.parse(markdown));
-  lastFenceText = markdown;
-  lastFenceRanges = ranges;
+  if (inline) {
+    lastInlineText = markdown;
+    lastInlineRanges = ranges;
+  } else {
+    lastFenceText = markdown;
+    lastFenceRanges = ranges;
+  }
   return ranges;
+}
+
+/** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
+export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
+  return codeRanges(markdown, true).some(({ start, end }) => start < cursor && cursor < end);
 }
 
 export function collectComposerContextReferences(
@@ -209,7 +238,7 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](oni-context:")) return occurrences;
-  const fences = fencedCodeRanges(text);
+  const fences = codeRanges(text);
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const parsed = parseComposerContextHref(match[3]!);
@@ -487,19 +516,25 @@ export function projectComposerContextForProvider(input: {
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
+  // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
+  const inline = codeRanges(input.text, true);
+  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
+    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) =>
-      formatComposerContextProviderMarker(
-        recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-        occurrence.label,
-        occurrence.contextId,
-      ),
+      isExample(occurrence)
+        ? occurrence.source
+        : formatComposerContextProviderMarker(
+            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
+            occurrence.label,
+            occurrence.contextId,
+          ),
     ),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
   for (const occurrence of occurrences) {
-    if (seen.has(occurrence.contextId)) continue;
+    if (seen.has(occurrence.contextId) || isExample(occurrence)) continue;
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
     const entry = formatEnvelopeEntry(

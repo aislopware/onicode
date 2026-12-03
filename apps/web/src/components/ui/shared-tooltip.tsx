@@ -23,6 +23,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 } from "./tooltip";
 
@@ -316,11 +317,16 @@ export interface SharedTooltipTriggerProps {
  * A disabled trigger opens nothing, and closes the tooltip if it was showing.
  */
 export function useSharedTooltip(
-  content: SharedTooltipContent,
+  ownContent: SharedTooltipContent,
   enabled = true,
 ): SharedTooltipTriggerProps | null {
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
+  // The popup renders outside the scroll area, so it takes the area's choice through its content.
+  const content =
+    useTooltipHoldPositionOnExit() && !ownContent.holdPositionOnExit
+      ? { ...ownContent, holdPositionOnExit: true }
+      : ownContent;
   const anchorRef = useRef<HTMLElement | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, and closes it when the trigger is disabled
   useEffect(() => {

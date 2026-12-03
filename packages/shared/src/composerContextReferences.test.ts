@@ -25,6 +25,7 @@ import {
   toComposerContextId,
   toKindScopedComposerContextId,
 } from "./composerContextReferences.ts";
+import { formatThreadLink } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -518,6 +519,40 @@ describe("provider projection", () => {
       );
     }
   });
+
+  it("keeps inline-code context link examples literal while projecting prose references", () => {
+    const link = "[example](oni-context://v1/file/demo)";
+    const inline = `Show the literal syntax: \`${link}\``;
+    expect(projectComposerContextForProvider({ text: inline, records: [] })).toBe(inline);
+    expect(projectComposerContextForProvider({ text: `${inline} ${link}`, records: [] })).toBe(
+      `${inline} [File: example; ref=demo]\n\n<oni_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</oni_context>`,
+    );
+    // A backtick in a chip's own label can pair with one outside it without hiding the chip.
+    for (const [text, marker] of [
+      ["[a`b](oni-context://v1/file/demo) then `c`", "[File: a`b; ref=demo] then `c`"],
+      [
+        "Review `unfinished [draft`notes.md](oni-context://v1/file/demo) please",
+        "Review `unfinished [File: draft`notes.md; ref=demo] please",
+      ],
+    ] as const) {
+      expect(projectComposerContextForProvider({ text, records: [] }).split("\n")[0]).toBe(marker);
+    }
+    // A chip the user wrapped in backticks still carries its attached record.
+    const chip = projectComposerContextForProvider({
+      text: inline,
+      records: [
+        {
+          version: 1,
+          kind: "mention",
+          contextId: ctx("demo"),
+          label: "example",
+          path: "src/example.ts",
+        },
+      ],
+    });
+    expect(chip).toContain("`[Mention: example; ref=demo]`");
+    expect(chip).toContain("path: src/example.ts");
+  });
 });
 
 describe("threadContextsOutsideEnvironment", () => {
@@ -682,6 +717,38 @@ describe("threadLinkContextReferences", () => {
     expect(
       threadLinkContextReferences("<oni-thread://v2/env-9/t9>", [], () => undefined).records,
     ).toEqual([threadContextRecord(thread("env-9", "t9"), "Thread")]);
+  });
+
+  it("keeps each pasted link pointed at its own machine when both imported threads share an ID", () => {
+    const first = thread("env-1", "import:codex:session-1");
+    const second = thread("env-2", first.threadId);
+    const pasted = threadLinkContextReferences(
+      [formatThreadLink(first), formatThreadLink(second)].join("\n"),
+      [],
+      ({ environmentId }) => (environmentId === first.environmentId ? "First copy" : "Second copy"),
+    );
+    const [firstChip, secondChip] = collectComposerContextReferences(pasted.text);
+    expect(
+      pasted.records.find((record) => record.contextId === firstChip?.contextId)?.environmentId,
+    ).toBe(first.environmentId);
+    expect(
+      pasted.records.find((record) => record.contextId === secondChip?.contextId)?.environmentId,
+    ).toBe(second.environmentId);
+  });
+
+  it("keeps a chip whose own id is another pasted thread's fallback id", () => {
+    const paste = (refs: ReadonlyArray<ReturnType<typeof thread>>) => {
+      const links = refs.map((ref) => formatThreadLink(ref)).join("\n");
+      const { text, records } = threadLinkContextReferences(links, [], () => "Title");
+      return collectComposerContextReferences(text).map(({ contextId }) => {
+        const record = records.find((record) => record.contextId === contextId)!;
+        return { contextId, ref: thread(record.environmentId, record.threadId) };
+      });
+    };
+    const [first, second] = [thread("env-1", "s"), thread("env-2", "s")];
+    const occupant = thread("env-3", paste([first, second])[1]!.contextId.slice("thread_".length));
+    const refs = [occupant, first, second, second];
+    expect(paste(refs).map(({ ref }) => ref)).toEqual(refs);
   });
 
   it.each(["\r", "\r\n", "\n"])("keeps fenced examples literal with %j line endings", (eol) => {

@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -61,14 +62,14 @@ it("keeps the list still for a row the pointer highlights and scrolls to one the
   );
 });
 
-function Menu(props: { activeItemId: string }) {
+function Menu(props: { activeItemId: string | null; loading?: boolean }) {
   return (
     <div className="w-80">
       <ComposerCommandMenu
         listId="suggestions"
-        items={longItems}
+        items={props.loading ? [] : longItems}
         resolvedTheme="light"
-        isLoading={false}
+        isLoading={props.loading ?? false}
         triggerKind="slash-command"
         activeItemId={props.activeItemId}
         onHighlightedItemChange={() => {}}
@@ -118,4 +119,48 @@ it("closes the highlighted row's description tooltip when a modal dialog opens o
   );
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
   await vi.waitFor(() => expect(tooltipText()).toBeNull());
+});
+
+it("closes the highlighted row's description tooltip when focus leaves the composer and reopens on return", async () => {
+  await using screen = await render(
+    <>
+      <div>Outside</div>
+      <input aria-label="Composer" aria-controls="suggestions" />
+      <button type="button">Stash</button>
+      <Menu activeItemId="command:0" />
+    </>,
+  );
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await userEvent.click(composer);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await userEvent.click(screen.getByRole("button", { name: "Stash" }));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
+  await userEvent.click(composer);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await userEvent.click(screen.getByText("Outside"));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+});
+
+it("keeps descriptions closed when slash search results arrive after focus leaves", async () => {
+  const tree = (loading: boolean) => (
+    <>
+      <input aria-label="Composer" aria-controls={loading ? undefined : "suggestions"} />
+      <button type="button">Outside the composer</button>
+      <Menu activeItemId={loading ? null : "command:0"} loading={loading} />
+    </>
+  );
+  await using screen = await render(tree(true));
+  const outside = screen.getByRole("button", { name: "Outside the composer" });
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  await expect.element(screen.getByText("Searching workspace skills…")).toBeVisible();
+  await userEvent.tab();
+  await expect.element(outside).toHaveFocus();
+
+  await screen.rerender(tree(false));
+  await expect.element(screen.getByText("/command-0", { exact: true })).toBeVisible();
+  await expect.element(outside).toHaveFocus();
+  expect(tooltipText()).toBeNull();
 });

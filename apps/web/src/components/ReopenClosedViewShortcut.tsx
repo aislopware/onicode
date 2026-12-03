@@ -6,7 +6,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@onicode/client-runtime/environment";
-import type { ScopedThreadRef } from "@onicode/contracts";
+import { EnvironmentId, type ScopedThreadRef } from "@onicode/contracts";
 import {
   linkOptions,
   useLocation,
@@ -24,6 +24,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { useKeyboardLayoutLetters } from "../keyboardLayout";
 import { isEditableFocused } from "../lib/editableFocus";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -57,6 +58,7 @@ import {
 import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
+import { readWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 
 const PREVIEW_FORWARDED_COMMANDS = [
   "workspace.focusNext",
@@ -128,6 +130,17 @@ export function ReopenClosedViewShortcut() {
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
+      if (entry.kind === "panel-tab" && entry.surface.kind === "workflow-run") {
+        const id = EnvironmentId.make(entry.surface.environmentId);
+        return {
+          environmentKnown: !catalog.isReady || catalog.entries.has(id),
+          catalogReady: catalog.isReady,
+          ownerExists: readWorkflowEnvironmentIds().includes(id),
+          sideChatExists: true,
+          shellLive: appAtomRegistry.get(environmentShell.stateValueAtom(id)).status === "live",
+          panel,
+        };
+      }
       if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
         return {
           environmentKnown: true,
@@ -160,18 +173,36 @@ export function ReopenClosedViewShortcut() {
     const ref = restore.threadRef;
     const globalPullRequests = isGlobalPullRequests(ref);
     const globalIssues = isGlobalIssues(ref);
-    const thread = globalPullRequests || globalIssues ? null : readThreadShell(ref);
-    const owner = thread ?? drafts.getDraftThreadByRef(ref);
-    const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
-    if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
-      useClosedViewStore.getState().defer(restore.id);
-      return;
+    const workflowRun =
+      restore.kind === "panel-tab" && restore.surface.kind === "workflow-run"
+        ? restore.surface
+        : null;
+    const thread = globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
+    if (!workflowRun) {
+      const owner = thread ?? drafts.getDraftThreadByRef(ref);
+      const project = owner
+        ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
+        : null;
+      if (
+        !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
+      ) {
+        useClosedViewStore.getState().defer(restore.id);
+        return;
+      }
+      useClosedViewStore.getState().remove(restore.id);
     }
-    useClosedViewStore.getState().remove(restore.id);
+    // Workflows need a navigation to restore. Leave the entry for the next press
+    // if the user has already moved elsewhere.
     if (router.history.location !== request.location) return;
 
     let destination;
-    if (globalPullRequests || globalIssues) {
+    if (workflowRun) {
+      // The Workflows route opens the panel for the run it names.
+      destination = linkOptions({
+        to: "/workflows",
+        search: { env: workflowRun.environmentId, run: workflowRun.runId },
+      });
+    } else if (globalPullRequests || globalIssues) {
       const selected = selectSelectedRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
         ref,
@@ -195,22 +226,49 @@ export function ReopenClosedViewShortcut() {
 
     const { history } = router;
     const href = router.buildLocation(destination).publicHref;
-    // Navigating to the same URL would push a duplicate entry if its history state differed.
-    if (href === history.location.href) return;
+    const consumeWorkflowRun = () => {
+      if (
+        workflowRun &&
+        readWorkflowEnvironmentIds().includes(EnvironmentId.make(workflowRun.environmentId))
+      ) {
+        useClosedViewStore.getState().remove(restore.id);
+      }
+    };
+    // Navigating to the same URL with custom history state would push a duplicate entry.
+    if (href === history.location.href) {
+      if (workflowRun) {
+        await navigate({ ...destination, replace: true });
+        consumeWorkflowRun();
+      }
+      return;
+    }
 
     // An allowing blocker can defer the commit. Only the reopen's first history hop extends the queue.
     const unsubscribe = history.subscribe(({ location, action }) => {
       if (location === request.location) return;
       unsubscribe();
-      if (action.type === "PUSH" && location.href === href) request.location = location;
+      if (action.type === "PUSH" && location.href === href) {
+        request.location = location;
+        // The workflow run is reopened by navigation, which an unsaved draft can block.
+        consumeWorkflowRun();
+      }
     });
-    try {
-      await navigate(destination);
-    } catch (error) {
+    // TanStack leaves navigate pending when a history blocker declines the push.
+    const canceled = Promise.withResolvers<void>();
+    const unsubscribeBlocked = onNavigationBlocked(history, (nextLocation) => {
+      if (nextLocation.href === href) canceled.resolve();
+    });
+    const stopWatching = () => {
+      unsubscribeBlocked();
       unsubscribe();
+    };
+    try {
+      await Promise.race([navigate(destination), canceled.promise]);
+    } catch (error) {
+      stopWatching();
       throw error;
     }
-    unsubscribe();
+    stopWatching();
   });
 
   const enqueueReopen = useEffectEvent(() => {

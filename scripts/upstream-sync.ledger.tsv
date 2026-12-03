@@ -5828,3 +5828,153 @@ ccda2f1651	take	clean port
 8184b938cb	take	kept Onicode's return-to-thread.ts pure helper split; appended useOpenThread delegating to isNearestThreadRoute in thread-inspector-navigation.ts; kept useMessages in IssueRouteScreen.tsx
 6c0cd0b21b	take	clean port
 03e9365d37	take	kept Onicode's input.picked guard in CommandPalette.tsx while passing input.platform on the typed-path branch
+97d727c236	take	fix(web): Link pull request dialog closes when leaving its thread (#46699)
+fafe64b436	take	fix(web): ignore insight openers inside Markdown comments (#46710)
+ed721f7fb8	take	adapted to Onicode's newer Ghostty formatter API (ghostty_formatter_set): set FORMATTER_OPT.unwrap from unwrap and reset scratch to 1 before FORMATTER_OPT.trim
+af4760cad1	take	fix(server): remove retained partial voice downloads when deleting a model (#46715)
+ec128fa4f9	take	adapted AssetAccess.ts: kept Onicode networkPathReachedBy guard and upgraded canonicalPath across resolveCanonicalOutsideFile, resolveCanonicalWorkspaceFile, and finalizeWorkspaceFileAsset canonicalBase
+2a314357ad	take	fix(server): click timeouts no longer quote a long target ending in half an emoji (#46713)
+78c77a3b55	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive instead of JSZip
+894696d0df	take	fix(server): follow a retargeted keybindings symlink without restarting (#46726)
+0ea92c479b	take	fix(acp): keep an empty config choice distinct from a literal _oni/empty value (#46727)
+5c5dfbdeec	take	fix(server): Send now on a provider disabled for the project reports why instead of doing nothing (#46734)
+facc02ea36	skip	kept Onicode's desktop-only vite.config.ts: Onicode removed the Vite server dev proxy (devProxyTarget/ONICODE_PORT), so browser tests cannot proxy to a live server
+e5528df0b7	take	kept Onicode's single-entry code-range parse cache in composerContextReferences.ts (extended with separate fence/inline slots) and oni-context: protocol prefix
+70224ca530	take	fix(web): pull request composer closes when command palette opens (#46712)
+e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMcpService.ts (already handles flags and ZWJ emoji) and ported upstream's regression tests
+4025a2f802	take	fix(acp): keep titled form choices with an empty value and title (#46733)
+96d2a89d0a	take	adapted DiffPanel.browser.test.tsx: kept typed trackedFolders, merged taskFolder/assetResources/statusByCwd state setup
+8969d0bb21	take	fix(server): long pastes in the streamed browser no longer end in a broken character (#46739)
+7a9d2131fa	take	kept both Onicode settings-only reset test and upstream deleted-action refusal test in useProjectScriptSettings.browser.test.tsx
+7cf74465f2	take	fix(mobile): let Usage filter an environment whose ID is all (#46736)
+1636cca4fb	take	fix(web): let Enter exit code blocks with CRLF blank lines (#46747)
+47e9e6bf71	take	fix(shared): render insight callouts after a leading byte-order mark (#46748)
+bdda9cec07	take	wrapped planForwardNavigation in useStableCallback to preserve Onicode's sidebar thread-switch render isolation (avoiding full-list re-render when routeThreadKey/routeRowThreadKey change); merged Sidebar.browser.test.tsx imports
+5a6bb70d53	take	kept Onicode's normalizeTrackedFolderName in trackedFolders.logic.ts while adopting resolveProjectPathForDispatch(rawPath, null, input.platform)
+57c1ddc8b2	take	kept Onicode's rounded-sm thumbnail styling in TimelineWorkEntryRow.tsx
+0e90d9d93a	take	merged useComposerStash.browser.test.tsx imports, single attachmentUploadQueue mock, and adapted new test to Onicode stashInput helper
+39bc9cf775	take	fix(shared): open Codex citations to percent-encoded file URLs (#46754)
+3763606d20	take	kept both itemRow helper and HIDDEN_BY_MODAL in ComposerCommandMenu.tsx
+f8e946ca5b	take	fix(metrics): retry client seed when provider model catalog is not yet advertised (#46508)
+3249d18d54	take	fix(shared): preserve dot-segment IDs in assistant citations (#46749)
+00eae4b899	take	fix(web): reopen a workflow run on the first click (#46764)
+60aff83980	take	fix(web): Escape dismisses the keyboard-focused timeline minimap preview card (#46762)
+19094fd86d	take	omitted transition-opacity on SidebarThreadRow hover actions span to preserve Onicode's sidebar GPU performance fix; added desktop primary/target mock to Sidebar.folderRow.browser.test.tsx
+ba31532c4e	take	fix(shared): theme-aware Markdown images accept whitespace around their media query (#46763)
+049c0d6080	take	kept Onicode's incremental markdownChunks structure (bodyLines/withFootnoteRefs) and ported heading footnote scan fix
+ec8a72cf22	take	fix(web): Shift+Enter on a focused stash restore button no longer restores it (#46770)
+dec756c460	take	kept Onicode's WORKFLOWS_GUIDE_URL and useMessages() arg in WorkflowRunsView.tsx; adapted await desktop() in WorkflowRunsView.browser.test.tsx
+63c11eaa96	take	fix(web): preserve wrapped reference labels in quoted PR definitions (#46772)
+27d725cf24	take	adapted to Onicode's shared pastedMarkdownLinks.ts split: exported autolinksBare and applied it to both restoreMarkdownLinkRuns (packages/shared/src/pastedMarkdownLinks.ts) and serializeAnchor (apps/web/src/markdown-clipboard.ts)
+c453288890	take	fix(web): RTF previews show LibreOffice raised and lowered text as superscript and subscript (#46767)
+33ce5713b4	take	merged imports/tests in useChatShortcuts, IssuesPage, WorkflowsPage; added finally cleanup (keybinding, workflow file, workflowsEnabled) and app.baseUrl fallback in both new scenarios for chained desktop runs
+a989ee859b	take	added finally cleanup (remove keyboard-report.ts, restore workflowsEnabled) to workflow-panels-restore-the-right-focus-target.e2e.ts for chained desktop runs
+77d0753fd0	take	kept Onicode's mobile shownTrigger/resolveComposerMenuTrigger caret-move guard in use-composer-command-menu.ts while adopting detectComposerMenuTrigger
+5c42b2efe2	take	kept Onicode's stateless href matching in ReopenClosedViewShortcut.tsx (passing nextLocation to onNavigationBlocked instead of polluting history.location.state with reopenedViewId, which broke single-Back after sidebar click) while adopting workflow reopen & navigation blocker handling; adapted closed-workflow-tab-reopens.e2e.ts to server.getConfig.settings
+f0471c8639	take	kept Onicode's isCodexFinalAnswerItem guard in CodexAdapterV2.ts while adding retriedFinalAnswers.delete
+caec30f855	take	fix(web): cancel tab drags when switching threads (#46792)
+abf106f196	take	fix(server): suppress prompt suggestions that repeat prompts with attachments (#46759)
+89ba000739	take	fix(mobile): show the correct unit for a single cache-write token (#46787)
+307fa3171b	take	kept fflate import (no JSZip) alongside node:zlib in binaryPreview.worker.test.ts
+27cf2cfc58	take	fix(web): disable empty panel shortcuts as it closes (#46794)
+b2e8e1613a	take	adapted FilePreviewPanel.test.ts to use Onicode's TestArchive instead of JSZip
+d65936e8a9	take	kept Onicode's icon-sm Add panel surface button in RightPanelTabs.tsx; changed Control+p to ControlOrMeta+p in side-panel-scroll-arrows-hide-when-tabs-fit.e2e.ts for macOS Electron
+a9daa0ba8e	take	fix(web): right-panel shortcuts ignore presses while a menu or dialog is open (#46781)
+41a10792f4	take	fix(shared): count Vitest type-test files as tests in diffs (#46808)
+e1fe44d211	take	fix(shared): palette search finds stroke letters by their plain look-alike (#46811)
+35b6c5fd3c	take	resolved usePullRequestActions.browser.test.tsx conflict and adapted Unicode ellipsis in PR checkout toast test assertions
+8a69a8379f	take	fix(server): a failed Claude workspace probe keeps the machine's slash commands (#46795)
+e9da1b0920	take	added self-stretch while keeping transition-opacity omitted on SidebarThreadRow hover actions span
+aa6a485a50	take	kept Onicode's unreadableMcpServers helpers in serverSettings.ts and applied readInstanceBinaryPaths inside loadSettingsFromDisk
+2a8b392b95	take	updated existing 988358208ad49792 entries in place in pl.json and ru.json without duplicating keys
+4c329750ba	skip	already fixed in Onicode: apps/web/test/browserSetup.ts:21-36 already clears localStorage, sessionStorage, indexedDB, and caches before each browser test file (kept Onicode's broader cleanup)
+5940790129	take	fix(client-runtime): refresh Uncommitted when changed files swap at equal totals (#46828)
+86d1ea67ba	take	fix(web): say one rotated log when cleanup removes one file (#46822)
+5aa4fb6183	take	fix(web): dismissing a focused toast with Escape no longer triggers lower layers (#46810)
+ae3de2b0e7	take	fix(shared): thread search honors PR unlinks made from comment links (#46814)
+1ec1b85a1e	take	mapped BODY_CODE_INDENT onto Onicode's incremental bodyLines/inFootnoteList loop in markdownChunks.ts
+76f53002fb	take	kept Onicode's disposeWithTest and dropConnection in fakeEnvironment.ts while adding releaseFirstDiscovery
+dbe124ded6	take	dropped removed mobile i18n key ae3b63552e352863 across 11 locales and wrapped fork-title-follows-language.e2e.ts in try/finally to restore English
+9feac495f5	take	kept Onicode's shared graphemeFloor in PullRequestListEmptyState.tsx (O(window), keeps flags, ZWJ, and Myanmar U+102B whole) over upstream's local Intl.Segmenter loop; took scenario update
+acef1605fc	take	fix(web): find the shared voice dictionary by its Japanese label (#46849)
+19da14db03	take	kept Onicode's macOS overlay scrollbar comment beside new drag-region CSS rules
+9e2a512c04	take	resolved 4 UI conflicts preserving useServerConfig/watchStarting/useSeenOnce/issues LegendList; replaced svg.lucide-git-merge with svg.text-violet-600 and scoped WS init stub to example/demo#42 in scenario
+506bc367cd	take	kept threadHandoff overlay retention and test; dropped guestShareDialogState (guest shares removed in Onicode)
+4374266d29	take	fix(web): keep Shift+Arrow text selection working while the prompt stash is open (#46860)
+802a311074	take	preserved Onicode's 3 extra stash tests and used stashInput(target, promptRef) in useComposerStash.browser.test.tsx
+8a165fa452	take	kept Onicode's event-driven watchDirectoryPath (watchDirectoryReplacements.ts) over upstream's 1s Stream.tick polling loop (matching ca38eab688); took upstream's intermediate-link test
+e173215d3b	take	kept OfficeArchive in epubPreview.ts and TestArchive + Buffer.from(png, base64) in FilePreviewPanel.test.ts
+6043feb820	take	fix(web): keep typed double underscores literal in the rich text composer (#46863)
+efff167758	take	fix(shared): pasted links to same-id threads on two machines each keep their machine (#46856)
+b4fd7ba418	take	fix(web): let Escape and app shortcuts pass through the terminal font preview (#46879)
+f2d53fd149	take	dropped removed feedbackRequest.ts and unused feedback i18n key 59dd8214466eb9f2 across all 22 locales; kept all 7 web disambiguations and mobile translation refinements
+0a5e0e3660	take	stripped T3 Connect/relay from remote-access.md, layer.ts (no RemoteEnvironmentAuthorizationOptions), driver.test.ts (unchecked-route), supervisor.test.ts (LAN_THEN_SSH_ENTRY), and kept Onicode's applyWakeup/restarted handling in supervisor.ts
+f5689ae8ee	take	fix(web): long history load errors no longer overflow the timeline horizontally (#46835)
+fc6ba3dab8	take	fix(shared): keep Myanmar and Balinese conjuncts intact in automatic project monograms (#46882)
+7bf5d11525	take	kept Onicode's HighlighterDisposedError/isHighlighterNull/disposeHighlighter imports in syntaxHighlighting.{ts,test.ts}
+0192cf0d77	take	fix(client-runtime): typed home project paths with dot segments are collapsed (#46889)
+3c7ca38430	take	chore(evals): mcp-tool-use can send Claude calls to another endpoint (#46628)
+6b64b0cbde	take	fix(web): focus command dialog popup when its search input is disabled (#46890)
+4dafd22d2c	take	fix(web): show TAR files directly under their folder when a path contains a dot segment (#46893)
+46f30f3b3f	take	mapped opensQuote and bodyLines 2|3|1 onto Onicode's incremental bodyLines/withFootnoteRefs in markdownChunks.ts
+afd9ee2014	take	preserved setLiveEntry/usageAccess in ProviderInstanceRegistry.ts and 1-arg startEventPump(entry) + entry.sessionClosed in ProviderSessionManager.ts
+9f34a54308	take	kept DisplayedPlan parameter in apps/web/src/proposedPlan.ts and passed displayedPlanMarkdown(plan) in proposedPlan.test.ts
+0491050317	take	kept RegistryContext/ThreadDetailsControl in ThreadDetailsPrRows.tsx and items=linkedItems(issues, lines) in ThreadPullRequestsPanel.tsx
+04e071e926	take	fix(shared): invalid HTML tag whitespace no longer switches Markdown previews to source (#46886)
+dd68947f62	take	preserved useEffect/Popover imports and used stashInput(target, ...) in useComposerStash.browser.test.tsx
+4265fde181	take	kept Onicode's remainingRestoreSlots() in useComposerStash.ts while taking expired reattach marker chip cleanup
+51f2c979c6	take	kept Onicode's shared graphemeFloor in ServerBrowser.ts (O(window), covers flags, ZWJ, and Myanmar U+102B fixed in #72) over upstream's local Intl.Segmenter loop; extended #76's paired-remote scenario with Dismiss cleanup
+70c9da7f83	take	kept Onicode's !hosted.failed checks inside PullRequestListFilters.tsx MenuPrimitive.List
+e0064f8603	take	fix(web): clicking a cell cancels a spreadsheet jump still in progress (#46902)
+b5c30ad04a	take	fix(web): closing an editor during a failing autosave retries the draft (#46896)
+364693baa4	take	fix(shared): count Cypress cy files as tests in diffs (#46923)
+891bf1afa3	take	preserved Onicode's pointer-highlight test, longItems, and Unicode ellipsis in ComposerCommandMenu.browser.test.tsx
+2860af130a	take	ported listCloser raw-HTML check onto Onicode's incremental splitMarkdownBlocks and added trailing newlines for streaming splitMarkdown in markdownChunks.test.ts
+20a0e5f388	take	kept Onicode's readShortcutContext/registerShortcutContext effect in useChatShortcuts.ts and updated it to sideChatOwnerFor(event.target) !== null
+75a1642c41	take	clean take; preserved <oni_code_instructions> in fx_transcript.ndjson and existing imports in testkit/fixtures/index.ts
+e46ce4e732	take	fix(web): going back from an archive file keeps the file list (#46910)
+d4ee64c827	take	preserved Error|null, flex min-h-full flex-col wrapper, and closePdf(task) in PdfViewer.tsx while adding setRetrying(true) on retry
+ac11549567	take	fix(web): keep IME Enter from committing a snooze duration (#46939)
+6baa47d7d4	take	fix(client-runtime): preserve repeated JSON keys in displayed tool output (#46934)
+43061f46c6	take	fix(web): keep terminal selections of the same rows that hold different text (#46945)
+f039a7b9be	take	fix(desktop): Linux .deb updates no longer freeze the window while installing (#46949)
+80f0f8ade7	take	preserved Onicode's interrupted case, dropConnection/_reconnect cleanup, viewport, and Preview shot.png check in ChatView.browser.test.tsx
+1194aa4d91	take	clean take; verified Polish snooze updates with i18n:check
+cbcdaed008	take	fix(client-runtime): highlight Node eval scripts after title and inspector port options (#46947)
+f068ca431d	take	fix(web): show an attached image whose file name starts with preview-annotation- (#46938)
+e9ca942fec	take	pruned unused key 38705c4188d2be27 across all 11 web locales without duplicating 46d614fa7b4bf1e5; verified WorkflowRunsView.browser.test.tsx and i18n:check
+01931aa3bf	take	adopted upstream sourcePathname/latestLocation check on web and merged useTimelineRewind.browser.test.tsx; skipped mobile diff to keep Onicode's useWorkspacePageStillShows
+7680b1a45f	take	fix(web): terminal URLs end before Markdown emphasis marks (#46922)
+aa8c7c75af	take	merged upstream QueuedMessageStashMove/changedDuringCancel/error toast with Onicode rollback durability check and warning order; fixed upstream double-toast bug by passing { reportFailure: false } to cancelQueuedRun; added 2 toast i18n keys across 11 locales
+3cc41a10dd	take	kept isInert() in useComposerStash.ts; added composerFloatingLayerProps to portaled test popovers, reused existing diffs-container shadowRoot, and used stashInput in useComposerStash.browser.test.tsx
+6adb78e215	take	fix(voice): keep accented Latin words separate in auto dictation (#46933)
+c1cb1f6b63	take	adapted: kept Onicode a1c4ad9bb4b AntigravityChildWork fixes, avoided runtimeCallbackPermit deadlock in continuation turn, aligned trailing-drain finalize race test to runtimeCallbackPermit-serialized scheduleDeferredFinalize
+2e0b779c18	take	fix(server): long commands typed into a starting terminal are no longer cut off (#46948)
+3ea13b6118	take	adapted: preserved sendAway handoff and checked targetKey change before revision/attachment cancellation
+d5ebed78e9	take	adapted: appended terminal dedup test without pendingThreadImportsRef, preserving Onicode tests
+c4f36616e4	take	adapted: kept graphemeFloor in ServerBrowser.ts; adapted browser-paste-keeps-whole-flag.e2e.ts to paired remote second environment
+ab05ce1846	take	fix(web): Find in Thread reaches unloaded matches after a failed history load (#46911)
+c08a5895be	take	fix(server): Windows servers no longer crash detecting a Linux libc in ACP registry startup (#46536)
+c6f3ce5a45	take	adapted: kept Onicode remainingRestoreSlots/countHeldComposerSlots in useComposerStash.ts; took upstream preparing-image limit tests
+a14352667e	take	adapted: kept thread/questionWork handling in useComposerContextImport.ts, updated Onicode stubs to { committedIds }
+181bd02092	take	adapted: renumbered migration 123_WorkflowRunTagIndex -> 135_WorkflowRunTagIndex in Migrations.ts, reconcileV2PreviewMigration.test.ts, and workflow tests
+84b81a0da4	take	fix(metrics): fail server startup waits as soon as the server exits (#46978)
+b33c330829	skip	already applied in #279 port (addComposerFilesToDraft stub updated to { committedIds: [] })
+a0fb9d12b1	take	fix(web): Issues Labels and Assignee filters focus their search field when opened from the keyboard (#46974)
+175adb2147	take	adapted: preserved CODEX_CHILD_WAKING_TOOLS/hasCodexTurnLineageIn/codexSubagentCardNode and cwd destructuring in CodexAdapterV2.ts
+1860e6d0fe	take	fix(web): list v7 TAR folders marked by a trailing slash as folders (#46962)
+7bd15af508	take	adapted: applied inFootnoteList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT onto incremental markdownChunks.ts
+b3037c50b9	take	adapted: replaced new JSZip() with new TestArchive() in FilePreviewPanel.test.ts
+4abc904dc6	take	fix(web): thread shortcuts no longer act behind open menus or dialogs (#46993)
+2b7b085254	take	fix(web): closing the stash with Escape returns focus to where you were (#46975)
+a684090474	take	adapted: added dialog right-panel test while preserving video/audio test in useChatShortcuts.browser.test.tsx
+cb525f4802	take	adapted: preserved panelTabVariants and panel-tab-label (moved fade mask onto inner span so button::before hit target is unclipped on hover, extended before:-inset-px across 1px border, tested top padding outside PanelTabCloseButton)
+21625d3c50	take	adapted: kept graphemeCeil/graphemeFloor with SNIPPET_LEAD bound guard in ThreadSearch.ts; added search cleanup in finally in thread-search-keeps-joined-emoji.e2e.ts
+163dc77593	take	adapted: ported blockIndent/neverCloses/indented-code FlowLineKind onto incremental markdownChunks.ts
+cf475c4ca1	take	clean take: preserved ~/icons SearchIcon and onicode/no-unreasoned-state-sync
+af3c88cc7a	take	clean take: preserved graphemeFloor in ComposerStashMenu.tsx
+498a3b6d77	take	clean take: verified zero GuestPendingMessages in ChatView.tsx
+23fad9519a	take	adapted: preserved TOOLTIP_DELAY_MS and TOOLTIP_WARM_MS imports in shared-tooltip.tsx
+ff26e6a632	take	adapted: kept canFastSettleDelegated in ThreadSettlementService.ts and omitted removed guest-link test
+e903c8517a	take	adapted: replaced app.t3.codes URL with formatThreadLink (oni-thread://v3), added desktop viewport, preserved 5-case upload-wait test in ChatView.browser.test.tsx
+a721f86336	take	test(client-runtime): approval text split test no longer times out on busy runners (#47062)

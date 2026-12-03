@@ -401,11 +401,35 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it.each(["Success", "Failure"] as const)(
-    "ends the edit for the stash only once its queued message is cancelled: %s",
-    async (result) => {
+  it.each([
+    {
+      result: "Success",
+      replaced: false,
+      typed: false,
+      moved: true,
+      cleared: 1,
+      prompt: undefined,
+    },
+    {
+      result: "Failure",
+      replaced: false,
+      typed: false,
+      moved: false,
+      cleared: 0,
+      prompt: "changed",
+    },
+    // The edit was cancelled and begun again while the cancel was in flight.
+    { result: "Success", replaced: true, typed: false, moved: true, cleared: 0, prompt: "changed" },
+    // Text typed while the cancel was in flight is not in the stash entry.
+    { result: "Success", replaced: false, typed: true, moved: true, cleared: 0, prompt: "newer" },
+  ] as const)(
+    "moving an edit to the stash after a $result cancel (replaced: $replaced, typed: $typed)",
+    async ({ result, replaced, typed, moved, cleared, prompt }) => {
       const { hook } = setup();
-      mocks.cancelQueuedRun.mockResolvedValue({ _tag: result });
+      let settleCancel = (_value: { readonly _tag: "Success" | "Failure" }) => {};
+      mocks.cancelQueuedRun.mockImplementation(
+        () => new Promise((resolve) => (settleCancel = resolve)),
+      );
       const composer: ComposerRefs = {
         promptRef: { current: "changed" },
         composerRef: { current: null },
@@ -414,17 +438,43 @@ describe("useQueuedRunEdit", () => {
       await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
       await beginChangedEdit(hook);
       const editTarget = requireHook(hook).draftTarget;
-      const clearStashedDraft = vi.fn();
+      const move = { unstash: vi.fn(), clearComposer: vi.fn() };
+      const stashedFile = new File(["report"], "report.pdf", { type: "application/pdf" });
+      if (typed) {
+        useComposerDraftStore.getState().addFiles(editTarget, [
+          {
+            type: "file",
+            id: "stashed-file",
+            name: stashedFile.name,
+            mimeType: stashedFile.type,
+            sizeBytes: stashedFile.size,
+            file: stashedFile,
+          },
+        ]);
+      }
 
-      const moved = await act(() => requireHook(hook).moveEditToStash(clearStashedDraft));
+      let removal: Promise<boolean> | undefined;
+      await act(() => {
+        removal = requireHook(hook).moveEditToStash(move);
+      });
+      if (replaced) {
+        await act(() => requireHook(hook).cancelEdit());
+        await beginChangedEdit(hook);
+      }
+      if (typed) {
+        await act(() => useComposerDraftStore.getState().setPrompt(editTarget, "newer"));
+      }
+      await act(() => settleCancel({ _tag: result }));
 
-      const cancelled = result === "Success";
-      expect(moved).toBe(cancelled);
-      expect(clearStashedDraft).toHaveBeenCalledTimes(cancelled ? 1 : 0);
-      expect(requireHook(hook).isEditing).toBe(!cancelled);
-      expect(requireHook(hook).isSaving).toBe(false);
-      const editPrompt = useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt;
-      expect(editPrompt).toBe(cancelled ? undefined : "changed");
+      expect(await removal).toBe(moved);
+      expect(move.unstash).toHaveBeenCalledTimes(moved ? 0 : 1);
+      expect(move.clearComposer).toHaveBeenCalledTimes(cleared);
+      expect(requireHook(hook).isEditing).toBe(prompt !== undefined);
+      expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(prompt);
+      // The stash entry owns the file, so the run-left-queue recovery must not release it.
+      if (typed) {
+        expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.files).toEqual([]);
+      }
       expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
         environmentId: THREAD_A.environmentId,
         input: { threadId: THREAD_A.threadId, runId: RUN },

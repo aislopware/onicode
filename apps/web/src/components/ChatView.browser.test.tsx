@@ -24,6 +24,7 @@ import {
   type ThreadIssueLink,
 } from "@onicode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
+import { formatThreadLink } from "@onicode/shared/threadLinks";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -744,23 +745,25 @@ it("a new draft does not load its reserved thread before the server lists it", a
 
 it.each([
   // A refusal fails at once.
-  ["refused", Effect.fail(new LaunchRefused()), "Message not sent"],
+  ["image only", "refused", Effect.fail(new LaunchRefused()), "Message not sent"],
   // An interrupted launch waits to be resent, until the host refuses the reconnect.
-  ["interrupted", Effect.interrupt, "Message may not have been sent"],
+  ["image only", "interrupted", Effect.interrupt, "Message may not have been sent"],
+  ["text with an image", "refused", Effect.fail(new LaunchRefused()), "Message not sent"],
 ] as const)(
-  "an image-only first send of a new thread that is %s keeps the new draft",
-  async (outcome, end, title) => {
+  "a failed first send (%s, %s) keeps the new draft and lets the user copy any failed message text",
+  async (kind, outcome, end, title) => {
     await page.viewport(1400, 900);
     using _environment = installFakeEnvironment([]);
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     });
-    const draftId = DraftId.make(`draft-image-only-${outcome}`);
+    const slug = `${kind.replaceAll(" ", "-")}-${outcome}`;
+    const draftId = DraftId.make(`draft-${slug}`);
     useComposerDraftStore
       .getState()
       .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-        threadId: ThreadId.make(`thread-image-only-${outcome}`),
+        threadId: ThreadId.make(`thread-${slug}`),
       });
     using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, end);
     const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
@@ -775,6 +778,8 @@ it.each([
     // The send needs the project, which arrives with the shell snapshot.
     await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
+    // Each case starts blank, so the pasted image sits beside the text rather than inline.
+    expect(editor.element().textContent).toBe("");
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
@@ -785,6 +790,7 @@ it.each([
       );
     // The tile shows the image while it still compresses, and a send meanwhile is refused.
     await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
+    if (kind === "text with an image") await insertText("Describe this");
     await userEvent.keyboard("{Enter}");
     await launch.called;
     await userEvent.keyboard("next draft");
@@ -808,8 +814,96 @@ it.each([
 
     await expect.element(page.getByText(title)).toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    // With no text there is nothing to copy.
-    expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+    if (kind === "image only") {
+      // With no text there is nothing to copy.
+      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+      return;
+    }
+
+    const copied = new DataTransfer();
+    using _copyText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockImplementation(async (text) => {
+        copied.setData("text/plain", text);
+      });
+    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+      for (const item of items) {
+        for (const type of item.types) {
+          const blob = await item.getType(type);
+          if (type.startsWith("image/")) copied.items.add(new File([blob], "shot.png", { type }));
+          else copied.setData(type, await blob.text());
+        }
+      }
+    });
+    await page.getByRole("button", { name: "Copy message", exact: true }).click();
+    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    await editor.click();
+    await act(() =>
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(editor.element().textContent).toContain("Describe this");
+    await vi.waitFor(() =>
+      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
+    );
+  },
+);
+
+const PASTED_PICTURE = '<img src="https://example.com/shot.png">';
+it.each([
+  { kind: "beside the picture", html: "thread-and-picture" },
+  { kind: "and only the picture in its HTML", html: "picture" },
+] as const)(
+  "pasting a chat message with a thread link $kind keeps the text, chip and picture",
+  async ({ html }) => {
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory(`paste-${html}-target`, 1);
+    const linked = threadWithHistory(`paste-${html}-source`, 1);
+    using _environment = installFakeEnvironment([thread, linked]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    using _uploads = acceptAttachmentUploads();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    const link = formatThreadLink({ environmentId: ENVIRONMENT_ID, threadId: linked.id });
+    const href = link.slice(1, -1);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `See ${link}`);
+    clipboardData.setData(
+      "text/html",
+      html === "picture"
+        ? PASTED_PICTURE
+        : `<p>See <a href="${href}">${linked.title}</a></p>${PASTED_PICTURE}`,
+    );
+    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+
+    await vi.waitFor(() => expect(editor.element().textContent).toMatch(/^See \S/));
+    await expect
+      .element(editor.getByRole("link"))
+      .toHaveAttribute("href", `/${ENVIRONMENT_ID}/${linked.id}`);
+    const preview = page.getByRole("button", { name: "Preview shot.png", exact: true });
+    await vi.waitFor(() => expect(preview.elements()).toHaveLength(1));
+    await expect.element(preview).toBeEnabled();
   },
 );
 
@@ -2127,6 +2221,59 @@ it("the alternate steer shortcut sends the first queued message from an empty co
       }),
     ]);
   });
+});
+
+it("keeps an edited queued message open when moving it to the stash fails", async () => {
+  await page.viewport(1400, 900);
+  const name = "stash-queued-edit-refused";
+  const history = threadWithHistory(name, 2);
+  const thread = {
+    ...history,
+    runs: [
+      { ...history.runs[0]!, status: "running" as const, completedAt: null },
+      { ...history.runs[1]!, status: "queued" as const, startedAt: null, completedAt: null },
+    ],
+    items: history.items.filter((item) => item.id !== `${name}-assistant-1`),
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "queued-run.cancel",
+  });
+  using _stash = {
+    [Symbol.dispose]: () => {
+      for (const entry of usePromptStashStore.getState().entries) {
+        usePromptStashStore.getState().takeEntry(entry.id);
+      }
+    },
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await insertText("Send this version instead");
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "queued-run.cancel")).toBe(true),
+  );
+  await act(() => rejectPendingCommand("The queued message could not be canceled."));
+
+  expect(page.getByRole("button", { name: /^Stashed prompts/ }).elements().length).toBe(0);
+  expect(editor.element().textContent).toContain("Send this version instead");
+  await expect
+    .element(page.getByText("Could not move the queued message to the stash"))
+    .toBeInTheDocument();
 });
 
 it("a queued-message edit neither offers, shows nor saves /clear", async () => {

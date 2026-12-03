@@ -22,6 +22,7 @@ import {
   type DraftId,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
+  terminalContextDedupKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
@@ -110,7 +111,9 @@ export function useComposerContextImport(input: {
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
+  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+    readonly committedIds: ReadonlyArray<string>;
+  };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   /** Attachments a queued message being edited keeps; they share its limit. */
   readonly existingAttachmentCount?: number | undefined;
@@ -303,14 +306,10 @@ export function useComposerContextImport(input: {
         sizeBytes: file.size,
         file,
       };
-      const accepted = thread
+      const { committedIds } = thread
         ? useComposerDraftStore.getState().addFiles(thread, [attachment])
         : addComposerFilesToDraft([attachment]);
-      // A file that replaced a reattach marker is not among the appended ids.
-      const landed =
-        accepted.includes(localId) ||
-        (getComposerDraft(destination)?.files.some(({ id }) => id === localId) ?? false);
-      if (!landed) {
+      if (!committedIds.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
       } else if (thread) {
         // In the draft now, so its reserved slot goes before another moved import checks.
@@ -433,7 +432,12 @@ export function useComposerContextImport(input: {
           addComposerDraftTerminalContexts(composerDraftTarget, [draft], {
             appendReference: false,
           });
-          rewritten.set(record.contextId, terminalContextReference(draft).contextId);
+          // The store drops an excerpt the draft already holds; point the chip at the held one.
+          const dedupKey = terminalContextDedupKey(draft);
+          const kept = getComposerDraft(composerDraftTarget)?.terminalContexts.find(
+            (entry) => terminalContextDedupKey(entry) === dedupKey,
+          );
+          rewritten.set(record.contextId, terminalContextReference(kept ?? draft).contextId);
           break;
         }
         case "review-comment": {

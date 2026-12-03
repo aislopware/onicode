@@ -233,9 +233,19 @@ function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly H
 }
 
 let activeContextMenuDismiss: ((restoreFocus?: boolean) => void) | null = null;
+let activeNativeContextMenuCount = 0;
 
 export function isContextMenuOpen(): boolean {
-  return activeContextMenuDismiss !== null;
+  return activeContextMenuDismiss !== null || activeNativeContextMenuCount > 0;
+}
+
+export async function trackNativeContextMenu<T>(open: () => Promise<T>): Promise<T> {
+  activeNativeContextMenuCount += 1;
+  try {
+    return await open();
+  } finally {
+    activeNativeContextMenuCount = Math.max(0, activeNativeContextMenuCount - 1);
+  }
 }
 
 export function dismissContextMenu(restoreFocus = true): void {

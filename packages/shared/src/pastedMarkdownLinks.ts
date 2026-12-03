@@ -118,9 +118,12 @@ function linkDestination(href: string): string | undefined {
     .replace(/[\s\p{Cc}<>]/gu, encodeURIComponent);
 }
 
-export const sameWebUrl = (label: string, href: string): boolean =>
+const sameWebUrl = (label: string, href: string): boolean =>
   /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
+
+export const autolinksBare = (label: string, href: string): boolean =>
+  /^https?:/i.test(href) ? sameWebUrl(label, href) : label === href;
 
 /**
  * Restores link destinations only when the visible runs and the plain clipboard describe the
@@ -143,7 +146,7 @@ export function restoreMarkdownLinkRuns(plain: string, runs: Iterable<PastedText
     const href = linkDestination(run.href);
     if (href === undefined) continue;
     const label = plain.slice(start, end);
-    if (label === href || sameWebUrl(label, href)) continue;
+    if (autolinksBare(label, href)) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     const destination = href.replaceAll("&", "&amp;").replace(/[\\()]/g, "\\$&");
     parts.push(
