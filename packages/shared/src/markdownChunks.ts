@@ -240,7 +240,7 @@ const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
-// Narrower than continuations: list state only clears on lines this does not match.
+// Narrower than continuations: inside a list, spaces then a tab stay list content.
 const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
 const FOOTNOTE_BLOCK_INTERRUPT = /^ {0,3}(?:>|[-*+](?:[ \t]|\r?$)|\d{1,9}[.)](?:[ \t]|\r?$))/;
@@ -999,7 +999,7 @@ function scanMarkdown(
         }
       }
       if (bodyLines !== null && !blank) {
-        if (!BODY_CODE_INDENT.test(line)) {
+        if (!(inFootnoteList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
           inIndentedCode = false;
           inFootnoteList = LIST_ITEM_START.test(line) || (inFootnoteList && !afterBlankLine);
         } else if (!inFootnoteList && (offset === 0 || afterBlankLine || afterHeading)) {
