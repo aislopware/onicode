@@ -6046,3 +6046,4 @@ fb9f6d004c	take	kept Onicode's colorPrimaries/items/pitm helpers alongside upstr
 c57dd425b0	take	fix(forgejo): issue detail opens on the newest comments (#47143)
 7d25181413	take	preserved noteDepth === undefined guard on RTF \page alongside \pagebb in extendedDocumentPreview.ts
 4453c5a11e	take	fix(desktop): removing a SnapShot shortcut leaves compact Niri configs valid (#47134)
+a45c42d4b3	take	swapped new JSZip().file(...) to new TestArchive().set(...) in FilePreviewPanel.test.ts
