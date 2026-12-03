@@ -18,7 +18,9 @@ test(
       title: "Second panel thread",
       messages: ["Start"],
     });
-    await browser.setViewport({ width: 1440, height: 900 });
+    // Match the dev Electron window (1280x800) so Linux WCO's `100vw - env(titlebar-area-width)`
+    // right inset reflects only the native window controls rather than a wider emulated viewport.
+    await browser.setViewport({ width: 1280, height: 800 });
     await onicode.open(first);
     const openTabs = async () => {
       await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
