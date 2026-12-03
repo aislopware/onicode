@@ -6165,3 +6165,4 @@ fc20fd8a01	take	adapted: keep Unicode ellipsis Search refs… and IME test in Wo
 12d84638f9	take	kept Onicode's GitWorkflowService guardCheckoutMove + SharedCheckoutGuard over upstream ws.ts beforeCheckout (checks before branch-name generation and under checkout-switch reservation at service layer); ported e2e scenario
 8f6990c03d	take	adapted: ported ComposerPromptHistory to packages/client-runtime/src/composerPromptHistory.ts, kept reportDraftActivity in ChatComposer and Onicode docs prose
 d03f33c777	take	fix(web): the pull request label picker applies alongside a typed label (#47460)
+3983cff73c	take	adapted: keep contextFromOld split-view param and guide-excerpt unnumbered old-line handling in diffExcerpt/reviewCommentContext
