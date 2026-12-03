@@ -6341,3 +6341,4 @@ c670bedae6	take	fix(server): event-log pruning no longer rereads every command r
 53988a546d	take	fix(client-runtime): reconnecting during a worktree retry shows the new attempt (#47816)
 a8b0c036fa	take	fix(web): reopening a When editor right after closing it shows what Save will write (#47826)
 2b49138670	take	fix(server): preserve actionable errors when replaying rejected commands (#47838)
+e378a3dcaa	take	Keep useFormattingLocale + locale arg in composerChipSizeSuffix alongside fileDisplayName
