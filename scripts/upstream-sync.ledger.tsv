@@ -6223,3 +6223,4 @@ f75db5be1b	take	ported cleanly; preserved ThreadRouteScreen steer imports and On
 9e0de5137b	take	adapted: preserve groupComposerCommandItems grouping in ComposerCommandMenu and use longItems in new hover test
 a19b9187b3	take	adapted: preserve Onicode extractedTextPath sidecar assertions in userInputAttachments.test.ts
 de8a8b5e3b	take	fix(web): resolve reference links defined inside blockquotes while chat replies stream (#47579)
+ab091dfedd	take	adapted: preserve queued-run.start idempotency guard via single-runId fallback when narrowed runs omit selectedRunId
