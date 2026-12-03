@@ -6238,3 +6238,4 @@ f83f829ce7	take	fix(server): read EPUB chapters stored as .xht files (#47699)
 0246b60a7b	take	fix(devices): SSH device hosts on macOS find Android Studio's Java (#45648)
 c6cc028483	take	fix(server): task folder lookups no longer queue behind event writes (#46480)
 0b6f23041a	take	fix(web): keep file preview copied state tied to the copied file (#47586)
+cb1586e905	take	adapted: clean up fake glab binary in finally block and use Unicode ellipsis in scenario
