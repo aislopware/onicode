@@ -84,7 +84,8 @@ describe("splitMarkdown", () => {
     const htmlBlock = ["<div>", "x".repeat(4100), "\u00a0", "# literal", "</div>"].join("\n");
     expect(splitLargeMarkdown(htmlBlock)).toHaveLength(1);
 
-    const rawTag = ["<pre\u00a0>", "", "x".repeat(4100), "", "# heading"].join("\n");
+    // A trailing line break, so the last line is whole and may be a cut.
+    const rawTag = ["<pre\u00a0>", "", "x".repeat(4100), "", "# heading", ""].join("\n");
     expect(splitLargeMarkdown(rawTag).map((chunk) => chunk.text.split("\n")[0])).toEqual([
       "<pre\u00a0>",
       "# heading",
