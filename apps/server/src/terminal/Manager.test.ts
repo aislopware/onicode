@@ -622,7 +622,7 @@ it.layer(
         const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
         let creations = 0;
         let reads = 0;
-        const { prepareLaunch, takeRecreated } = yield* Effect.all({
+        const { prepareLaunch, pendingSetup } = yield* Effect.all({
           prepareLaunch: makePrepareTerminalLaunch(() =>
             Effect.sync(() =>
               location === "deleted" && reads++ > 0
@@ -635,7 +635,7 @@ it.layer(
                   },
             ),
           ),
-          takeRecreated: Effect.map(ThreadWorktreeRestore, (restore) => restore.takeRecreated),
+          pendingSetup: Effect.map(ThreadWorktreeRestore, (restore) => restore.pendingSetup),
         }).pipe(
           Effect.provide(
             Layer.provide(
@@ -697,7 +697,7 @@ it.layer(
         yield* Fiber.join(yield* Deferred.await(cleanupQueued));
         assert.equal(creations, 1);
         expect(
-          yield* takeRecreated({ projectId: ProjectId.make("project-1"), worktreePath }),
+          yield* pendingSetup({ projectId: ProjectId.make("project-1"), worktreePath }),
         ).toMatchObject({ worktreePath });
         assert.equal(ptyAdapter.spawnInputs.length, 1);
         assert.isTrue(yield* fs.exists(cwd));
