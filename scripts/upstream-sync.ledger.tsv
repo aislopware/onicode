@@ -6233,3 +6233,4 @@ b67b49ab26	take	adapted: keep guardCheckoutMove busy test matrix in GitManager.t
 0b56bbf741	take	fix(web): Open VSX theme imports keep input.background colors (#47600)
 36614ae924	take	fix(web): clearing a model mapping across environments no longer demands prices on unmapped ones (#47605)
 8e1ae4e45b	take	ported cleanly; kept ~/icons import in WorktreeRepositoriesControl.tsx
+b2930e0e62	take	fix(server): refreshing a merge request worktree keeps other branches' upstreams (#47593)
