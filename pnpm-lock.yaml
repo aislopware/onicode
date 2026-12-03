@@ -306,6 +306,7 @@ overrides:
   react-native-pdf-jsi: 6.2.1
   app-builder-lib: 26.18.1
   electron-updater: 6.8.12
+  '@opencode-ai/sdk': 1.19.6
   expo-modules-core: 58.2.0
   expo-file-system: 58.0.15
   '@exodus/bytes>@noble/hashes': 2.4.0
@@ -375,6 +376,7 @@ patchedDependencies:
   '@generaltranslation/format@0.1.11': aa424a2e385ead05e1bf25f6f73ada0eb99c00562383dc775b219ff6c1c2d0db
   '@generaltranslation/icu@0.1.2': 384ce100472165469816a7a1e15a5529aa05479ac500bf36eac6b6b1eb948b1c
   '@legendapp/list@3.9.2': 7341d666e474216fe98bdf6fde992804559cb352bacfe0de5016e077fdafac5d
+  '@opencode-ai/sdk@1.19.6': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
   '@pierre/diffs@1.7.2': 2ebea690922d45d6e5dd60d075f4e8e46a34b0452da10fed3070693a3eeae68a
   '@react-native-menu/menu@2.3.6': b3a924147fbfee4cf4d38ce578480249afe4b7b0162185cd6545d95b7bc8368b
   '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
@@ -1002,8 +1004,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@opencode-ai/sdk':
-        specifier: ^1.19.6
-        version: 1.19.6
+        specifier: 1.19.6
+        version: 1.19.6(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -1908,8 +1910,8 @@ importers:
         specifier: workspace:*
         version: link:../shared
       '@opencode-ai/sdk':
-        specifier: ^1.19.6
-        version: 1.19.6
+        specifier: 1.19.6
+        version: 1.19.6(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)
       '@opencode/client':
         specifier: 2.4.2
         version: 2.4.2(effect@4.1.7(patch_hash=eca58993801b2681500afba78da973110d0d6311df77564258edc4bf8a46544c))
@@ -14417,7 +14419,7 @@ snapshots:
 
   '@onicode/mobile-terminal-native@file:apps/mobile/modules/oni-terminal': {}
 
-  '@opencode-ai/sdk@1.19.6':
+  '@opencode-ai/sdk@1.19.6(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)':
     dependencies:
       cross-spawn: 7.0.6
 

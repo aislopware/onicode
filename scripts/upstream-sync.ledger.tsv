@@ -5806,3 +5806,4 @@ c3ceff560c	take	kept Onicode's odfCommonStyles and addOdfStyles in extendedDocum
 eec16a099a	take	clean port
 14b32cce64	take	clean port of WorkflowDefinitionEditor.tsx and desktop e2e scenario (will verify standalone + chained in Wave 1 gate)
 b21923b3b8	skip	kept Onicode's inline segmented ComposerPickerFooter (#809): no nested PermissionsMenu popup exists
+725a98df12	take	kept Onicode's @opencode-ai/sdk@^1.19.6 and retargeted upstream's O(n) SSE patch to patches/@opencode-ai__sdk@1.19.6.patch; kept Onicode's pnpm-workspace.yaml overrides/patches (no knip@6.34.0) and regenerated pnpm-lock.yaml cleanly via vp i

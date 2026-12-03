@@ -117,6 +117,7 @@ overrides:
   react-native-pdf-jsi: 6.2.1
   app-builder-lib: 26.18.1
   electron-updater: 6.8.12
+  "@opencode-ai/sdk": 1.19.6
   expo-modules-core: 58.2.0
   expo-file-system: 58.0.15
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
@@ -287,6 +288,9 @@ patchedDependencies:
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
+  # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
+  "@opencode-ai/sdk@1.19.6": patches/@opencode-ai__sdk@1.19.6.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
