@@ -6338,3 +6338,4 @@ c670bedae6	take	fix(server): event-log pruning no longer rereads every command r
 69155fccd4	take	Cleanly ported; clean worktreeFoldersRead dataset attribute in scenario finally
 7f24a38cf2	take	Keep Onicode's useAssetUrlState + props.saving/onSave in LargeFileActions and await using setup() in test
 9b6695525c	take	fix(speech): keep literal paths when linking an existing voice model (#47814)
+53988a546d	take	fix(client-runtime): reconnecting during a worktree retry shows the new attempt (#47816)
