@@ -6118,3 +6118,4 @@ cdfb3c434c	take	fix(server): background pull request sync no longer delays GitLa
 7edc88f33b	take	fix(shared): index file chips rendered from inline HTML code in thread find (#47353)
 f0ec394ac6	take	kept anchorOpenHandlers/useOpenPrLink/holdScrollTop in IssueDetailPanel.tsx while adding flushSync edit-button focus restore
 2321fcf5f5	take	kept disposeWithTest alongside stubGlobal and set desktop viewport in folder-dropped test in ChatView.browser.test.tsx
+db5b4ed2bf	take	adapted: added activeTargetKeyByInstanceRef so Onicode cancelProviderUpdate cancels shared installation updates from any sibling; added sibling-cancel test
