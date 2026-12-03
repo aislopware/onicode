@@ -5844,3 +5844,4 @@ e5528df0b7	take	kept Onicode's single-entry code-range parse cache in composerCo
 e08208b91d	take	kept Onicode's shared graphemeFloor truncation in OrchestratorMcpService.ts (already handles flags and ZWJ emoji) and ported upstream's regression tests
 4025a2f802	take	fix(acp): keep titled form choices with an empty value and title (#46733)
 96d2a89d0a	take	adapted DiffPanel.browser.test.tsx: kept typed trackedFolders, merged taskFolder/assetResources/statusByCwd state setup
+8969d0bb21	take	fix(server): long pastes in the streamed browser no longer end in a broken character (#46739)
