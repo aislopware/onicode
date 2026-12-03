@@ -5995,3 +5995,4 @@ c9cfe9e2c4	take	fix(web): chat terminal toggle shortcut ignores presses while a 
 cd8961e80d	take	kept Onicode's useComposerContextImport.ts (already checks countReservedAttachments unconditionally via pastedRestores); ported regression tests
 329a024b0e	take	kept Onicode's ZipPackage (fflate) and adapted openVsxThemes.browser.test.ts to use zipFixture and @noble/hashes/sha2.js instead of JSZip
 4ce01933e9	take	fix(server): over-limit messages from workflows are refused before they are stored (#47087)
+aa75b46f10	take	fix(web): reloaded drafts keep typed underscores (#47082)
