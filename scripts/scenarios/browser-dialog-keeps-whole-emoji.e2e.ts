@@ -5,7 +5,7 @@ import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
-import { environmentId, runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./onicode.ts";
 import { startSecondEnvironment } from "./second-environment.ts";
 import { ENVIRONMENT_LABEL } from "./start-app.ts";
 
@@ -28,6 +28,7 @@ test(
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     // Desktop renders local browser tabs in Electron <webview>; pairing a headless second
     // environment exercises the server browser surface (`ServerBrowser.ts`) end-to-end.
+    await onicode.project("local");
     const secondHome = `${ONICODE_HOME}-second-environment`;
     const second = await startSecondEnvironment(secondHome);
     const moreActions = screen.getByRole("button", `More actions for ${ENVIRONMENT_LABEL}`);
@@ -35,27 +36,32 @@ test(
     try {
       const address = server.address();
       if (address === null || typeof address === "string") throw new Error("No page port.");
-      const { host, token } = second;
       const remoteProject = await second.state.project("demo");
-      const remoteThread = await second.state.thread({
+      await second.state.thread({
         project: remoteProject,
         title: "Dialog check",
         messages: ["first"],
       });
-      const remoteEnvId = await runPromise(environmentId(host));
 
-      await onicode.open();
-      await app.open("/settings/connections");
+      await onicode.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
-      const pairDialog = screen.getByRole("dialog");
-      await pairDialog.getByPlaceholder("backend.example.com").fill(host);
-      await pairDialog.getByPlaceholder("PAIRCODE").fill(token);
+      const pairDialog = screen.getByRole("dialog", "Add Environment");
+      await pairDialog.getByRole("textbox", "Host").fill(second.host);
+      await pairDialog.getByRole("textbox", "Pairing code").fill(second.token);
       await pairDialog.getByRole("button", "Add environment").tap();
       await screen.getByRole("button", "List", { exact: true }).tap();
       await expect(moreActions).toBeVisible({ timeout: 60_000 });
       paired = true;
+      await screen.getByRole("region", "Settings content").getByRole("button", "Close").tap();
 
-      await app.open(`/${remoteEnvId}/${remoteThread}`);
+      const sidebar = screen.getByRole("navigation", "Threads");
+      const remoteRow = sidebar.getByRole("button", /^Dialog check, /);
+      await expect(remoteRow).toBeVisible({ timeout: 60_000 });
+      await remoteRow.tap();
+      await expect(
+        screen.getByRole("region", "Conversation").getByText("first fixture turn complete"),
+      ).toBeVisible();
+
       await screen.getByRole("button", "Toggle right panel").tap();
       await screen.getByRole("button", "Browser B").tap();
       await screen
@@ -64,8 +70,18 @@ test(
       await browser.keyboard.press("Enter");
       await expect(screen.getByText("Dialog page")).toBeVisible({ timeout: 30_000 });
 
-      // The page draws on the canvas beside its input proxy.
-      await browser.locator('canvas:has(~ textarea[aria-label="Browser page"])').tap();
+      // Desktop opens remote tabs in Electron's webview via the tunnel by default; move it
+      // to the remote environment's server browser so `ServerBrowser.ts` handles the dialog.
+      await screen.getByRole("button", "Preview menu").tap();
+      await screen.getByRole("menuitem", `Open in ${ENVIRONMENT_LABEL}'s browser`).tap();
+
+      // The page draws on the canvas beside its input proxy once the first frame is painted.
+      const serverCanvas = browser.locator(
+        'canvas:has(~ textarea[aria-label="Browser page"]:enabled)',
+      );
+      await serverCanvas.waitFor({ timeout: 30_000 });
+      await expect(screen.getByText("Dialog page")).toBeVisible({ timeout: 30_000 });
+      await serverCanvas.tap();
       const browserDialog = screen.getByRole("dialog", "Browser dialog");
       await browserDialog.getByText(/^Delete row\?/).waitFor({ timeout: 15_000 });
       try {
