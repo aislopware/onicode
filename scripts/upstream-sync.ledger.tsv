@@ -5753,3 +5753,4 @@ f15a4c1480	take	kept Onicode's graphemeFloor in cli/thread.ts and fixed Intl.Seg
 062b288826	take	renumbered migration 122_WorkflowOpenedRunReceipts.ts to 134_WorkflowOpenedRunReceipts.ts; updated Migrations.ts, both manifest arrays in reconcileV2PreviewMigration.test.ts, and workflow test migration chains
 a32c694d81	take	clean port
 c1014376b1	take	resolved destructuring conflict for leadingSpaceDiffAtom in PullRequestCodeTab.browser.test.tsx
+dcd1c7ccae	take	adapted browser-dialog-keeps-whole-emoji.e2e.ts to run against a paired headless second environment (with dialog dismiss and unpair cleanup) so desktop exercises ServerBrowserSurface
