@@ -6013,3 +6013,4 @@ e9143bfe81	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
 3e0efbd7e6	take	fix(client-runtime): preserve mark-unread and watermark retries when retrying failed opens (#47102)
 515b8c978f	skip	kept Onicode inline segmented ComposerPickerFooter (#809) with no nested PermissionsMenu popover (same divergence as #128)
 9968d94fe7	take	fix(web): terminal links open bash, PHP and Perl error paths at their line (#47119)
+c62790181d	take	aligned shortened setup command fallback to "sudo onicode browser setup" (no npx)
