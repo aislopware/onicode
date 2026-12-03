@@ -93,6 +93,9 @@ describe("workspace preview classifiers", () => {
     }
     expect(isAudioPreviewFile("notes/speech.aiff", "ios")).toBe(true);
     expect(isAudioPreviewFile("notes/speech.aiff", "android")).toBe(false);
+    expect(isAudioPreviewFile("notes/speech#1.aiff", "android")).toBe(false);
+    expect(isAudioPreviewFile("notes#old/speech.aiff", "android")).toBe(false);
+    expect(isAudioPreviewFile("notes/speech?1.aiff", "android")).toBe(false);
     expect(isAudioPreviewFile("notes/clip.mp3", "android")).toBe(true);
     for (const path of [
       "docs/draft#1.md",

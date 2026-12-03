@@ -116,7 +116,7 @@ describe("frozenBrowserWatchdog diagnostics", () => {
     const traceLines = summarizeTraceEvents(
       [
         { name: "Paint", ph: "B", pid: 10, tid: 1, ts: 10_000 },
-        { name: "Paint", ph: "E", pid: 10, tid: 1, ts: 25_000 },
+        { ph: "E", pid: 10, tid: 1, ts: 25_000 },
       ],
       2,
       true,
