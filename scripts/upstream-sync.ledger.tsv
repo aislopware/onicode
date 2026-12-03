@@ -6241,3 +6241,4 @@ c6cc028483	take	fix(server): task folder lookups no longer queue behind event wr
 cb1586e905	take	adapted: clean up fake glab binary in finally block and use Unicode ellipsis in scenario
 9c846a85f3	take	adapted: keep refs/onicode/pre-refresh in GitVcsDriverCore and verify checked-out branch in GitManager reuseExistingWorktree same-commit fast-path
 a106061785	take	ported cleanly; preserved shortcut context wiring and composerEditorRef.isInert guard
+8ec6425010	take	fix(web): attach pasted files when clipboard text only names the files (#47618)
