@@ -6019,3 +6019,4 @@ f96d66dfdb	take	kept Onicode's 1.2.0-oni.34 enriched-markdown fork tarball (5 fo
 f9ed85a897	take	kept Onicode's 4 providerInstallation.ts guards (FiberHandle interruption, deleted-instance entry check, Effect.ignoreCause isolation, requesting-instance priority) and all 3 Onicode tests while adopting lifetime antigravityInstallation.changes watcher; deduped driverScope in AntigravityDriver.ts, updated 3rd AntigravityInstallation mock in AntigravityDriver.test.ts and docs/user/providers-antigravity.md
 8aa5803e8f	take	fix(server): preserve literal replacement characters in clipped tool diffs (#47108)
 8e77ecedef	take	fix(server): daemons a Codex thread starts end when its app-server exits (#47123)
+2b2bc06316	take	fix(desktop): SnapShot setup ignores slash-dashed Niri include paths (#47117)
