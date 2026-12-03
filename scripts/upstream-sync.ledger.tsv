@@ -6320,3 +6320,4 @@ c383a39e60	take	fix(mobile): show active agents first in the Agents sheet (#4769
 5f982be56b	take	fix(mobile): keep joined emoji and skin tones intact in shortened Git branch labels (kept Onicode's graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts; took upstream regression tests)
 8594c74fec	take	fix(mobile): honor SVG dimensions written in absolute units (#47770)
 496df4028a	take	perf(server): skip unnecessary thread search snippet segmentation (kept Onicode's graphemeFloor/graphemeCeil in ThreadSearch.ts + added Han fast path 0x4e00..0x9fff to shared surelySplits in String.ts; took upstream tests)
+c9e231cdf3	take	fix(contracts): preserve literal text in preview_wait_for (#47784)
