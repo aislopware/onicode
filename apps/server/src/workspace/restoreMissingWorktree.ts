@@ -6,6 +6,8 @@ import {
   type TerminalCwdNotFoundError,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -277,19 +279,21 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   });
 });
 
+type RestoreError =
+  | WorktreeRecreateError
+  | WorktreeRecreateNoBaseError
+  | TaskFolders.TaskFolderCheckoutBlockedError;
+
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
   {
-    readonly restore: (
-      thread: WorktreeThread,
-    ) => Effect.Effect<
-      void,
-      | WorktreeRecreateError
-      | WorktreeRecreateNoBaseError
-      | TaskFolders.TaskFolderCheckoutBlockedError
-    >;
-    /** A checkout this service recreated for the thread whose setup has not run yet. */
-    readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
+    readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
+    /** `restore` for a caller already holding the worktree's workspace lease. */
+    readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
+    /** Claims a checkout this service recreated whose setup has not run yet. */
+    readonly takeRecreated: (
+      thread: Pick<WorktreeThread, "projectId" | "worktreePath">,
+    ) => Effect.Effect<RecreatedWorktree | undefined>;
   }
 >()("onicode/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
@@ -300,39 +304,75 @@ export const layerThreadWorktreeRestore = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projections = yield* ProjectionStoreV2;
+    const projects = yield* ProjectService.ProjectService;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
     const restore = yield* makeRestoreMissingWorktree;
-    // Sends restore before dispatch, so turn start finds the checkout present and runs setup from here.
-    const recreated = new Map<ThreadId, RecreatedWorktree>();
+    // Sends and terminals restore before dispatch, so turn start finds the checkout present and
+    // runs setup from this marker. It lives on disk and is keyed by checkout, so a restarted
+    // server or a fork sharing the checkout still runs setup, once.
+    const pendingSetupDir = path.join(stateDir, "pending-worktree-setup");
+    const digest = yield* Digest.Digest;
+    const pendingSetupMarker = Effect.fn("ThreadWorktreeRestore.pendingSetupMarker")(
+      (worktreePath: string) =>
+        digest
+          .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
+          .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash)))),
+    );
+    const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
+      function* (thread: WorktreeThread) {
+        const result = yield* restore(thread);
+        if (result === undefined) return;
+        yield* fileSystem.makeDirectory(pendingSetupDir, { recursive: true }).pipe(
+          Effect.andThen(pendingSetupMarker(result.worktreePath)),
+          Effect.flatMap((marker) => fileSystem.writeFileString(marker, "")),
+          Effect.catch((cause) =>
+            Effect.logWarning("failed to record pending worktree setup", {
+              threadId: thread.id,
+              worktreePath: result.worktreePath,
+              cause,
+            }),
+          ),
+        );
+      },
+      // A cancelled request must not leave a recreated checkout without its pending setup.
+      Effect.uninterruptible,
+    );
     return {
       restore: Effect.fn("ThreadWorktreeRestore.restore")(function* (thread: WorktreeThread) {
         // Cleanup removes a deleted thread's worktree under this lease, so the thread is read
         // again inside it: one deleted since the caller read it gets no new checkout.
-        // Published before the lease is released, so the next turn start under it finds it.
-        const restoreAndPublish = restore(thread).pipe(
-          Effect.tap((result) =>
-            Effect.sync(() => {
-              if (result !== undefined) recreated.set(thread.id, result);
-            }),
-          ),
-          Effect.asVoid,
-        );
-        if (thread.worktreePath === null) return yield* restoreAndPublish;
+        if (thread.worktreePath === null) return yield* restoreLeased(thread);
         yield* withWorkspaceLease(
           fileSystem,
           path,
           thread.worktreePath,
           projections.getThreadShell(thread.id).pipe(
             Effect.orElseSucceed(() => thread),
-            Effect.flatMap((current) => (current === null ? Effect.void : restoreAndPublish)),
+            Effect.flatMap((current) => (current === null ? Effect.void : restoreLeased(thread))),
           ),
         );
       }),
-      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* (
-        threadId: ThreadId,
-      ) {
-        const result = recreated.get(threadId);
-        recreated.delete(threadId);
-        return result;
+      restoreLeased,
+      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* ({
+        projectId,
+        worktreePath,
+      }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
+        if (worktreePath === null) return undefined;
+        const marker = yield* pendingSetupMarker(worktreePath);
+        if (!(yield* fileSystem.exists(marker).pipe(Effect.orElseSucceed(() => false)))) {
+          return undefined;
+        }
+        // Resolve the project before claiming, so a failed lookup leaves setup for the next turn.
+        const project = yield* projects.getById(projectId).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (project === undefined) return undefined;
+        const claimed = yield* fileSystem.remove(marker).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        return claimed ? { project, worktreePath } : undefined;
       }),
     };
   }),
@@ -345,7 +385,7 @@ export const makePrepareTerminalLaunch = Effect.fn(
   getThreadShell: (threadId: ThreadId) => Effect.Effect<WorktreeThread | null, LookupError>,
 ) {
   const path = yield* Path.Path;
-  const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
+  const worktreeRestore = yield* ThreadWorktreeRestore;
   return Effect.fn("restoreMissingWorktree.prepareTerminalLaunch")(function* <
     Input extends {
       readonly threadId: string;
@@ -372,8 +412,7 @@ export const makePrepareTerminalLaunch = Effect.fn(
         Effect.flatMap((current) =>
           current === null
             ? Effect.fail(error)
-            : restoreMissingWorktree(thread).pipe(
-                Effect.asVoid,
+            : worktreeRestore.restoreLeased(thread).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("failed to recreate missing worktree", {
                     threadId: thread.id,

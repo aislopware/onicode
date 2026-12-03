@@ -109,7 +109,11 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
   Layer.mergeAll(
     Path.layer,
-    Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
+    NodeCrypto.layer,
+    Layer.mock(ServerConfig.ServerConfig)({
+      worktreesDir,
+      stateDir: "/tmp/provider-turn-start-state",
+    } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(),
   );
 
@@ -325,18 +329,34 @@ const layerThreadShell = (deleted: () => boolean = () => false) =>
     getThreadShell: () => Effect.sync(() => (deleted() ? null : ({} as never))),
   });
 
+// Each build is a server start over the same disk.
 const layerRestoreLeaseTest = (input: {
   readonly exists: () => Effect.Effect<boolean>;
   readonly createWorktree: () => Effect.Effect<never>;
-  readonly deleted: () => boolean;
+  readonly files: Set<string>;
+  readonly deleted?: () => boolean;
 }) =>
   layerThreadWorktreeRestore.pipe(
     Layer.provide(
       Layer.mergeAll(
         layerNoTaskFolders,
         Layer.succeed(FileSystem.FileSystem, {
-          exists: input.exists,
+          exists: (target: string) =>
+            input.files.has(target) ? Effect.succeed(true) : input.exists(),
           realPath: (target: string) => Effect.succeed(normalize(target)),
+          makeDirectory: () => Effect.void,
+          writeFileString: (target: string) => Effect.sync(() => input.files.add(target)),
+          remove: (target: string) =>
+            input.files.delete(target)
+              ? Effect.void
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "remove",
+                    pathOrDescriptor: target,
+                  }),
+                ),
         } as never),
         layerWorktreeLocation(),
         Layer.mock(GitWorkflow.GitWorkflowService)({
@@ -362,10 +382,14 @@ effectIt.effect.each([
 ])("$label", ({ deletes }) => {
   const exists = vi.fn(() => Effect.succeed(false));
   const createWorktree = vi.fn(() => Effect.succeed({} as never));
+  const files = new Set<string>();
   let deleted = false;
+  const leaseTestLayer = () =>
+    layerRestoreLeaseTest({ exists, createWorktree, files, deleted: () => deleted });
   return Effect.gen(function* () {
     const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
-    const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+    const projectId = ProjectId.make("project_send_restore_lease");
+    const { restore } = yield* ThreadWorktreeRestore;
     yield* withWorkspaceLease(
       FileSystem.makeNoop({ realPath: (target) => Effect.succeed(target) }),
       yield* Effect.service(Path.Path).pipe(Effect.provide(NodePath.layer)),
@@ -373,7 +397,7 @@ effectIt.effect.each([
       Effect.gen(function* () {
         const restoring = yield* restore({
           id: ThreadId.make("thread_send_restore_lease"),
-          projectId: ProjectId.make("project_send_restore_lease"),
+          projectId,
           worktreePath,
           branch: "feature/restore",
         }).pipe(Effect.forkChild({ startImmediately: true }));
@@ -384,13 +408,46 @@ effectIt.effect.each([
       }),
     ).pipe(Effect.flatMap(Fiber.join));
     expect(createWorktree).toHaveBeenCalledTimes(deletes ? 0 : 1);
-    // Turn start finds the checkout present, so it runs setup from this hand-over, once.
-    const threadId = ThreadId.make("thread_send_restore_lease");
-    if (!deletes) expect(yield* takeRecreated(threadId)).toMatchObject({ worktreePath });
-    expect(yield* takeRecreated(threadId)).toBeUndefined();
-  }).pipe(
-    Effect.provide(layerRestoreLeaseTest({ exists, createWorktree, deleted: () => deleted })),
-  );
+    // Turn start finds the checkout present, so it runs setup from this hand-over, once, even
+    // after a restart and for a fork sharing the checkout.
+    const { takeRecreated } = yield* ThreadWorktreeRestore.pipe(Effect.provide(leaseTestLayer()));
+    if (!deletes) {
+      expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    }
+    expect(yield* takeRecreated({ projectId, worktreePath })).toBeUndefined();
+  }).pipe(Effect.provide(leaseTestLayer()));
+});
+
+effectIt.effect("a cancelled restore still hands its recreated worktree to setup", () => {
+  const exists = vi.fn(() => Effect.succeed(false));
+  const createWorktree = vi.fn(() => Effect.succeed({} as never));
+  const files = new Set<string>();
+  return Effect.gen(function* () {
+    const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+    const projectId = ProjectId.make("project_cancelled_restore");
+    const created = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    createWorktree.mockImplementationOnce(() =>
+      Deferred.succeed(created, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as({} as never),
+      ),
+    );
+    const { restoreLeased, takeRecreated } = yield* ThreadWorktreeRestore;
+    const restoring = yield* restoreLeased({
+      id: ThreadId.make("thread_cancelled_restore"),
+      projectId,
+      worktreePath,
+      branch: "feature/restore",
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(created);
+    const interrupting = yield* Fiber.interrupt(restoring).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(interrupting);
+    expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
+  }).pipe(Effect.provide(layerRestoreLeaseTest({ exists, createWorktree, files })));
 });
 
 effectIt.effect("restores into a leftover worktree folder that cannot itself be removed", () => {
@@ -431,6 +488,8 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
               stat: () => Effect.succeed({ type: "Directory" }),
               realPath: (target: string) => Effect.succeed(normalize(target)),
               remove,
+              makeDirectory: () => Effect.void,
+              writeFileString: () => Effect.void,
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
@@ -546,9 +605,11 @@ it.each([
               makeDirectory,
             } as never),
             Path.layer,
+            NodeCrypto.layer,
             Layer.mock(ServerConfig.ServerConfig)({
               baseDir: "/tmp/oni-home",
               worktreesDir: managedWorktreesDir,
+              stateDir: "/tmp/oni-home/state",
             } as ServerConfig.ServerConfig["Service"]),
             ServerSettings.layerTest(),
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
