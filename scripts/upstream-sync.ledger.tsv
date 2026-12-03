@@ -5944,3 +5944,4 @@ cbcdaed008	take	fix(client-runtime): highlight Node eval scripts after title and
 f068ca431d	take	fix(web): show an attached image whose file name starts with preview-annotation- (#46938)
 e9ca942fec	take	pruned unused key 38705c4188d2be27 across all 11 web locales without duplicating 46d614fa7b4bf1e5; verified WorkflowRunsView.browser.test.tsx and i18n:check
 01931aa3bf	take	adopted upstream sourcePathname/latestLocation check on web and merged useTimelineRewind.browser.test.tsx; skipped mobile diff to keep Onicode's useWorkspacePageStillShows
+7680b1a45f	take	fix(web): terminal URLs end before Markdown emphasis marks (#46922)
