@@ -6021,3 +6021,4 @@ f9ed85a897	take	kept Onicode's 4 providerInstallation.ts guards (FiberHandle int
 8e77ecedef	take	fix(server): daemons a Codex thread starts end when its app-server exits (#47123)
 2b2bc06316	take	fix(desktop): SnapShot setup ignores slash-dashed Niri include paths (#47117)
 c4d445b8c2	take	preserved Onicode's RefreshAllPass/rebuildMissing/probeUnprobed in ProviderRegistry.ts layered with cacheGenerationRef; kept desktop-only SidebarUpdatePill.tsx (no isElectron) and UpdateEverythingDialog.tsx props (no title/notes/disabledReason/busy/confirmLabel); provider-grok already deleted in Wave 1
+54380745e8	take	replaced JSZip with TestArchive in FilePreviewPanel.test.ts
