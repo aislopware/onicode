@@ -3453,6 +3453,8 @@ export const make = Effect.gen(function* () {
           operation: "GitManager.worktreeOfBranch.commonDir",
           cwd: checkout,
           args: ["rev-parse", "--git-common-dir"],
+          // Keep stderr in English so `not_a_repository` classification works on non-English hosts.
+          env: { LC_ALL: "C", LANGUAGE: "C" },
         })
         .pipe(
           Effect.map((output) => ({ _tag: "ok" as const, output })),
@@ -3485,7 +3487,8 @@ export const make = Effect.gen(function* () {
         operation: "GitManager.worktreeOfBranch",
         cwd: repoCwd,
         args: ["for-each-ref", "--format=%(refname)%00%(worktreepath)%00", refName],
-        // Read raw stderr directly: Git < 2.24 rejects %(worktreepath) with an unclassified error.
+        // Read raw English stderr directly: Git < 2.24 rejects %(worktreepath) with an unclassified error.
+        env: { LC_ALL: "C", LANGUAGE: "C" },
         allowNonZeroExit: true,
       });
       const locate = yield* Effect.gen(function* () {
@@ -3526,7 +3529,7 @@ export const make = Effect.gen(function* () {
       if (candidateCommon._tag !== "ok" || ownCommonDir !== candidateCommon.dir) {
         return { _tag: "stale-worktree" as const, worktree: locate.worktree };
       }
-      return { _tag: "found" as const, worktree: locate.worktree };
+      return { _tag: "found" as const, worktree: path.resolve(locate.worktree) };
     });
 
     const own = yield* commonDir(cwd);

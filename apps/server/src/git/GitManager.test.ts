@@ -6375,12 +6375,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(ownError.message).toContain(`Could not verify the repository at ${repoDir}`);
         expect(ownError.message).not.toContain("is not a worktree of this repository now");
 
-        // 2. Git < 2.24 rejects %(worktreepath); fall back to for-each-ref + worktree list --porcelain.
+        // 2. Git < 2.24 rejects %(worktreepath); fall back to for-each-ref + worktree list --porcelain,
+        //    and run both stderr-classified plumbing commands under the C locale.
+        const seenLocaleEnvs: Array<{
+          readonly arg0: string;
+          readonly env: Readonly<Record<string, string | undefined>> | undefined;
+        }> = [];
         const oldGit = yield* makeManager({
           providerScenario: { prListSequence: [[], []] },
-          interceptGitExecute: (execInput, run) =>
-            execInput.args[0] === "for-each-ref" &&
-            execInput.args.some((arg) => arg.includes("%(worktreepath)"))
+          interceptGitExecute: (execInput, run) => {
+            if (
+              execInput.operation === "GitManager.worktreeOfBranch.commonDir" ||
+              execInput.operation === "GitManager.worktreeOfBranch"
+            ) {
+              seenLocaleEnvs.push({ arg0: execInput.args[0] ?? "", env: execInput.env });
+            }
+            return execInput.args[0] === "for-each-ref" &&
+              execInput.args.some((arg) => arg.includes("%(worktreepath)"))
               ? execInput.allowNonZeroExit
                 ? Effect.succeed({
                     exitCode: ChildProcessSpawner.ExitCode(128),
@@ -6398,7 +6409,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                       exitCode: 128,
                     }),
                   )
-              : run(execInput),
+              : run(execInput);
+          },
         });
         expect(
           (yield* oldGit.manager
@@ -6430,6 +6442,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           body: "Body",
         });
         expect(created(oldGit.providerCalls)).toMatchObject([{ headSelector: "feature/sibling" }]);
+        expect(seenLocaleEnvs.length).toBeGreaterThanOrEqual(2);
+        expect(seenLocaleEnvs.map((entry) => entry.arg0)).toEqual(
+          expect.arrayContaining(["rev-parse", "for-each-ref"]),
+        );
+        for (const entry of seenLocaleEnvs) {
+          expect(entry.env).toMatchObject({ LC_ALL: "C", LANGUAGE: "C" });
+        }
 
         // 3. A non-git task-folder root resolves `headBranch` through the project's trackedFolders.
         const taskRoot = yield* makeTempDir("onicode-git-manager-task-root-");
