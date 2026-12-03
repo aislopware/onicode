@@ -165,7 +165,7 @@ import {
   delegatedTaskResultRun,
   delegatedTaskRuns,
   isRestartContinuationSource,
-  latestRestartContinuation,
+  latestContinuation,
   runOutcome,
   stopChecksRestartContinuation,
 } from "./RestartBackgroundNote.ts";
@@ -18980,7 +18980,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: `Run ${command.runId} no longer exists.`,
             });
           }
-          const run = latestRestartContinuation(projection.runs, source);
+          const run = latestContinuation(projection.runs, source);
           const target = { ...command, runId: run.id };
           if (run.status === "queued") {
             const dispatch = yield* dispatchWithReceiptEffect({
