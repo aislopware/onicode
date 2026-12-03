@@ -6200,3 +6200,4 @@ a75ee02e66	take	fix(web): a slower pull request reference no longer replaces a n
 76a3cd4966	take	adapted: matched Onicode branchHead rev-list --left-right --count args in GitManager.test.ts and added try/finally fake glab cleanup in scenario
 77fd800de7	take	adapted: kept Onicode's beforeCommit writeProjectSettings in ProjectService.ts while wiring defaultModelSelection through ProjectCommands
 d03a5a3d12	take	fix(web): ignore stale environment connections (#47274)
+ca36afaeb1	take	fix(shared): keep quoted palette phrases working with decomposed accents (#47534)
