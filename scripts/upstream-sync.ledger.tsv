@@ -6560,3 +6560,4 @@ dd458e8549	take	swapped JSZip->fflate, ControlOrMeta+p, and finally Worker.postM
 4597c8577c	take	added subscribeServerConfig wait and finally cleanup to acp-session-list-keeps-empty-cursor scenario
 68921db9e0	take	resolved cli.ts import conflict omitting absent brand-assets
 cc050e021a	take	integrated CONTAINER_MARKERS/readContainedFootnotes into Onicode resumable scanMarkdown
+b361513bf7	take	fix(web): a successful autosave clears the file's earlier save error (#48462) (adapted scenario: ControlOrMeta+p and cwd-scoped WS hook cleanup)
