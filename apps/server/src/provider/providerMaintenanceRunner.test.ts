@@ -2019,6 +2019,314 @@ describe("providerMaintenanceRunner", () => {
     }),
   );
 
+  it.effect(
+    "keeps a queued sibling's state and cancellation intact when another instance retargets onto its installation",
+    () =>
+      Effect.gen(function* () {
+        const CODEX_WORK = ProviderInstanceId.make("codex_work");
+        let spawns = 0;
+        const freshStarted = yield* Deferred.make<void>();
+        const allowFresh = yield* Deferred.make<void>();
+        const workQueued = yield* Deferred.make<void>();
+        const firstSpawned = yield* Deferred.make<void>();
+        const allowFirstExit = yield* Deferred.make<void>();
+        const secondSpawned = yield* Deferred.make<void>();
+        const secondExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const kills: Array<string> = [];
+        const spawner = ChildProcessSpawner.make(() => {
+          spawns += 1;
+          if (spawns === 1) {
+            return Effect.acquireRelease(
+              Deferred.succeed(firstSpawned, undefined).pipe(
+                Effect.as(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(1),
+                    exitCode: Deferred.await(allowFirstExit).pipe(
+                      Effect.as(ChildProcessSpawner.ExitCode(0)),
+                    ),
+                    exitStatus: Deferred.await(allowFirstExit).pipe(
+                      Effect.as({
+                        _tag: "Exited" as const,
+                        code: ChildProcessSpawner.ExitCode(0),
+                      }),
+                    ),
+                    isRunning: Effect.succeed(true),
+                    kill: () =>
+                      Effect.sync(() => kills.push("kill-1")).pipe(
+                        Effect.andThen(Deferred.succeed(allowFirstExit, undefined)),
+                        Effect.asVoid,
+                      ),
+                    unref: Effect.succeed(Effect.void),
+                    stdin: Sink.drain,
+                    stdout: Stream.empty,
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                  }),
+                ),
+              ),
+              () => Effect.void,
+            );
+          }
+          return Effect.acquireRelease(
+            Deferred.succeed(secondSpawned, undefined).pipe(
+              Effect.as(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(2),
+                  exitCode: Deferred.await(secondExit),
+                  exitStatus: Effect.map(Deferred.await(secondExit), (code) => ({
+                    _tag: "Exited" as const,
+                    code,
+                  })),
+                  isRunning: Effect.succeed(true),
+                  kill: () =>
+                    Effect.sync(() => kills.push("kill-2")).pipe(
+                      Effect.andThen(
+                        Deferred.succeed(secondExit, ChildProcessSpawner.ExitCode(143)),
+                      ),
+                      Effect.asVoid,
+                    ),
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              ),
+            ),
+            (handle) =>
+              Deferred.isDone(secondExit).pipe(
+                Effect.flatMap((exited) =>
+                  exited ? Effect.void : handle.kill().pipe(Effect.andThen(handle.exitCode)),
+                ),
+                Effect.ignore,
+              ),
+          );
+        });
+
+        yield* Effect.gen(function* () {
+          const { registry, providersRef } = yield* makeRegistry(
+            [
+              { ...baseProvider, version: "0.9.0" },
+              { ...baseProvider, instanceId: CODEX_WORK, version: "0.9.0" },
+            ],
+            { installedVersionAfterUpdate: "1.0.0" },
+          );
+          let firstFreshGated = false;
+          const updater = yield* makeTestRunner({
+            ...registry,
+            setProviderMaintenanceActionState: (input) =>
+              registry
+                .setProviderMaintenanceActionState(input)
+                .pipe(
+                  Effect.tap(() =>
+                    input.instanceIds.includes(CODEX_WORK) && input.state?.status === "queued"
+                      ? Deferred.succeed(workQueued, undefined)
+                      : Effect.void,
+                  ),
+                ),
+            getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider, options) => {
+              const resolved = makeProviderMaintenanceCapabilities({
+                provider,
+                packageName: "@openai/codex",
+                updateExecutable:
+                  options?.fresh || instanceId === CODEX_WORK ? "/opt/homebrew/bin/brew" : "brew",
+                updateArgs: ["upgrade", "--cask", "codex"],
+                updateLockKey: "homebrew-retarget-queued",
+              });
+              if (options?.fresh && instanceId === CODEX_INSTANCE_ID && !firstFreshGated) {
+                firstFreshGated = true;
+                return Deferred.succeed(freshStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(allowFresh)),
+                  Effect.as(resolved),
+                );
+              }
+              return Effect.succeed(resolved);
+            },
+          });
+
+          const firstUpdate = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+          yield* Deferred.await(freshStarted);
+
+          const workUpdate = yield* updater
+            .updateProvider({ provider: CODEX_DRIVER, instanceId: CODEX_WORK })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(workQueued);
+
+          yield* Deferred.succeed(allowFresh, undefined);
+          yield* Deferred.await(firstSpawned);
+
+          // CODEX_WORK has its own queued update on this lock, so the retarget must not clobber it.
+          const workWhileFirstRuns = (yield* Ref.get(providersRef)).find(
+            (entry) => entry.instanceId === CODEX_WORK,
+          )?.updateState;
+          assert.strictEqual(workWhileFirstRuns?.status, "queued");
+
+          yield* Deferred.succeed(allowFirstExit, undefined);
+          yield* Fiber.join(firstUpdate);
+          yield* Deferred.await(secondSpawned);
+
+          const cancelled = yield* updater.cancelProviderUpdate({
+            provider: CODEX_DRIVER,
+            instanceId: CODEX_WORK,
+          });
+          const workResult = yield* Fiber.join(workUpdate);
+
+          assert.deepStrictEqual(kills, ["kill-2"]);
+          for (const { providers } of [cancelled, workResult]) {
+            const workState = providers.find(
+              (entry) => entry.instanceId === CODEX_WORK,
+            )?.updateState;
+            assert.deepStrictEqual(
+              [workState?.status, workState?.message],
+              ["failed", "Update cancelled."],
+            );
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerNonWindowsPlatform,
+              layerLatestVersionHttpClient("1.0.0"),
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "cancelling a sibling bound by both an adopted update and a queued update stops both",
+    () =>
+      Effect.gen(function* () {
+        const CODEX_WORK = ProviderInstanceId.make("codex_work");
+        let spawns = 0;
+        const firstSpawned = yield* Deferred.make<void>();
+        const firstExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const workQueued = yield* Deferred.make<void>();
+        const kills: Array<string> = [];
+        const spawner = ChildProcessSpawner.make(() => {
+          spawns += 1;
+          return Effect.acquireRelease(
+            Deferred.succeed(firstSpawned, undefined).pipe(
+              Effect.as(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(spawns),
+                  exitCode: Deferred.await(firstExit),
+                  exitStatus: Effect.map(Deferred.await(firstExit), (code) => ({
+                    _tag: "Exited" as const,
+                    code,
+                  })),
+                  isRunning: Effect.succeed(true),
+                  kill: () =>
+                    Effect.sync(() => kills.push(`kill-${spawns}`)).pipe(
+                      Effect.andThen(
+                        Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(143)),
+                      ),
+                      Effect.asVoid,
+                    ),
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              ),
+            ),
+            (handle) =>
+              Deferred.isDone(firstExit).pipe(
+                Effect.flatMap((exited) =>
+                  exited ? Effect.void : handle.kill().pipe(Effect.andThen(handle.exitCode)),
+                ),
+                Effect.ignore,
+              ),
+          );
+        });
+
+        yield* Effect.gen(function* () {
+          const { registry } = yield* makeRegistry(
+            [
+              { ...baseProvider, version: "0.9.0" },
+              { ...baseProvider, instanceId: CODEX_WORK, version: "0.9.0" },
+            ],
+            { installedVersionAfterUpdate: "1.0.0" },
+          );
+          const updater = yield* makeTestRunner({
+            ...registry,
+            setProviderMaintenanceActionState: (input) =>
+              registry
+                .setProviderMaintenanceActionState(input)
+                .pipe(
+                  Effect.tap(() =>
+                    input.instanceIds.includes(CODEX_WORK) && input.state?.status === "queued"
+                      ? Deferred.succeed(workQueued, undefined)
+                      : Effect.void,
+                  ),
+                ),
+            getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider, options) =>
+              Effect.succeed(
+                makeProviderMaintenanceCapabilities({
+                  provider,
+                  packageName: "@openai/codex",
+                  updateExecutable:
+                    options?.fresh || instanceId === CODEX_WORK ? "/opt/homebrew/bin/brew" : "brew",
+                  updateArgs: ["upgrade", "--cask", "codex"],
+                  updateLockKey: "homebrew-adopted-overlap",
+                }),
+              ),
+          });
+
+          // First update retargets and adopts idle CODEX_WORK, then a second update queues on CODEX_WORK.
+          const firstUpdate = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+          yield* Deferred.await(firstSpawned);
+          const workUpdate = yield* updater
+            .updateProvider({ provider: CODEX_DRIVER, instanceId: CODEX_WORK })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(workQueued);
+
+          const cancelled = yield* updater.cancelProviderUpdate({
+            provider: CODEX_DRIVER,
+            instanceId: CODEX_WORK,
+          });
+          const [firstResult, workResult] = yield* Effect.all([
+            Fiber.join(firstUpdate),
+            Fiber.join(workUpdate),
+          ]);
+
+          assert.strictEqual(spawns, 1);
+          assert.deepStrictEqual(kills, ["kill-1"]);
+          for (const result of [cancelled, firstResult]) {
+            for (const id of [CODEX_INSTANCE_ID, CODEX_WORK]) {
+              const state = result.providers.find((entry) => entry.instanceId === id)?.updateState;
+              assert.deepStrictEqual(
+                [state?.status, state?.message],
+                ["failed", "Update cancelled."],
+              );
+            }
+          }
+          const workState = workResult.providers.find(
+            (entry) => entry.instanceId === CODEX_WORK,
+          )?.updateState;
+          assert.deepStrictEqual(
+            [workState?.status, workState?.message],
+            ["failed", "Update cancelled."],
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerNonWindowsPlatform,
+              layerLatestVersionHttpClient("1.0.0"),
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ),
+        );
+      }),
+  );
+
   it.effect("cancelling an update while its final state is written keeps the finished state", () =>
     Effect.gen(function* () {
       const kills: Array<string> = [];

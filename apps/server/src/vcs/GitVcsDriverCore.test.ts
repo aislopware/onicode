@@ -3039,6 +3039,53 @@ it.effect("lists external worktrees and branches even within the ref snapshot re
 );
 
 it.effect(
+  "preserves distinct case-only branch names during a refresh unless refs are case-insensitive",
+  () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const headDriver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+      yield* Effect.gen(function* () {
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "core.ignorecase", "false"]);
+        yield* git(cwd, ["branch", "Feature"]);
+        // Pack Feature so even a case-insensitive host filesystem can hold a distinct loose `feature`.
+        yield* git(cwd, ["pack-refs", "--all"]);
+
+        // Populate the snapshot cache before creating `feature` outside Onicode.
+        const before = yield* headDriver.listRefs({ cwd, refresh: true, query: "Feature" });
+        assert.deepStrictEqual(
+          before.refs.map((ref) => ref.name),
+          ["Feature"],
+        );
+
+        yield* git(cwd, ["update-ref", "refs/heads/feature", "HEAD"]);
+        const sensitive = yield* headDriver.listRefs({ cwd, refresh: true, query: "feature" });
+        assert.deepStrictEqual(
+          sensitive.refs.map((ref) => ref.name),
+          ["feature", "Feature"],
+        );
+
+        // When core.ignorecase is true, a case-only query must not duplicate an existing branch.
+        yield* git(cwd, ["config", "core.ignorecase", "true"]);
+        const insensitive = yield* headDriver.listRefs({ cwd, refresh: true, query: "feature" });
+        assert.deepStrictEqual(
+          insensitive.refs.map((ref) => ref.name),
+          ["Feature"],
+        );
+      }).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, headDriver));
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+      Effect.scoped,
+    ),
+);
+
+it.effect(
   "a changed or unreadable ref snapshot refreshes the ref list within its refresh window",
   () =>
     Effect.scoped(

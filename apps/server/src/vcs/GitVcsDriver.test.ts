@@ -3085,6 +3085,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     });
     const nested = yield* makeRepository("oni-submodule-nested-");
     const library = yield* makeRepository("oni-submodule-library-");
+    const second = yield* makeRepository("oni-submodule-second-");
     const addSubmodule = (cwd: string, url: string, name: string) =>
       git(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", url, name]).pipe(
         Effect.andThen(git(cwd, ["commit", "-m", `add ${name}`])),
@@ -3092,6 +3093,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     yield* addSubmodule(library, nested, "nested");
     const root = yield* makeRepository("oni-submodule-root-");
     yield* addSubmodule(root, library, "library");
+    yield* addSubmodule(root, second, "second");
     yield* git(root, [
       "-c",
       "protocol.file.allow=always",
@@ -3100,9 +3102,18 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       "--init",
       "--recursive",
     ]);
-    const files = ["file.txt", "library/file.txt", "library/nested/file.txt"].map((file) =>
-      path.join(root, file),
-    );
+    const repoCwds = [
+      root,
+      path.join(root, "library"),
+      path.join(root, "library", "nested"),
+      path.join(root, "second"),
+    ];
+    const files = [
+      "file.txt",
+      "library/file.txt",
+      "library/nested/file.txt",
+      "second/file.txt",
+    ].map((file) => path.join(root, file));
     const checkpointRef = CheckpointRef.make("refs/onicode/checkpoints/submodules");
     yield* fileSystem.writeFileString(files[1]!, "captured\n");
     yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
@@ -3119,25 +3130,29 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
 
-    // Left alone, the submodules' refs are copied with the root's; an edit in one stops the copy.
+    // Left alone, the submodules' refs are copied with the root's; an edit in a later sibling
+    // stops the copy without leaving orphaned refs in earlier unchanged submodules.
     const copyIfUnchanged = driver.checkpoints.copyCheckpointRefIfUnchanged({
       cwd: root,
       fromCheckpointRef: checkpointRef,
       toCheckpointRef: copyRef,
     });
     assert.isTrue(yield* copyIfUnchanged);
-    for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
+    for (const cwd of repoCwds) {
       assert.strictEqual(
         (yield* git(cwd, ["rev-parse", copyRef])).stdout,
         (yield* git(cwd, ["rev-parse", checkpointRef])).stdout,
       );
     }
     yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [copyRef] });
-    yield* fileSystem.writeFileString(files[2]!, "edited\n");
+    yield* fileSystem.writeFileString(files[3]!, "edited\n");
     assert.isFalse(yield* copyIfUnchanged);
-    assert.isFalse(
-      yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
-    );
+    for (const cwd of repoCwds) {
+      assert.isFalse(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: copyRef }),
+        `expected no orphaned checkpoint ref in ${cwd}`,
+      );
+    }
 
     for (const file of files) {
       yield* fileSystem.writeFileString(file, "changed\n");
@@ -3153,7 +3168,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
 
     assert.deepStrictEqual(
       yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
-      ["original\n", "captured\n", "original\n"],
+      ["original\n", "captured\n", "original\n", "original\n"],
     );
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
@@ -3162,7 +3177,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     yield* git(root, ["rm", "--cached", "--", "file.txt"]);
     const chunked = yield* byteChunkedDriver;
     yield* chunked.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
-    for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
+    for (const cwd of repoCwds) {
       const ref = yield* git(cwd, ["for-each-ref", "refs/onicode"]);
       assert.strictEqual(ref.stdout, "");
     }

@@ -1,9 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { SpawnExecutableResolution } from "@onicode/shared/shell";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
@@ -172,6 +179,234 @@ describe("Antigravity usage limits", () => {
           reason: "unsupported",
           message: "Sign in with Google to see Antigravity limits.",
         });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("tightens usageHome to 0700 and usageTokenPath to 0600 on POSIX", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-usage-mode-" });
+        const profileDirectory = path.join(root, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "instance-token",
+        );
+        const executablePath = path.join(root, "agy");
+        yield* fs.writeFileString(
+          executablePath,
+          `#!/bin/sh\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
+        );
+        yield* fs.chmod(executablePath, 0o755);
+        const usageHome = path.join(profileDirectory, "usage-home");
+        // Pre-create with permissive mode to prove the probe tightens usageHome itself to 0700.
+        yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o755 });
+        yield* fs.chmod(usageHome, 0o755);
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: { PATH: "/usr/bin:/bin" },
+          executable: Effect.succeed({ executablePath, version: "1.5.22" }),
+        });
+        yield* usage.probe;
+
+        const usageTokenPath = path.join(
+          usageHome,
+          ".gemini",
+          "antigravity-cli",
+          "antigravity-oauth-token",
+        );
+        expect((yield* fs.stat(usageHome)).mode & 0o777).toBe(0o700);
+        expect((yield* fs.stat(usageTokenPath)).mode & 0o777).toBe(0o600);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("resolves a .cmd shim on win32 without calling POSIX chmod", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-usage-win32-" });
+        const profileDirectory = path.join(root, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "instance-token",
+        );
+
+        const captured: Array<{
+          readonly command: string;
+          readonly args: ReadonlyArray<string>;
+          readonly shell: boolean | string | undefined;
+        }> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          const child = command as unknown as {
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+            readonly options: { readonly shell?: boolean | string | undefined };
+          };
+          captured.push({
+            command: child.command,
+            args: child.args,
+            shell: child.options.shell,
+          });
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited" as const,
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(new TextEncoder().encode(JSON.stringify(USAGE_OUTPUT))),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+
+        const limits = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: { PATH: "C:\\fake\\bin", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+          executable: Effect.succeed({ executablePath: "agy", version: "1.5.22" }),
+        }).pipe(
+          Effect.flatMap((usage) => usage.probe),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            chmod: () => Effect.die("chmod must not run on win32"),
+          }),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Environment, {
+                PATH: "C:\\Windows\\System32",
+                PATHEXT: ".COM;.EXE;.BAT;.CMD",
+              }),
+              Layer.succeed(SpawnExecutableResolution, (command, platform, env) =>
+                command === "agy" && platform === "win32" && env.PATH === "C:\\fake\\bin"
+                  ? "C:\\fake\\bin\\agy.cmd"
+                  : undefined,
+              ),
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ),
+        );
+
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+        expect(captured).toEqual([
+          {
+            command: '^"C:\\fake\\bin\\agy.cmd^" ^"usage^" ^"--json^"',
+            args: [],
+            shell: true,
+          },
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("serializes concurrent probe and clear on usageTokenPath", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-usage-race-" });
+        const profileDirectory = path.join(root, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "instance-token",
+        );
+        const usageTokenPath = path.join(
+          profileDirectory,
+          "usage-home",
+          ".gemini",
+          "antigravity-cli",
+          "antigravity-oauth-token",
+        );
+
+        const spawnStarted = yield* Deferred.make<void>();
+        const allowExit = yield* Deferred.make<void>();
+        let removedWhileProbeRunning = false;
+        let tokenExistedAtProbeExit = false;
+
+        const spawner = ChildProcessSpawner.make(() =>
+          Deferred.succeed(spawnStarted, undefined).pipe(
+            Effect.as(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Deferred.await(allowExit).pipe(
+                  Effect.andThen(fs.exists(usageTokenPath)),
+                  Effect.tap((exists) =>
+                    Effect.sync(() => {
+                      tokenExistedAtProbeExit = exists;
+                    }),
+                  ),
+                  Effect.as(ChildProcessSpawner.ExitCode(0)),
+                ),
+                exitStatus: Deferred.await(allowExit).pipe(
+                  Effect.as({
+                    _tag: "Exited" as const,
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                ),
+                isRunning: Effect.succeed(true),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.make(new TextEncoder().encode(JSON.stringify(USAGE_OUTPUT))),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            ),
+          ),
+        );
+
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: { PATH: "/usr/bin:/bin" },
+          executable: Effect.succeed({ executablePath: "/fake/agy", version: "1.5.22" }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            remove: (target, options) =>
+              Effect.gen(function* () {
+                if (target === usageTokenPath && !(yield* Deferred.isDone(allowExit))) {
+                  removedWhileProbeRunning = true;
+                }
+                return yield* fs.remove(target, options);
+              }),
+          }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const probeFiber = yield* Effect.forkChild(usage.probe);
+        yield* Deferred.await(spawnStarted);
+        const clearFiber = yield* Effect.forkChild(usage.clear, { startImmediately: true });
+        yield* Deferred.succeed(allowExit, undefined);
+
+        const limits = yield* Fiber.join(probeFiber);
+        yield* Fiber.join(clearFiber);
+
+        expect(removedWhileProbeRunning).toBe(false);
+        expect(tokenExistedAtProbeExit).toBe(true);
+        expect(limits.unavailable).toBeUndefined();
+        expect(yield* fs.exists(usageTokenPath)).toBe(false);
       }).pipe(Effect.scoped),
     );
   });

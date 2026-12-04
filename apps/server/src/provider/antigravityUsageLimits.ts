@@ -5,6 +5,7 @@ import type {
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { compareSemverVersions } from "@onicode/shared/semver";
+import { resolveSpawnCommand } from "@onicode/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -125,10 +127,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const caBundlePath = yield* resolveAntigravityCaBundle(
-    yield* HostProcess.Platform,
-    input.environment,
-  );
+  const platform = yield* HostProcess.Platform;
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
+  const accessGate = yield* Semaphore.make(1);
   const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
@@ -164,15 +165,30 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+    const directoryOptions =
+      platform !== "win32"
+        ? ({ recursive: true, mode: 0o700 } as const)
+        : ({ recursive: true } as const);
+    yield* fs.makeDirectory(usageHome, directoryOptions);
+    if (platform !== "win32") {
+      yield* fs.chmod(usageHome, 0o700);
+    }
+    yield* fs.makeDirectory(path.dirname(usageTokenPath), directoryOptions);
     yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
+    if (platform !== "win32") {
+      yield* fs.chmod(usageTokenPath, 0o600);
+    }
+    const usageEnv = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
+      env: usageEnv,
+      extendEnv: false,
+    });
     const child = yield* spawner.spawn(
-      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+      ChildProcess.make(resolved.command, resolved.args, {
         cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+        env: usageEnv,
         extendEnv: false,
-        shell: false,
+        shell: resolved.shell,
         stdin: "ignore",
       }),
     );
@@ -210,8 +226,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
 
   return {
-    probe: read.pipe(
-      Effect.scoped,
+    probe: accessGate.withPermit(read.pipe(Effect.scoped)).pipe(
       Effect.timeout("30 seconds"),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
@@ -224,6 +239,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ),
     ),
     // Sign-out removes the copied credential with the instance's own.
-    clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+    clear: accessGate.withPermit(fs.remove(usageTokenPath, { force: true })).pipe(Effect.ignore),
   };
 });

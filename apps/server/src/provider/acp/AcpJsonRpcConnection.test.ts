@@ -22,6 +22,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
+import { makeAntigravityAcpRuntime } from "./AntigravityAcpSupport.ts";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -751,6 +752,54 @@ describe("AcpSessionRuntime", () => {
         Effect.scoped,
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
+    },
+  );
+
+  it.effect.each([
+    { version: "1.5.1", expected: ["onicode"] },
+    { version: "1.5.21", expected: ["onicode"] },
+    { version: "1.5.22", expected: ["onicode", "better-auth"] },
+    { version: "agy_acp_server_1.5.23", expected: ["onicode", "better-auth"] },
+    { version: "custom", expected: ["onicode"] },
+  ])(
+    "makeAntigravityAcpRuntime passes unadvertised HTTP MCP servers only on agy 1.5.22+ ($version)",
+    ({ version, expected }) => {
+      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+      return Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const runtime = yield* makeAntigravityAcpRuntime({
+          childProcessSpawner: spawner,
+          spawn: {
+            command: mockAgentCommand,
+            args: mockAgentArgs,
+            env: { ONICODE_ACP_AGENT_VERSION: version },
+          },
+          cwd: process.cwd(),
+          mcpServers: [
+            { name: "onicode", command: "/usr/bin/node", args: [], env: [] },
+            {
+              type: "http",
+              name: "better-auth",
+              url: "https://mcp.better-auth.com/mcp",
+              headers: [],
+            },
+          ],
+          requestLogger: (event) =>
+            Effect.sync(() => {
+              requestEvents.push(event);
+            }),
+        });
+        yield* runtime.start();
+
+        const created = requestEvents.find(
+          (event) => event.method === "session/new" && event.status === "started",
+        );
+        const names = (
+          (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
+            ?.mcpServers ?? []
+        ).map((server) => server.name);
+        expect(names).toEqual(expected);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
     },
   );
 

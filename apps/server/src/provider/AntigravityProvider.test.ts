@@ -1178,6 +1178,54 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect(
+    "does not shift the usage refresh throttle when an in-flight read makes a refresh a no-op",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* Ref.make(0);
+        const firstReadStarted = yield* Deferred.make<void>();
+        const firstReadResult = yield* Deferred.make<ServerProviderUsageLimits>();
+        const secondReadStarted = yield* Deferred.make<void>();
+        const limits = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 },
+          ],
+        } satisfies ServerProviderUsageLimits;
+        const harness = yield* makeHarness({
+          probeUsage: Ref.updateAndGet(reads, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 1
+                ? Deferred.succeed(firstReadStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(firstReadResult)),
+                  )
+                : Deferred.succeed(secondReadStarted, undefined).pipe(Effect.as(limits)),
+            ),
+          ),
+        });
+        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* harness.initialize;
+        yield* Deferred.await(firstReadStarted);
+
+        // An unthrottled refresh while the first read is still in flight is a no-op and must
+        // not stamp a new throttle timestamp four minutes later.
+        yield* TestClock.adjust("4 minutes");
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        expect(yield* Ref.get(reads)).toBe(1);
+
+        yield* Deferred.succeed(firstReadResult, limits);
+        expect((yield* published)?.usageLimits).toEqual(limits);
+
+        // Five minutes after the first read actually started, a throttled refresh reads again.
+        yield* TestClock.adjust("1 minute");
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        yield* harness.provider.snapshot.refresh;
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(reads)).toBe(2);
+        yield* Deferred.await(secondReadStarted);
+      }),
+  );
+
   it.effect("a quota read for the previous account is dropped after a new sign-in", () =>
     Effect.gen(function* () {
       const oldReadStarted = yield* Deferred.make<void>();

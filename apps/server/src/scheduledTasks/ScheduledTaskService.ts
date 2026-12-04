@@ -1127,8 +1127,6 @@ export const layer = Layer.effect(
         if (cleared.length > 0 || removed.length > 0) yield* notifyChanged;
         return yield* finished;
       }
-      // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
-      // thread holds tens of thousands of items.
       // A queued message promoted to a steer cancels its run and joins the active one.
       if (run.status === "cancelled" && owner !== run.id) {
         if (owner != null) {
@@ -1137,6 +1135,8 @@ export const layer = Layer.effect(
         }
         return yield* finished;
       }
+      // Only the run's failed errors feed latestRootProviderFailure; a long-lived task
+      // thread holds tens of thousands of items.
       const { turnItems } = yield* threadManagement.getProjectThreadRecords(thread, ["turnItems"], {
         turnItemRunId: run.id,
         turnItemTypes: ["error"],

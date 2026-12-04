@@ -82,12 +82,21 @@ function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<numbe
 export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
+// `agy acp` 1.5.22 accepts HTTP MCP servers even though it does not advertise mcpCapabilities.http.
+const UNADVERTISED_HTTP_MCP_RELEASE = [1, 5, 22] as const;
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
 ) => {
   const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
   return parsed !== undefined && compareVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
+};
+
+export const antigravityAcceptsUnadvertisedHttpMcp = (
+  initializeResult: EffectAcpSchema.InitializeResponse,
+) => {
+  const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
+  return parsed !== undefined && compareVersions(parsed, UNADVERTISED_HTTP_MCP_RELEASE) >= 0;
 };
 
 /** Whether a runtime that reported its version serves Onicode, not only allowlisted editors. */
@@ -145,8 +154,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
-      // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
-      acceptsUnadvertisedHttpMcp: true,
+      // agy 1.5.22+ advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
+      acceptsUnadvertisedHttpMcp: antigravityAcceptsUnadvertisedHttpMcp,
       clientInfo: { name: "onicode", title: "Onicode", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
@@ -630,9 +639,13 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     const names = Object.entries(config.value.mcpServers)
       .filter(([, server]) => server.disabled !== true)
       .map(([name]) => name);
+    // Filesystems with 1-second mtime granularity truncate same-second writes below `spawnedAt`.
+    const spawnedAtSecond = Math.floor(spawnedAt / 1000) * 1000;
     const loaded = (name: string) =>
       fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
-        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
+        Effect.map((info) =>
+          Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAtSecond),
+        ),
         Effect.orElseSucceed(() => false),
       );
     yield* Effect.forEach(names, loaded).pipe(

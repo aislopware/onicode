@@ -350,6 +350,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   let lastUsageReadAt: number | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
+    if (Option.isSome(yield* FiberHandle.get(usageRead))) return;
     const now = yield* Clock.currentTimeMillis;
     if (
       throttled &&
@@ -358,8 +359,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ) {
       return;
     }
-    lastUsageReadAt = now;
-    yield* FiberHandle.run(
+    const fiber = yield* FiberHandle.run(
       usageRead,
       options.probeUsage.pipe(
         Effect.flatMap((probed) =>
@@ -387,6 +387,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
       { onlyIfMissing: true, startImmediately: false },
     );
+    if (Option.exists(yield* FiberHandle.get(usageRead), (current) => current === fiber)) {
+      lastUsageReadAt = now;
+    }
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
