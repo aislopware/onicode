@@ -1,21 +1,19 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { ONICODE_HOME } from "../e2e.config.ts";
-import { test, WEB } from "./onicode.ts";
+import { ONICODE_HOME, readDesktopStack } from "../e2e.config.ts";
+import { evaluateInMain } from "./desktop-main.ts";
+import { runPromise, test, WEB } from "./onicode.ts";
 import { startSecondEnvironment } from "./second-environment.ts";
 import { ENVIRONMENT_LABEL } from "./start-app.ts";
 
-declare global {
-  interface Window {
-    __cleanupDisconnectCatalogHook?: () => void;
-  }
-}
+const SET_CATALOG_CHANNEL = "desktop:set-connection-catalog";
 
 test(
   "Disconnecting an offline server keeps a thread opened on another server",
   WEB,
   async ({ onicode, app, browser, screen }) => {
+    const { inspectPort } = await runPromise(readDesktopStack);
     const localProject = await onicode.project("Local project");
     const local = await onicode.thread({
       project: localProject,
@@ -55,63 +53,71 @@ test(
 
       const disconnect = screen.getByRole("button", "Disconnect server", { exact: true });
       await disconnect.waitFor({ timeout: 45_000 });
-      await browser.evaluate(() => {
-        const transaction = IDBDatabase.prototype.transaction;
-        const restore = () => {
-          if (IDBDatabase.prototype.transaction !== transaction) {
-            IDBDatabase.prototype.transaction = transaction;
-          }
-        };
-        window.__cleanupDisconnectCatalogHook = () => {
-          restore();
-          document.dispatchEvent(new Event("release-catalog"));
-          document.documentElement.removeAttribute("data-hold-catalog");
-          document.documentElement.removeAttribute("data-catalog-committed");
-          delete window.__cleanupDisconnectCatalogHook;
-        };
-        IDBDatabase.prototype.transaction = function (...args) {
-          const result = transaction.apply(this, args);
-          if (
-            args[0] === "catalog" &&
-            args[1] === "readwrite" &&
-            document.documentElement.hasAttribute("data-hold-catalog")
-          ) {
-            document.documentElement.removeAttribute("data-hold-catalog");
-            restore();
-            result.addEventListener("complete", (event) => {
-              if (!event.isTrusted) return;
-              event.stopImmediatePropagation();
-              document.documentElement.setAttribute("data-catalog-committed", "");
-              document.addEventListener(
-                "release-catalog",
-                () => result.dispatchEvent(new Event("complete")),
-                { once: true },
-              );
+      // Desktop persists the connection catalog over Electron IPC rather than IndexedDB.
+      // Hold the single disconnect save reply after commit so we can switch threads mid-disconnect.
+      await evaluateInMain<true>(
+        inspectPort,
+        `(() => {
+          const { ipcMain } = process.mainModule.require("electron");
+          const channel = ${JSON.stringify(SET_CATALOG_CHANNEL)};
+          const orig = ipcMain._invokeHandlers.get(channel);
+          if (typeof orig !== "function") throw new Error("Missing set-connection-catalog handler.");
+          globalThis.__e2eOrigSetCatalog = orig;
+          globalThis.__e2eCatalogCommitted = false;
+          globalThis.__e2eReleaseCatalog = undefined;
+          ipcMain.removeHandler(channel);
+          ipcMain.handle(channel, async (event, ...args) => {
+            ipcMain.removeHandler(channel);
+            ipcMain.handle(channel, orig);
+            delete globalThis.__e2eOrigSetCatalog;
+            const result = await orig(event, ...args);
+            await new Promise((resolve) => {
+              globalThis.__e2eReleaseCatalog = resolve;
+              globalThis.__e2eCatalogCommitted = true;
             });
-          }
-          return result;
-        };
-        document.documentElement.setAttribute("data-hold-catalog", "");
-        return null;
-      });
+            return result;
+          });
+          return true;
+        })()`,
+      );
       await disconnect.tap();
-      await browser.locator("html[data-catalog-committed]").waitFor({ state: "attached" });
+      await expect
+        .poll(() =>
+          evaluateInMain<boolean>(inspectPort, `Boolean(globalThis.__e2eCatalogCommitted)`),
+        )
+        .toBe(true);
       await row(local).tap();
       const current = screen.getByRole("button", "Thread actions for Local work");
       await current.waitFor();
-      await browser.evaluate(() => {
-        document.dispatchEvent(new Event("release-catalog"));
-        return null;
-      });
+      await evaluateInMain<true>(
+        inspectPort,
+        `(() => {
+          globalThis.__e2eReleaseCatalog?.();
+          delete globalThis.__e2eReleaseCatalog;
+          return true;
+        })()`,
+      );
       await row(remote).waitFor({ state: "hidden" });
       await app.screenshot("local-thread-after-disconnection");
       expect(await current.isVisible()).toBe(true);
     } finally {
       try {
-        await browser.evaluate(() => {
-          window.__cleanupDisconnectCatalogHook?.();
-          return null;
-        });
+        await evaluateInMain<true>(
+          inspectPort,
+          `(() => {
+            const { ipcMain } = process.mainModule.require("electron");
+            const channel = ${JSON.stringify(SET_CATALOG_CHANNEL)};
+            if (typeof globalThis.__e2eOrigSetCatalog === "function") {
+              ipcMain.removeHandler(channel);
+              ipcMain.handle(channel, globalThis.__e2eOrigSetCatalog);
+              delete globalThis.__e2eOrigSetCatalog;
+            }
+            globalThis.__e2eReleaseCatalog?.();
+            delete globalThis.__e2eReleaseCatalog;
+            delete globalThis.__e2eCatalogCommitted;
+            return true;
+          })()`,
+        ).catch(() => undefined);
       } finally {
         try {
           if (paired) {
