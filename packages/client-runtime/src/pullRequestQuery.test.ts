@@ -161,6 +161,30 @@ describe("reading qualifiers out of a typed query", () => {
     });
   });
 
+  it("drops negated author, review and checks qualifiers, keeping unknown values as text", () => {
+    expect(
+      parsePullRequestQuery(
+        "author:octocat -author:app/dependabot -review:approved -checks:passing -status:failure fix",
+      ),
+    ).toEqual({
+      text: "fix",
+      filters: { author: "octocat" },
+      ignoredQualifiers: [
+        "-author:app/dependabot",
+        "-review:approved",
+        "-checks:passing",
+        "-status:failure",
+      ],
+    });
+    expect(
+      parsePullRequestQuery("-review:constructor -checks:__proto__ -status:maybe -author: fix"),
+    ).toEqual({
+      text: "-review:constructor -checks:__proto__ -status:maybe -author: fix",
+      filters: {},
+      ignoredQualifiers: [],
+    });
+  });
+
   it("keeps GitLab :: scoped labels even when their prefix matches an ignored or built-in qualifier", () => {
     expect(
       parsePullRequestQuery(

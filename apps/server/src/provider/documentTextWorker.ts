@@ -318,18 +318,40 @@ function hasImportantDisplayNone(style: string): boolean {
     return false;
   let badString = false;
   const declarations = style.replaceAll(
-    /\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/g,
+    /(?<![#@\w\u{80}-\u{10FFFF}-])url\((?![\t\n\f\r ]*["'])[^)]*(?:\)|$)|\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/giu,
     (token) => {
       if (token.startsWith("/")) return " ";
+      // Unquoted URLs keep comment and bracket characters as content.
+      if (/^url/i.test(token)) {
+        if (!/^url\([\t\n\f\r ]*(?:[^\s"'()]+[\t\n\f\r ]*)?\)$/i.test(token)) badString = true;
+        return "url()";
+      }
       // CSS ends a string at a newline, so later declarations can still apply.
       if (/[\n\r\f]/.test(token)) badString = true;
       return '""';
     },
   );
-  // Semicolons in blocks can be part of a declaration's value.
-  if (badString || /[()[\]{}]/.test(declarations)) return false;
+  if (badString) return false;
+  // Semicolons in blocks are part of a declaration's value, so split only at depth zero.
+  const closers: string[] = [];
+  const parts: string[] = [];
+  let start = 0;
+  for (let index = 0; index < declarations.length; index++) {
+    const char = declarations[index];
+    if (char === "(") closers.push(")");
+    else if (char === "[") closers.push("]");
+    else if (char === "{") closers.push("}");
+    else if (char === ")" || char === "]" || char === "}") {
+      if (closers.pop() !== char) return false;
+    } else if (char === ";" && closers.length === 0) {
+      parts.push(declarations.slice(start, index));
+      start = index + 1;
+    }
+  }
+  if (closers.length > 0) return false;
+  parts.push(declarations.slice(start));
   let hidden = false;
-  for (const [declaration] of declarations.matchAll(/[^;]+/g)) {
+  for (const declaration of parts) {
     const match =
       /^[\t\n\f\r ]*(display|all)[\t\n\f\r ]*:([^!]+)![\t\n\f\r ]*important[\t\n\f\r ]*$/i.exec(
         declaration,
@@ -357,6 +379,8 @@ const PARTIAL_DROPPED = new Set([
   "row",
   "tr",
   "table-row",
+  "footnote",
+  "endnote",
 ]);
 
 function xml(
@@ -2112,13 +2136,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath) : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = readText(main, styleRunHidden);
+      let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
         const noteTarget = relationTarget(`${kind}s`);
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
-        for (const note of all(read(notePath, styleRunHidden), kind)) {
+        const notes = readText(notePath, styleRunHidden);
+        notesCut ||= notes.truncated === true;
+        for (const note of all(notes, kind)) {
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
@@ -2160,6 +2187,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
       yield* paragraphs(doc);
       endIfCut(doc);
+      if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       // Calc and Impress text has no hidden character attribute, so they show styled-hidden spans;
