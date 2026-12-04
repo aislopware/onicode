@@ -6692,3 +6692,4 @@ faa1e25734	take	adapted Sidebar.wokeRow.browser.test.tsx with Onicode primary/ta
 b4b7a178f0	take	preserved probedPathDirectory and resolverPathDirectoryReads; verified @onicode/shared/HostProcess
 3bd1630a83	take	fix(web): terminal shortcuts that need the drawer open no longer swallow keys in a panel terminal (#48791)
 d1bcb92d39	take	clean port on top of #997/#998; verified ONICODE_TERMINAL_SHELL and ONICODE_HOME in terminal-keeps-enter-after-startup-paste.e2e.ts
+b9815442ff	take	fix(web): preserve bold at the start of italic text in composer (#48805)
