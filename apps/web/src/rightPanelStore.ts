@@ -189,6 +189,8 @@ interface RightPanelStoreState {
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
+  /** Panel terminals the server last listed, per thread and terminal manager snapshot. */
+  terminalObservationsByThreadKey: Record<string, PanelTerminalObservation>;
   getUserActionRevision: (ref: ScopedThreadRef) => number;
   markUserAction: (ref: ScopedThreadRef) => number;
   /** Refused if the user chose a panel after expectedUserActionRevision was read. */
@@ -283,6 +285,12 @@ interface RightPanelStoreState {
     hiddenTabIds?: ReadonlySet<string>,
   ) => void;
   reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
+  /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
+  reconcileTerminalSurfaces: (
+    ref: ScopedThreadRef,
+    serverIds: readonly string[],
+    snapshotId: string | symbol,
+  ) => void;
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
@@ -301,6 +309,11 @@ interface RightPanelStoreState {
   ) => void;
   toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
   removeThread: (ref: ScopedThreadRef) => void;
+}
+
+interface PanelTerminalObservation {
+  readonly ids: readonly string[];
+  readonly snapshotId: string | symbol;
 }
 
 const EMPTY_THREAD_STATE: ThreadRightPanelState = {
@@ -889,6 +902,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       threadPanelVisibilityByThreadKey: {},
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
+      terminalObservationsByThreadKey: {},
       getUserActionRevision: (ref) =>
         get().userActionRevisionByThreadKey[scopedThreadKey(ref)] ?? 0,
       markUserAction: (ref) => {
@@ -1424,6 +1438,43 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      reconcileTerminalSurfaces: (ref, serverIds, snapshotId) => {
+        const state = get();
+        const threadKey = scopedThreadKey(ref);
+        const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+        const previous = state.terminalObservationsByThreadKey[threadKey];
+        const listed = new Set(serverIds);
+        let next = current;
+        // A different manager can start empty before old sessions reattach.
+        for (const terminalId of previous?.snapshotId === snapshotId ? previous.ids : []) {
+          if (listed.has(terminalId)) continue;
+          for (const surface of next.surfaces) {
+            if (surface.kind === "terminal" && surface.terminalIds.includes(terminalId)) {
+              next = withoutTerminal(next, surface.id, terminalId);
+            }
+          }
+        }
+        const observedIds = next.surfaces
+          .flatMap((surface) => (surface.kind === "terminal" ? surface.terminalIds : []))
+          .filter((terminalId) => listed.has(terminalId))
+          .toSorted();
+        const observationUnchanged =
+          observedIds.length === 0
+            ? previous === undefined
+            : previous?.snapshotId === snapshotId &&
+              previous.ids.length === observedIds.length &&
+              previous.ids.every((terminalId, index) => terminalId === observedIds[index]);
+        if (next === current && observationUnchanged) return;
+        const { [threadKey]: _previous, ...otherObservations } =
+          state.terminalObservationsByThreadKey;
+        set({
+          ...(next === current ? {} : automaticUpdate(state, threadKey, () => next)),
+          terminalObservationsByThreadKey:
+            observedIds.length === 0
+              ? otherObservations
+              : { ...otherObservations, [threadKey]: { ids: observedIds, snapshotId } },
+        });
+      },
       show: (ref) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>
@@ -1496,7 +1547,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
             !(threadKey in state.userActionRevisionByThreadKey) &&
-            !(threadKey in state.closeRevisionByThreadKey)
+            !(threadKey in state.closeRevisionByThreadKey) &&
+            !(threadKey in state.terminalObservationsByThreadKey)
           ) {
             return state;
           }
@@ -1507,11 +1559,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.userActionRevisionByThreadKey;
           const { [threadKey]: _closeRevision, ...closeRevisionByThreadKey } =
             state.closeRevisionByThreadKey;
+          const { [threadKey]: _observation, ...terminalObservationsByThreadKey } =
+            state.terminalObservationsByThreadKey;
           return {
             byThreadKey,
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
+            terminalObservationsByThreadKey,
           };
         }),
     }),
@@ -1538,6 +1593,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, visibility]) =>
               visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
+          ),
+        ),
+        terminalObservationsByThreadKey: Object.fromEntries(
+          Object.entries(state.terminalObservationsByThreadKey).filter(
+            ([, observation]) => typeof observation.snapshotId === "string",
           ),
         ),
       }),
