@@ -740,33 +740,42 @@ describe("ProcessRunner.layer", () => {
         );
         alive.once("end", () => Deferred.doneUnsafe(commandGone, Exit.void));
         yield* Effect.addFinalizer(() => Effect.sync(() => alive.destroy()));
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const server = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+          Scope.close(scope, Exit.void),
+        );
+        const spawner = Context.get(
+          yield* Layer.buildWithScope(
+            Layer.effect(ChildProcessSpawner.ChildProcessSpawner, ProcessLauncher.make("1 second")),
+            server,
+          ),
+          ChildProcessSpawner.ChildProcessSpawner,
+        );
         const command = yield* spawner.spawn(
           ChildProcess.make("sh", ["-c", `exec 3>"$0"; echo $PPID >&3; exec sleep 1000`, fifo], {
             detached: false,
           }),
         );
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            try {
-              process.kill(command.pid, "SIGKILL");
-            } catch {}
-          }),
+          Scope.close(server, Exit.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                try {
+                  process.kill(command.pid, "SIGKILL");
+                } catch {}
+              }),
+            ),
+          ),
         );
         process.kill(expectHelperPid(String(yield* Deferred.await(helperPid))), "SIGSTOP");
 
-        // The stopped helper never answers, so it is closed as hung.
+        // A late spawn reply retires the hung helper without killing its running command.
         yield* Effect.flip(spawner.spawn(ChildProcess.make("true", [])));
+        expect(Deferred.isDoneUnsafe(commandGone)).toBe(false);
+
+        // Stopping the server times out graceful shutdown on the retired helper and kills the command.
+        yield* Scope.close(server, Exit.void);
         yield* Deferred.await(commandGone);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.effect(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ProcessLauncher.make("1 second"),
-          ).pipe(Layer.provideMerge(NodeServices.layer)),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
