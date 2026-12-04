@@ -6567,3 +6567,4 @@ b361513bf7	take	fix(web): a successful autosave clears the file's earlier save e
 6ba504aad1	take	fix(web): drop the second header row for documents in the files panel (#48520) (preserved formatAttachmentSize(sizeBytes, locale, messages) arg order, ~/icons, and text-muted-foreground)
 87c31eaa27	take	fix(server): EPUB text skips hidden map groups that also set a transform (#48478)
 4cacb2104a	take	fix(web): workflow right-panel shortcuts ignore presses while a layer is open (#48516)
+66526def86	take	fix(web): shortened labels keep Indic conjuncts whole (#47882)
