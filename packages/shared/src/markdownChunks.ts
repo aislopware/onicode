@@ -1409,7 +1409,7 @@ function scanMarkdown(
         const thematicBreak = THEMATIC_BREAK.test(line);
         // Find the item this line can continue without dropping deeper items on lazy prose.
         let survivingItems = dedented ? 0 : nestedListIndents.length;
-        for (let start = 0; start < survivingItems; ) {
+        for (let start = 0; start < survivingItems;) {
           const middle = Math.floor((start + survivingItems) / 2);
           if (nestedListIndents[middle]! <= indent) start = middle + 1;
           else survivingItems = middle;
