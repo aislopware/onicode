@@ -6496,3 +6496,4 @@ bf0694e4c4	take	kept Onicode's Intl.Segmenter String.ts (already keeps all 6 Uni
 420a68070b	take	adapted: applied Simplified Chinese zh.json label updates strictly to keys present in Onicode catalogs
 6525758c29	take	fix(web): show copyable error details in aligned device source rows (#48002)
 a1ed7da864	take	adapted: preserved typographic ellipsis in selectedPatchLoadingLabel and border-border bg-muted styling in DiffPanel.tsx
+35d3784d19	skip	reads ~/.claude.json for claude.ai account IDs via removed resolveSyncedPluginBucket; Onicode reads Claude only through the Agent SDK (see 2cd799642b, 4c47939f9d)
