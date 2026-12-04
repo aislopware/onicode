@@ -6,7 +6,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { cachedTestTasks, matchesTestPath, readRunSummary } from "./cached-tests.ts";
+import {
+  cachedTestTasks,
+  matchesTestPath,
+  readRunSummary,
+  weightPriorityPrefix,
+} from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
   it("selects every test for a checkout-root path", () => {
@@ -47,9 +52,55 @@ describe("cachedTestTasks", () => {
       { run: "r", files: ["src/a.test.ts"], groupSize: 0 },
       { files: ["src/a.test.ts"], groupSize: 1 },
       { run: "r; touch injected", files: ["src/a.test.ts"], groupSize: 1 },
+      { run: "r", files: ["src/a.test.ts"], groupSize: 1, weights: { "src/a.test.ts": -1 } },
+      { run: "r", files: ["src/a.test.ts"], groupSize: 1, weights: [] },
     ]) {
       expect(() => cachedTestTasks(JSON.stringify(request))).toThrow();
     }
+  });
+
+  it("prefixes heavier tests in descending lexical order while keeping cache keys stable", () => {
+    expect(weightPriorityPrefix(0.4)).toBe("");
+    expect(weightPriorityPrefix(5)).toBe("p1-");
+    expect(weightPriorityPrefix(20)).toBe("p2-");
+    expect(weightPriorityPrefix(60)).toBe("p3-");
+    expect(weightPriorityPrefix(120)).toBe("p4-");
+
+    const weights = { "src/heavy.test.ts": 120, "src/medium.test.ts": 25, "src/light.test.ts": 1 };
+    const first = cachedTestTasks(
+      JSON.stringify({
+        run: "r",
+        files: ["src/heavy.test.ts", "src/medium.test.ts", "src/light.test.ts"],
+        groupSize: 1,
+        weights,
+      }),
+    );
+    const second = cachedTestTasks(
+      JSON.stringify({
+        run: "r",
+        files: [
+          "src/extra.test.ts",
+          "src/heavy.test.ts",
+          "src/medium.test.ts",
+          "src/light.test.ts",
+        ],
+        groupSize: 1,
+        weights,
+      }),
+    );
+    const taskKeyOf = (tasks: ReturnType<typeof cachedTestTasks>, file: string) =>
+      Object.entries(tasks).find(([, task]) => task.command.includes(file))![0];
+    const heavyKey = taskKeyOf(first, "heavy.test.ts");
+    const mediumKey = taskKeyOf(first, "medium.test.ts");
+    const lightKey = taskKeyOf(first, "light.test.ts");
+    expect(heavyKey.startsWith("test-cache:p4-")).toBe(true);
+    expect(mediumKey.startsWith("test-cache:p2-")).toBe(true);
+    expect(lightKey).toMatch(/^test-cache:[0-9a-f]{64}$/);
+    expect(heavyKey > mediumKey && mediumKey > lightKey).toBe(true);
+    // Adding an unrelated file never shifts any existing task key.
+    expect(taskKeyOf(second, "heavy.test.ts")).toBe(heavyKey);
+    expect(taskKeyOf(second, "medium.test.ts")).toBe(mediumKey);
+    expect(taskKeyOf(second, "light.test.ts")).toBe(lightKey);
   });
 
   it("accepts spec files discovered by Vitest", () => {
@@ -176,6 +227,51 @@ describe("cachedTestTasks", () => {
       await NodeFSP.unlink(NodePath.join(directory, "report.json"));
       expect(await run(undefined, ["b.test.ts"])).toBe(0);
       expect(await NodeFSP.readFile(NodePath.join(directory, "report.json"), "utf8")).toBe("{}");
+
+      // Verify vp run actually dispatches weighted heavy tests before light ones under concurrency 1.
+      const orderFile = NodePath.join(directory, "order.log");
+      await NodeFSP.writeFile(
+        NodePath.join(directory, "slow.test.ts"),
+        `import {test} from "vite-plus/test";import {appendFileSync} from "node:fs";test("slow",()=>appendFileSync(${JSON.stringify(orderFile)},"slow\\n"));`,
+      );
+      await NodeFSP.writeFile(
+        NodePath.join(directory, "fast.test.ts"),
+        `import {test} from "vite-plus/test";import {appendFileSync} from "node:fs";test("fast",()=>appendFileSync(${JSON.stringify(orderFile)},"fast\\n"));`,
+      );
+      const weightedCode = await new Promise<number | null>((resolve, reject) => {
+        runId += 1;
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          [
+            NodePath.join(root, "node_modules/vite-plus/dist/bin.js"),
+            "run",
+            "--concurrency-limit",
+            "1",
+            "test-cache",
+          ],
+          {
+            cwd: directory,
+            env: {
+              ...process.env,
+              NODE_OPTIONS: "",
+              VP_REMOTE_CACHE: "off",
+              ONICODE_CACHED_TESTS: JSON.stringify({
+                run: String(runId),
+                files: ["fast.test.ts", "slow.test.ts"],
+                groupSize: 1,
+                weights: { "slow.test.ts": 120, "fast.test.ts": 0.5 },
+              }),
+              VITE_CACHE_PATH: NodePath.join(directory, "cache"),
+              PATH: `${NodePath.join(root, "node_modules/.bin")}${NodePath.delimiter}${process.env.PATH}`,
+            },
+            stdio: "ignore",
+          },
+        );
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      expect(weightedCode).toBe(0);
+      expect(await NodeFSP.readFile(orderFile, "utf8")).toBe("slow\nfast\n");
     } finally {
       await NodeFSP.rm(directory, { recursive: true, force: true });
     }

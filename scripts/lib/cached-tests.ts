@@ -28,6 +28,18 @@ interface TaskRunSummary {
 const runTask = "test-cache:run";
 const runCommand = (run: string) => `node -e "" ${run}`;
 
+// `vp run` dispatches ready tasks in descending lexical task-name order. Hex SHA-256 digests
+// start with `0-9` or `a-f`, so `p1-`..`p4-` strictly outrank unprefixed tasks (`p4 > p3 > p2 >
+// p1 > hex`) and run the heaviest tests first without depending on list indices (keeping cache
+// keys stable when unrelated test files are added or removed).
+export function weightPriorityPrefix(seconds: number): string {
+  if (seconds >= 90) return "p4-";
+  if (seconds >= 40) return "p3-";
+  if (seconds >= 15) return "p2-";
+  if (seconds >= 5) return "p1-";
+  return "";
+}
+
 export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary | undefined {
   try {
     for (const entry of NodeFS.readdirSync(cacheRoot)) {
@@ -76,6 +88,22 @@ export function cachedTestTasks(
   const uncached = "uncached" in request ? request.uncached : [];
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
+  }
+  const weights: Record<string, number> = {};
+  if ("weights" in request && request.weights !== undefined) {
+    if (
+      typeof request.weights !== "object" ||
+      request.weights === null ||
+      Array.isArray(request.weights)
+    ) {
+      throw new Error("Invalid test weights");
+    }
+    for (const [file, seconds] of Object.entries(request.weights)) {
+      if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
+        throw new Error("Invalid test weight");
+      }
+      weights[file.replaceAll("\\", "/")] = seconds;
+    }
   }
   const files: Array<string> = [];
   for (const file of request.files) {
@@ -126,7 +154,12 @@ export function cachedTestTasks(
     }
     groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
     for (const group of groups) {
-      const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const hash = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const groupSeconds = group.reduce(
+        (total, file) => total + (weights[file.replaceAll("\\", "/")] ?? 0),
+        0,
+      );
+      const key = `${weightPriorityPrefix(groupSeconds)}${hash}`;
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
         command: `${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,

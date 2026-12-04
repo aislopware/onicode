@@ -37,13 +37,32 @@ describe("check:changed", () => {
     assert.strictEqual(defaultConcurrency(1, 64 * GiB), 1);
   });
 
-  it("leaves docs and runner host setup inert", () => {
+  it("leaves docs, readme assets, and runner host setup inert", () => {
     const packages = readWorkspace();
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
+    assert.deepStrictEqual(decide(["assets/readme/hero-dark.webp"], packages, false).affected, []);
+    assert.deepStrictEqual(decide(["assets/README.md"], packages, false).affected, []);
     assert.deepStrictEqual(
       decide(["infra/ci-runners/office-1/runners.sh"], packages, false).affected,
       [],
     );
+  });
+
+  it("maps brand assets to their consuming apps and fails open on unknown asset directories", () => {
+    const packages = readWorkspace();
+    const brand = decide(["assets/prod/app-icon-tile.png"], packages, false);
+    assert.include(brand.affected, "@onicode/desktop");
+    assert.include(brand.affected, "@onicode/mobile");
+    assert.include(brand.affected, "@onicode/web");
+    assert.include(brand.affected, "@onicode/scripts");
+    assert.notInclude(brand.affected, "onicode");
+    assert.isFalse(brand.outputs.test_server);
+    assert.isTrue(brand.outputs.select_tests);
+
+    const unknown = decide(["assets/other/mystery.bin"], packages, false);
+    assert.strictEqual(unknown.outputs.test_packages, "");
+    assert.isTrue(unknown.outputs.test_server);
+    assert.isFalse(unknown.outputs.select_tests);
   });
 
   it.effect(

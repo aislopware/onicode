@@ -367,11 +367,10 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
 
-  # The web suite is the largest outside the server. In the shared Test job it
-  # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job
-  # that gated every run.
+  # The web suite is the largest outside the server. Browser tests are bound by
+  # Vite transforming and bundling modules plus long Chromium suites (`ChatView`,
+  # `AttachmentFilePreview`), so four weighted shards (`apps/web/test/weightedShardSequencer.ts`)
+  # cut the critical path in half while keeping total hosted CI + Scenarios concurrency <= 20.
   test_web:
     name: Test Web ${{ matrix.shard }}
     needs: changes
@@ -381,7 +380,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -422,6 +421,30 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      # Both caches self-validate by content/config hash: Vite's browser optimizeDeps prebundle
+      # (`apps/web/node_modules/.vite`) skips re-bundling ~30 heavy preview dependencies on every
+      # shard, and Vitest's `.vitest-cache` skips re-transforming unchanged modules. Only shard 1
+      # on main saves once per hour; cache-prune.yml keeps only the newest snapshot.
+      - name: Date the web test caches
+        id: web_cache_meta
+        if: github.event_name != 'schedule'
+        run: |
+          echo "day=$(date -u +%FT%H00Z)" >> "$GITHUB_OUTPUT"
+          echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore web test caches
+        id: web_vitest_cache
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/web/node_modules/.vite
+            node_modules/.vitest-cache
+          key: web-vitest-v1-${{ runner.os }}-${{ steps.web_cache_meta.outputs.node }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-${{ steps.web_cache_meta.outputs.day }}
+          restore-keys: |
+            web-vitest-v1-${{ runner.os }}-${{ steps.web_cache_meta.outputs.node }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/vite.config.ts') }}-
+            web-vitest-v1-${{ runner.os }}-${{ steps.web_cache_meta.outputs.node }}-
+
       # A pull request runs only the web tests its change reaches; main runs them all.
       - name: Test
         env:
@@ -433,6 +456,15 @@ jobs:
           else
             vp run --filter @onicode/web test --shard "$SHARD"
           fi
+
+      - name: Save web test caches
+        if: github.event_name == 'push' && matrix.shard == 1 && steps.web_vitest_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/web/node_modules/.vite
+            node_modules/.vitest-cache
+          key: ${{ steps.web_vitest_cache.outputs.cache-primary-key }}
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
@@ -520,8 +552,12 @@ jobs:
             node_modules/.vitest-cache
             node_modules/.vite/task-cache
           # Node.js sits outside the repository, so the task cache cannot see it change.
+          # Falling back past the lockfile hash is sound: Vite+ auto-tracks every read file and
+          # `.vitest-cache` is content-hashed, so only tests whose dependencies changed miss.
           key: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ steps.vitest_cache_day.outputs.node }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.vitest_cache_day.outputs.day }}
-          restore-keys: server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ steps.vitest_cache_day.outputs.node }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          restore-keys: |
+            server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ steps.vitest_cache_day.outputs.node }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            server-tests-v2-${{ matrix.shard }}-${{ runner.os }}-${{ steps.vitest_cache_day.outputs.node }}-
 
       # Entries are keyed by their inputs, so every shard shares one copy. It starts over past 4 GB.
       - name: Use this runner's server test caches
@@ -545,6 +581,7 @@ jobs:
         run: |
           mkdir -p apps/server/tmp
           vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
+            --weights apps/server/src/testUtils/shardWeights.json \
             --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
             --verify-hits ${{ github.event_name == 'pull_request' && 1 || 3 }} \
             ${{ github.event_name == 'schedule' && '--no-cache' || '' }} apps/server
@@ -691,6 +728,18 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          {
+            echo "### CI Gate Summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "$RESULTS" | jq -r 'to_entries[] | "| `\(.key)` | \(.value.result) |"'
+            failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key) (\(.value.result))"] | join(", ")')
+            if [[ -n "$failed" ]]; then
+              echo ""
+              echo "**Failed / blocking jobs:** $failed"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           # A job may skip only when `changes` said every gate it represents was
           # not needed. Gates are keyed by job name, except merged Build and the
           # two mobile native jobs.
