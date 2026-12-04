@@ -6628,3 +6628,4 @@ b6d875a929	take	fix(web): match accented environment names with decomposed accen
 c87ab1dbfb	take	fix(desktop): a streamed page that handles Command–Z keeps its text (#48640) (uses globalThis.__oniPreviewKeyDown)
 46a1884766	take	fix(desktop): retrying a partial Windows onicode install can remove the command again (#48638)
 064f6f520f	take	fix(desktop): an earlier Copy Image no longer replaces the image copied after it (#48651)
+a9278bdf0f	take	fix(web): a workflow answer keeps its run selected after switching to All runs (#48664)
