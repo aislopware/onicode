@@ -6621,3 +6621,4 @@ d1d9364985	take	fix(web): dismissing pull request checkout toast releases draft 
 3693a811fe	take	fix(web): stop copying stray backticks next to unselected inline code (#48634)
 3b747f3260	take	fix(desktop): server failure logs keep characters split across output reads (#48639)
 ce4db6ab44	take	fix(web): open nested-project diff files when the repository folder ends in a space (#48637)
+d9d6a4d49e	take	fix(web): match accented project and environment names with decomposed accents in settings scope picker (#48636)
