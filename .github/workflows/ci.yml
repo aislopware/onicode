@@ -23,8 +23,10 @@ concurrency:
 
 jobs:
   # Skips jobs a pull request cannot affect: a web change does not run the
-  # server shards, a server change does not run the mobile tests, and the macOS
-  # lint and module tests (~6.7x a Linux minute) run only for native mobile sources.
+  # server shards, a server change does not run the mobile tests, and mobile
+  # native lint/Android tests run on Linux only when native mobile sources
+  # change. Apple SDK iOS swiftc module tests run nightly/on-demand (and before
+  # iOS releases), keeping every pull request 100% Linux.
   # .github/scripts/ci-changes.cjs maps changed files to workspace packages and
   # their dependents. Pushes to main still run every Linux job. Detection fails
   # open: if the diff cannot be resolved, everything runs.
@@ -638,11 +640,11 @@ jobs:
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 
-  mobile_native_static_analysis:
-    name: Mobile Native Checks
+  mobile_native_lint:
+    name: Mobile Native Lint
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: macos-26
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -651,6 +653,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -658,14 +661,84 @@ jobs:
         with:
           install-args: --filter=@onicode/scripts...
 
-      - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache mobile native linters
+        id: mobile_lint_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/onicode-mobile-lint
+          key: mobile-native-lint-v1-${{ runner.os }}-${{ runner.arch }}-swiftlint-0.65.1-ktlint-1.8.0-detekt-1.23.8
+
+      - name: Install mobile native linters
+        env:
+          RUNNER_ARCH: ${{ runner.arch }}
+        run: |
+          set -euo pipefail
+          cache_dir="$HOME/.cache/onicode-mobile-lint"
+          bin_dir="$cache_dir/bin"
+          if [[ ! -x "$bin_dir/swiftlint" || ! -x "$bin_dir/ktlint" || ! -x "$bin_dir/detekt" ]]; then
+            rm -rf "$cache_dir"
+            mkdir -p "$bin_dir"
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+
+            case "$RUNNER_ARCH" in
+              ARM64)
+                swiftlint_asset="swiftlint_linux_arm64.zip"
+                swiftlint_sha="9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8"
+                ;;
+              *)
+                swiftlint_asset="swiftlint_linux_amd64.zip"
+                swiftlint_sha="caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
+                ;;
+            esac
+
+            curl -fsSL "https://github.com/realm/SwiftLint/releases/download/0.65.1/${swiftlint_asset}" -o "$tmp/swiftlint.zip"
+            echo "${swiftlint_sha}  $tmp/swiftlint.zip" | sha256sum -c -
+            unzip -q "$tmp/swiftlint.zip" swiftlint-static -d "$tmp/swiftlint"
+            install -m 0755 "$tmp/swiftlint/swiftlint-static" "$bin_dir/swiftlint"
+
+            curl -fsSL "https://github.com/pinterest/ktlint/releases/download/1.8.0/ktlint" -o "$tmp/ktlint"
+            echo "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75  $tmp/ktlint" | sha256sum -c -
+            install -m 0755 "$tmp/ktlint" "$bin_dir/ktlint"
+
+            curl -fsSL "https://github.com/detekt/detekt/releases/download/v1.23.8/detekt-cli-1.23.8.zip" -o "$tmp/detekt.zip"
+            echo "ff9f9258879ff2ec4349114740221498afec46a85cf6302c9f80b06eb4429501  $tmp/detekt.zip" | sha256sum -c -
+            unzip -q "$tmp/detekt.zip" -d "$cache_dir"
+            chmod +x "$cache_dir/detekt-cli-1.23.8/bin/detekt-cli"
+            ln -sfn "../detekt-cli-1.23.8/bin/detekt-cli" "$bin_dir/detekt"
+          fi
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/swiftlint" version
+          "$bin_dir/ktlint" --version
+          "$bin_dir/detekt" --version
 
       - name: Lint mobile native sources
         run: vp run lint:mobile
 
+  # Apple SDK swiftc module tests run nightly/on-demand (and before iOS releases in release.yml),
+  # keeping pull requests and routine pushes 100% Linux.
+  mobile_native_ios:
+    name: Mobile Native iOS Tests
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.mobile_native != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /apps/mobile/modules/
+          sparse-checkout-cone-mode: false
+
       # Each compiles a module's real Swift with swiftc and runs it, no simulator.
-      - name: Test mobile native modules
+      - name: Test mobile native iOS modules
         run: for test in apps/mobile/modules/*/tests/run-ios.sh; do bash "$test"; done
 
   mobile_native_android:
@@ -717,7 +790,8 @@ jobs:
         test_web,
         test_server,
         rust,
-        mobile_native_static_analysis,
+        mobile_native_lint,
+        mobile_native_ios,
         mobile_native_android,
       ]
     runs-on: ubuntu-26.04
@@ -726,6 +800,7 @@ jobs:
       - name: Require every job to pass
         env:
           RESULTS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           {
@@ -741,14 +816,15 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           # A job may skip only when `changes` said every gate it represents was
-          # not needed. Gates are keyed by job name, except merged Build and the
-          # two mobile native jobs.
-          echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {build: ["build", "typecheck"], mobile_native_static_analysis: ["mobile_native"], mobile_native_android: ["mobile_native"]} as $renamed
+          # not needed, or when `mobile_native_ios` is gated to nightly/dispatch.
+          # Gates are keyed by job name, except merged Build and the mobile native jobs.
+          echo "$RESULTS" | jq -e --arg event "$EVENT_NAME" '.changes.outputs as $gates
+            | {build: ["build", "typecheck"], mobile_native_lint: ["mobile_native"], mobile_native_ios: ["mobile_native"], mobile_native_android: ["mobile_native"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"
-                  and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
+                  and ((.key == "mobile_native_ios" and $event != "schedule" and $event != "workflow_dispatch")
+                    or (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false")))))' > /dev/null
 
   report_nightly:
     name: Report nightly failure

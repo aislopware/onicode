@@ -280,26 +280,30 @@ its own native code.
 
 ## In CI
 
-[`scenarios.yml`](../../.github/workflows/scenarios.yml) runs both suites when a pull request
-changes a scenario, the harness, or what the harness starts the app through, on every such push to
-`main`, and by hand from the Actions tab: the desktop suite on Linux under xvfb, split across four runners, and the iOS
-scenarios on macOS. Neither is part of the `Check` gate: an app change that breaks
-a scenario does not fail its own pull request. Run the suite locally before a change to a surface
-the scenarios cover.
+[`scenarios.yml`](../../.github/workflows/scenarios.yml) runs on pull requests and pushes to `main`
+that change a scenario, the harness, or what the harness starts the app through, on a nightly
+schedule, and by hand from the Actions tab (`suite`: `full` or `pr`; `target`: `all`, `desktop`, or
+`ios`). Neither suite is part of the `Check` gate: an app change that breaks a scenario does not
+fail its own pull request. Run the suite locally before a change to a surface the scenarios cover.
 
-The four desktop runners split the scenarios by run time, from
-[`shard-weights.json`](../../scripts/scenarios/shard-weights.json). A scenario with no entry there
-still runs; add one when a scenario takes more than about 15 seconds.
+Pull requests and routine pushes to `main` stay 100% Linux: only the desktop suite runs, using a
+2-tier selection ([`scenario-selection.ts`](../../scripts/lib/scenario-selection.ts)) that unions
+the curated Tier-1 list ([`tier1-pr.json`](../../scripts/scenarios/tier1-pr.json)), any scenario
+changed in the diff, and feature-area-matched scenarios (capped on extra area additions while
+keeping every Tier-1 and PR-changed scenario). That subset balances across three Linux runners by
+run time from [`shard-weights.json`](../../scripts/scenarios/shard-weights.json), scaling to six
+runners when a large diff selects more than 90 scenarios. Nightly runs and manual `suite=full`
+dispatches execute every desktop scenario across six Linux runners. A scenario with no entry in
+`shard-weights.json` still runs; add one when a scenario takes more than about 15 seconds.
 
-The iOS job runs on `main` and on pull requests from this repository's branches on the self-hosted
-runner on the maintainers' Mac Studio (see [Releases](release.md) for who it admits). That machine
-runs one job at a time, so an iOS run can wait behind a release's iOS build. It keeps the dev
-client, CocoaPods and Metro's cache itself, and the job clears its simulator and ports before and
-after each run. A fork's pull request runs on a hosted macOS runner instead, which keeps the dev
-client in the Actions cache under its native fingerprint and restores what `main` saved there.
-[`ios-dev-client.yml`](../../.github/workflows/ios-dev-client.yml) builds the client on `main`
-when a push changes the fingerprint. Only a pull request that changes native code itself builds
-the client, which takes far longer than the scenarios do.
+The iOS job runs only on the nightly schedule and on manual `workflow_dispatch` (`target: ios` or
+`all`), never on pull requests or routine pushes. On `main` it runs on the self-hosted runner on
+the maintainers' Mac Studio (see [Releases](release.md) for who it admits), which keeps the dev
+client, CocoaPods, and Metro's cache and resets its simulator and ports before and after each run;
+manual dispatches from other branches run on a hosted macOS runner instead.
+[`ios-dev-client.yml`](../../.github/workflows/ios-dev-client.yml) runs nightly (45 minutes before
+nightly Scenarios) and on manual dispatch, checking the native fingerprint on Linux first so the
+Mac Studio wakes only when native code changed.
 
 ## What a scenario cannot cover
 

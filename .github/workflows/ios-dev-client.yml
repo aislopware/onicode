@@ -1,34 +1,20 @@
 name: iOS Dev Client
 
 # Builds the iOS dev client for main's native fingerprint when no saved one matches, so the
-# iOS scenarios of later pull requests restore it instead of building it. A pull request cannot
-# read another pull request's cache, only main's, and Scenarios runs on main for few paths: a
-# native change that merged without touching them left every later pull request to spend 20 to
-# 27 minutes on the same build. A push that leaves the fingerprint alone ends after the lookup,
-# which runs on Linux (the fingerprint is the same on every machine) so it never wakes the Mac.
+# nightly and manual iOS scenario runs restore it instead of building it. A run that leaves the
+# fingerprint alone ends after the lookup, which runs on Linux (the fingerprint is the same on
+# every machine) so it never wakes the Mac Studio unless native code actually changed.
 #
-# On main it runs on the self-hosted runner on the maintainers' Mac Studio, so the iOS scenarios
-# that run there find the client in its own cache. The client still goes to the Actions cache for
-# the hosted runs of forks' pull requests. A dispatch from another branch builds on a hosted
-# runner, because the runner group admits only main.
+# Runs nightly (shortly before nightly iOS scenarios) and via workflow_dispatch — never on
+# routine pushes to main. On main it runs on the self-hosted runner on the maintainers' Mac Studio,
+# so the iOS scenarios that run there find the client in its own cache. A dispatch from another
+# branch builds on a hosted runner, because the runner group admits only main.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    # What the native fingerprint reads, as in mobile-fingerprint-check.yml.
-    paths:
-      - apps/mobile/**
-      - packages/client-runtime/**
-      - packages/contracts/**
-      - packages/shared/**
-      - assets/**
-      - scripts/**
-      - patches/**
-      - native/apple-speech/**
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - .github/workflows/ios-dev-client.yml
+  # Runs nightly 45 minutes before nightly Scenarios (`15 20 * * *`) so native changes have a warm
+  # iOS dev client ready without waking Mac Studio on routine pushes.
+  schedule:
+    - cron: "30 19 * * *"
 
 permissions:
   contents: read
