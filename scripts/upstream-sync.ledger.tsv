@@ -6750,3 +6750,4 @@ cc5bc75389	take	kept stronger Onicode useLocalDispatchState and test; applied Ch
 381e982f84	take	adapted onNavigationBlocked nextLocation.state in Sidebar.tsx and server.getConfig+shadow-DOM focusEditor in scenario
 e95e4a9a0c	take	kept stronger Onicode item.changes.length === 1 in toolCallDiff.ts; took truncated multi-file header strip and test
 4905a43a3c	take	clean port keeping Onicode awaitLaunchWorktree untouched
+c45cc63853	take	adapted onicode/no-unreasoned-state-sync, router:false comments, and scenario ONICODE_HOME/onicode
