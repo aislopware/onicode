@@ -6778,3 +6778,4 @@ c1a1ef5c01	take	Kept ProjectContentSearchDialog.tsx untouched (Onicode already u
 0013eda869	take	Used Onicode copy ('Update Onicode on it.') reusing existing 11-locale i18n key 9ee400bac0aad170; imported only ProviderInstanceConfig in ProviderSettingsPanel.logic.ts.
 6d88799a29	take	fix(web): one Arrow Up loads at most one earlier page of composer history (#48962)
 a4baf22669	take	fix(web): switching a project draft to another machine clears stale file upload references (#48958)
+a542d25f85	take	fix(work-log): highlight duckdb -s scripts (#48954)
