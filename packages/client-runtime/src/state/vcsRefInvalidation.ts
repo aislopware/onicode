@@ -99,8 +99,8 @@ const refsDigestsByEnvironment = Atom.family((environmentId: EnvironmentId) =>
 );
 
 /**
- * Skips the branch list reload when a status refresh saw the same refs as the last one. `force`
- * reloads anyway: a list fetched since that refresh can disagree with a digest that still matches.
+ * Skips reloading when the digest matches. `force` reloads anyway; `clearIfUnset = false` reloads
+ * on an unset digest without clearing persisted refs first.
  */
 export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalidateCachedIfChanged")(
   function* (
@@ -132,6 +132,7 @@ export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalida
                 next.set(target.cwd, refsDigest);
                 return next;
               });
+              invalidateVcsRefs(registry, target);
               return true;
             }
             return current === refsDigest;
