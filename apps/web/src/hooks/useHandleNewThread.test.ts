@@ -584,6 +584,7 @@ describe("useNewThreadHandler with an empty draft that has a model pick", () => 
   const storedDraft = {
     draftId: "draft-existing",
     environmentId: "environment-ssh",
+    projectId: "project-remote",
     promotedTo: null,
     threadId: "thread-existing",
   };
