@@ -6764,3 +6764,4 @@ ba9e26c7f4	take	hoisted stackTooltip and added aria-description while preserving
 0faba7560d	take	clean verbatim port
 b77fb7ebac	take	renumbered migration 128->140 with COALESCE(restart/usageLimit/manualContinuationOfRunId) index and ORDER BY ordinal DESC matching Onicode latestContinuation, preserved waitForThread extras
 224e44ec23	take	Rewrote t3code/no-unreasoned-state-sync to onicode/no-unreasoned-state-sync and resolved TooltipProvider import conflict in MessagesTimeline.browser.test.tsx.
+419d9aae29	take	Adopted armMode in onPointerEnter and onClick while preserving Onicode's if (event.buttons === 0) mid-press guard, ~/icons, border-border, and data-markdown-details-panel.
