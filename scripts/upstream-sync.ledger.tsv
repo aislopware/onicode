@@ -6699,3 +6699,4 @@ b9815442ff	take	fix(web): preserve bold at the start of italic text in composer 
 375827646e	take	guarded normalizeProjectPathForComparison fallback with isWindowsAbsolutePath in cli/project.ts and ProjectService.ts so POSIX trailing-space folders stay distinct; kept resolveProjectScripts
 7a336afa08	take	preserved projectId: project.id in ProjectSetupScriptRunner.ts; adapted manager.listMetadata -> manager.list in tests; verified oni-terminal-cancel- prefix
 3b1d9c1adf	take	fix(web): scrolled spreadsheet header dividers no longer bleed into the select-all corner (#48806)
+95d0195689	take	fix(web): PR diff line links scroll to files further down a long diff (#48807)
