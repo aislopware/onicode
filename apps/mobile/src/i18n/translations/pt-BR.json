@@ -6713,6 +6713,7 @@
       }
     ]
   ],
+  "758c8f730c4e347f": "Threads arquivadas não podem receber mensagens. Desarquive a thread para enviar isto.",
   "28598098a1a7c011": "Não foi possível carregar as mensagens da fila",
   "c048560a139bef97": "Não foi possível ler agora as mensagens que aguardam envio. Elas continuam salvas.",
   "a9c009ddc444e832": "Dispensar",
