@@ -17,6 +17,7 @@ import type * as AcpCompat from "effect-acp/compat";
 import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
 
 const requestLogPath = process.env.ONICODE_ACP_REQUEST_LOG_PATH;
+const sessionListNextCursor = process.env.ONICODE_ACP_SESSION_LIST_NEXT_CURSOR;
 const antigravityProfile = process.env.ONICODE_ACP_ANTIGRAVITY === "1";
 const antigravityThoughtLevel = process.env.ONICODE_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.ONICODE_ACP_RESUME_THOUGHT_LEVEL;
@@ -782,6 +783,7 @@ const program = Effect.gen(function* () {
             updatedAt: "1970-01-01T00:00:00.000Z",
           },
         ],
+        ...(sessionListNextCursor === undefined ? {} : { nextCursor: sessionListNextCursor }),
       };
     }),
   );

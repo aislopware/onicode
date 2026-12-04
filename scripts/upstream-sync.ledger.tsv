@@ -6523,3 +6523,4 @@ e915e31bcf	take	test(server): the non-interactive status test no longer runs the
 39d3eaa0bd	take	kept ~/icons and formatAttachmentSize arg order in EpubViewer
 58fdc24e67	take	fix(web): SQLite paging keeps keyboard focus while the next page loads (#48142)
 e00ef1f0ee	take	converted all 7 footnote key sites in Onicode resumable markdownChunks.ts to footnoteLabelKey
+4ec5222ffd	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-pagination-token scenario
