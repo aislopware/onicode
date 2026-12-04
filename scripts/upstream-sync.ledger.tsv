@@ -6790,3 +6790,4 @@ f0d930845d	take	fix(shared): keep leading terminal marks during redraws (#48775)
 9e8cf5901e	take	Kept SettingsSidebarNav.tsx untouched (Onicode already uses ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); ported browser regression test and verified 8/8 pass.
 eca1fb5f07	take	Applied zsh --emulate handling to relocated shellOptionValues in packages/client-runtime/src/work-log/commandLabel.ts (imported by embeddedScripts.ts).
 37ad1baa8c	take	fix(web): popovers hide when their trigger scrolls out of view (#48913)
+f72ab41bfe	take	Preserved Onicode's null definedKeys signature and comment wording in markdownChunks.ts while adding URI_AUTOLINK check before INLINE_HTML_TAG.
