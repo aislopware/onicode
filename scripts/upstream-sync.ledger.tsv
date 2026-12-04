@@ -6752,3 +6752,4 @@ e95e4a9a0c	take	kept stronger Onicode item.changes.length === 1 in toolCallDiff.
 4905a43a3c	take	clean port keeping Onicode awaitLaunchWorktree untouched
 c45cc63853	take	adapted onicode/no-unreasoned-state-sync, router:false comments, and scenario ONICODE_HOME/onicode
 d76b2d7660	take	reused existing createdSession in claudeQueryLeftNoSession, added live-context guards in reuseLive/openQuery/firstInit preserving installedAtInit and background work checks, and kept openedOptions in test
+527abfe31e	take	applied 3 surgical deltas onto existing captureWatches/reactOnceCaptureGivesUp with RunExecutionService.checkpointCaptureEffectId, plus DROP TRIGGER IF EXISTS in scenario
