@@ -6551,3 +6551,4 @@ ccecc0ab89	take	clean take; verified Sidebar.browser.test.tsx
 77480e69dc	take	added subscribeServerConfig devReplay waits after custom upsert and original restore in scenario
 c2e3cec139	take	preserved Onicode environmentProviderAction (reinstall/update), Cancel provider update row, and canWriteAccess/canWriteSettings alongside per-provider updatingProviders
 1594341f07	take	fix(mobile): link file paths split across lines inside Markdown code spans (#48115)
+32b4ca1e3f	take	fix(web): link picker keeps searching until other environments answer (#48459)
