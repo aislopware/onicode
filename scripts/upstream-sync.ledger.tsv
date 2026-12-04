@@ -6501,3 +6501,4 @@ a1ed7da864	take	adapted: preserved typographic ellipsis in selectedPatchLoadingL
 11b0c0ac47	take	adapted: preserved OdfStyles/wordStyleRunHidden parameter types in documentTextWorker.ts
 a067c0fd1c	take	kept Onicode Bearer httpAuthorization & omitted absent upstream microphone refresh test
 da240fa590	take	kept Onicode runningThreadTabs helper and updated it to use statusUrlOf
+b1b4a01cf6	take	fix(server): device hub error diagnostics keep emoji whole at the 2,000-character limit (#48287)
