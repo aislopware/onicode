@@ -448,4 +448,34 @@ describe("CommandPalette open intents", () => {
     expect(useCommandPaletteStore.getState().open).toBe(true);
     await expect.element(input).toHaveValue("zzz-no-such-command");
   });
+
+  it("flushes a deferred Enter after a same-tick submenu push while the query stays empty", async () => {
+    setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const rootInput = page.getByPlaceholder("Search commands, projects, and threads…");
+    await expect.element(rootInput).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("option", { name: /^New thread in…/ }))
+      .toHaveAttribute("data-highlighted");
+
+    const inputEl = rootInput.element();
+    await act(() => {
+      inputEl.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      inputEl.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith({
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make("Acme"),
+      }),
+    );
+  });
 });

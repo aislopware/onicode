@@ -57,7 +57,7 @@ test(
       ]),
     );
     const thread = decodeThread(started.stdout);
-    const worktreePath = await runPromise(
+    const { projectId, worktreePath } = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
@@ -80,38 +80,49 @@ test(
           },
         });
         if (!projection.worktreePath) throw new Error("The thread has no linked worktree");
-        return projection.worktreePath;
+        return { projectId: projection.projectId, worktreePath: projection.worktreePath };
       }).pipe(Effect.scoped),
     );
-    await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
+    try {
+      await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
 
-    await onicode.open(thread);
-    const exists = (file: string) =>
-      runPromise(
-        Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(`${worktreePath}/${file}`)),
+      await onicode.open(thread);
+      const exists = (file: string) =>
+        runPromise(
+          Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(`${worktreePath}/${file}`)),
+        );
+      // A local hooks path keeps a global core.hooksPath from hiding the hook.
+      const hooks = `${project}/.git/scenario-hooks`;
+      const hook = `${hooks}/post-checkout`;
+      await runPromise(run("git", ["config", "core.hooksPath", hooks], { cwd: project }));
+      await runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(hooks, { recursive: true });
+          yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+          yield* fs.chmod(hook, 0o755);
+        }),
       );
-    // A local hooks path keeps a global core.hooksPath from hiding the hook.
-    const hooks = `${project}/.git/scenario-hooks`;
-    const hook = `${hooks}/post-checkout`;
-    await runPromise(run("git", ["config", "core.hooksPath", hooks], { cwd: project }));
-    await runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.makeDirectory(hooks, { recursive: true });
-        yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
-        yield* fs.chmod(hook, 0o755);
-      }),
-    );
-    const failed = await runPromise(
-      cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"], [1]),
-    );
-    if (!failed.stderr.includes("Could not recreate the worktree")) {
-      throw new Error("The hook did not fail the restore");
+      const failed = await runPromise(
+        cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"], [1]),
+      );
+      if (!failed.stderr.includes("Could not recreate the worktree")) {
+        throw new Error("The hook did not fail the restore");
+      }
+      await runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(hook)));
+      await runPromise(cli(["thread", "send", thread.threadId, "Try again", "--wait", "--json"]));
+      await screen.getByText("Try again", { exact: true }).waitFor();
+      await app.screenshot("after-retrying-checkout");
+      expect(await exists("setup-ready")).toBe(true);
+    } finally {
+      await runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
+          yield* client["server.updateSettings"]({
+            patch: { projectSettingsOverrides: { [projectId]: null } },
+          });
+        }).pipe(Effect.scoped, Effect.ignore),
+      );
     }
-    await runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(hook)));
-    await runPromise(cli(["thread", "send", thread.threadId, "Try again", "--wait", "--json"]));
-    await screen.getByText("Try again", { exact: true }).waitFor();
-    await app.screenshot("after-retrying-checkout");
-    expect(await exists("setup-ready")).toBe(true);
   },
 );

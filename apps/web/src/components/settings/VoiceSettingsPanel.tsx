@@ -799,15 +799,18 @@ type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 function SpeechModelMemoryRow({
   prepared,
-  catalog: { controlsDisabled, run },
+  catalog: { controlsDisabled, run, status },
 }: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
 }) {
   const gt = useGT();
-  const [loadState, setLoadState] = useState<
-    Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"] | null
-  >();
+  const [polledState, setPolledState] = useState<{
+    readonly prepared: PreparedConnection;
+    readonly loadState:
+      | Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"]
+      | null;
+  } | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
   useEffect(() => {
     if (controlsDisabled) return;
@@ -819,7 +822,10 @@ function SpeechModelMemoryRow({
         signal,
       }).catch(() => null);
       if (signal.aborted) return;
-      setLoadState(next?.supported ? (next.modelLoadState ?? null) : null);
+      setPolledState({
+        prepared,
+        loadState: next?.supported ? (next.modelLoadState ?? null) : null,
+      });
       timer = window.setTimeout(() => void poll(), 1_000);
     };
     void poll();
@@ -828,6 +834,12 @@ function SpeechModelMemoryRow({
       window.clearTimeout(timer);
     };
   }, [controlsDisabled, prepared]);
+
+  const reportedLoadState = status?.supported ? (status.modelLoadState ?? null) : null;
+  const loadState =
+    !controlsDisabled && polledState?.prepared === prepared
+      ? polledState.loadState
+      : reportedLoadState;
 
   const description =
     loadState === "busy"
@@ -847,7 +859,7 @@ function SpeechModelMemoryRow({
           size="sm"
           disabled={controlsDisabled || loadState !== "loaded"}
           onClick={() => {
-            setLoadState(undefined);
+            setPolledState(null);
             void run(gt`Could not unload the model`, () =>
               runEnvironmentSpeech(unloadEnvironmentSpeechModel(prepared)),
             );

@@ -686,6 +686,67 @@ describe("cached VCS refs", () => {
     }),
   );
 
+  it.effect(
+    "does not clear persisted refs on the first local picker status observation when no digest was recorded yet",
+    () =>
+      Effect.gen(function* () {
+        const refsDigest = yield* Ref.make("refs-a");
+        const clears = yield* Ref.make(0);
+        const client = {
+          [WS_METHODS.vcsRefreshStatus]: () =>
+            Ref.get(refsDigest).pipe(Effect.map((digest) => ({ refsDigest: digest }))),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+          closed: Effect.never,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
+          _environmentId,
+          effect,
+        ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const runtime = Atom.runtime(
+          Layer.merge(
+            Layer.succeed(
+              EnvironmentRegistry.EnvironmentRegistry,
+              EnvironmentRegistry.EnvironmentRegistry.of({
+                run,
+              } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+            ),
+            Layer.succeed(
+              Persistence.EnvironmentCacheStore,
+              cacheWithRefs(Option.none(), {
+                clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
+              }),
+            ),
+          ),
+        );
+        const atoms = createVcsEnvironmentAtoms(runtime);
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+          Effect.sync(() => registry.dispose()),
+        );
+        const target = { environmentId: TARGET.environmentId, input: { cwd: "/repo" } };
+
+        yield* atoms.refreshLocalStatusForPicker.run(registry, target);
+        expect(yield* Ref.get(clears)).toBe(0);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(0);
+
+        yield* atoms.refreshLocalStatusForPicker.run(registry, target);
+        expect(yield* Ref.get(clears)).toBe(0);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(0);
+
+        yield* Ref.set(refsDigest, "refs-b");
+        yield* atoms.refreshLocalStatusForPicker.run(registry, target);
+        expect(yield* Ref.get(clears)).toBe(1);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(1);
+      }),
+  );
+
   it.effect("suppresses persisted snapshots after an environment-wide clear fails", () =>
     Effect.gen(function* () {
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>

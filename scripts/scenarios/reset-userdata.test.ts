@@ -76,6 +76,34 @@ describe("createUserdataResetter", () => {
       expect(after.mtime).toEqual(before.mtime);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("removes fake CLI shims added under bin while preserving pre-installed shims", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-reset-bin-" });
+      const binDir = path.join(home, "bin");
+      yield* fs.makeDirectory(binDir, { recursive: true });
+      yield* fs.writeFileString(path.join(binDir, "cursor"), "#!/bin/sh\n");
+      yield* fs.writeFileString(path.join(binDir, "no-model"), "#!/bin/sh\n");
+
+      const reset = createUserdataResetter(home);
+      yield* reset();
+
+      // Simulate a scenario that crashed before cleaning up its fake CLI shims.
+      yield* fs.writeFileString(path.join(binDir, "gt"), "#!/bin/sh\n");
+      yield* fs.writeFileString(path.join(binDir, "gt-stub.mjs"), "export {};\n");
+      yield* fs.writeFileString(path.join(binDir, "gt-env.json"), "{}");
+
+      yield* reset();
+
+      expect(yield* fs.exists(path.join(binDir, "cursor"))).toBe(true);
+      expect(yield* fs.exists(path.join(binDir, "no-model"))).toBe(true);
+      expect(yield* fs.exists(path.join(binDir, "gt"))).toBe(false);
+      expect(yield* fs.exists(path.join(binDir, "gt-stub.mjs"))).toBe(false);
+      expect(yield* fs.exists(path.join(binDir, "gt-env.json"))).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("RESET_WINDOW", () => {

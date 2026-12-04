@@ -106,4 +106,36 @@ describe("readZipDirectory", () => {
       );
     },
   );
+
+  it("aborts entry inflation when the caller's AbortSignal fires", async () => {
+    const entry = readZipDirectory(zipSync({ "big.bin": new Uint8Array(4 * 1024 * 1024) })).get(
+      "big.bin",
+    )!;
+    const preAborted = new AbortController();
+    preAborted.abort();
+    let emittedBeforeAbort = 0;
+    await expect(
+      entry.read(
+        (chunk) => {
+          emittedBeforeAbort += chunk.length;
+        },
+        { signal: preAborted.signal },
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(emittedBeforeAbort).toBe(0);
+
+    const midRead = new AbortController();
+    let seen = 0;
+    await expect(
+      entry.read(
+        (chunk) => {
+          seen += chunk.length;
+          midRead.abort();
+        },
+        { signal: midRead.signal },
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(seen).toBeGreaterThan(0);
+    expect(seen).toBeLessThanOrEqual(64 * 1024);
+  });
 });

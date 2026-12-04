@@ -1158,7 +1158,9 @@ function wordExpansion(
 export async function boundedArchive(
   input: Extract<OfficeWorkerRequest, { type: "open" }>,
   password?: string,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const { bytes } = input;
   const spreadsheet = input.kind === "xlsx";
   const openDocument = input.kind === "odt" || input.kind === "ods" || input.kind === "odp";
@@ -1168,12 +1170,13 @@ export async function boundedArchive(
   let directory: ZipEntry[];
   try {
     directory = checkZipDirectory(bytes, entryLimit).encrypted
-      ? await readEncryptedOfficeArchive(bytes, entryLimit, password)
+      ? await readEncryptedOfficeArchive(bytes, entryLimit, password, signal)
       : [...readZipDirectory(bytes, entryLimit).values()];
   } catch (cause) {
     if (!isUnreadableZipEntry(cause)) throw cause;
     throw new PreviewError({ code: "office-invalid" });
   }
+  signal?.throwIfAborted();
   const entries = directory.filter((entry) => !entry.directory);
   if (
     input.kind === "docx" &&
@@ -1196,6 +1199,7 @@ export async function boundedArchive(
   let wordInputTruncated = false;
   let word: ReturnType<typeof wordDocuments> | null = null;
   for (const entry of entries) {
+    signal?.throwIfAborted();
     const document = input.kind === "docx" && entry.name === "word/document.xml";
     const media = input.kind === "docx" && partTypes.binary(entry.name);
     const isXmlEntry = entry.name.toLowerCase().endsWith(".xml");
@@ -1203,40 +1207,44 @@ export async function boundedArchive(
     const sections = document ? wordSections() : null;
     let decoder: TextDecoder | undefined;
     let length = 0;
-    await entry.read((chunk) => {
-      total += chunk.length;
-      length += chunk.length;
-      if (total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES))
-        throw new PreviewError({ code: "office-too-large-expanded" });
-      if (sections) {
-        decoder ??= officeXmlDecoder(chunk);
-        sections.write(decoder.decode(chunk, { stream: true }));
-      }
-      if (document && length > 4 * 1024 * 1024) {
-        const kept = Math.max(0, chunk.length - (length - 4 * 1024 * 1024));
-        if (kept) chunks.push(chunk.subarray(0, kept));
-        wordInputTruncated = true;
-        return;
-      }
-      // Media is bounded independently. Even renamed auxiliary XML must
-      // stay small before the engine parses it.
-      if (input.kind === "docx" && !document && !media) {
-        for (const byte of chunk) if (byte === 0x3c) wordAuxiliaryMarkup++;
+    await entry.read(
+      (chunk) => {
+        signal?.throwIfAborted();
+        total += chunk.length;
+        length += chunk.length;
+        if (total > (spreadsheet ? 128 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES))
+          throw new PreviewError({ code: "office-too-large-expanded" });
+        if (sections) {
+          decoder ??= officeXmlDecoder(chunk);
+          sections.write(decoder.decode(chunk, { stream: true }));
+        }
+        if (document && length > 4 * 1024 * 1024) {
+          const kept = Math.max(0, chunk.length - (length - 4 * 1024 * 1024));
+          if (kept) chunks.push(chunk.subarray(0, kept));
+          wordInputTruncated = true;
+          return;
+        }
+        // Media is bounded independently. Even renamed auxiliary XML must
+        // stay small before the engine parses it.
+        if (input.kind === "docx" && !document && !media) {
+          for (const byte of chunk) if (byte === 0x3c) wordAuxiliaryMarkup++;
+          if (
+            length > WORD_LIMITS.auxiliaryPartBytes ||
+            wordAuxiliaryMarkup > WORD_LIMITS.auxiliaryMarkup
+          )
+            throw new PreviewError({ code: "word-limited-auxiliary-markup" });
+        }
         if (
-          length > WORD_LIMITS.auxiliaryPartBytes ||
-          wordAuxiliaryMarkup > WORD_LIMITS.auxiliaryMarkup
+          (spreadsheet && total > Math.max(bytes.byteLength * 200, 8 * 1024 * 1024)) ||
+          (!document &&
+            (spreadsheet || media || isXmlEntry) &&
+            length > (spreadsheet ? 64 * 1024 * 1024 : 8 * 1024 * 1024))
         )
-          throw new PreviewError({ code: "word-limited-auxiliary-markup" });
-      }
-      if (
-        (spreadsheet && total > Math.max(bytes.byteLength * 200, 8 * 1024 * 1024)) ||
-        (!document &&
-          (spreadsheet || media || isXmlEntry) &&
-          length > (spreadsheet ? 64 * 1024 * 1024 : 8 * 1024 * 1024))
-      )
-        throw new PreviewError({ code: "office-too-large-expanded" });
-      chunks.push(chunk);
-    });
+          throw new PreviewError({ code: "office-too-large-expanded" });
+        chunks.push(chunk);
+      },
+      signal ? { signal } : undefined,
+    );
     const content = new Uint8Array(document ? Math.min(length, 4 * 1024 * 1024) : length);
     let offset = 0;
     for (const chunk of chunks) {
@@ -1336,8 +1344,13 @@ async function readEncryptedOfficeArchive(
   bytes: ArrayBuffer,
   maxEntries: number,
   password?: string,
+  signal?: AbortSignal,
 ) {
-  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, { password, maxEntries });
+  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, {
+    password,
+    maxEntries,
+    ...(signal ? { signal } : {}),
+  });
   return [...files].map(([name, file]): ZipEntry => ({
     name,
     originalName: name,
@@ -1345,9 +1358,12 @@ async function readEncryptedOfficeArchive(
     date: file.date,
     size: file.bytes.length,
     // Word section parsing needs the same 64 KiB chunks the ZIP reader emits.
-    async read(onChunk) {
-      for (let at = 0; at < file.bytes.length; at += 64 * 1024)
+    async read(onChunk, options) {
+      for (let at = 0; at < file.bytes.length; at += 64 * 1024) {
+        options?.signal?.throwIfAborted();
         onChunk(file.bytes.subarray(at, at + 64 * 1024));
+      }
+      options?.signal?.throwIfAborted();
     },
   }));
 }
@@ -1356,8 +1372,10 @@ export async function prepareOffice(
   bytes: ArrayBuffer,
   kind: Extract<OfficeWorkerRequest, { type: "open" }>["kind"],
   password?: string,
+  signal?: AbortSignal,
 ) {
-  const result = await boundedArchive({ type: "open", kind, bytes }, password);
+  const result = await boundedArchive({ type: "open", kind, bytes }, password, signal);
+  signal?.throwIfAborted();
   const root =
     kind === "docx"
       ? "word/document.xml"

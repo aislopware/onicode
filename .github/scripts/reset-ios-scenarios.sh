@@ -94,7 +94,7 @@ cleanup_agent_device_state() {
       [[ -z "${alive// /}" ]] && break
       sleep 0.5
     done
-    kill -9 $tree_pids 2>/dev/null || true
+    [[ -n "${alive// /}" ]] && kill -9 $alive 2>/dev/null || true
   fi
 
   if [[ -d "$state_dir" ]]; then

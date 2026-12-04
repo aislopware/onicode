@@ -532,12 +532,15 @@ async function readZipText(
   const decoder = new TextDecoder();
   let text = "";
   let byteLength = 0;
-  await file.read((chunk) => {
-    signal?.throwIfAborted();
-    byteLength += chunk.byteLength;
-    if (byteLength > MAX_THEME_BYTES) throw tooLarge();
-    text += decoder.decode(chunk, { stream: true });
-  });
+  await file.read(
+    (chunk) => {
+      signal?.throwIfAborted();
+      byteLength += chunk.byteLength;
+      if (byteLength > MAX_THEME_BYTES) throw tooLarge();
+      text += decoder.decode(chunk, { stream: true });
+    },
+    signal ? { signal } : undefined,
+  );
   return text + decoder.decode();
 }
 
