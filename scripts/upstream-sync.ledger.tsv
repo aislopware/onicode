@@ -6371,3 +6371,87 @@ dfba2c3b05	take	fix(mobile): keep CR-delimited code fences from closing chat fol
 84cb0f411a	take	Use graphemeFloor for optional maxLength searchString, port route search test into pullRequestsRouteSearch.browser.test.ts, clean localStorage preferences in scenario finally
 bb7885f76d	take	fix(acp): Antigravity threads keep the user's HTTP MCP servers (#47463)
 445255964a	take	fix(shared): link bare prose absolute file paths that end with #L line anchors (#47900)
+08acacd321	take	adapted: kept Onicode unified libghostty-vt 1.0.3 (PR #793) and rejected all 93 native/vendor/license files; cherry-picked only ThreadTerminalRouteScreen !isKeyboardVisible fix
+0acb0dfca5	take	fix(web): show no date for a ZIP member whose date was never set (#47908)
+bd08aef05f	take	fix(web): preserve dictation when moving a draft (#47883)
+300daeb7f3	take	adapted: preserved Onicode ISOLATED_PROFILE_FILES staging in antigravityAuthSupport.ts and prose style in docs/user/providers-antigravity.md
+bcf08fe20e	take	fix(mobile): dragging in the focused composer selects text instead of going back (#44048)
+33dde1dfd5	take	fix(preview): stalled remote browser links no longer get stuck in fast frame pipelining (#47912)
+b8fa4b2fbf	take	adapted: retargeted LruByteCache pinned-tile patch onto Onicode's react-native-pdf-jsi@6.2.1.patch and regenerated pnpm-lock.yaml
+0159d662db	take	fix(mobile): create worktrees from the exact base branch (#47918)
+18884987f5	take	adapted: ported ZWSP inputSentinel held-delete fix onto Onicode libghostty-vt 1.0.3 OniTerminalView.swift
+1c7f596e5f	take	adapted: updated Onicode WorkflowForge listPage to attach cause and imported text from ./labels.ts in test
+67359b98b5	take	fix(web): keep PR footnote numbering after a BOM-prefixed code fence (#47919)
+52f8d53c55	take	fix(server): read the full shared-string index in XLSX attachments (#47937)
+63dc9d4237	take	fix(mobile): render inline SVG data URLs with uppercase scheme or MIME type (#47832)
+1fd398ce6c	take	adapted: preserved Onicode fakeEnvironment.ts extensions alongside holdConfig/settings and mocked primary/target in WorkflowsPage.browser.test.tsx
+fda9e005ca	skip	Onicode uses react-native-enriched-markdown 1.2.0-oni.34 fork tarball; tracked 4-file math-fallback wrap diff for aislopware/enriched-markdown 1.2.0-oni.35+
+70b8353377	take	adapted: wired AsarSafeFileSystem in server.ts without reintroducing removed layerRelayClient
+30d67b1c95	take	fix(mobile): dragging the conversation dismisses the keyboard on iOS (#47170)
+52682d10f9	skip	Onicode manages mobile app version independently via appVersion
+d9cdcf3bae	take	adapted: preserved Onicode HTML comment stripping alongside anchored tag check and HTML_BLOCK_PARENTS guard
+5d17fb686c	take	fix(forgejo): treat pull requests from deleted forks as cross-repository (#47947)
+79a096445c	take	fix: a waiting workflow question keeps focus and its typed reason when the run's steps load (#47995)
+ee2203a203	take	adapted: kept Onicode wall-clock 1h/15m desktop poller and PopoverHeader markup; took available-offer check-failure guard (skipping auto-download when check fails), card title/idle error detail/dialog appCheck/serversOnly, non-nightly tests, and 11 web i18n files
+0a24df734e	take	fix(server): honor directory-only ignore rules for names ending in a backslash (#47952)
+ad805ff2ca	take	fix(server): honor full-segment globstars with extra stars in workspace ignore rules (#47962)
+492ca98923	take	fix(chat): only open chat folds for an actual open attribute (#47923)
+536a33ccb5	take	fix(web): copy literal invalid follow-ups without rewriting nested citations (#47967)
+4e34478b78	take	fix(client-runtime): highlight Node eval scripts after warning and unhandled-rejection options (#47966)
+df32222807	take	fix(web): reset reopened empty drafts to the project model (#47951)
+358cc548f7	take	fix(usage): skip out-of-range transcript timestamps instead of failing the daily summary (#47972)
+3fa429150c	skip	Onicode browserSetup.ts already clears IndexedDB (with onblocked/onerror safety), caches, and CDP state
+81251bad76	take	adapted: added session.ready wait inside fakeDriver.connect while preserving Onicode fakeEnvironment.ts helpers
+e59f9db983	skip	depends on upstream npmReleaseAtom and multi-channel tracks absent in single-channel GitHub-Releases Onicode; #715 bridge.checkForUpdate refreshes localUpdateVersion
+faef9d96b1	take	adapted: preserved IMAGE_SIGNATURE_BYTES import in AntigravityAcpSupport.test.ts and prose style in docs/user/providers-antigravity.md
+20c86ce416	take	fix(server): let workflows open signal waits with an infinite timeout (#47973)
+e8885753e8	take	fix(usage): preserve trailing spaces in transcript source identity (#47971)
+cb0c1aa13d	take	fix(mobile): show the generic file icon for filenames ending in .constructor (#47976)
+1fa2a58541	take	adapted: kept Onicode TimelineAssistantRows.tsx motion-safe:animate-status-pulse; took only the reduced-motion browser test
+b19a84307b	skip	only-removed T3 Connect ManagedEndpointRuntime and 06_t3-connect.md absent in Onicode
+ff4d267910	take	fix(mobile): let escaped backticks stay literal when finding chat fold boundaries (#47977)
+6b3d37e80b	take	adopted upstream over Onicode's trim() check in normalizeRawTables: HTML ASCII whitespace regex + single pass from first tr
+644f450b3e	take	fix(usage): stop model aliases from corrupting bucket source paths (#47992)
+db6121815f	take	fix(web): copied headings keep a trailing # sign (#47998)
+441254951a	take	fix(server): do not treat malformed ignore character classes as literal paths (#47974)
+fc65ae0380	take	fix(web): keep indented code blocks on the next line of a list item in CR-only Markdown (#47993)
+3fb62bcdd6	take	fix(web): PR and issue sections keep open state across right-panel tab switches (#47985)
+b781223053	take	fix(mobile): strip carriage returns from HTML link and image URLs (#47991)
+983d830407	take	fix(contracts): preserve literal Git repository and worktree paths (#48000)
+50bfbd80cd	take	adapted: preserved Onicode followLink helper and oxlint-disable comment alongside stepPage/stepZoom in PdfViewer.tsx
+5a3372de2e	take	fix(web): keep the Usage chart tooltip on the hovered bucket when the period changes (#48012)
+3fac5b2ad2	take	fix(shared): keep angle brackets literal in sent file mention labels (#47986)
+ad0e10d215	take	adapted: preserved Onicode translatableError in usePullRequestList.ts alongside sameAsSent and partial-page preservation
+0633351a65	take	adapted: extended Onicode isImeKeyDown with Process key and used it in dispatcher.ts; adapted ime-typing-keeps-the-current-thread.e2e.ts to Electron hash-router URL checks
+12cc7e6843	take	fix(shared): count emitted JavaScript and declaration maps as generated changes (#48022)
+90c74e69a4	take	fix(web): PR pickers and menus hold the panel still while open (#47800)
+fa80b9240e	take	fix(shared): keep short diff-like PR heading links in the summary (#48017)
+18be0923e2	take	adapted: converted location.pathname assertion in sidebar-drag-escape-keeps-pull-requests-open.e2e.ts to Electron hash-router check
+7cd10cb55b	take	adapted: preserved Onicode stored/stale fileMetadata cache invalidation and updated all cache keys to normalizeFileMetadataPath
+649abd1852	take	fix(web): Shift+Tab from a newly saved citation returns to its comment button (#48035)
+edd5440235	take	fix(server): omit hidden labels from standalone EPUB maps (#48025)
+e8821f84d9	take	fix(shared): keep attached context when a code fence is still open (#48011)
+f3de72d8ff	take	fix(client-runtime): select Me in the PR author menu for typed author:@me (#47945)
+191c2a342e	take	adapted: kept Onicode base-character isWordStart without unused continuesWord, added finally search reset to quoted-thread-search-excludes-longer-hindi-title.e2e.ts
+6b12843cbe	take	fix(web): Restore device defaults also resets font smoothing (#47970)
+0b309b121e	take	adapted: kept Onicode base-character isWordStart with skipAccents and added finally search reset to quoted-thread-search-finds-decomposed-acronym-title.e2e.ts
+57bf03d114	take	adapted: preserved Onicode shared-domain CDP multiplexing alongside #758 Page.addScriptToEvaluateOnNewDocument runImmediately and initialEvents buffering
+2b348c0a18	take	fix(web): scrolling an expanded diff no longer rewrites unchanged lines (#48057) (retargeted RowSource.js hunk onto patches/@pierre__diffs@1.7.2.patch)
+23c6d11d9e	take	aligned picker icons with titles via PickerRowContent while preserving Onicode projectIconFallbacks, threadTitleText, noteHoveredRow, and higher-contrast muted-foreground tokens
+eec394de84	take	ported withLockedCommitIndex and hook reconciliation while preserving --ignore-submodules=none on diffCached and NetworkLinks mock
+ddc72ec5c9	take	wired modelCatalogSwitchedByOptions into unified OrchestratorMcpService.validateModelSelection (keeping project/handlers.ts untouched) and preserved lastAppliedModel trim/update in provider-acp adapter
+629d180bac	take	preserved useStableCallback wrapper on planForwardNavigation for sidebar render isolation and kept flushSync import in Sidebar.browser.test.tsx
+29840822c2	take	fix(client-runtime): do not start shell comments inside parameter expansions in command labels (#48048)
+b1091276d1	take	fix(web): hide the empty Turn submenu in the Diff scope menu before any turn completes (#48056)
+bffe728df3	take	added finally cleanup for thread search combobox in scenario for chained desktop runs
+751e6d7ca8	take	passed Onicode base + skipAccents args to isWordStart in makeWordEndCheck and added finally cleanup for thread search combobox in scenario
+065277a899	take	preserved mainAppLocationVersion/appModalFocusSettled and boolean return on useCloseAppModal, dropped removed SHELL_LESS_PATHS, adapted Electron hash-router assertions and sessionStorage cleanup in scenario
+5dea97de40	take	added lastAttemptAt retry budget reset on every api_retry while preserving Onicode context.providerRetryWatch and clearTurnWatch on completion and turn settlement
+7559944b6c	take	ported HTTP origin failover cleanly onto Bearer environmentHttpAuth (stripped all Relay/DPoP), adapted supervisor keepRunning/flat active lease/closed, preserved translatableError on web upload queue and unguarded checkHttpOrigin on mobile
+71217d7188	take	kept Onicode broader latestStartedRun filter in Orchestrator.ts untouched and ported regression test using RunExecutionService.checkpointCaptureEffectId
+bdbc06a6bd	take	clean port
+cc19795ea7	take	wrapped offline scenario phase in try/finally dispatching scenario-online and clearing onicode:sidebar:settled-expanded
+dbc5fe7082	take	preserved picked field on AddProjectInput and adapted deduplication to Onicode unified captureProjectView
+c5832caf03	take	replaced removed sidebar brand link with Shift+click on New thread button and added finally cleanup for project filter in scenario
+e9461c1012	take	merged react imports cleanly in Sidebar.browser.test.tsx
+3eb5894919	take	kept removed HOSTED_LINK out of threadLinks.ts and adapted composerContextReferences.test.ts to custom oni-thread links

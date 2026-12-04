@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "~/icons";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 
 import { environmentThreadShells } from "~/state/threads";
@@ -44,6 +44,8 @@ interface UpdateEverythingDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly version: string | null;
+  /** `version` is where servers move to; this app has no update in this run. */
+  readonly serversOnly?: boolean;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
@@ -87,6 +89,7 @@ const APP_LABELS = {
 
 function UpdateEverythingDialogContent({
   version,
+  serversOnly = false,
   providerCount,
   rows,
   restarts,
@@ -133,11 +136,19 @@ function UpdateEverythingDialogContent({
         </AlertDialogTitle>
         {!hasNothingToUpdate ? (
           <AlertDialogDescription>
-            {version !== null ? (
+            {version === null ? null : serversOnly ? (
+              // Servers move to this app's version, which is not always the newest release.
+              <T>
+                Servers to{" "}
+                <span className="font-mono text-xs">
+                  <Var>{version}</Var>
+                </span>
+              </T>
+            ) : (
               <>
                 Onicode <span className="font-mono text-xs">{version}</span>
               </>
-            ) : null}
+            )}
             {version !== null && providerCount > 0 ? " · " : null}
             {providerCount > 0
               ? gt`${plural({ count: providerCount }, { one: part`${{ count: providerCount }} provider update`, other: part`${{ count: providerCount }} provider updates` })}`

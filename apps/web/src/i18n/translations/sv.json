@@ -20577,7 +20577,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Uppdatering redo att laddas ned",
   "bf9b64067962d8fa": "Vad har ändrats",
   "bfb881c6040ecffa": [
     "Ändringar i ",
@@ -21210,6 +21209,7 @@
   "e9fa2a9e07bc739a": "Öppna på en egen sida",
   "8d190462c2dd9550": "Stäng panelen",
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
   "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
@@ -21656,5 +21656,38 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "a4c53bf5d0a7ed47": "Projektmappen uppdaterades",
+  "89b07083f1587c13": "Trådens arbetsyta uppdaterades",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
+  "58dcadb35e8e5fce": "Välj en mapp på trådens dator.",
+  "37217296b2d03faf": "Flytta till projekt…",
+  "16a8dea865f34121": "Målprojekt",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "32cfc1bf9dd250a7": "Byt projektmapp",
+  "23e7449cfd05fb45": "Välj mapp",
+  "9f7c800f44d9f94c": "Fortsätt utan projekt",
+  "8c9cb890056dbc1b": "Flytta tråden till ett projekt",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
+  "cf13d3cec58613fb": "Inget projekt",
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
+  "f44a122983fb1952": "Uppdatering redo att installeras",
+  "c8bac68c57d8335f": [
+    "Servrar till",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }

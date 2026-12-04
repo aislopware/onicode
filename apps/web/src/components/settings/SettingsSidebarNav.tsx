@@ -33,6 +33,7 @@ import { cn } from "../../lib/utils";
 import { noteHoveredRow, revealHighlightedRow } from "~/lib/highlightedRow";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { PickerRowContent } from "../ui/picker-row-content";
 import {
   SidebarContent,
   SidebarGroup,
@@ -108,7 +109,7 @@ const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
 
 function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   const Icon = SETTINGS_SECTION_ICONS[to];
-  return <Icon className="size-4 h-5 shrink-0 text-(--sidebar-icon-color)" />;
+  return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
@@ -337,7 +338,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       tabIndex={-1}
                       size="sm"
                       isActive={index === activeResultIndex}
-                      className="h-auto min-h-10 items-start"
+                      className="h-auto min-h-10"
                       onMouseMove={(event) => {
                         noteHoveredRow(event.currentTarget);
                         setActiveResultIndex(index);
@@ -345,15 +346,19 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       onPointerEnter={() => preloadSection(item.to)}
                       onClick={() => handleSearchResultClick(item)}
                     >
-                      <SettingsSectionIcon to={item.to} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-sidebar-foreground">
-                          {m(item.title)}
-                        </span>
-                        <span className="block truncate text-2xs text-sidebar-muted-foreground">
-                          {m(SETTINGS_SECTION_LABELS[item.to])}
-                        </span>
-                      </span>
+                      <PickerRowContent
+                        icon={<SettingsSectionIcon to={item.to} />}
+                        title={
+                          <span className="truncate text-sm font-medium text-sidebar-foreground">
+                            {m(item.title)}
+                          </span>
+                        }
+                        description={
+                          <span className="truncate text-2xs text-sidebar-muted-foreground">
+                            {m(SETTINGS_SECTION_LABELS[item.to])}
+                          </span>
+                        }
+                      />
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}

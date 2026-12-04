@@ -14,7 +14,7 @@ import {
   isAbsolutePath,
   isNetworkPath,
   isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
+  normalizeFileMetadataPath,
 } from "@onicode/shared/path";
 import { safeDecodeURIComponent } from "@onicode/shared/markdownLinks";
 import { useContext } from "react";
@@ -33,7 +33,7 @@ export function getFileMetadataQueryAtom(
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
   const hostPath = literal ? path : splitFilePathPosition(path).path;
-  const targetPath = normalizeProjectPathForComparison(
+  const targetPath = normalizeFileMetadataPath(
     uri
       ? safeDecodeURIComponent(uri.path)
       : hostPath.startsWith("~/") || !cwd

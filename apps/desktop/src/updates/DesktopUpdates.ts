@@ -499,7 +499,10 @@ export const make = Effect.gen(function* () {
       return false;
     }
 
-    if (!(yield* tryStartUpdateAction("check"))) return false;
+    if (!(yield* tryStartUpdateAction("check"))) {
+      yield* logUpdaterInfo("skipping update check while another update action runs", { reason });
+      return false;
+    }
 
     return yield* Effect.gen(function* () {
       // An offer stays on screen while re-checking, so finding it again changes nothing.
@@ -518,7 +521,10 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
-              reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+              // A failed check does not withdraw the offer an earlier check found.
+              current.status === "available"
+                ? { ...current, checkedAt: failedAt }
+                : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,
@@ -1025,7 +1031,7 @@ export const make = Effect.gen(function* () {
       nextPollAtRef,
       (yield* nowMs) + (failed ? AUTO_UPDATE_RETRY_INTERVAL_MS : AUTO_UPDATE_POLL_INTERVAL_MS),
     );
-    yield* downloadFoundUpdate;
+    if (!failed) yield* downloadFoundUpdate;
   });
 
   const reportPollerFailure = (poller: "startup" | "poll") => (cause: Cause.Cause<unknown>) => {

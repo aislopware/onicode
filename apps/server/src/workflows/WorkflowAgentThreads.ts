@@ -116,7 +116,7 @@ const make = Effect.gen(function* () {
           Effect.catch((error) =>
             Effect.logWarning("Could not link a workflow agent's thread to its issue", {
               threadId,
-              reason: error.message,
+              cause: error,
             }),
           ),
         );

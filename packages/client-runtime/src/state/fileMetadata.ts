@@ -7,7 +7,7 @@ import {
   type ThreadId,
   WS_METHODS,
 } from "@onicode/contracts";
-import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@onicode/shared/path";
+import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@onicode/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -87,9 +87,9 @@ export function createFileMetadataAtoms<R, E>(
     Atom.make(0).pipe(Atom.withLabel(`file-metadata-revision:${key}`)),
   );
   const revision = (environmentId: EnvironmentId, path: string) =>
-    revisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(path)]));
+    revisions(JSON.stringify([environmentId, normalizeFileMetadataPath(path)]));
   const knownEntry = (session: RpcSession, path: string, now: number) => {
-    const key = normalizeProjectPathForComparison(path);
+    const key = normalizeFileMetadataPath(path);
     const cached = cache.get(session)?.get(key);
     return cached && cached.expires > now ? cached : undefined;
   };
@@ -105,7 +105,7 @@ export function createFileMetadataAtoms<R, E>(
       entries = new Map();
       cache.set(session, entries);
     }
-    const key = normalizeProjectPathForComparison(path);
+    const key = normalizeFileMetadataPath(path);
     entries.delete(key);
     const entry = { value, expires: now + METADATA_STALE_TIME_MS };
     entries.set(key, entry);
@@ -260,7 +260,7 @@ export function createFileMetadataAtoms<R, E>(
     refreshMissing(
       metadataFamily({
         ...target,
-        input: { ...target.input, path: normalizeProjectPathForComparison(target.input.path) },
+        input: { ...target.input, path: normalizeFileMetadataPath(target.input.path) },
       }),
     );
 
@@ -297,7 +297,7 @@ export function createFileMetadataAtoms<R, E>(
     const environmentId = supervisor.target.environmentId;
     for (const entry of entries) {
       const path = resolveWorkspaceFilePath(entry.path, cwd);
-      const key = normalizeProjectPathForComparison(path);
+      const key = normalizeFileMetadataPath(path);
       const stored = storedEntries(session.value, key);
       const stale = stored.some(({ entry: previous }) => previous.value?.kind !== entry.kind);
       // A stat sent before this listing may still answer with the old kind.
@@ -320,11 +320,11 @@ export function createFileMetadataAtoms<R, E>(
     const session = yield* SubscriptionRef.get(supervisor.session);
     if (session._tag === "Some") {
       invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
-      const key = normalizeProjectPathForComparison(path);
+      const key = normalizeFileMetadataPath(path);
       for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
       cache.get(session.value)?.delete(key);
       for (const thread of retainedThreads.values())
-        thread.sessions.get(session.value)?.delete(normalizeProjectPathForComparison(path));
+        thread.sessions.get(session.value)?.delete(normalizeFileMetadataPath(path));
     }
   });
 
@@ -341,7 +341,7 @@ export function createFileMetadataAtoms<R, E>(
     if (isCurrent && !isCurrent(session.value)) return;
     const previous = knownEntry(session.value, path, now)?.value;
     // A stat sent before this read may answer with an older size.
-    const key = normalizeProjectPathForComparison(path);
+    const key = normalizeFileMetadataPath(path);
     for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
     // Only a kind change refreshes mounted readers: a read's size may be older than a stat's.
     const kindChanged = storedEntries(session.value, key).some(

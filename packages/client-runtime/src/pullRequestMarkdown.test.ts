@@ -292,6 +292,7 @@ describe("pull request body segmentation", () => {
     ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
     ["BOM before example", "\uFEFF\t~~~", ""],
     ["BOM before a large example", `\uFEFF\t~~~\n\t${"a".repeat(17_000)}`, ""],
+    ["BOM before closed fence", "\uFEFF```\nhttps://example.com/inside.mp4\n```", ""],
     ["a long setext heading", `${"a".repeat(17_000)}\n===\n\t~~~`, ""],
     ["a long closed HTML comment", `<!--\n${"a".repeat(17_000)}\n-->\n\t~~~`, ""],
     ["long description before example", `${"Release notes.\n\n".repeat(1100)}\t~~~`, ""],

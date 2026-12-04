@@ -515,19 +515,24 @@ function splitBodyAt(
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
+    // A UTF-8 BOM at the start of the body is ignored by Markdown parsers, so syntax on line 0
+    // (fences, lists, indented code, comments, bare media) matches after it while keeping `line`
+    // intact for segment offsets.
+    const scanLine =
+      index === 0 && baseOffset === 0 && line.startsWith("\uFEFF") ? line.slice(1) : line;
     if (markdown.length === 0) markdownStart = lineStart;
     if (openComment !== null) {
       openComment =
-        openComment === "inline" && line.trim().length === 0
+        openComment === "inline" && scanLine.trim().length === 0
           ? null
-          : commentAfter(line, openComment);
+          : commentAfter(scanLine, openComment);
       markdown.push(line);
       continue;
     }
-    const indent = indentColumns(line);
-    const blank = line.trim().length === 0;
+    const indent = indentColumns(scanLine);
+    const blank = scanLine.trim().length === 0;
     if (openFence !== null && !blank && indent < openFence.indent) openFence = null;
-    const fenceMatch = FENCE_PATTERN.exec(line);
+    const fenceMatch = FENCE_PATTERN.exec(scanLine);
     // Only a list starting at 1 can interrupt a paragraph, so `2. ~~~` there is prose.
     const ordered = openFence === null ? /^\d+/u.exec(fenceMatch?.[1] ?? "")?.[0] : undefined;
     if (
@@ -540,7 +545,7 @@ function splitBodyAt(
     }
     if (openFence === null && !blank) {
       while (indent < (listItems.at(-1) ?? 0)) listItems.pop();
-      const item = THEMATIC_BREAK_PATTERN.test(line) ? null : LIST_ITEM_PATTERN.exec(line);
+      const item = THEMATIC_BREAK_PATTERN.test(scanLine) ? null : LIST_ITEM_PATTERN.exec(scanLine);
       if (item !== null && indent - (listItems.at(-1) ?? 0) <= 3) {
         listItems.push(indent + item[1]!.length + (item[2]!.length > 4 ? 1 : item[2]!.length));
       }
@@ -580,19 +585,19 @@ function splitBodyAt(
         continue;
       }
     }
-    if (INDENTED_CODE_PATTERN.test(line)) {
+    if (INDENTED_CODE_PATTERN.test(scanLine)) {
       markdown.push(line);
       continue;
     }
-    if (line.includes("<!--")) {
-      openComment = commentAfter(line, null);
-      if (openComment !== null || HTML_COMMENT_START_PATTERN.test(line)) {
+    if (scanLine.includes("<!--")) {
+      openComment = commentAfter(scanLine, null);
+      if (openComment !== null || HTML_COMMENT_START_PATTERN.test(scanLine)) {
         markdown.push(line);
         continue;
       }
     }
 
-    if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
+    if (index > tableScannedThrough && TABLE_START_PATTERN.test(scanLine)) {
       const table = mediaTableAt(lines, index, lineStart, isDefined);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
@@ -603,14 +608,14 @@ function splitBodyAt(
       }
     }
 
-    const bareAttachment = attachmentFromLine(line, isDefined);
+    const bareAttachment = attachmentFromLine(scanLine, isDefined);
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
       continue;
     }
 
-    if (!STANDALONE_VIDEO_TAG_PATTERN.test(line)) {
+    if (!STANDALONE_VIDEO_TAG_PATTERN.test(scanLine)) {
       markdown.push(line);
       continue;
     }
