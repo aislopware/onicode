@@ -793,7 +793,7 @@ describe("DesktopUpdates", () => {
   });
 
   it.effect("installs the retained download when a stale feed offers an older release", () => {
-    let published = "1.2.5";
+    let published: string | null = "1.2.5";
     let installedVersion: string | null | undefined;
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
@@ -864,6 +864,68 @@ describe("DesktopUpdates", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
+
+  it.effect.each([
+    { name: "same version", republished: "1.2.5", checkFails: false, recovers: true },
+    { name: "older offer", republished: "1.2.4", checkFails: false, recovers: false },
+    { name: "failed check", republished: "1.2.4", checkFails: true, recovers: false },
+    { name: "no offer", republished: null, checkFails: false, recovers: false },
+  ])("recovers a deleted update download only at its version ($name)", (row) => {
+    const preparedFile = "/cache/pending/Onicode-1.2.5-arm64.zip";
+    let published: string | null = "1.2.5";
+    let downloadedVersion: string | null = null;
+    let installedVersion: string | null = null;
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        row.checkFails && published !== "1.2.5"
+          ? Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: null,
+                cause: null,
+              }),
+            )
+          : Effect.sync(() =>
+              published === null
+                ? harness.emit("update-not-available")
+                : harness.emit("update-available", { version: published }),
+            ),
+      ),
+      // A failed check leaves electron-updater downloading whatever the feed now serves.
+      downloadUpdate: Effect.sync(() => {
+        const file = `/cache/pending/Onicode-${published}-arm64.zip`;
+        harness.deletedFiles.delete(file);
+        downloadedVersion = published;
+        harness.emit("update-downloaded", { version: published, downloadedFile: file });
+      }),
+      quitAndInstall: Effect.sync(() => {
+        installedVersion = downloadedVersion;
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("poll");
+        yield* updates.download;
+        yield* flushCallbacks;
+
+        harness.deletedFiles.add(preparedFile);
+        published = row.republished;
+        const result = yield* updates.installPrepared("1.2.5");
+        if (row.recovers) {
+          assert.isTrue(result.accepted);
+          assert.equal(harness.downloadCount(), 2);
+          assert.equal(installedVersion, "1.2.5");
+        } else {
+          assert.isTrue(result.failed);
+          assert.equal(harness.downloadCount(), 1);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.equal((yield* updates.getState).errorContext, "download");
+        }
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect("keeps a download whose loss was checked while a check started", () => {
     const downloadedFile = "/cache/pending/Onicode-1.2.4-arm64.zip";
