@@ -6751,3 +6751,4 @@ cc5bc75389	take	kept stronger Onicode useLocalDispatchState and test; applied Ch
 e95e4a9a0c	take	kept stronger Onicode item.changes.length === 1 in toolCallDiff.ts; took truncated multi-file header strip and test
 4905a43a3c	take	clean port keeping Onicode awaitLaunchWorktree untouched
 c45cc63853	take	adapted onicode/no-unreasoned-state-sync, router:false comments, and scenario ONICODE_HOME/onicode
+d76b2d7660	take	reused existing createdSession in claudeQueryLeftNoSession, added live-context guards in reuseLive/openQuery/firstInit preserving installedAtInit and background work checks, and kept openedOptions in test
