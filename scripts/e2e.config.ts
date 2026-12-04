@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { createChangedScenarioPriorityFilter } from "./lib/scenario-shards.ts";
 import { DesktopStack, evaluateInMain, RESET_WINDOW } from "./scenarios/desktop-main.ts";
 import { createUserdataResetter } from "./scenarios/reset-userdata.ts";
 
@@ -182,6 +183,7 @@ const config: E2EConfig = {
   video: "on",
   trace: "on",
   reporters: ["list", "markdown"],
+  filters: [createChangedScenarioPriorityFilter()],
 };
 
 export default config;

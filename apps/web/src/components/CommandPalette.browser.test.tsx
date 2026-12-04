@@ -1,5 +1,6 @@
 import { threadKey } from "@onicode/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
+import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -385,5 +386,66 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
+  });
+
+  it("runs the live query's match instead of a stale top row when Enter lands before deferred filtering catches up", async () => {
+    setup({ projects: [makeProject("Acme")] });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const input = page.getByPlaceholder("Search commands, projects, and threads…");
+    await expect.element(input).toHaveFocus();
+    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
+
+    const inputEl = input.element() as HTMLInputElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    expect(setNativeValue).toBeDefined();
+
+    await act(() => {
+      flushSync(() => {
+        setNativeValue!.call(inputEl, "Open settings");
+        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      inputEl.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings"));
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+  });
+
+  it("does not run a stale top row when Enter lands on a non-matching query before deferred filtering catches up", async () => {
+    setup({ projects: [makeProject("Acme")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const input = page.getByPlaceholder("Search commands, projects, and threads…");
+    await expect.element(input).toHaveFocus();
+    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
+
+    const inputEl = input.element() as HTMLInputElement;
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    expect(setNativeValue).toBeDefined();
+
+    await act(() => {
+      flushSync(() => {
+        setNativeValue!.call(inputEl, "zzz-no-such-command");
+        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      inputEl.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+    expect(useCommandPaletteStore.getState().open).toBe(true);
+    await expect.element(input).toHaveValue("zzz-no-such-command");
   });
 });

@@ -1302,10 +1302,10 @@ describe("open file in preview browser", () => {
       });
     };
     await using screen = await render(page("first"));
-    const frame = () => screen.container.querySelector("iframe")?.getAttribute("src");
-    await vi.waitFor(() => expect(frame()).toBe("about:blank#first"));
+    const frame = screen.getByTitle("page.html").last();
+    await expect.element(frame).toHaveAttribute("src", "about:blank#first");
     await screen.rerender(page("second"));
-    await vi.waitFor(() => expect(frame()).toBe("about:blank#second"));
+    await expect.element(frame).toHaveAttribute("src", "about:blank#second");
   });
 
   it("loads the page signed for the new checkout when a host page stays open", async () => {
@@ -1319,10 +1319,10 @@ describe("open file in preview browser", () => {
       return filePreview("/tmp/page.html", null, threadRef, null, threadRef, cwd);
     };
     await using screen = await render(page("/workspace"));
-    const frame = () => screen.container.querySelector("iframe")?.getAttribute("src");
-    await vi.waitFor(() => expect(frame()).toBe("about:blank#/workspace"));
+    const frame = screen.getByTitle("/tmp/page.html").last();
+    await expect.element(frame).toHaveAttribute("src", "about:blank#/workspace");
     await screen.rerender(page("/worktree"));
-    await vi.waitFor(() => expect(frame()).toBe("about:blank#/worktree"));
+    await expect.element(frame).toHaveAttribute("src", "about:blank#/worktree");
   });
 });
 
@@ -1374,13 +1374,17 @@ describe("workspace browser preview refresh", () => {
     };
 
     await using screen = await render(filePreview(relativePath, workspaceMutationId));
-    const shownIframeSrc = () =>
-      screen.container.querySelector('iframe:not([aria-hidden="true"])')?.getAttribute("src");
-    await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v1Url)).toBe(true));
+    // FileDocument keeps the shown frame last while a refreshed revision loads beneath it.
+    const shownIframe = screen.getByTitle(relativePath).last();
+    const startsWith = (prefix: string) =>
+      expect.stringMatching(new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    await expect.element(shownIframe).toHaveAttribute("src", startsWith(v1Url));
+    await expect.element(shownIframe).not.toHaveAttribute("aria-hidden", "true");
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
 
-    await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
+    await expect.element(shownIframe).toHaveAttribute("src", startsWith(v2Url));
+    await expect.element(shownIframe).not.toHaveAttribute("aria-hidden", "true");
     expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
     if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
     else expect(state.fileRefresh).toHaveBeenCalledOnce();
