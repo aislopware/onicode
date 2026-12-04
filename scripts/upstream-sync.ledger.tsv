@@ -6520,3 +6520,4 @@ e915e31bcf	take	test(server): the non-interactive status test no longer runs the
 88df74df7a	take	renumbered upstream 127_ScheduledRunPromptIndex to 139_ScheduledRunPromptIndex across Migrations.ts and reconcileV2PreviewMigration.test.ts
 27c6c1ef33	take	kept _oni/empty sentinel, adapted scenario to inline radiogroup picker + subscribeServerConfig devReplay waits
 85b38005d9	take	kept 'an Onicode-owned' Antigravity test title alongside interrupted install lock test
+39d3eaa0bd	take	kept ~/icons and formatAttachmentSize arg order in EpubViewer
