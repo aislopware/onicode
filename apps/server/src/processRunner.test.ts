@@ -4,6 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -840,6 +841,8 @@ describe("ProcessRunner.layer", () => {
   );
 
   // A host-wide /tmp cleanup can delete the helper's socket directory while the server runs.
+  // Onicode's ProcessLauncher passes stdio over IPC rather than a socket directory, so exercise
+  // Effect's patched proxy process directly.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "keeps launching commands after the helper's socket directory is deleted",
     () =>
@@ -849,7 +852,9 @@ describe("ProcessRunner.layer", () => {
         vi.stubEnv("TMPDIR", tmpdir);
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
         const runner = Context.get(
-          yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
+          yield* Layer.build(
+            ProcessRunner.layer.pipe(Layer.provide(NodeChildProcessSpawner.layerProxyProcess())),
+          ),
           ProcessRunner.ProcessRunner,
         );
         const parentPid = runner

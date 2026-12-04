@@ -47,9 +47,18 @@ const harness = Effect.gen(function* () {
     ): Stream.Stream<Uint8Array, HttpClientError.HttpClientError> =>
       Stream.fail(transportFailure(request)),
   };
+  const statuses = {
+    current: undefined as
+      | ((request: HttpClientRequest.HttpClientRequest) => number | undefined)
+      | undefined,
+  };
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
+      const overrideStatus = statuses.current?.(request);
+      if (overrideStatus !== undefined) {
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: overrideStatus }));
+      }
       const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
       const resumed = from > 0;
@@ -84,6 +93,7 @@ const harness = Effect.gen(function* () {
     fs,
     requests,
     bodies,
+    statuses,
     transportFailure,
     store,
     openStore,
@@ -282,4 +292,67 @@ it.effect("installs from a Hugging Face cache copy instead of downloading", () =
     expect(yield* store.linkedFrom(h.model)).toBe(cached);
     expect(h.requests).toHaveLength(0);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("discards an oversized partial file and restarts cleanly from byte 0", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    yield* h.fs.writeFile(`${h.stale}.part`, new Uint8Array(bytes.length + 16));
+    h.bodies.current = () => Stream.succeed(bytes);
+
+    const installed = yield* h.store.download(h.model);
+    expect(installed).toBe(h.stale);
+    expect(h.requests.map((request) => request.headers["range"])).toEqual([undefined]);
+    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect(
+  "discards partial file on HTTP 416, restarts once from byte 0, and avoids infinite 416 loops",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      yield* h.fs.writeFile(`${h.stale}.part`, bytes.subarray(0, SPLIT));
+      h.statuses.current = (request) => (request.headers["range"] ? 416 : undefined);
+      h.bodies.current = () => Stream.succeed(bytes);
+
+      const installed = yield* h.store.download(h.model);
+      expect(installed).toBe(h.stale);
+      expect(h.requests.map((request) => request.headers["range"])).toEqual([
+        `bytes=${SPLIT}-`,
+        undefined,
+      ]);
+      expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
+
+      // If a server drops mid-stream and keeps answering 416 on resume, fail cleanly and drop .part.
+      yield* h.store.remove(h.model);
+      yield* h.fs.writeFile(`${h.stale}.part`, bytes.subarray(0, SPLIT));
+      h.bodies.current = (request) =>
+        Stream.concat(
+          Stream.succeed(bytes.subarray(0, SPLIT)),
+          Stream.fail(h.transportFailure(request)),
+        );
+      const beforeLoop = h.requests.length;
+      const repeated = yield* Effect.result(h.store.download(h.model));
+      expect(repeated).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: "status", status: 416 },
+      });
+      expect(h.requests.slice(beforeLoop).map((request) => request.headers["range"])).toEqual([
+        `bytes=${SPLIT}-`,
+        undefined,
+        `bytes=${SPLIT}-`,
+      ]);
+      expect(yield* h.fs.exists(`${h.stale}.part`)).toBe(false);
+
+      // Non-416 HTTP error statuses still keep partial bytes for a later retry.
+      yield* h.fs.writeFile(`${h.stale}.part`, bytes.subarray(0, SPLIT));
+      h.statuses.current = () => 503;
+      const unavailable = yield* Effect.result(h.store.download(h.model));
+      expect(unavailable).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: "status", status: 503 },
+      });
+      expect(yield* h.fs.exists(`${h.stale}.part`)).toBe(true);
+    }).pipe(Effect.provide(dependencies)),
 );

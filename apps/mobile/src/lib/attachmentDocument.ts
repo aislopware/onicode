@@ -21,8 +21,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 
 import type { FileBackedComposerAttachment } from "./composerImages";
+import { isAudioSupportedOnPlatform } from "./filePreview";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
 import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
@@ -108,10 +110,14 @@ export function useAttachmentDocument(input: {
 }) {
   const resolve = useMessages();
   // EPUB is the one rich document mobile renders itself; a sent one needs its environment's URL.
-  const kind =
+  const baseKind =
     (input.attachment || input.environmentId) && filePreviewKind(input) === "epub"
       ? "epub"
       : filePreviewKind(input, { richDocuments: false });
+  const kind =
+    baseKind === "audio" && !isAudioSupportedOnPlatform(input, Platform.OS)
+      ? "unsupported"
+      : baseKind;
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts

@@ -35,7 +35,8 @@ import {
   pullRequestWatchStartsFor,
   trackPullRequestWatchStart,
 } from "@onicode/client-runtime/state/pull-requests";
-import { memo, useContext, useState } from "react";
+import type { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { memo, useContext, useRef, useState } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
@@ -140,6 +141,7 @@ function LinkRowImpl({
   const openPrLink = useOpenPrLink(threadRef);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const menuActionsRef = useRef<MenuPrimitive.Root.Actions | null>(null);
   const menuAnchor = menuPosition
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
@@ -346,6 +348,7 @@ function LinkRowImpl({
       >
         <span aria-hidden className="absolute inset-0 bg-accent/60" />
         <Menu
+          actionsRef={menuActionsRef}
           open={menuOpen}
           onOpenChange={(open) => {
             setMenuOpen(open);
@@ -392,7 +395,14 @@ function LinkRowImpl({
                 {watching ? gt`Stop watching` : gt`Watch for changes`}
               </MenuItem>
             ) : null}
-            <MenuItem onClick={() => onUnlink(link)}>
+            <MenuItem
+              onClick={() => {
+                // Unmount the portalled menu in the same commit as its close so focus returns to
+                // this row before an unlink response removes the row and its trigger together.
+                menuActionsRef.current?.unmount();
+                onUnlink(link);
+              }}
+            >
               <PullRequestGlyph.unlink className="size-3.5" />
               {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
             </MenuItem>

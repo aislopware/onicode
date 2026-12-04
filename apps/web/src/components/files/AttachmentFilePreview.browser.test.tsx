@@ -3845,3 +3845,29 @@ it("offers to save audio the browser cannot decode instead of a player that alwa
   await expect.element(screen.getByText("No preview for this file")).toBeVisible();
   expect(screen.container.querySelector("audio")).toBeNull();
 });
+
+it("plays audio attachments with non-canonical playable MIME types and still blocks declared AIFF", async () => {
+  const m4a = new Blob([new Uint8Array(12)], { type: "audio/mp4a-latm" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="voice.m4a"
+      mimeType="audio/mp4a-latm"
+      sizeBytes={m4a.size}
+      file={m4a}
+    />,
+  );
+  await expect.element(screen.getByLabelText("voice.m4a")).toBeVisible();
+  expect(screen.container.querySelector("audio")).not.toBeNull();
+
+  const misnamedAiff = new Blob([new Uint8Array(12)], { type: "audio/aiff" });
+  await screen.rerender(
+    <AttachmentFilePreview
+      name="misnamed.mp3"
+      mimeType="audio/aiff"
+      sizeBytes={misnamedAiff.size}
+      file={misnamedAiff}
+    />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.container.querySelector("audio")).toBeNull();
+});

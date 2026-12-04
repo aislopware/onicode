@@ -2956,6 +2956,34 @@ describe("MessagesTimeline attachments", () => {
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
   });
 
+  it("renders an unplayable user audio attachment as a file chip instead of a timeline player", async () => {
+    const props = baseProps();
+    await using screen = await renderTimeline(
+      [
+        message(
+          "Please transcribe this.",
+          {
+            role: "user",
+            attachments: [
+              {
+                type: "file",
+                id: "attachment-aiff",
+                name: "speech.aiff",
+                mimeType: "audio/aiff",
+                sizeBytes: 128,
+              },
+            ],
+          },
+          "aiff-user-msg",
+        ),
+      ],
+      props,
+    );
+    await expect.element(screen.getByText("speech.aiff")).toBeVisible();
+    expect(screen.container.querySelector("audio")).toBeNull();
+    expect(screen.container.querySelector('[aria-label="Loading speech.aiff"]')).toBeNull();
+  });
+
   it("opens a viewed image as a gallery of the images beside it", async () => {
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
