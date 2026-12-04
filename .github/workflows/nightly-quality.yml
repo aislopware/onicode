@@ -1,0 +1,131 @@
+name: Nightly Quality
+
+# 100% Linux nightly verification for extended behavioral oracles, high-iteration parser fuzzing,
+# and `@tanstack/oracles` mutation gap reporting. Runs after `ci.yml` (`17 19 * * *`) and
+# `scenarios.yml` (`15 20 * * *`) without touching any macOS runner or blocking PR merges.
+on:
+  schedule:
+    - cron: "45 20 * * *"
+  workflow_dispatch:
+    inputs:
+      oracle_runs_multiplier:
+        description: "Multiplier applied to @tanstack/oracles fast-check run budgets (positive integer)."
+        type: string
+        default: "5"
+      fuzz_iterations:
+        description: "Iterations per deterministic parser fuzz target (positive integer)."
+        type: string
+        default: "10000"
+      fuzz_seed:
+        description: "Optional integer seed for parser fuzzing and oracle-gaps (defaults to UTC YYYYMMDD)."
+        type: string
+        default: ""
+      run_oracle_gaps:
+        description: "Run @tanstack/oracles mutation gap verification and publish the kill-rate table."
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-quality-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Extended Oracles & Parser Fuzzing
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Resolve quality parameters
+        id: params
+        env:
+          INPUT_ORACLE_MULTIPLIER: ${{ inputs.oracle_runs_multiplier }}
+          INPUT_FUZZ_ITERATIONS: ${{ inputs.fuzz_iterations }}
+          INPUT_FUZZ_SEED: ${{ inputs.fuzz_seed }}
+        run: |
+          set -euo pipefail
+          oracle_multiplier="${INPUT_ORACLE_MULTIPLIER:-5}"
+          fuzz_iterations="${INPUT_FUZZ_ITERATIONS:-10000}"
+          fuzz_seed="${INPUT_FUZZ_SEED:-$(date -u +%Y%m%d)}"
+
+          if [[ ! "$oracle_multiplier" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid oracle_runs_multiplier: $oracle_multiplier (expected positive integer)" >&2
+            exit 1
+          fi
+          if [[ ! "$fuzz_iterations" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid fuzz_iterations: $fuzz_iterations (expected positive integer)" >&2
+            exit 1
+          fi
+          if [[ ! "$fuzz_seed" =~ ^[0-9]+$ ]]; then
+            echo "Invalid fuzz_seed: $fuzz_seed (expected non-negative integer)" >&2
+            exit 1
+          fi
+
+          {
+            echo "oracle_runs_multiplier=$oracle_multiplier"
+            echo "fuzz_iterations=$fuzz_iterations"
+            echo "fuzz_seed=$fuzz_seed"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Nightly Quality Run"
+            echo ""
+            echo "- \`ORACLE_RUNS_MULTIPLIER=$oracle_multiplier\` (\`vp run test:oracles\`)"
+            echo "- \`FUZZ_ITERATIONS=$fuzz_iterations\`, \`FUZZ_SEED=$fuzz_seed\` (\`vp run test:fuzz\`)"
+            echo "- Repro locally: \`FUZZ_SEED=$fuzz_seed FUZZ_ITERATIONS=$fuzz_iterations vp run test:fuzz\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run extended behavioral oracles
+        env:
+          ORACLE_RUNS_MULTIPLIER: ${{ steps.params.outputs.oracle_runs_multiplier }}
+        run: vp run test:oracles
+
+      - name: Run extended parser fuzz corpus
+        env:
+          FUZZ_ITERATIONS: ${{ steps.params.outputs.fuzz_iterations }}
+          FUZZ_SEED: ${{ steps.params.outputs.fuzz_seed }}
+        run: vp run test:fuzz
+
+      - name: Verify oracle mutation coverage
+        if: ${{ github.event_name == 'schedule' || inputs.run_oracle_gaps }}
+        env:
+          SEED: ${{ steps.params.outputs.fuzz_seed }}
+        run: vp run oracles:gaps --seed "$SEED"
+
+  report_nightly:
+    name: Report nightly quality failure
+    needs: quality
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the nightly quality failure issue
+        run: |
+          title="Nightly quality suite failed"
+          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          body="The nightly extended oracles / parser fuzzing run on main failed: $RUN_URL."
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

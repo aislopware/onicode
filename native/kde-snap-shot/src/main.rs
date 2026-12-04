@@ -557,4 +557,48 @@ mod tests {
             assert!(rgba(&[0; 4], width, height, stride, format).is_err());
         }
     }
+
+    #[test]
+    fn fuzz_rgba_and_capture_title_enforce_bounds_without_panicking() {
+        let mut state = 0x2026_1204_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+
+        let boundary_dims = [0_usize, 1, 2, 7, 16, usize::MAX / 4, usize::MAX];
+        for _ in 0..512 {
+            let width = boundary_dims[(next() as usize) % boundary_dims.len()];
+            let height = boundary_dims[(next() as usize) % boundary_dims.len()];
+            let stride = match next() % 4 {
+                0 => 0,
+                1 => width.saturating_mul(4),
+                2 => width.saturating_mul(4).saturating_add(8),
+                _ => (next() as usize) % 128,
+            };
+            let format = (next() as usize) % 32;
+            let raw_len = (next() as usize) % 512;
+            let raw: Vec<u8> = (0..raw_len).map(|_| (next() & 0xff) as u8).collect();
+            if let Ok(decoded) = rgba(&raw, width, height, stride, format) {
+                assert_eq!(decoded.len(), width * height * 4);
+            }
+        }
+
+        for title in [
+            "",
+            "⠋",
+            "⠋ ",
+            "⠋ Building",
+            "⠙   Running tests",
+            "Onicode 🚀",
+            "⠹\tTab title",
+        ] {
+            let once = capture_title(title);
+            let twice = capture_title(once);
+            assert_eq!(once, twice);
+            assert!(once.len() <= title.len());
+        }
+    }
 }
