@@ -28,7 +28,11 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const cwd = await onicode.project("demo", { "startup.mjs": PROBE });
-    const thread = await onicode.thread({ project: cwd, title: "Startup prompt", messages: ["hello"] });
+    const thread = await onicode.thread({
+      project: cwd,
+      title: "Startup prompt",
+      messages: ["hello"],
+    });
     const withFs = <A, E>(use: (fs: FileSystem.FileSystem) => Effect.Effect<A, E>) =>
       runPromise(Effect.flatMap(FileSystem.FileSystem, use));
     const read = (file: string) =>
@@ -91,7 +95,7 @@ test(
       return null;
     });
 
-    const mac = process.platform === "darwin";
+    const mac = await browser.evaluate(() => /mac/i.test(navigator.platform));
     try {
       await browser.evaluate(
         (text) => {
