@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownFileLinkParentSuffixes, resolveMarkdownLinkPresentation } from "./markdownLinks";
+import {
+  markdownFileLinkParentSuffixes,
+  resolveMarkdownFileIcon,
+  resolveMarkdownLinkPresentation,
+} from "./markdownLinks";
+
+describe("resolveMarkdownFileIcon", () => {
+  it.each(["constructor", "/tmp/main.constructor"])("uses the generic file icon for %s", (path) => {
+    expect(resolveMarkdownFileIcon(path)).toBe("default");
+  });
+});
 
 describe("resolveMarkdownLinkPresentation", () => {
   it("opens relative directory links as workspace paths", () => {

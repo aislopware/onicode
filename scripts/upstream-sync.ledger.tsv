@@ -6406,3 +6406,4 @@ e59f9db983	skip	depends on upstream npmReleaseAtom and multi-channel tracks abse
 faef9d96b1	take	adapted: preserved IMAGE_SIGNATURE_BYTES import in AntigravityAcpSupport.test.ts and prose style in docs/user/providers-antigravity.md
 20c86ce416	take	fix(server): let workflows open signal waits with an infinite timeout (#47973)
 e8885753e8	take	fix(usage): preserve trailing spaces in transcript source identity (#47971)
+cb0c1aa13d	take	fix(mobile): show the generic file icon for filenames ending in .constructor (#47976)
