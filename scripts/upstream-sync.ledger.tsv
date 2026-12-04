@@ -6763,3 +6763,4 @@ d76b2d7660	take	reused existing createdSession in claudeQueryLeftNoSession, adde
 ba9e26c7f4	take	hoisted stackTooltip and added aria-description while preserving ACTIONS[action].numbered(entry.number) and holdSendForWorkspaceDefault import
 0faba7560d	take	clean verbatim port
 b77fb7ebac	take	renumbered migration 128->140 with COALESCE(restart/usageLimit/manualContinuationOfRunId) index and ORDER BY ordinal DESC matching Onicode latestContinuation, preserved waitForThread extras
+224e44ec23	take	Rewrote t3code/no-unreasoned-state-sync to onicode/no-unreasoned-state-sync and resolved TooltipProvider import conflict in MessagesTimeline.browser.test.tsx.
