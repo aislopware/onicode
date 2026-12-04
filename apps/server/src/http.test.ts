@@ -275,9 +275,11 @@ describe("API CORS", () => {
           headers: {
             origin: "https://client.example",
             "access-control-request-method": "GET",
-            "access-control-request-headers": [ORCHESTRATION_PROTOCOL_HEADER, "authorization"].join(
-              ", ",
-            ),
+            "access-control-request-headers": [
+              ORCHESTRATION_PROTOCOL_HEADER,
+              "authorization",
+              "range",
+            ].join(", "),
           },
         }),
       );
@@ -291,6 +293,21 @@ describe("API CORS", () => {
       );
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
+      expect(allowedHeaders.has("range")).toBe(true);
+
+      const get = await handler(
+        new Request("https://backend.example/api/environment", {
+          method: "GET",
+          headers: { origin: "https://client.example" },
+        }),
+      );
+      const exposedHeaders = new Set(
+        (get.headers.get("access-control-expose-headers") ?? "")
+          .split(",")
+          .map((header) => header.trim().toLowerCase()),
+      );
+      expect(exposedHeaders.has("accept-ranges")).toBe(true);
+      expect(exposedHeaders.has("content-range")).toBe(true);
 
       // Desktop strips its Origin on requests to remote servers.
       for (const method of ["GET", "OPTIONS"]) {

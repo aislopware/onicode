@@ -65,7 +65,12 @@ import {
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
-import { apiCorsAllowedHeaders, apiCorsAllowedMethods, MCP_HTTP_PATH } from "./httpCors.ts";
+import {
+  apiCorsAllowedHeaders,
+  apiCorsAllowedMethods,
+  apiCorsExposedHeaders,
+  MCP_HTTP_PATH,
+} from "./httpCors.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -326,6 +331,7 @@ export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compres
 const apiCors = HttpMiddleware.cors({
   allowedMethods: apiCorsAllowedMethods,
   allowedHeaders: apiCorsAllowedHeaders,
+  exposedHeaders: apiCorsExposedHeaders,
   maxAge: 600,
 });
 // Clients send bearer tokens, never cookies, so any origin may call. MCP is left out: it
