@@ -6420,3 +6420,4 @@ b781223053	take	fix(mobile): strip carriage returns from HTML link and image URL
 983d830407	take	fix(contracts): preserve literal Git repository and worktree paths (#48000)
 50bfbd80cd	take	adapted: preserved Onicode followLink helper and oxlint-disable comment alongside stepPage/stepZoom in PdfViewer.tsx
 5a3372de2e	take	fix(web): keep the Usage chart tooltip on the hovered bucket when the period changes (#48012)
+3fac5b2ad2	take	fix(shared): keep angle brackets literal in sent file mention labels (#47986)
