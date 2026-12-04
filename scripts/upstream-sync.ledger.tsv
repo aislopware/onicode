@@ -6570,3 +6570,4 @@ b361513bf7	take	fix(web): a successful autosave clears the file's earlier save e
 66526def86	take	fix(web): shortened labels keep Indic conjuncts whole (#47882)
 8aeed6b24e	take	fix(web): wait to reopen closed tab while a confirmation dialog is open (#48514)
 c1abdd94c5	take	fix(server): a repeated workflow signal says it was already delivered (#48534) (adapted handlers.test.ts helper call -> lastResult)
+c69357b1d3	take	fix(web): ignore modifier keys on spreadsheet sheet tabs (#48530) (kept Onicode fflate zipFixture instead of JSZip)
