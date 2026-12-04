@@ -6729,3 +6729,4 @@ a4a4332704	take	adapted docx-contents-link-stays-cancelled-after-returning.e2e.t
 207cba75ca	take	adapted for Onicode captureFrame/selectionchange and using disposables
 86eb0c2f93	take	adapted scenario branding and fresh-codex-home/fakeCli cleanup
 4b6e4b425a	take	adapted for Onicode openSibling/IMPLIED_END in wordsHast.ts
+51dfab952c	take	adapted listedFootnote for Onicode scanMarkdown without lineStarts
