@@ -57,8 +57,10 @@ test(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homePath = path.join(ONICODE_HOME, "fresh-codex-home");
+        const previousHomePath = path.join(ONICODE_HOME, "previous-codex-home");
         const binDir = path.join(ONICODE_HOME, "bin");
         yield* fs.remove(homePath, { recursive: true, force: true });
+        yield* fs.remove(previousHomePath, { recursive: true, force: true });
         const binaryPath = writeFakeCli({
           directory: binDir,
           name: "codex-login-demo",
@@ -100,6 +102,24 @@ test(
       } finally {
         await app.screenshot("codex-provider-status-after-terminal-login");
       }
+
+      await runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = path.join(ONICODE_HOME, "fresh-codex-home");
+          yield* fs.rename(home, path.join(ONICODE_HOME, "previous-codex-home"));
+          yield* fs.makeDirectory(home);
+        }),
+      );
+      const status = screen
+        .getByText(/^(?:Authenticated · OpenAI API Key|Not authenticated)$/)
+        .first();
+      try {
+        await expect.soft(status).toHaveText("Not authenticated");
+      } finally {
+        await app.screenshot("codex-provider-status-after-home-replacement");
+      }
     } finally {
       await runPromise(
         Effect.gen(function* () {
@@ -111,6 +131,10 @@ test(
             providerInstanceMutation: { operation: "remove", instanceId },
           });
           yield* fs.remove(homePath, { recursive: true, force: true });
+          yield* fs.remove(path.join(ONICODE_HOME, "previous-codex-home"), {
+            recursive: true,
+            force: true,
+          });
           yield* fs.remove(binaryPath, { force: true });
           yield* fs.remove(path.join(binDir, "codex-login-demo-stub.mjs"), { force: true });
           yield* fs.remove(path.join(binDir, "codex-login-demo-env.json"), { force: true });

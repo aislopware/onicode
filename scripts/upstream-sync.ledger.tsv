@@ -6822,3 +6822,4 @@ cb953d521f	take	Keep ComposerCommandMenu.tsx untouched (Onicode already uses sha
 8e685b0d1e	take	Port sheet-cells.ts/.test.ts verbatim; replace JSZip with fflate zipSync/strToU8 and fix Control+p to ControlOrMeta+p in scenario
 a4c4703215	take	fix(shared): keep footnotes with nonbreaking spaces linked in long Markdown files (#49077)
 8ce78ccf42	take	Preserve font-oni-* and useSystem24HourClock in mobile UsageRouteScreen.tsx; swap 11-locale web key 5fce5b793c892c28 -> 735721dc1728e03f (i18n:check PASS); brand scenario and wrap in nested try/finally restoring English, removing pi/usage-codex providers, and cleaning pi-history/usage-codex dirs pre-setup + finally
+9bc7148fab	take	Use prefix oni-codex-home-swap- in CodexDriver.test.ts; clean up ONICODE_HOME/previous-codex-home before setup and in finally in codex-login-after-missing-home.e2e.ts
