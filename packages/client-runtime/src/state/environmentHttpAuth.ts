@@ -7,9 +7,10 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@onicode/contracts";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { FetchHttpClient, type HttpMethod } from "effect/http";
+import { FetchHttpClient, HttpClientError, type HttpMethod } from "effect/http";
 
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   executeEnvironmentHttpRequest,
@@ -56,6 +57,17 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
   input: Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
 ) => executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
 
+const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
+
+function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boolean {
+  return (
+    error._tag === "RemoteEnvironmentAuthTimeoutError" ||
+    (error._tag === "RemoteEnvironmentAuthFetchError" &&
+      HttpClientError.isHttpClientError(error.cause) &&
+      error.cause.reason._tag === "TransportError")
+  );
+}
+
 /** Sends the request with this client's own credentials on the supervised environment. */
 export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
@@ -101,6 +113,42 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   RemoteEnvironmentRequestError,
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
+  const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
+  const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+  const reportHttpOriginTransportFailure = (failedOrigin: string) => {
+    const checkForSupervisor = (
+      candidate: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+    ) =>
+      candidate.target.environmentId === input.prepared.environmentId &&
+      candidate.checkHttpOrigin !== undefined
+        ? SubscriptionRef.get(candidate.prepared).pipe(
+            Effect.flatMap((current) =>
+              Option.isSome(current) && current.value.httpBaseUrl === failedOrigin
+                ? candidate.checkHttpOrigin!
+                : Effect.void,
+            ),
+          )
+        : Effect.void;
+    if (
+      Option.isSome(supervisor) &&
+      supervisor.value.target.environmentId === input.prepared.environmentId
+    ) {
+      return checkForSupervisor(supervisor.value);
+    }
+    if (Option.isSome(registry) && typeof registry.value.run === "function") {
+      return Effect.forkDetach(
+        registry.value
+          .run(
+            input.prepared.environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(Effect.flatMap(checkForSupervisor)),
+          )
+          .pipe(Effect.timeoutOption(HTTP_ORIGIN_REPORT_TIMEOUT_MS), Effect.ignore),
+        { startImmediately: true },
+      ).pipe(Effect.asVoid);
+    }
+    return Effect.void;
+  };
+
   const httpBaseUrl = input.prepared.httpBaseUrl;
   const requestUrl = input.url(makeEnvironmentHttpApiUrlBuilder(httpBaseUrl)[input.group]);
   const authorization = input.prepared.httpAuthorization;
@@ -110,5 +158,11 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     requestUrl,
     input.timeoutMs,
     withEnvironmentRequestInit(input.requestInit, input.request({ client, headers })),
+  ).pipe(
+    Effect.tapError((error) =>
+      isHttpOriginTransportFailure(error)
+        ? reportHttpOriginTransportFailure(httpBaseUrl)
+        : Effect.void,
+    ),
   );
 });
