@@ -6598,3 +6598,4 @@ dfa94efccf	take	perf(client-runtime): mobile resume replaces a dead socket witho
 e8e282c511	skip	kept Onicode's @onicode/client-runtime/byteSize (Intl.NumberFormat + localized units already wired; apps/web/src/lib/formatBytes.ts absent)
 9719d0ad24	take	fix(web): return focus to background activity controls when the advanced dialog closes (#48593)
 35e77aa5af	take	fix(contracts): preserve literal edge whitespace in browser import profile directories (#48324)
+8f69a9a46d	take	fix(server): provider instances can be named "Cursor" or "Grok" again (#48571)
