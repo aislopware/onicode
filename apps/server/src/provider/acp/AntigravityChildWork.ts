@@ -1622,6 +1622,48 @@ function messageTime(message: ChildMessage, untimed: number): number {
   return Number.isNaN(time) ? untimed : time;
 }
 
+/** Latest report per child in the parent's inbox; an undated report counts as the latest. */
+function lastReportTimes(parentInbox: ReadonlyArray<ChildMessage>): ReadonlyMap<string, number> {
+  const reportedAt = new Map<string, number>();
+  for (const message of parentInbox) {
+    const childId = reportedChildId(message);
+    if (childId === undefined) continue;
+    const time = messageTime(message, Number.POSITIVE_INFINITY);
+    reportedAt.set(childId, Math.max(reportedAt.get(childId) ?? time, time));
+  }
+  return reportedAt;
+}
+
+/**
+ * A reported child is at work again once a waking message (or an unprioritized parent `send_message`)
+ * arrives after its latest report, or an earlier waking message is still unread in its inbox.
+ */
+async function childAtWorkSinceReport(
+  profileRoot: string,
+  childId: string,
+  childInbox: ReadonlyArray<ChildMessage>,
+  reportedAt: ReadonlyMap<string, number>,
+  rootSessionId: string,
+): Promise<boolean> {
+  const lastReport = reportedAt.get(childId);
+  if (lastReport === undefined) return true;
+  const lastWake = childInbox.reduce(
+    (latest, message) =>
+      message.sender === childId ||
+      !(
+        wakesConversation(message.priority) ||
+        (message.priority === undefined && message.sender === rootSessionId)
+      )
+        ? latest
+        : Math.max(latest, messageTime(message, Number.NEGATIVE_INFINITY)),
+    Number.NEGATIVE_INFINITY,
+  );
+  if (lastWake > lastReport) return true;
+  // A follow-up sent during the child's turn predates that turn's report yet stays queued.
+  // Only read.json shows one queued: without it, a handled follow-up would never settle.
+  return await hasUnreadWakingInboxMessage(profileRoot, childId, false);
+}
+
 /**
  * agy 1.5 children outlive `invoke_subagent`: one is done once its report or idle notice is in the
  * parent's inbox or its record says killed. Inboxes only grow, so a later or still unread waking
@@ -1663,14 +1705,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       const getReported = async (): Promise<ReadonlyMap<string, number> | null> => {
         if (reported === undefined) {
           try {
-            const reportedAt = new Map<string, number>();
-            for (const message of await readInbox(profileRoot, input.rootSessionId)) {
-              const childId = reportedChildId(message);
-              if (childId === undefined) continue;
-              const time = messageTime(message, Number.POSITIVE_INFINITY);
-              reportedAt.set(childId, Math.max(reportedAt.get(childId) ?? time, time));
-            }
-            reported = reportedAt;
+            reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
           } catch {
             // Fail closed for classic children without discarding confirmed roster matches.
             reported = null;
@@ -1709,22 +1744,16 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           } catch {
             continue;
           }
-          const lastReport = reportedAt?.get(childId);
-          if (lastReport !== undefined) {
-            const lastWake = childMessages.reduce(
-              (latest, message) =>
-                message.sender === childId || !wakesConversation(message.priority)
-                  ? latest
-                  : Math.max(latest, messageTime(message, Number.NEGATIVE_INFINITY)),
-              Number.NEGATIVE_INFINITY,
-            );
-            // A follow-up sent during the child's turn predates that turn's report yet stays queued.
-            // Only read.json shows one queued: without it, a handled follow-up would never settle.
-            if (
-              lastWake <= lastReport &&
-              !(await hasUnreadWakingInboxMessage(profileRoot, childId, false))
-            )
-              continue;
+          if (
+            !(await childAtWorkSinceReport(
+              profileRoot,
+              childId,
+              childMessages,
+              reportedAt!,
+              input.rootSessionId,
+            ))
+          ) {
+            continue;
           }
         }
         let matchedDirectly = false;
@@ -1760,3 +1789,69 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   },
 );
+
+/**
+ * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
+ * Children outlive Onicode's process and the run that launched them; agy resumes them after a restart
+ * and wakes them on `send_message`, so a later run adopts them from these records.
+ */
+export const readAntigravityDetachedChildrenAtWork = Effect.fn(
+  "readAntigravityDetachedChildrenAtWork",
+)(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
+  if (!NATIVE_ID.test(input.rootSessionId)) return [];
+  const read = async () => {
+    const children: Array<{
+      readonly nativeTaskId: string;
+      readonly childSessionId: string;
+      readonly title: string;
+      readonly prompt: string;
+    }> = [];
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return children;
+    const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
+    if (childIds === undefined || childIds.length === 0) return children;
+    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+    for (const childId of childIds) {
+      const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
+      if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+      const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+      if (childInbox === undefined) continue;
+      if (
+        !(await childAtWorkSinceReport(
+          profileRoot,
+          childId,
+          childInbox,
+          reported,
+          input.rootSessionId,
+        ))
+      ) {
+        continue;
+      }
+      const launchMessage = childInbox.find(
+        (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
+      );
+      const call = launchMessage?.sourceMetadata?.tool?.toolCall;
+      if (launchMessage === undefined || call === undefined) continue;
+      const args =
+        call.argumentsJson === undefined
+          ? undefined
+          : Option.getOrUndefined(decodeArgument(call.argumentsJson));
+      const launches = antigravitySubagentLaunches(args) ?? [
+        {
+          role: record.subagentDescriptor?.role ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+          prompt: launchMessage.content ?? "",
+        },
+      ];
+      children.push({
+        nativeTaskId: call.id,
+        childSessionId: childId,
+        ...describeAntigravitySubagentLaunches(launches),
+      });
+    }
+    return children;
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => []));
+});
