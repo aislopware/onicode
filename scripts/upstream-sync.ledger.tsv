@@ -6538,3 +6538,4 @@ d5fe438036	take	preserved ~/icons, useMoreCharactersLabel, previewFailureError/p
 a6bdede631	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-full-pages scenario
 ba8bd2476d	take	kept Onicode locale param on formatSamplingStatus alongside formatHistoryWindowLabel
 23cddb531e	take	added finally restoring/removing pi provider and pi-history dirs in usage scenario
+a94df7ee91	take	fix(web): settings search finds Version Control by its Japanese section title (#48413)
