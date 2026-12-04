@@ -6397,3 +6397,4 @@ ee2203a203	take	adapted: kept Onicode wall-clock 1h/15m desktop poller and Popov
 ad805ff2ca	take	fix(server): honor full-segment globstars with extra stars in workspace ignore rules (#47962)
 492ca98923	take	fix(chat): only open chat folds for an actual open attribute (#47923)
 536a33ccb5	take	fix(web): copy literal invalid follow-ups without rewriting nested citations (#47967)
+4e34478b78	take	fix(client-runtime): highlight Node eval scripts after warning and unhandled-rejection options (#47966)
