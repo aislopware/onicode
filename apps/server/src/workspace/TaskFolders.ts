@@ -1863,9 +1863,10 @@ const make = Effect.gen(function* () {
           detail: `${checkout.worktreePath} lies behind ${blocked}, so no worktree can go there.`,
         });
       }
+      // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem
         .makeDirectory(path.dirname(checkout.worktreePath), { recursive: true })
-        .pipe(Effect.mapError(restoreFailed));
+        .pipe(Effect.ignore);
       yield* recreate(checkout);
     });
     if (taskFolder.projectIsWorktree) {
