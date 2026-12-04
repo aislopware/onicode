@@ -6809,3 +6809,4 @@ c91360fc96	take	fix(shared): saved notebook redraws keep a leading combining mar
 1876a9ee92	take	fix(shared): Windows launchers with parentheses resolve in case-sensitive directories (#49037)
 e389f8cbcc	take	Gate closeTextStreams(context, interrupted) on trackSteer && context.steerBoundary === undefined; preserve closedStatus/segment.interrupted/claimTurnFinalization/opensWithSlashCommand; relocate 2 non-boundary steer-interruption tests to AcpAdapterV2.test.ts
 6574f612d0	take	Preserve Onicode blockedOnTheWay guard in TaskFolders.ts while taking .pipe(Effect.ignore) on makeDirectory; adapt TaskFolders.test.ts file-blocking test; brand scenario to @onicode/contracts/ONICODE_HOME/./onicode.ts
+1d9cc8d4cb	take	fix(web): composer review-comment details keep tags and line breaks (#49058)
