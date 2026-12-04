@@ -6589,3 +6589,4 @@ f83e156de3	take	fix(web): round the compact voice recording pill (#41557) (adapt
 4a26c79d81	take	fix(client-runtime): pasted negated GitHub PR qualifiers no longer empty PR search (#48578)
 da1d9c45b3	take	fix(web): ArrowUp in project content search clears the sticky file header (#48581)
 3becc7f6f1	take	fix(web): file links in a message no longer render three times per metadata check (#48555)
+a439f70b60	take	fix(web): diff panel file headers no longer render again on every panel update (#48554)
