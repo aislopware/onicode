@@ -6711,3 +6711,4 @@ ec5b28fd0b	take	kept terminalIdsClaimedByPanel, dropTerminals, and isPullRequest
 fe8e4762af	take	wrapped wasm browser.route + holdRenderer in try/finally unroute + releaseRenderer in terminal-closed-while-loading-leaves-panel.e2e.ts
 6fedd4f194	take	fix(server): reject invalid script IDs when creating a project (#48816)
 34bd81f833	take	fix(web): arrowing into a merged cell with a hidden first row or column selects its visible cell (#48817)
+ffa7fb97a9	take	clean port; verified oni-repro in markdownLinks.test.ts
