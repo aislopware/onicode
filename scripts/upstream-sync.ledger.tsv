@@ -6442,3 +6442,4 @@ eec394de84	take	ported withLockedCommitIndex and hook reconciliation while prese
 ddc72ec5c9	take	wired modelCatalogSwitchedByOptions into unified OrchestratorMcpService.validateModelSelection (keeping project/handlers.ts untouched) and preserved lastAppliedModel trim/update in provider-acp adapter
 629d180bac	take	preserved useStableCallback wrapper on planForwardNavigation for sidebar render isolation and kept flushSync import in Sidebar.browser.test.tsx
 29840822c2	take	fix(client-runtime): do not start shell comments inside parameter expansions in command labels (#48048)
+b1091276d1	take	fix(web): hide the empty Turn submenu in the Diff scope menu before any turn completes (#48056)
