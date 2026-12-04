@@ -9,7 +9,9 @@ test(
   "A file path after nested HTML links is clickable in rendered Markdown",
   WEB,
   async ({ onicode, app, screen }) => {
-    const project = await onicode.project("demo", { "checklist.ts": "export const ready = true;\n" });
+    const project = await onicode.project("demo", {
+      "checklist.ts": "export const ready = true;\n",
+    });
     const markdown = `See <a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> ${project}/checklist.ts`;
     await runPromise(
       Effect.gen(function* () {

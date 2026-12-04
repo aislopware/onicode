@@ -1646,8 +1646,7 @@ function scanMarkdown(
         !dedented &&
         !whitespace.includes("\t") &&
         FOOTNOTE_DEFINITION_START.test(line.slice(whitespace.length));
-      const containedStart =
-        containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
+      const containedStart = containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
       let footnoteLine = line;
       if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
         if (index > containedFootnotesParsedThrough) {
