@@ -169,7 +169,9 @@ function OpenVideoPreviewModal(props: {
             onPress={saveToLibrary.run}
             className="mx-4 my-3 min-h-12 items-center justify-center rounded-xl bg-white/15 px-4"
           >
-            <AppText className="font-oni-medium text-base text-white">{saveToLibrary.title}</AppText>
+            <AppText className="font-oni-medium text-base text-white">
+              {saveToLibrary.title}
+            </AppText>
           </Pressable>
         ) : (
           <Pressable
