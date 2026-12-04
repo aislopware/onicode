@@ -6743,3 +6743,4 @@ bebd041103	take	adapted scenario branding and localStorage snapshot cleanup
 fe016ced2d	take	adapted scenario shortcut to ControlOrMeta+p and binary fixture copied
 41a0b48523	skip	--note already applied on f9edbbdef42 (all 5 two-env scenarios already tap List and use startSecondEnvironment with SCENARIO_MACHINE_ENV)
 31d0c2fb51	take	kept Effect.raceAllFirst+supervisor.closed in commands.ts and scoped/restored WebSocket subclass in scenario
+25808f0345	take	adapted latestProjectOpen and pendingAddProjects onto Onicode captureProjectOpen/projectView/useStableCallback
