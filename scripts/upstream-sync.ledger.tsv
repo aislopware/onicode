@@ -6805,3 +6805,4 @@ eac703df30	take	Preserved title={threadTitleText(selectedThread.title, m)} in Th
 70df22abc9	take	Added closedListFenceIndent in markdownChunks.ts (reset via resetFlow including Onicode's held rewind, and on !inFrontmatter margin/outdent); adapted desktop scenario to ./onicode.ts and onicode fixture.
 c91360fc96	take	fix(shared): saved notebook redraws keep a leading combining mark (#49040)
 5f9dc139e7	take	Port emptyListItemOpener and tab-indented listed footnote offset shift onto Onicode's running-offset splitMarkdownBlocks
+616ed6a1b4	take	fix(composer): match @ project references by folder name, not the whole path (#49055)
