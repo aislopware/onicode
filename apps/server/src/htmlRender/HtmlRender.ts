@@ -107,6 +107,7 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 }
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
+// Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
 const HTML_CSS_SOURCE = new RegExp(
   String.raw`${HTML_COMMENT}|<script(?=[\s/>])(${HTML_TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])${HTML_TAG_ATTRIBUTES}(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z](${HTML_TAG_ATTRIBUTES})`,
   "gi",

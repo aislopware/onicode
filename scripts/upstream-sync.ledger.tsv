@@ -6599,3 +6599,4 @@ e8e282c511	skip	kept Onicode's @onicode/client-runtime/byteSize (Intl.NumberForm
 9719d0ad24	take	fix(web): return focus to background activity controls when the advanced dialog closes (#48593)
 35e77aa5af	take	fix(contracts): preserve literal edge whitespace in browser import profile directories (#48324)
 8f69a9a46d	take	fix(server): provider instances can be named "Cursor" or "Grok" again (#48571)
+f16b95e659	take	fix(server): reject viewport height units after abrupt or bang-closed HTML5 comments (#48602) (kept Onicode's shared @onicode/shared/htmlSyntax HTML_COMMENT/HTML_TAG_ATTRIBUTES; took regression tests)
