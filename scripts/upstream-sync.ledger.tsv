@@ -6568,3 +6568,4 @@ b361513bf7	take	fix(web): a successful autosave clears the file's earlier save e
 87c31eaa27	take	fix(server): EPUB text skips hidden map groups that also set a transform (#48478)
 4cacb2104a	take	fix(web): workflow right-panel shortcuts ignore presses while a layer is open (#48516)
 66526def86	take	fix(web): shortened labels keep Indic conjuncts whole (#47882)
+8aeed6b24e	take	fix(web): wait to reopen closed tab while a confirmation dialog is open (#48514)
