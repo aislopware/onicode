@@ -6745,3 +6745,4 @@ fe016ced2d	take	adapted scenario shortcut to ControlOrMeta+p and binary fixture 
 31d0c2fb51	take	kept Effect.raceAllFirst+supervisor.closed in commands.ts and scoped/restored WebSocket subclass in scenario
 25808f0345	take	adapted latestProjectOpen and pendingAddProjects onto Onicode captureProjectOpen/projectView/useStableCallback
 cc5bc75389	take	kept stronger Onicode useLocalDispatchState and test; applied ChatView redundant reset removal and useThreadLifecycle guard/test
+52b33a5e2a	take	adapted xlsx scenario to fflate (no JSZip) and ControlOrMeta+p
