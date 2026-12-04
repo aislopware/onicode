@@ -6781,3 +6781,4 @@ a4baf22669	take	fix(web): switching a project draft to another machine clears st
 a542d25f85	take	fix(work-log): highlight duckdb -s scripts (#48954)
 ead7f9080e	take	fix(server): a workflow file that defines a version twice is not loaded (#48961)
 a358da8dd4	take	fix(antigravity): shell commands that exit non-zero are recorded as failed (#48973)
+d43a072f1b	take	perf(server): one busy terminal no longer fills the trace history in an hour (#48971)
