@@ -50,7 +50,11 @@ test(
   async ({ onicode, app, screen }) => {
     const seed = await onicode.project("Search fixture");
     const repository = `${seed}/../release`;
-    const fakeGt = writeFakeCli({ directory: `${ONICODE_HOME}/bin`, name: "gt", source: forgejoCli });
+    const fakeGt = writeFakeCli({
+      directory: `${ONICODE_HOME}/bin`,
+      name: "gt",
+      source: forgejoCli,
+    });
     try {
       await runPromise(run("git", ["clone", "--quiet", seed, repository]));
       await runPromise(

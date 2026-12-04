@@ -504,10 +504,7 @@ O, then {\up0 level} again.}
           <li><a href="a.xhtml#start"><img src="dot.svg" alt=""/></a></li>
         </ol></nav></body></html>`,
       )
-      .set(
-        "a.xhtml",
-        '<html><body><p id="start">Start.</p><p id="target">First.</p></body></html>',
-      )
+      .set("a.xhtml", '<html><body><p id="start">Start.</p><p id="target">First.</p></body></html>')
       .set("b.xhtml", "<html><body><p>Second.</p></body></html>")
       .set(
         "dot.svg",
