@@ -593,7 +593,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               const next = yield* siblingsOnInstallation(freshTargetKey);
               const removed = previous.filter((id) => !next.includes(id));
               const added = next.filter((id) => !previous.includes(id));
-              const { adopted, removedToClear } = yield* Effect.uninterruptible(
+              const { adopted } = yield* Effect.uninterruptible(
                 Ref.modify(activeTargetKeyByInstanceRef, (active) => {
                   const updated = new Map(active);
                   const clear: Array<ProviderInstanceId> = [];
@@ -618,21 +618,23 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   }
                   return [{ adopted: adoptedIds, removedToClear: clear }, updated] as const;
                 }).pipe(
-                  Effect.tap(({ adopted }) =>
-                    Ref.set(stateRecipientsRef, [
-                      ...previous.filter((id) => next.includes(id)),
-                      ...adopted,
-                    ]),
+                  Effect.tap(({ adopted, removedToClear }) =>
+                    Effect.gen(function* () {
+                      yield* Ref.set(stateRecipientsRef, [
+                        ...previous.filter((id) => next.includes(id)),
+                        ...adopted,
+                      ]);
+                      if (removedToClear.length > 0) {
+                        yield* providerRegistry.setProviderMaintenanceActionState({
+                          instanceIds: removedToClear,
+                          action: "update",
+                          state: null,
+                        });
+                      }
+                    }),
                   ),
                 ),
               );
-              if (removedToClear.length > 0) {
-                yield* providerRegistry.setProviderMaintenanceActionState({
-                  instanceIds: removedToClear,
-                  action: "update",
-                  state: null,
-                });
-              }
               if (adopted.length > 0) {
                 yield* setRunningMessage("Checking for the latest version");
               }

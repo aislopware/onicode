@@ -182,7 +182,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
       env: usageEnv,
       extendEnv: false,
-    });
+    }).pipe(Effect.provideService(HostProcess.Platform, platform));
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
         cwd: usageHome,
