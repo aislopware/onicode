@@ -6408,3 +6408,4 @@ faef9d96b1	take	adapted: preserved IMAGE_SIGNATURE_BYTES import in AntigravityAc
 e8885753e8	take	fix(usage): preserve trailing spaces in transcript source identity (#47971)
 cb0c1aa13d	take	fix(mobile): show the generic file icon for filenames ending in .constructor (#47976)
 1fa2a58541	take	adapted: kept Onicode TimelineAssistantRows.tsx motion-safe:animate-status-pulse; took only the reduced-motion browser test
+b19a84307b	skip	only-removed T3 Connect ManagedEndpointRuntime and 06_t3-connect.md absent in Onicode
