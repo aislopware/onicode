@@ -6471,3 +6471,4 @@ a75e74eb48	take	adapted: kept HOSTED_LINK removed and adapted threadLinks.test.t
 7ca670595c	take	adapted: kept Onicode's fflate over JSZip, fixed ControlOrMeta+p, added finally Worker.prototype.postMessage restore
 5ac8f4aaae	take	adapted: preserved RTF inCell/textBox/shptxt/intbl arg!==0 and paragraphMark in extendedDocumentPreview.ts; fixed ControlOrMeta+p in scenario
 4b8199987c	take	adapted: scoped WS addInitScript to project cwd with finally cleanup and fixed ControlOrMeta+p
+6be435d617	take	adapted: preserved merged-stream notebookText(group.text) cap and fixed ControlOrMeta+p in scenario
