@@ -6452,3 +6452,4 @@ bffe728df3	take	added finally cleanup for thread search combobox in scenario for
 bdbc06a6bd	take	clean port
 cc19795ea7	take	wrapped offline scenario phase in try/finally dispatching scenario-online and clearing onicode:sidebar:settled-expanded
 dbc5fe7082	take	preserved picked field on AddProjectInput and adapted deduplication to Onicode unified captureProjectView
+c5832caf03	take	replaced removed sidebar brand link with Shift+click on New thread button and added finally cleanup for project filter in scenario
