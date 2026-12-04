@@ -6499,3 +6499,4 @@ a1ed7da864	take	adapted: preserved typographic ellipsis in selectedPatchLoadingL
 35d3784d19	skip	reads ~/.claude.json for claude.ai account IDs via removed resolveSyncedPluginBucket; Onicode reads Claude only through the Agent SDK (see 2cd799642b, 4c47939f9d)
 058172e83e	take	fix(web): find French theme color labels with decomposed accents (#48292)
 11b0c0ac47	take	adapted: preserved OdfStyles/wordStyleRunHidden parameter types in documentTextWorker.ts
+a067c0fd1c	take	kept Onicode Bearer httpAuthorization & omitted absent upstream microphone refresh test
