@@ -6811,3 +6811,4 @@ e389f8cbcc	take	Gate closeTextStreams(context, interrupted) on trackSteer && con
 6574f612d0	take	Preserve Onicode blockedOnTheWay guard in TaskFolders.ts while taking .pipe(Effect.ignore) on makeDirectory; adapt TaskFolders.test.ts file-blocking test; brand scenario to @onicode/contracts/ONICODE_HOME/./onicode.ts
 1d9cc8d4cb	take	fix(web): composer review-comment details keep tags and line breaks (#49058)
 1f5a5506b7	take	fix(web): Word previews show JPEGs with large metadata headers (#49063)
+3a7a0a2f07	take	fix(web): notebook previews show JPEG outputs with large metadata headers (#49062)
