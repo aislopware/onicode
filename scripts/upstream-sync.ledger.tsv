@@ -6419,3 +6419,4 @@ fc65ae0380	take	fix(web): keep indented code blocks on the next line of a list i
 b781223053	take	fix(mobile): strip carriage returns from HTML link and image URLs (#47991)
 983d830407	take	fix(contracts): preserve literal Git repository and worktree paths (#48000)
 50bfbd80cd	take	adapted: preserved Onicode followLink helper and oxlint-disable comment alongside stepPage/stepZoom in PdfViewer.tsx
+5a3372de2e	take	fix(web): keep the Usage chart tooltip on the hovered bucket when the period changes (#48012)
