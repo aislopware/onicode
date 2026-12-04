@@ -6573,3 +6573,4 @@ c1abdd94c5	take	fix(server): a repeated workflow signal says it was already deli
 c69357b1d3	take	fix(web): ignore modifier keys on spreadsheet sheet tabs (#48530) (kept Onicode fflate zipFixture instead of JSZip)
 2ff5e5ec34	skip	guest share links removed in Onicode (apps/web/src/components/guest/ absent)
 68ae429f22	take	fix(desktop): keep asking pwsh when it times out at Windows startup (#48550) (kept Onicode System32 cwd, extractWindowsEnvironmentValues/windowsEnvOutput, and telemetry stripped)
+a86306b39d	take	fix(acp): Copilot background subagents keep their tool calls and replies after the parent turn ends (#48529) (kept Onicode updateSubagentWaits/settlePrompt and stoppedMidFinish carryover cleanup)
