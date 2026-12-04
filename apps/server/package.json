@@ -94,11 +94,13 @@
     "@onicode/tailscale": "workspace:*",
     "@onicode/web": "workspace:*",
     "@opencode-ai/sdk": "^1.19.6",
+    "@tanstack/oracles": "catalog:",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",
     "@types/yauzl": "^3.4.0",
     "effect-acp": "workspace:*",
     "effect-codex-app-server": "workspace:*",
+    "fast-check": "catalog:",
     "graphql": "17.1.0",
     "vite-plus": "catalog:"
   },

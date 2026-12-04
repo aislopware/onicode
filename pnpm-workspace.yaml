@@ -50,12 +50,14 @@ catalog:
   "@tailwindcss/node": 4.3.5
   "@tailwindcss/oxide": 4.3.5
   "@tailwindcss/vite": 4.3.5
+  "@tanstack/oracles": 0.0.1
   "@types/node": 26.6.11
   "@types/react": ~19.3.3
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
   effect: 4.2.0
   electron-webauthn: 1.4.0
+  fast-check: 4.11.0
   lightningcss: 1.33.0
   objc-js: 1.6.0
   pele: ^1.13.0
@@ -139,6 +141,7 @@ overrides:
   "@effect/platform-node-shared": "catalog:"
   "@effect/vitest": "catalog:"
   "@effect/vitest>vitest": "-"
+  "@tanstack/oracles>vitest": "-"
   "@expo/dom-webview": 58.0.2
   "@expo/metro-config": 58.0.25
   expo-constants: 58.0.16
@@ -189,6 +192,10 @@ overrides:
   "ws@^8": "catalog:"
   vite: "catalog:"
   vite-plus: "catalog:"
+  # @tanstack/oracles bundles typescript@5.9 under an alias for its AST mutator. Keep all
+  # workspace typescript peers on 7.0.2 so pnpm does not fork vite-plus / vitest / @effect/vitest.
+  typescript: 7.0.2
+  "@tanstack/oracles>typescript-for-tanstack-oracles": "npm:typescript@5.9.3"
   yaml: "catalog:"
 
 packageExtensions:
@@ -197,6 +204,12 @@ packageExtensions:
   "@effect/vitest@*":
     dependencies:
       vite-plus: "catalog:"
+  # Our patch makes @tanstack/oracles import vite-plus/test instead of standalone vitest.
+  # Keep vite-plus as a peer (not a direct dep) so @tanstack/oracles' aliased typescript@5.9
+  # cannot fork vite-plus / vitest into a second peer graph beside typescript@7.0.2.
+  "@tanstack/oracles@*":
+    peerDependencies:
+      vite-plus: "*"
   # Our patch makes react-native-image-viewing's Android item import expo-image.
   "react-native-image-viewing@*":
     peerDependencies:
@@ -280,6 +293,9 @@ patchedDependencies:
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.19.6": patches/@opencode-ai__sdk@1.19.6.patch
+  # Rewrite vitest imports to vite-plus/test (avoiding a second Vitest copy in node_modules)
+  # and fall back cleanly when Vite 8 / Vite+ omits esbuild in workspaceBundles.
+  "@tanstack/oracles@0.0.1": patches/@tanstack__oracles@0.0.1.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -295,6 +311,8 @@ peerDependencyRules:
 # pnpm 12 links agent skills that dependencies ship into .claude/skills once
 # approved. We curate our own skills, so deny these to keep installs quiet.
 permissions:
+  "@tanstack/oracles":
+    skills: false
   "@tanstack/react-router":
     skills: false
   "@tanstack/router-plugin":
@@ -333,6 +351,7 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo-win32-arm64@0.74.4"
   - "@effect/tsgo-win32-x64@0.74.4"
   - "@effect/tsgo@0.74.4"
+  - "@tanstack/oracles@0.0.1"
   - electron@45.6.1
   - miniflare@5.20261201.0-beta
   - "@sentry/expo-upload-sourcemaps@8.38.0"

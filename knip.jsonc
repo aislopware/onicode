@@ -13,6 +13,8 @@
       "entry": [
         // CodeRabbit loads its configuration by filename.
         ".coderabbit.config.ts",
+        // `test:oracles` loads this Vitest config by filename.
+        "vitest.oracles.config.ts",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
@@ -61,6 +63,8 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // `oracle-gaps` loads its package-local Vitest config by filename.
+        "vitest.oracles.config.ts",
       ],
       // The generated operations export every selection's class.
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
@@ -146,6 +150,9 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+      // `oracle-gaps` loads package-local oracle configs by filename.
+      "entry": ["vitest.oracles.config.ts"],
+      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
