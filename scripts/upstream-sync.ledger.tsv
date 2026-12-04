@@ -6740,3 +6740,4 @@ bebd041103	take	adapted scenario branding and localStorage snapshot cleanup
 4eb4cd8f2b	take	adapted holdIpv4Port for Onicode listenDecoy/listenEndpoint test helpers
 66b4d681b6	take	adapted findOnPath to keep probedPathDirectory with currentPathListing
 0ccc538df5	take	clean verbatim port
+fe016ced2d	take	adapted scenario shortcut to ControlOrMeta+p and binary fixture copied
