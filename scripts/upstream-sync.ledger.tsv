@@ -6371,3 +6371,4 @@ dfba2c3b05	take	fix(mobile): keep CR-delimited code fences from closing chat fol
 84cb0f411a	take	Use graphemeFloor for optional maxLength searchString, port route search test into pullRequestsRouteSearch.browser.test.ts, clean localStorage preferences in scenario finally
 bb7885f76d	take	fix(acp): Antigravity threads keep the user's HTTP MCP servers (#47463)
 445255964a	take	fix(shared): link bare prose absolute file paths that end with #L line anchors (#47900)
+08acacd321	take	adapted: kept Onicode unified libghostty-vt 1.0.3 (PR #793) and rejected all 93 native/vendor/license files; cherry-picked only ThreadTerminalRouteScreen !isKeyboardVisible fix
