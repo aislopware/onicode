@@ -6513,3 +6513,4 @@ ee25688e26	take	preserved yield* serving in onicode.ts and added finally viewpor
 32a917c921	take	preserved Onicode 4m BOOT_TIMEOUT and HUB_EMULATOR_WAIT_FAILED/awaitEmulatorOnline recovery, falling through into boot completion and serve-emu warm-up
 9a676f342a	take	kept Onicode radio-group.tsx styling and swapped border-border-3 -> border-foreground/55
 679441f6b0	take	preserved sideChat filter/locale/threadTitleText, typographic ellipsis placeholder, second-environment.ts unpair & WS stub restore in finally
+ab07a0989f	take	fix(web): follow prose direction in pull request editors (#48233)
