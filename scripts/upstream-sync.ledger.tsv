@@ -6733,3 +6733,4 @@ a4a4332704	take	adapted docx-contents-link-stays-cancelled-after-returning.e2e.t
 824808751c	take	adapted for Onicode paragraphMark/textBoxEnd and ControlOrMeta+p
 763f4004f4	take	adapted contained links for Onicode MarkdownSplitResume sharedIdentifiers, held rewind, definitionsLength, and inFrontmatter
 bebd041103	take	adapted scenario branding and localStorage snapshot cleanup
+45e875bef5	take	adapted scenario with scoped reversible WS hook and try/finally worktree cleanup
