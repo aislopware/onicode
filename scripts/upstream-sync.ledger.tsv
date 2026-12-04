@@ -6718,3 +6718,4 @@ ffa7fb97a9	take	clean port; verified oni-repro in markdownLinks.test.ts
 fc171536e4	take	clean port; verified ~/icons, onicode/no-unreasoned-state-sync, URL-based held/arrived dedupe, and withProjectChangeRequestHost preserved
 f3e5eaed8c	take	clean port; verified oni_thread_list, oni_thread_read, and oni_thread_search preserved
 9c232bd056	take	preserved windowsSystem32Path(env, 'reg.exe') and D:\Win test path in externalLauncher
+a289e49083	take	fix(pi): reject a positional prompt after --no-mcp (#48836)
