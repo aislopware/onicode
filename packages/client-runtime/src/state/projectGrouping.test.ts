@@ -7,6 +7,7 @@ import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
+  memberIconFallbacks,
   pickableProjectGroups,
   projectIconFallbacksByKey,
   derivePhysicalProjectKey,
@@ -690,5 +691,20 @@ describe("groupIconFallbacks", () => {
     );
     expect(next.get(`${environmentId}:root`)).toEqual([renamedWeb]);
     expect(next.get(`${environmentId}:web`)).toBe(first.get(`${environmentId}:web`));
+  });
+});
+
+describe("memberIconFallbacks", () => {
+  it("tries the representative first and never the member itself", () => {
+    const remote = EnvironmentId.make("remote");
+    const root = makeProject("root", "/work/onicode");
+    const web = makeProject("web", "/work/onicode/apps/web", {
+      projectIcon: { kind: "emoji", emoji: "🌐" },
+    });
+    const server = makeProject("server", "/work/onicode/apps/server");
+    const remoteRoot = makeProject("root", "/work/onicode", { environmentId: remote });
+    const members = [web, server, root, remoteRoot];
+    expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
+    expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
   });
 });
