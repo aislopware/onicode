@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO or symlink fixtures directly.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -187,6 +188,19 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           "",
         ].join("\n"),
       );
+      // Workspace files sorted first that list no folders do not hide the valid one.
+      yield* fileSystem.writeFileString(
+        path.join(root, "old.code-workspace"),
+        "{ this file is incomplete",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(root, "settings.code-workspace"),
+        '{ "settings": {} }',
+      );
+      // A FIFO with no writer is skipped instead of blocking the scan.
+      if (!(yield* HostProcess.isWindows)) {
+        NodeChildProcess.execFileSync("mkfifo", [path.join(root, "pipe.code-workspace")]);
+      }
       yield* fileSystem.writeFileString(
         path.join(root, "team.code-workspace"),
         `{
