@@ -6582,3 +6582,4 @@ c5ba8711d7	take	feat(voice): add a manual speech model unload action (#41501) (p
 f83e156de3	take	fix(web): round the compact voice recording pill (#41557) (adapted button.tsx icon-xs-pill and xs-pill to Onicode #486 styles without before:rounded-full)
 27e86abafc	take	fix(server): fixed-time tasks no longer skip an on-time slot after downtime (#48502)
 3590f250e8	take	fix(web): show the platform shortcut for inline comments (#40274) (preserved ~/icons and text-muted-foreground)
+77b5d096b1	take	fix(web): keep escaped-bracket footnotes across Markdown file chunks (#48228)
