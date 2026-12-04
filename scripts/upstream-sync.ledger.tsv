@@ -6615,3 +6615,4 @@ c8b2203ae3	take	fix(server): a workflow sleep with an infinite duration no longe
 3c7d7f8e61	take	perf(server): a workflow agent step reads only its own run's reply (#48614)
 2bbac52fbb	take	fix(web): voice settings shows Not set until a transcription destination is chosen (#48632)
 542c47631f	take	fix(provider-acp): Onicode tools run as shell tool commands keep their Onicode identity (#48630)
+b338d3de25	take	feat(web): Workflows is one workspace where you decide in place (#48616) (adapted: preserved ~/icons, focus-visible:outline-ring-inset, WorkspacePageHeader without ~/env, aislopware/onicode guide URL, Onicode i18n hash 4d45463d3283286e across 11 locales; retired 5 dead right-panel workflow scenarios & replaced tier1-pr.json entry with workflow-run-title-keeps-whole-characters.e2e.ts)

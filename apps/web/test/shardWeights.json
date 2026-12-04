@@ -230,8 +230,6 @@
   "src/components/usage/UsageAccessDialog.browser.test.tsx": 1.1,
   "src/components/usage/UsageLimitsPooled.browser.test.tsx": 0.8,
   "src/components/usage/UsagePriceOverrides.browser.test.tsx": 1.9,
-  "src/components/workflows/WorkflowPane.browser.test.tsx": 0.8,
-  "src/components/workflows/WorkflowRunsView.browser.test.tsx": 19.0,
   "src/composer-block-shortcuts.test.ts": 1.1,
   "src/composer-list-split.browser.test.ts": 0.5,
   "src/composer-rich-text-doc.test.ts": 0.9,

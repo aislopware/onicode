@@ -149,8 +149,6 @@
   "scenarios/voice-setup-keeps-connected-microphone.e2e.ts": 17,
   "scenarios/webhook-log-keeps-whole-emoji.e2e.ts": 13,
   "scenarios/welcome-leads-to-a-first-project-and-turn.e2e.ts": 20,
-  "scenarios/workflow-panel-close-shortcut-respects-context-menu.e2e.ts": 13,
-  "scenarios/workflow-panel-toggle-keeps-selected-run.e2e.ts": 14,
   "scenarios/workflow-run-title-keeps-whole-characters.e2e.ts": 13,
   "scenarios/workflow-summary-keeps-nested-link-label.e2e.ts": 13,
   "scenarios/worktree-thread-reverts-its-files.e2e.ts": 15,
