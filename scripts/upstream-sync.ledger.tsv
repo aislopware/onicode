@@ -6409,3 +6409,4 @@ e8885753e8	take	fix(usage): preserve trailing spaces in transcript source identi
 cb0c1aa13d	take	fix(mobile): show the generic file icon for filenames ending in .constructor (#47976)
 1fa2a58541	take	adapted: kept Onicode TimelineAssistantRows.tsx motion-safe:animate-status-pulse; took only the reduced-motion browser test
 b19a84307b	skip	only-removed T3 Connect ManagedEndpointRuntime and 06_t3-connect.md absent in Onicode
+ff4d267910	take	fix(mobile): let escaped backticks stay literal when finding chat fold boundaries (#47977)
