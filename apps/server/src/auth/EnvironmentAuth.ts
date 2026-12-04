@@ -961,13 +961,11 @@ export const make = Effect.gen(function* () {
       mapSessionVerificationErrors,
       Effect.flatMap(
         Effect.fnUntraced(function* (session) {
-          if (
-            !(
-              (session.subject === PEER_LINK_SUBJECT && session.peerLink === true) ||
-              session.subject === THREAD_CLI_SUBJECT ||
-              session.subject === OUTSIDE_AGENT_SUBJECT
-            )
-          ) {
+          if (!(
+            (session.subject === PEER_LINK_SUBJECT && session.peerLink === true) ||
+            session.subject === THREAD_CLI_SUBJECT ||
+            session.subject === OUTSIDE_AGENT_SUBJECT
+          )) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: "Only agents signed in to this environment are accepted here.",
             });
