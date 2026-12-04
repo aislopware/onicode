@@ -6721,6 +6721,7 @@
       }
     ]
   ],
+  "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto.",
   "28598098a1a7c011": "No se pudieron cargar los mensajes en cola",
   "c048560a139bef97": "No se pudieron leer ahora los mensajes pendientes de envío. Siguen guardados.",
   "a9c009ddc444e832": "Descartar",
