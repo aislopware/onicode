@@ -6515,3 +6515,4 @@ ee25688e26	take	preserved yield* serving in onicode.ts and added finally viewpor
 679441f6b0	take	preserved sideChat filter/locale/threadTitleText, typographic ellipsis placeholder, second-environment.ts unpair & WS stub restore in finally
 ab07a0989f	take	fix(web): follow prose direction in pull request editors (#48233)
 caefe8aeae	take	integrated GFM table/math/footnote scanner into Onicode resumable splitMarkdown preserving nullable definedKeys and held-cut reset
+9ba2879064	take	kept Onicode preview toggle and highlights imports alongside CopyTextButton
