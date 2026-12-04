@@ -6721,3 +6721,4 @@ f3e5eaed8c	take	clean port; verified oni_thread_list, oni_thread_read, and oni_t
 a289e49083	take	fix(pi): reject a positional prompt after --no-mcp (#48836)
 789fc0de2e	take	fix(source-control): remove Copilot's noreply co-author trailer when merging (#48837)
 2a89bf9680	take	fix(web): keep preview annotations of elements with very long selectors or names (#48838)
+30351f789f	take	applied hooks clarification to renamed skills/oni-workflows/SKILL.md preserving Onicode, onicode workflow hooks, and Settings -> Connections LAN/tailnet note
