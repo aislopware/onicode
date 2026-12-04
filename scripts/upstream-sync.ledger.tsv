@@ -6705,3 +6705,4 @@ b9815442ff	take	fix(web): preserve bold at the start of italic text in composer 
 0f995c7f71	take	preserved openSibling and IMPLIED_END in wordsHast.ts
 076a4493da	take	kept Onicode layerThreadShell alongside upstream branch_checked_out_in_worktree recovery test
 ec5b28fd0b	take	kept terminalIdsClaimedByPanel, dropTerminals, and isPullRequestsPanelKey in rightPanelStore.ts; verified onicode/no-unreasoned-state-sync and app.baseUrl ?? '' in terminal-closed-behind-file-tab.e2e.ts
+18be745024	take	adapted resolveThreadSidebarMinimumWidth(interfaceFontSize) without removed brandWidth in threadSidebarWidth.ts and AppSidebarLayout.tsx
