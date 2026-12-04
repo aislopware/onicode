@@ -6702,3 +6702,4 @@ b9815442ff	take	fix(web): preserve bold at the start of italic text in composer 
 95d0195689	take	fix(web): PR diff line links scroll to files further down a long diff (#48807)
 8f7a62b8ab	take	preserved definedKeys === null || in extractFootnoteRefs, adapted held rewind + containedFootnotesSkipped, and kept Onicode abrupt-comment refs in test expectation
 059360828d	take	kept Onicode ExternalLauncher without launchBrowser
+0f995c7f71	take	preserved openSibling and IMPLIED_END in wordsHast.ts
