@@ -6680,3 +6680,4 @@ eddb1474e9	take	fix(server): a stalled terminal viewer no longer blocks query re
 327605b580	take	preserved Onicode OpenComment, listItems, and BOM scanLine while adding openPre tracking
 38fa96ce30	take	preserved Onicode reachesShare, readDirectoryEntries/links, and existsWithin checks alongside upstream FIFO stat guard; added recursive mkdir and finally cleanup for sibling shared dir in scenario
 a2b1b80a1d	take	kept backgroundSubagentRunId import and HOSTED_LINK removed in threadAccess.ts; verified oni_thread_read in scenario
+1ea4d11ca0	take	fix(source-control-core): a PR merged into a branch before that branch's PR was linked is not stacked on it (#48758)
