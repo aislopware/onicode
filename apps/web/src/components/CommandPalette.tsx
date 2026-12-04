@@ -313,7 +313,7 @@ const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const FOLDER_SEARCH_DEBOUNCE_MS = 150;
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
-const latestDraftProjectOpen = new Map<DraftId, symbol>();
+const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
@@ -642,7 +642,7 @@ function OpenCommandPaletteDialog(props: {
   const captureProjectOpen = (mayNavigate: () => boolean) => {
     const draftId = addProjectDraftId;
     const request = Symbol();
-    if (draftId !== null) latestDraftProjectOpen.set(draftId, request);
+    latestProjectOpen.set(draftId, request);
     let draftProjectChanged = false;
     const assignment =
       draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
@@ -656,17 +656,19 @@ function OpenCommandPaletteDialog(props: {
               draft?.environmentId !== assignment?.environmentId ||
               draft?.projectId !== assignment?.projectId;
           });
-    const isCurrent = () =>
-      !draftProjectChanged && (draftId === null || latestDraftProjectOpen.get(draftId) === request);
+    const isCurrent = () => !draftProjectChanged && latestProjectOpen.get(draftId) === request;
     return {
+      claim: () => {
+        latestProjectOpen.set(draftId, request);
+      },
       isCurrent,
       mayNavigate,
       // A draft still takes the project after the user moves on; only opening it waits for them.
       isWanted: () => isCurrent() && (draftId !== null || mayNavigate()),
       [Symbol.dispose]: () => {
         unsubscribe?.();
-        if (draftId !== null && latestDraftProjectOpen.get(draftId) === request) {
-          latestDraftProjectOpen.delete(draftId);
+        if (latestProjectOpen.get(draftId) === request) {
+          latestProjectOpen.delete(draftId);
         }
       },
     };
@@ -2226,15 +2228,18 @@ function OpenCommandPaletteDialog(props: {
     /** A real folder (picker, server listing): used as is, so a trailing space is refused, not trimmed. */
     readonly picked?: boolean;
   };
-  // A held Enter submits the same folder again before the first add replies; a second
-  // create would take over the draft's project pick from the add that succeeds.
-  const addProjectSubmission = useRef<{
-    readonly key: string;
+  type AddProjectSubmission = {
     readonly isCurrentView: () => boolean;
-  } | null>(null);
+    claimOpen: () => void;
+  };
+  // Submitting a folder whose add is still pending reuses that add; a second create
+  // would fail on the claimed folder and supersede the add that succeeds.
+  const addProjectSubmission = useRef<AddProjectSubmission | null>(null);
+  const pendingAddProjects = useRef(new Map<string, AddProjectSubmission>());
   const addProjectForEnvironment = async (
     input: AddProjectInput,
     projectView: ReturnType<typeof captureProjectView>,
+    onProjectOpen: (claim: () => void) => void,
   ) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
@@ -2341,6 +2346,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     using projectOpen = captureProjectOpen(projectView.mayOpenProject);
+    onProjectOpen(projectOpen.claim);
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -2395,19 +2401,36 @@ function OpenCommandPaletteDialog(props: {
         ? input.rawCwd
         : resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform);
       const key = `${input.environmentId}\0${resolvedPath}`;
-      const pending = addProjectSubmission.current;
-      if (pending?.key === key && pending.isCurrentView()) return;
-      const submission = { key, isCurrentView: projectView.isCurrent };
+      const pending = pendingAddProjects.current.get(key);
+      if (pending?.isCurrentView()) {
+        addProjectSubmission.current = pending;
+        pending.claimOpen();
+        return;
+      }
+      const submission: AddProjectSubmission = {
+        isCurrentView: projectView.isCurrent,
+        claimOpen: () => {},
+      };
+      pendingAddProjects.current.set(key, submission);
       addProjectSubmission.current = submission;
       const isLatest = () => addProjectSubmission.current === submission;
       try {
-        await addProjectForEnvironment(input, {
-          ...projectView,
-          close: () => {
-            if (isLatest()) projectView.close();
+        await addProjectForEnvironment(
+          input,
+          {
+            ...projectView,
+            close: () => {
+              if (isLatest()) projectView.close();
+            },
           },
-        });
+          (claimOpen) => {
+            submission.claimOpen = claimOpen;
+          },
+        );
       } finally {
+        if (pendingAddProjects.current.get(key) === submission) {
+          pendingAddProjects.current.delete(key);
+        }
         if (isLatest()) addProjectSubmission.current = null;
       }
     },
