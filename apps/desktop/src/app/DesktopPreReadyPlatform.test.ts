@@ -65,6 +65,7 @@ vi.mock("electron", () => ({
 
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
+  existsSync: () => false,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
@@ -155,6 +156,7 @@ describe("DesktopPreReadyPlatform", () => {
     let desktopName = "onicode.desktop";
     let desktopEntry = previousEntry;
     let iconInstalled = false;
+    let handler: string | undefined;
     const iconSource = "/tmp/.mount_Oni/resources/app.asar/apps/desktop/prod-resources/icon.png";
     const iconPath = "/xdg/icons/dev.onicode.Onicode.desktop.png";
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -167,6 +169,7 @@ describe("DesktopPreReadyPlatform", () => {
     });
     writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
       if (path === "/xdg/applications/dev.onicode.Onicode.desktop") desktopEntry = String(contents);
+      if (path === "/xdg/dev.onicode.Onicode/open-url") handler = String(contents);
       if (path === iconPath) iconInstalled = Buffer.compare(Buffer.from(contents), iconBytes) === 0;
     });
 
@@ -176,6 +179,7 @@ describe("DesktopPreReadyPlatform", () => {
           desktopName,
           desktopEntry,
           iconInstalled,
+          handler,
         }));
         yield* Layer.build(
           DesktopPreReadyPlatform.layer.pipe(
@@ -190,7 +194,8 @@ describe("DesktopPreReadyPlatform", () => {
         );
         const identity = yield* Effect.promise(() => portalIdentity);
         assert.equal(identity.desktopName, "dev.onicode.Onicode.desktop");
-        assert.include(identity.desktopEntry ?? "", "Exec=/Applications/current.AppImage %U");
+        assert.include(identity.desktopEntry ?? "", "Exec=/xdg/dev.onicode.Onicode/open-url %U");
+        assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.desktopEntry ?? "", "Name=Onicode");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/onicode;");
         assert.include(
@@ -252,7 +257,8 @@ describe("DesktopPreReadyPlatform", () => {
           );
           // @effect-diagnostics-next-line processEnvInEffect:off
           assert.equal(process.env.APPIMAGE, appImage);
-          assert.include(files.get(entryPath), `Exec=${appImage} %U`);
+          assert.include(files.get(entryPath), "Exec=/xdg/dev.onicode.Onicode/open-url %U");
+          assert.include(files.get("/xdg/dev.onicode.Onicode/open-url"), `app='${appImage}'`);
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
