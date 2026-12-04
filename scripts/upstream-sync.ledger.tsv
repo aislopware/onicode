@@ -6519,3 +6519,4 @@ caefe8aeae	take	integrated GFM table/math/footnote scanner into Onicode resumabl
 e915e31bcf	take	test(server): the non-interactive status test no longer runs the developer's ssh (#48323)
 88df74df7a	take	renumbered upstream 127_ScheduledRunPromptIndex to 139_ScheduledRunPromptIndex across Migrations.ts and reconcileV2PreviewMigration.test.ts
 27c6c1ef33	take	kept _oni/empty sentinel, adapted scenario to inline radiogroup picker + subscribeServerConfig devReplay waits
+85b38005d9	take	kept 'an Onicode-owned' Antigravity test title alongside interrupted install lock test
