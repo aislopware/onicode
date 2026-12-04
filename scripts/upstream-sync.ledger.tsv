@@ -6382,3 +6382,4 @@ b8fa4b2fbf	take	adapted: retargeted LruByteCache pinned-tile patch onto Onicode'
 18884987f5	take	adapted: ported ZWSP inputSentinel held-delete fix onto Onicode libghostty-vt 1.0.3 OniTerminalView.swift
 1c7f596e5f	take	adapted: updated Onicode WorkflowForge listPage to attach cause and imported text from ./labels.ts in test
 67359b98b5	take	fix(web): keep PR footnote numbering after a BOM-prefixed code fence (#47919)
+52f8d53c55	take	fix(server): read the full shared-string index in XLSX attachments (#47937)
