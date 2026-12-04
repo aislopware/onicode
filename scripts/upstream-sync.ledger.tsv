@@ -6425,3 +6425,4 @@ ad0e10d215	take	adapted: preserved Onicode translatableError in usePullRequestLi
 0633351a65	take	adapted: extended Onicode isImeKeyDown with Process key and used it in dispatcher.ts; adapted ime-typing-keeps-the-current-thread.e2e.ts to Electron hash-router URL checks
 12cc7e6843	take	fix(shared): count emitted JavaScript and declaration maps as generated changes (#48022)
 90c74e69a4	take	fix(web): PR pickers and menus hold the panel still while open (#47800)
+fa80b9240e	take	fix(shared): keep short diff-like PR heading links in the summary (#48017)
