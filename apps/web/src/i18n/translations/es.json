@@ -14855,8 +14855,45 @@
   "461ee89588d5a7df": "Coincidir palabra completa",
   "d4e4b2126eba7df0": "Usar expresión regular",
   "fdf7427f8ae3ab9f": ["Buscar en ", ["project"]],
-  "a2a27acd6d1908e1": ["Más de ", ["results"], " resultados en ", ["files"], " archivos"],
-  "bf85cd584645f3df": [["results"], " resultados en ", ["files"], " archivos"],
+  "b22081731a91c44d": [
+    "Más de ",
+    ["results"],
+    " resultados",
+    " en ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "archivo",
+        "other": "archivos"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "resultado",
+        "other": "resultados"
+      }
+    ],
+    " en ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "archivo",
+        "other": "archivos"
+      }
+    ]
+  ],
   "1dba319be363366f": "No se encontraron resultados.",
   "c1e21a2592faaa88": "Escribe para buscar en tu proyecto.",
   "87cdf1594c1d940e": "Buscando…",

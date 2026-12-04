@@ -14871,8 +14871,44 @@
   "461ee89588d5a7df": "Nur ganzes Wort",
   "d4e4b2126eba7df0": "Regulären Ausdruck verwenden",
   "fdf7427f8ae3ab9f": ["In ", ["project"], " suchen"],
-  "a2a27acd6d1908e1": [["results"], "+ Ergebnisse in ", ["files"], " Dateien"],
-  "bf85cd584645f3df": [["results"], " Ergebnisse in ", ["files"], " Dateien"],
+  "b22081731a91c44d": [
+    ["results"],
+    "+ Ergebnisse",
+    " in ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "Datei",
+        "other": "Dateien"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "Ergebnis",
+        "other": "Ergebnisse"
+      }
+    ],
+    " in ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "Datei",
+        "other": "Dateien"
+      }
+    ]
+  ],
   "1dba319be363366f": "Keine Ergebnisse gefunden.",
   "c1e21a2592faaa88": "Tippe, um dein Projekt zu durchsuchen.",
   "87cdf1594c1d940e": "Wird gesucht…",

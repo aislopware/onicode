@@ -6629,3 +6629,4 @@ c87ab1dbfb	take	fix(desktop): a streamed page that handles Command–Z keeps its
 46a1884766	take	fix(desktop): retrying a partial Windows onicode install can remove the command again (#48638)
 064f6f520f	take	fix(desktop): an earlier Copy Image no longer replaces the image copied after it (#48651)
 a9278bdf0f	take	fix(web): a workflow answer keeps its run selected after switching to All runs (#48664)
+8d8762646e	take	fix(web): use singular result and file labels in project content search (#48658) (preserved .toLocaleString(locale); omitted duplicate 3f7cc599f76d9a2b across 11 locales)
