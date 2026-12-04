@@ -6724,3 +6724,4 @@ a289e49083	take	fix(pi): reject a positional prompt after --no-mcp (#48836)
 30351f789f	take	applied hooks clarification to renamed skills/oni-workflows/SKILL.md preserving Onicode, onicode workflow hooks, and Settings -> Connections LAN/tailnet note
 7430b43b2d	take	fix(forgejo): a repository with an external issue tracker no longer reports a missing repository (#48871)
 fe0f345ac5	take	fix(client-runtime): show a repository's issue list error once across environments (#48873)
+c5bbe5b3b0	take	clean port; verified ONICODE_CODEX_LAUNCH_ARGS_ENV and @onicode/contracts preserved
