@@ -6727,3 +6727,4 @@ fe0f345ac5	take	fix(client-runtime): show a repository's issue list error once a
 c5bbe5b3b0	take	clean port; verified ONICODE_CODEX_LAUNCH_ARGS_ENV and @onicode/contracts preserved
 a4a4332704	take	adapted docx-contents-link-stays-cancelled-after-returning.e2e.ts to fflate zipSync/strToU8, ControlOrMeta+p, and browser.evaluate worker hook with try/finally cleanup (zero JSZip)
 207cba75ca	take	adapted for Onicode captureFrame/selectionchange and using disposables
+86eb0c2f93	take	adapted scenario branding and fresh-codex-home/fakeCli cleanup
