@@ -1099,3 +1099,67 @@ it("finds French in the voice language filter with decomposed accents", async ()
   await userEvent.fill(languageSearch, "fr");
   await expect.element(french).toBeVisible();
 });
+
+it.each([
+  { modelLoadState: "unloaded" as const, expected: "No speech model is loaded." },
+  { modelLoadState: "busy" as const, expected: "The speech engine is busy." },
+  {
+    modelLoadState: "loaded" as const,
+    expected: "The model reloads the next time you transcribe.",
+  },
+])(
+  "shows the server-reported $modelLoadState model load state for read-only clients",
+  async ({ modelLoadState, expected }) => {
+    const target = new PrimaryConnectionTarget({
+      environmentId: EnvironmentId.make(`voice-readonly-${modelLoadState}`),
+      label: "Read-only environment",
+      httpBaseUrl: window.location.origin,
+      wsBaseUrl: "ws://localhost",
+    });
+    const prepared = {
+      ...target,
+      target,
+      socketUrl: target.wsBaseUrl,
+      httpAuthorization: { _tag: "Bearer" as const, token: "test-token" },
+    };
+    const status = {
+      supported: true,
+      state: "ready",
+      modelId: "tiny",
+      model: "Tiny",
+      size: 100,
+      supportsStreaming: false,
+      supportsTranslation: false,
+      acceleration: "cpu",
+      benchmarkTier: "cpu",
+      modelUnloadTimeout: "never",
+      modelLoadState,
+      gpuDevices: [],
+    } satisfies EnvironmentSpeechStatus;
+    const fetch = globalThis.fetch;
+    using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+      if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+      if (url.pathname === "/api/voice/models")
+        return Promise.resolve(Response.json({ models: [] }));
+      return fetch(input, init);
+    });
+    using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(false);
+    using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      prepared,
+    }));
+    await using screen = await render(
+      <SettingsScopeProvider search={{}} onChange={() => {}}>
+        <VoiceSettingsPanel />
+      </SettingsScopeProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+    await expect.element(screen.getByText(expected)).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Unload now", exact: true }))
+      .toBeDisabled();
+  },
+);

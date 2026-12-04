@@ -57,7 +57,7 @@ test(
       ]),
     );
     const thread = decodeThread(started.stdout);
-    const worktreePath = await runPromise(
+    const { projectId, worktreePath } = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
@@ -80,21 +80,34 @@ test(
           },
         });
         if (!projection.worktreePath) throw new Error("The thread has no linked worktree");
-        return projection.worktreePath;
+        return { projectId: projection.projectId, worktreePath: projection.worktreePath };
       }).pipe(Effect.scoped),
     );
-    await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
+    try {
+      await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
 
-    await onicode.open(thread);
-    await screen.getByRole("button", "Toggle terminal drawer").tap();
-    const exists = (file: string) =>
-      runPromise(
-        Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(`${worktreePath}/${file}`)),
+      await onicode.open(thread);
+      await screen.getByRole("button", "Toggle terminal drawer").tap();
+      const exists = (file: string) =>
+        runPromise(
+          Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(`${worktreePath}/${file}`)),
+        );
+      await expect.poll(() => exists("README.md")).toBe(true);
+      await runPromise(
+        cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"]),
       );
-    await expect.poll(() => exists("README.md")).toBe(true);
-    await runPromise(cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"]));
-    await screen.getByText("Continue here", { exact: true }).waitFor();
-    await app.screenshot("terminal-first-recovery");
-    expect(await exists("setup-ready")).toBe(true);
+      await screen.getByText("Continue here", { exact: true }).waitFor();
+      await app.screenshot("terminal-first-recovery");
+      expect(await exists("setup-ready")).toBe(true);
+    } finally {
+      await runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
+          yield* client["server.updateSettings"]({
+            patch: { projectSettingsOverrides: { [projectId]: null } },
+          });
+        }).pipe(Effect.scoped, Effect.ignore),
+      );
+    }
   },
 );

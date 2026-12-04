@@ -57,7 +57,7 @@ test(
       ]),
     );
     const thread = decodeThread(started.stdout);
-    const worktreePath = await runPromise(
+    const { projectId, worktreePath } = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
@@ -80,30 +80,41 @@ test(
           },
         });
         if (!projection.worktreePath) throw new Error("The thread has no linked worktree");
-        return projection.worktreePath;
+        return { projectId: projection.projectId, worktreePath: projection.worktreePath };
       }).pipe(Effect.scoped),
     );
-    await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
+    try {
+      await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
 
-    await onicode.open(thread);
-    const exists = (file: string) =>
-      runPromise(
-        Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(`${worktreePath}/${file}`)),
+      await onicode.open(thread);
+      const exists = (file: string) =>
+        runPromise(
+          Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(`${worktreePath}/${file}`)),
+        );
+      const failed = await runPromise(
+        cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"], [1]),
       );
-    const failed = await runPromise(
-      cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"], [1]),
-    );
-    if (!failed.stdout.includes("Setup script exited with 1")) {
-      throw new Error("The first send did not fail during restored setup");
+      if (!failed.stdout.includes("Setup script exited with 1")) {
+        throw new Error("The first send did not fail during restored setup");
+      }
+      await runPromise(
+        Effect.flatMap(FileSystem.FileSystem, (fs) =>
+          fs.writeFileString(`${project}/allow-setup`, ""),
+        ),
+      );
+      await runPromise(cli(["thread", "send", thread.threadId, "Try again", "--wait", "--json"]));
+      await screen.getByText("Try again", { exact: true }).waitFor();
+      await app.screenshot("after-retrying-restored-setup");
+      expect(await exists("setup-ready")).toBe(true);
+    } finally {
+      await runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
+          yield* client["server.updateSettings"]({
+            patch: { projectSettingsOverrides: { [projectId]: null } },
+          });
+        }).pipe(Effect.scoped, Effect.ignore),
+      );
     }
-    await runPromise(
-      Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        fs.writeFileString(`${project}/allow-setup`, ""),
-      ),
-    );
-    await runPromise(cli(["thread", "send", thread.threadId, "Try again", "--wait", "--json"]));
-    await screen.getByText("Try again", { exact: true }).waitFor();
-    await app.screenshot("after-retrying-restored-setup");
-    expect(await exists("setup-ready")).toBe(true);
   },
 );

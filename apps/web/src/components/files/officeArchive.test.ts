@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { zipEntries, zipFixture } from "../../../test/zip";
 
-import { prepareOffice } from "./officeArchive";
+import { boundedArchive, prepareOffice } from "./officeArchive";
 import { unlockOpenDocument } from "./openDocumentEncryption";
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
@@ -365,6 +365,18 @@ describe("Case-insensitive XML size limits", () => {
     const archive = new Map([["META-INF/manifest.xml", new TextEncoder().encode(manifestXml)]]);
     await expect(unlockOpenDocument(archive, "open me")).rejects.toMatchObject({
       code: "office-too-large-expanded",
+    });
+  });
+
+  it("aborts office archive decompression when the caller's AbortSignal fires", async () => {
+    const bytes = wordFile(paragraph("Hello"));
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      boundedArchive({ type: "open", kind: "docx", bytes }, undefined, preAborted.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await expect(prepareOffice(bytes, "docx", undefined, preAborted.signal)).rejects.toMatchObject({
+      name: "AbortError",
     });
   });
 });

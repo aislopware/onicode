@@ -405,6 +405,15 @@ export function createVcsEnvironmentAtoms<R, E>(
       execute: (input: { readonly cwd: string }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, { cwd: input.cwd, localOnly: true }),
       ...refreshStatusChangedRefs,
+      onSuccess: (target, registry, result, startedAtRevision) =>
+        invalidateCachedVcsRefsIfChanged(
+          registry,
+          { environmentId: target.environmentId, cwd: target.input.cwd },
+          result.refsDigest,
+          startedAtRevision,
+          false,
+          false,
+        ),
     }),
     // For a picker whose list is known to be stale: reloads it even when no ref moved.
     refreshLocalStatusAndRefsForPicker: createEnvironmentRpcCommand(runtime, {

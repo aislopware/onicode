@@ -19,15 +19,19 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@onicode/contracts";
+import { useLayoutEffect, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { toastManager } from "../ui/toast";
+import { useComposerSend } from "./useComposerSend";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { draftFanoutSelectionsAtom } from "./draftFanoutSelections";
 import { readProjects } from "../../state/entities";
+import type { ChatComposerHandle } from "./ChatComposer";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -44,6 +48,10 @@ const resources = vi.hoisted(() => ({
     >(),
   pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
+  orchestrationCalls: [] as Array<{
+    readonly environmentId: EnvironmentId;
+    readonly input: unknown;
+  }>,
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: () => ({
@@ -68,6 +76,20 @@ vi.mock("../../state/entities", () => ({
     ) ?? null,
 }));
 vi.mock("../../hooks/useScratchProject", () => ({ useScratchProject: () => ({}) }));
+vi.mock("../../state/use-orchestration-command", async () => {
+  const { AsyncResult: AR } = await import("effect/reactivity");
+  return {
+    useOrchestrationCommand:
+      () => async (value: { readonly environmentId: EnvironmentId; readonly input: unknown }) => {
+        resources.orchestrationCalls.push(value);
+        return AR.success(undefined);
+      },
+  };
+});
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+}));
 
 vi.mock(import("../../state/vcs"), async (original) => {
   const { vcsEnvironment } = await original();
@@ -150,6 +172,7 @@ function setup() {
   resources.projects = [];
   resources.projectListeners.clear();
   resources.pickedEnvironmentId = null;
+  resources.orchestrationCalls = [];
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");
@@ -736,3 +759,294 @@ it.each(["leave the draft", "choose automatic routing", "switch to another machi
     expect(resources.projectListeners.size).toBe(0);
   },
 );
+
+function ComposerSendProbe({
+  input,
+  onBeginDispatch,
+  promptRef,
+  resetCursorState,
+}: {
+  input: Parameters<typeof useDraftEnvironmentRouting>[0];
+  onBeginDispatch: () => void;
+  promptRef: { current: string };
+  resetCursorState: () => void;
+}) {
+  const draft = useComposerDraftStore((state) => state.getDraftSession(input.draftId!));
+  const environmentId = draft!.environmentId;
+  const threadId = draft!.threadId;
+  const routeThreadKey = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
+  // Mirrors ChatView's committed route thread key ref so flushSync retargeting updates it synchronously.
+  useLayoutEffect(() => {
+    currentRouteThreadKeyRef.current = routeThreadKey;
+    return () => {
+      currentRouteThreadKeyRef.current = null;
+    };
+  }, [routeThreadKey]);
+
+  const routing = useDraftEnvironmentRouting({
+    ...input,
+    draftThread: draft,
+  });
+  const activeProject =
+    resources.projects.find(
+      (project) => project.environmentId === environmentId && project.id === draft!.projectId,
+    ) ?? null;
+  const modelSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6.1-sol");
+  const composerRef = useRef<ChatComposerHandle | null>({
+    getSendContext: () => ({
+      prompt: promptRef.current,
+      images: [],
+      files: [],
+      terminalContexts: [],
+      previewAnnotations: [],
+      reviewComments: [],
+      threadContexts: [],
+      environmentContexts: [],
+      providerAvailable: true,
+      multipleModelSelections: null,
+      selectedProvider: ProviderDriverKind.make("codex"),
+      selectedModelSelection: modelSelection,
+      selectedModel: modelSelection.model,
+      selectedProviderModels: [],
+      selectedPromptEffort: null,
+      answeringPendingUserInput: false,
+      shownPendingApprovalIds: [],
+    }),
+    hasPendingAttachments: () => false,
+    validateProviderInput: () => true,
+    resetCursorState,
+  } as unknown as ChatComposerHandle);
+  const composerImagesRef = useRef([]);
+  const composerFilesRef = useRef([]);
+  const composerTerminalContextsRef = useRef([]);
+  const feedbackUploadsInFlightRef = useRef(new Set<string>());
+  const provider = input.providersByEnvironment.get(environmentId)![0]!;
+
+  const { onSend } = useComposerSend({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    draftId: input.draftId,
+    draftThread: draft,
+    activeThread: {
+      environmentId,
+      id: threadId,
+      projectId: draft!.projectId,
+      title: "New thread",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: draft!.branch,
+      worktreePath: draft!.worktreePath,
+      createdAt: draft!.createdAt,
+      updatedAt: draft!.createdAt,
+      archivedAt: null,
+      deletedAt: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      latestRun: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      hasActionableProposedPlan: false,
+      hasUnseenWoke: false,
+      createdBy: "user",
+      creationSource: "web",
+    } as unknown as Parameters<typeof useComposerSend>[0]["activeThread"],
+    activeThreadKey: routeThreadKey,
+    activeThreadBranch: draft!.branch,
+    activeProject,
+    activeProjectIsScratch: false,
+    activeProjectDefaultModelSelection: modelSelection,
+    activeMessageCount: 0,
+    isServerThread: false,
+    isLocalDraftThread: true,
+    isGitRepo: true,
+    knownIsGitRepo: true,
+    phase: "ready",
+    runtimeMode: "approval-required",
+    sendEnvMode: draft!.envMode,
+    worktreeRepositories: undefined,
+    startFromOrigin: false,
+    localCheckoutBranchMismatch: null,
+    logicalProjectEnvironments: input.logicalProjectEnvironments,
+    providerInstanceEntries: [
+      {
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+        provider,
+        enabled: true,
+        models: [],
+      } as unknown as Parameters<typeof useComposerSend>[0]["providerInstanceEntries"][number],
+    ],
+    composerRef,
+    composerDraftTarget: input.draftId!,
+    promptRef,
+    composerImagesRef,
+    composerFilesRef,
+    composerTerminalContextsRef,
+    feedbackUploadsInFlightRef,
+    queuedRunEdit: {
+      isEditing: false,
+      draftTarget: input.draftId!,
+      editingRunId: null,
+      cancel: () => {},
+    } as unknown as Parameters<typeof useComposerSend>[0]["queuedRunEdit"],
+    isRevertingCheckpoint: false,
+    threadDetailLoading: false,
+    activeEnvironmentUnavailable: false,
+    isSendBusy: false,
+    sendQueuesBehindSetup: false,
+    isDraftHeroState: false,
+    panelAnimationsActive: false,
+    panelAnimationDurationMs: 0,
+    keepFullHistory: false,
+    freshSessionAvailable: false,
+    freshSessionSupported: false,
+    resumeCompactionTokens: null,
+    usageLimitsKey: null,
+    usageLimitsOffered: false,
+    openUsageLimits: () => false,
+    providerSessionViews: [],
+    openProviderSessionView: () => {},
+    nativeGoals: undefined,
+    clearUsageLimitsFor: () => {},
+    needsLoadBalancing: routing.needsLoadBalancing,
+    loadBalancing: routing.loadBalancing,
+    refreshBeforeSend: routing.refreshBeforeSend,
+    readPendingEnvironmentChange: routing.readPendingEnvironmentChange,
+    pendingApprovals: [],
+    respondingRequestIds: [],
+    activePendingUserInput: null,
+    onAdvanceActivePendingUserInput: () => {},
+    onRespondToApproval: async () => undefined,
+    beginLocalDispatch: onBeginDispatch,
+    resetLocalDispatch: () => {},
+    beginWorktreeSetup: () => {},
+    captureDraftHeroComposerRect: () => {},
+    setDockedDraftHeroThreadKey: () => {},
+    setSetupQueueSendThreadKey: () => {},
+    setPreparingSendThreadKey: () => {},
+    setOptimisticUserMessages: () => {},
+    optimisticBlobPreviews: { track: () => {}, release: () => {} },
+    setFeedbackSubmissionsByThreadKey: () => {},
+    setThreadError: () => {},
+    setKeepFullHistory: () => {},
+    anchorNewTurn: () => {},
+    acknowledgeActiveThreadWoke: () => {},
+    onSideChatError: () => {},
+    sideChatDisabledReason: null,
+    handleNewThreadInActiveProject: () => {},
+    persistThreadSettingsForNextTurn: async () => AsyncResult.success(undefined),
+    linkCheckoutPullRequest: () => {},
+  });
+
+  return (
+    <>
+      <span>{environmentId}</span>
+      <button onClick={() => void onSend()}>Send with composer</button>
+    </>
+  );
+}
+
+it("sends on the retargeted machine without reporting Message not sent after load-balanced switch", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  appAtomRegistry.set(
+    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(a, input.draftThread!.threadId))),
+    null,
+  );
+  store.setDraftThreadContext(draftId, {
+    envMode: "local",
+    branch: null,
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  const promptRef = { current: "Keep this prompt" };
+  const onBeginDispatch = vi.fn<() => void>();
+  const resetCursorState = vi.fn<() => void>();
+  using toastSpy = vi.spyOn(toastManager, "add");
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ComposerSendProbe
+        input={{
+          ...input,
+          automaticEnvironment: true,
+          draftThread: store.getDraftSession(draftId),
+        }}
+        onBeginDispatch={onBeginDispatch}
+        promptRef={promptRef}
+        resetCursorState={resetCursorState}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByText(a)).toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Send with composer" }).click();
+
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  await vi.waitFor(() => expect(resources.orchestrationCalls).toHaveLength(1));
+  expect(resources.orchestrationCalls[0]?.environmentId).toBe(b);
+  expect(onBeginDispatch).toHaveBeenCalledOnce();
+  expect(promptRef.current).toBe("");
+  expect(resetCursorState).toHaveBeenCalledOnce();
+  expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe("");
+  expect(
+    toastSpy.mock.calls.some(
+      (call) => (call[0] as { title?: string })?.title === "Message not sent",
+    ),
+  ).toBe(false);
+});
+
+it("reports Message not sent when the user leaves the draft while load-balanced refresh is in flight", async () => {
+  const { a, b, draftId, input, store } = fanoutSetup();
+  appAtomRegistry.set(
+    draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(a, input.draftThread!.threadId))),
+    null,
+  );
+  store.setDraftThreadContext(draftId, {
+    envMode: "local",
+    branch: null,
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: a,
+  });
+  const gate = Promise.withResolvers<EnvironmentId>();
+  resources.refreshSelection.mockReturnValue(gate.promise);
+  const promptRef = { current: "Keep this prompt" };
+  const onBeginDispatch = vi.fn<() => void>();
+  const resetCursorState = vi.fn<() => void>();
+  using toastSpy = vi.spyOn(toastManager, "add");
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ComposerSendProbe
+        input={{
+          ...input,
+          automaticEnvironment: true,
+          draftThread: store.getDraftSession(draftId),
+        }}
+        onBeginDispatch={onBeginDispatch}
+        promptRef={promptRef}
+        resetCursorState={resetCursorState}
+      />
+    </AppAtomRegistryProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Send with composer" }).click();
+  await vi.waitFor(() => expect(resources.refreshSelection).toHaveBeenCalled());
+  await screen.rerender(<p>Another thread</p>);
+  await act(async () => {
+    gate.resolve(b);
+  });
+
+  await vi.waitFor(() =>
+    expect(
+      toastSpy.mock.calls.some(
+        (call) => (call[0] as { title?: string })?.title === "Message not sent",
+      ),
+    ).toBe(true),
+  );
+  expect(resources.orchestrationCalls).toHaveLength(0);
+  expect(onBeginDispatch).not.toHaveBeenCalled();
+});

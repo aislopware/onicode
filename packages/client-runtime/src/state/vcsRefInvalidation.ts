@@ -109,18 +109,36 @@ export const invalidateCachedVcsRefsIfChanged = Effect.fn("VcsRefsState.invalida
     refsDigest: string | undefined,
     startedAtRevision?: number,
     force = false,
+    clearIfUnset = true,
   ) {
     const digestsAtom = refsDigestsByEnvironment(target.environmentId);
     const isStale = () =>
       startedAtRevision !== undefined &&
       registry.get(vcsRefsCacheStateAtom(target)).revision !== startedAtRevision;
-    if (
-      !force &&
-      refsDigest !== undefined &&
-      registry.get(digestsAtom).get(target.cwd) === refsDigest &&
-      !isStale()
-    ) {
-      return;
+    if (!force && refsDigest !== undefined && !isStale()) {
+      const previous = registry.get(digestsAtom).get(target.cwd);
+      if (previous === refsDigest) {
+        return;
+      }
+      if (previous === undefined && !clearIfUnset) {
+        const seeded = yield* withVcsRefsPersistenceLock(
+          target.environmentId,
+          Effect.sync(() => {
+            if (isStale()) return false;
+            const current = registry.get(digestsAtom).get(target.cwd);
+            if (current === undefined) {
+              registry.update(digestsAtom, (digests) => {
+                const next = new Map(digests);
+                next.set(target.cwd, refsDigest);
+                return next;
+              });
+              return true;
+            }
+            return current === refsDigest;
+          }),
+        );
+        if (seeded) return;
+      }
     }
     yield* clearCachedVcsRefs(registry, target, () => {
       registry.update(digestsAtom, (digests) => {

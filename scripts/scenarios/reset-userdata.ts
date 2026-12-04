@@ -12,15 +12,18 @@ const CONNECTION_CATALOG_PREFIX = "connection-catalog.json.";
 
 /**
  * Clears per-scenario desktop shell state persisted in `userdata` once the window is unloaded,
+ * removes stray fake CLI shims added under `bin` while preserving pre-installed shims,
  * and restores the initial server `settings.json` if an earlier scenario exited before cleanup.
  */
 export const createUserdataResetter = (homeDir: string) => {
   let baselineSettings: string | undefined;
+  let baselineBinEntries: ReadonlySet<string> | undefined;
 
   return Effect.fn("scenarios.resetUserdata")(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const userdataDir = path.join(homeDir, "userdata");
+    const binDir = path.join(homeDir, "bin");
 
     for (const file of RESET_USERDATA_FILES) {
       yield* fs.remove(path.join(userdataDir, file), { force: true });
@@ -35,6 +38,22 @@ export const createUserdataResetter = (homeDir: string) => {
     for (const entry of entries) {
       if (entry.startsWith(CONNECTION_CATALOG_PREFIX)) {
         yield* fs.remove(path.join(userdataDir, entry), { force: true });
+      }
+    }
+
+    const binEntries = yield* fs.readDirectory(binDir).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed<ReadonlyArray<string>>([]),
+      ),
+    );
+    if (baselineBinEntries === undefined) {
+      baselineBinEntries = new Set(binEntries);
+    } else {
+      for (const entry of binEntries) {
+        if (!baselineBinEntries.has(entry)) {
+          yield* fs.remove(path.join(binDir, entry), { recursive: true, force: true });
+        }
       }
     }
 

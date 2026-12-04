@@ -504,6 +504,7 @@ function OpenCommandPaletteDialog(props: {
   const pendingEnterRef = useRef<{
     readonly query: string;
     readonly viewGeneration: number;
+    readonly viewStackLength: number;
   } | null>(null);
   const dispatchSearch = useStableCallback(
     (action: Parameters<typeof reduceCommandPaletteSearchState>[1]) => {
@@ -3309,6 +3310,7 @@ function OpenCommandPaletteDialog(props: {
         pendingEnterRef.current = {
           query: latestSearch.query,
           viewGeneration: viewGeneration.current,
+          viewStackLength: latestSearch.views.length,
         };
         return;
       }
@@ -3352,7 +3354,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const flushPendingEnter = useEffectEvent(() => {
+  const flushPendingEnter = useEffectEvent((committedViewStackLength: number) => {
     const pending = pendingEnterRef.current;
     if (pending === null) return;
     const usesDeferredFilter =
@@ -3362,7 +3364,8 @@ function OpenCommandPaletteDialog(props: {
     if (
       !usesDeferredFilter ||
       pending.query !== query ||
-      pending.viewGeneration !== viewGeneration.current
+      pending.viewGeneration !== viewGeneration.current ||
+      pending.viewStackLength !== committedViewStackLength
     ) {
       pendingEnterRef.current = null;
       return;
@@ -3376,12 +3379,12 @@ function OpenCommandPaletteDialog(props: {
       executeItem(highlightedItem);
     }
   });
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- flushes a deferred Enter press once useDeferredValue commits results matching the live query
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- flushes a deferred Enter press once useDeferredValue and viewStack commit results matching the live state
   useEffect(() => {
     if (deferredQuery === query) {
-      flushPendingEnter();
+      flushPendingEnter(viewStack.length);
     }
-  }, [deferredQuery, query]);
+  }, [deferredQuery, query, viewStack.length]);
 
   const handleOpenProjectFromFileManager = async () => {
     if (!canOpenProjectFromFileManager || isPickingProjectFolder) {

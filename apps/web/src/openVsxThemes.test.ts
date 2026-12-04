@@ -423,6 +423,77 @@ describe("Open VSX themes", () => {
     });
   });
 
+  it("aborts mid-entry when the signal fires while inflating a packaged theme file", async () => {
+    // Varied JSONC comments keep the deflated entry above 128 KiB without triggering the zip-bomb ratio cap.
+    const commentLines = Array.from(
+      { length: 4_000 },
+      (_, index) => `// token-${index}-${((index * 2654435761) >>> 0).toString(36)}\n`,
+    ).join("");
+    const themeJson = `{"name":"Demo","colors":{"editor.background":"#111111","editor.foreground":"#eeeeee"}}\n${commentLines}`;
+    const packageJson = JSON.stringify({
+      publisher: "demo",
+      name: "theme",
+      version: "1.0.0",
+      license: "MIT",
+      contributes: { themes: [{ label: "Demo", uiTheme: "vs-dark", path: "./themes/dark.json" }] },
+    });
+    const packageBytes = zipFixture(
+      {
+        "extension/package.json": packageJson,
+        "extension/themes/dark.json": themeJson,
+      },
+      { deflate: true },
+    );
+    const checksum = [...sha256(packageBytes)]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    const controller = new AbortController();
+    const extension: OpenVsxThemeExtension = {
+      collectionId: "open-vsx:demo.theme",
+      id: "demo.theme",
+      name: "Demo Theme",
+      publisher: "demo",
+      description: "",
+      downloadCount: 1,
+      iconUrl: null,
+      sourceUrl: null,
+      license: "MIT",
+      manifestUrl: `${ASSET_ROOT}/package.json`,
+      sha256Url: `${ASSET_ROOT}/demo.theme-1.0.0.sha256`,
+      version: "1.0.0",
+      vsixUrl: `${ASSET_ROOT}/demo.theme-1.0.0.vsix`,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === extension.manifestUrl) return new Response(packageJson);
+        if (url === extension.sha256Url) return new Response(checksum);
+        return new Response(packageBytes);
+      }),
+    );
+
+    const originalDecode = TextDecoder.prototype.decode;
+    let streamedThemeChunks = 0;
+    using _decode = vi.spyOn(TextDecoder.prototype, "decode").mockImplementation(function (
+      this: TextDecoder,
+      input,
+      options,
+    ) {
+      const result = originalDecode.call(this, input, options);
+      if (options?.stream && result.includes('"editor.background"')) {
+        streamedThemeChunks += 1;
+        controller.abort();
+      }
+      return result;
+    });
+
+    await expect(importOpenVsxThemeExtension(extension, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(streamedThemeChunks).toBe(1);
+  });
+
   it("rejects a package whose Open VSX checksum does not match", async () => {
     const extension: OpenVsxThemeExtension = {
       collectionId: "open-vsx:demo.theme",
