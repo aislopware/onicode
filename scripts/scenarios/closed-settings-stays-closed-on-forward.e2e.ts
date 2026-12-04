@@ -9,13 +9,17 @@ test(
   async ({ onicode, app, browser, screen }) => {
     const project = await onicode.project("demo");
     const first = await onicode.thread({ project, title: "First work", messages: ["First start"] });
-    const second = await onicode.thread({ project, title: "Second work", messages: ["Second start"] });
+    const second = await onicode.thread({
+      project,
+      title: "Second work",
+      messages: ["Second start"],
+    });
 
     await onicode.open(first);
     await screen.getByText("First start", { exact: true }).waitFor({ timeout: 30_000 });
     await onicode.open(second);
     await screen.getByText("Second start", { exact: true }).waitFor({ timeout: 30_000 });
-    const secondHash = await browser.evaluate(() => location.hash.split("?")[0]);
+    const secondHash = await browser.evaluate(() => location.hash.split("?")[0] ?? "");
 
     try {
       await screen.getByRole("button", "Settings").tap();
@@ -41,7 +45,7 @@ test(
           }),
       );
       await expect
-        .poll(() => browser.evaluate(() => location.hash.split("?")[0]))
+        .poll(() => browser.evaluate(() => location.hash.split("?")[0] ?? ""))
         .toBe(secondHash);
       await app.screenshot("after-forward-onto-closed-settings");
     } finally {

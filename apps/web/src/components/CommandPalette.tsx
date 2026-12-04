@@ -2215,30 +2215,6 @@ function OpenCommandPaletteDialog(props: {
     readonly key: string;
     readonly isCurrentView: () => boolean;
   } | null>(null);
-  const handleAddProjectForEnvironment = async (
-    input: AddProjectInput,
-    projectView = captureProjectView(),
-  ) => {
-    const resolvedPath = input.picked
-      ? input.rawCwd
-      : resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform);
-    const key = `${input.environmentId}\0${resolvedPath}`;
-    const pending = addProjectSubmission.current;
-    if (pending?.key === key && pending.isCurrentView()) return;
-    const submission = { key, isCurrentView: projectView.isCurrent };
-    addProjectSubmission.current = submission;
-    const isLatest = () => addProjectSubmission.current === submission;
-    try {
-      await addProjectForEnvironment(input, {
-        ...projectView,
-        close: () => {
-          if (isLatest()) projectView.close();
-        },
-      });
-    } finally {
-      if (isLatest()) addProjectSubmission.current = null;
-    }
-  };
   const addProjectForEnvironment = async (
     input: AddProjectInput,
     projectView: ReturnType<typeof captureProjectView>,
@@ -2393,6 +2369,32 @@ function OpenCommandPaletteDialog(props: {
     }
     projectView.close();
   };
+  const handleAddProjectForEnvironment = useStableCallback(
+    async (
+      input: AddProjectInput,
+      projectView: ReturnType<typeof captureProjectView> = captureProjectView(),
+    ) => {
+      const resolvedPath = input.picked
+        ? input.rawCwd
+        : resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform);
+      const key = `${input.environmentId}\0${resolvedPath}`;
+      const pending = addProjectSubmission.current;
+      if (pending?.key === key && pending.isCurrentView()) return;
+      const submission = { key, isCurrentView: projectView.isCurrent };
+      addProjectSubmission.current = submission;
+      const isLatest = () => addProjectSubmission.current === submission;
+      try {
+        await addProjectForEnvironment(input, {
+          ...projectView,
+          close: () => {
+            if (isLatest()) projectView.close();
+          },
+        });
+      } finally {
+        if (isLatest()) addProjectSubmission.current = null;
+      }
+    },
+  );
 
   const submitBrowseFolder = async (
     rawCwd: string,

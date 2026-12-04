@@ -11,12 +11,23 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const project = await onicode.project("demo");
-    const moved = await onicode.thread({ project, title: "First pinned thread", messages: ["Start"] });
-    const other = await onicode.thread({ project, title: "Second pinned thread", messages: ["Start"] });
+    const moved = await onicode.thread({
+      project,
+      title: "First pinned thread",
+      messages: ["Start"],
+    });
+    const other = await onicode.thread({
+      project,
+      title: "Second pinned thread",
+      messages: ["Start"],
+    });
 
     const withClient = <A, E>(
       use: (client: Effect.Success<ReturnType<typeof rpcClient>>) => Effect.Effect<A, E>,
-    ) => runPromise(rpcClient(ONICODE_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
+    ) =>
+      runPromise(
+        rpcClient(ONICODE_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped),
+      );
 
     await withClient((client) =>
       Effect.gen(function* () {

@@ -5902,7 +5902,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       id: "_oni/session-mode",
                       label: "Mode",
                       type: "select",
-                      role: "mode",
+                      agentMode: true,
                       options: [
                         { id: "ask", label: "Ask" },
                         { id: "yolo", label: "YOLO" },

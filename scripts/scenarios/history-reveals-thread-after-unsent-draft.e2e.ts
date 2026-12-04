@@ -42,16 +42,19 @@ test(
     const threadRow = browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);
     await threadRow.waitFor({ timeout: 120_000 });
     // Onicode has no sidebar home brand link; Shift+click on New thread opens an unsent draft directly.
-    await browser
-      .getByRole("button", { name: "New thread", exact: true })
-      .click({ modifiers: ["Shift"] });
+    await browser.keyboard.down("Shift");
+    try {
+      await screen.getByRole("button", "New thread", { exact: true }).click();
+    } finally {
+      await browser.keyboard.up("Shift");
+    }
     await browser.locator("[data-draft-project-trigger]").waitFor();
 
-    const scopedCombobox = browser.getByRole("combobox", { name: "Projects: other-project" });
+    const scopedCombobox = screen.getByRole("combobox", "Projects: other-project");
     try {
       await screen.getByRole("combobox", "Projects", { exact: true }).click();
       await screen.getByRole("option", "other-project", { exact: true }).click();
-      await screen.getByRole("combobox", "Projects: other-project").waitFor();
+      await scopedCombobox.waitFor();
       await threadRow.waitFor({ state: "hidden" });
 
       await browser.back();
