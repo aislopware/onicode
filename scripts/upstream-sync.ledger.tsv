@@ -6719,3 +6719,4 @@ fc171536e4	take	clean port; verified ~/icons, onicode/no-unreasoned-state-sync, 
 f3e5eaed8c	take	clean port; verified oni_thread_list, oni_thread_read, and oni_thread_search preserved
 9c232bd056	take	preserved windowsSystem32Path(env, 'reg.exe') and D:\Win test path in externalLauncher
 a289e49083	take	fix(pi): reject a positional prompt after --no-mcp (#48836)
+789fc0de2e	take	fix(source-control): remove Copilot's noreply co-author trailer when merging (#48837)
