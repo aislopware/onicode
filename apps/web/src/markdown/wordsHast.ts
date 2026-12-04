@@ -372,20 +372,22 @@ function normalizeRawTables(node: Root | Element) {
     if (child.type === "element") normalizeRawTables(child);
   }
   if (node.type !== "element" || node.tagName !== "table") return;
-  if (!node.children.some((child) => isElement(child, "tr"))) return;
-  const children: ElementContent[] = [];
-  let body: Element | null = null;
-  for (const child of node.children) {
+  const first = node.children.findIndex((child) => isElement(child, "tr"));
+  if (first < 0) return;
+  const children = node.children.slice(0, first);
+  let rows: ElementContent[] | undefined;
+  for (const child of node.children.slice(first)) {
     if (isElement(child, "tr")) {
-      if (!body) {
-        body = { type: "element", tagName: "tbody", properties: {}, children: [] };
-        children.push(body);
+      if (!rows) {
+        rows = [];
+        children.push({ type: "element", tagName: "tbody", properties: {}, children: rows });
       }
-      body.children.push(child);
+      rows.push(child);
+    } else if (rows && child.type === "text" && /^[\t\n\f\r ]*$/.test(child.value)) {
+      rows.push(child);
     } else {
-      // Whitespace between loose rows stays in their row group.
-      if (body && !(child.type === "text" && child.value.trim() === "")) body = null;
-      (body?.children ?? children).push(child);
+      rows = undefined;
+      children.push(child);
     }
   }
   node.children = children;
