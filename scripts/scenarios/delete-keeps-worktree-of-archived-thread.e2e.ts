@@ -8,7 +8,8 @@ import * as Schema from "effect/Schema";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./onicode.ts";
+import { test, WEB } from "./desktop.ts";
+import { makeState, rpcClient, runPromise } from "./onicode.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -45,7 +46,7 @@ const shareThenArchive = Effect.fn("scenario.shareThenArchive")(
 test(
   "Deleting a thread keeps a worktree an archived thread still uses",
   WEB,
-  async ({ onicode, app, screen }) => {
+  async ({ onicode, desktop, app, screen }) => {
     const project = await onicode.project("demo");
     const git = async (...args: string[]) =>
       (await runPromise(run("git", args, { cwd: project }))).stdout.trim();
@@ -95,7 +96,10 @@ test(
 
     await onicode.open({ threadId: activeThreadId });
     await screen.getByRole("button", "Thread actions for Active thread").tap();
-    await screen.getByRole("menuitem", "Delete", { exact: true }).tap();
+    await expect
+      .poll(() => desktop.contextMenu(), { message: "no context menu opened" })
+      .not.toBeNull();
+    await desktop.chooseContextMenuItem("Delete");
     const dialog = screen.getByRole("alertdialog");
     await dialog.getByText(`Delete thread "Active thread"?`, { exact: false }).waitFor();
     await dialog.getByRole("button", "Confirm", { exact: true }).tap();
