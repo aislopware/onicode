@@ -6478,3 +6478,4 @@ d54e1ebfdb	take	adapted: preserved translatableError(msg('Preview closed.')) alo
 02fab0a687	take	fix(shell): escape backslashes in fish login-shell PATH capture commands (#48171)
 a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel in scenario finally
 43328e8f0a	skip	removed Telemetry / ToolFailures surface
+85b15b92e0	take	adapted: preserved Onicode focusWhenRemoved assertion alongside composer toHaveFocus wait

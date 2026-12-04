@@ -163,6 +163,8 @@ it.each(["blocked", "refusedLater"] as const)(
     const focus = focusWhenRemoved(comment.element());
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(await focus).toBe(screen.getByTestId("composer-editor").element());
+    await expect.element(comment).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
     await userEvent.keyboard("x");
 
     await expect
@@ -261,6 +263,7 @@ it("keeps the following word whole when typing after a citation saved mid-text",
   await expect.element(comment).toHaveFocus();
   await userEvent.keyboard("note{Enter}");
   await expect.element(comment).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await userEvent.keyboard("x");
 
   await expect
