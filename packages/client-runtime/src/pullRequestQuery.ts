@@ -146,6 +146,11 @@ export function parsePullRequestQuery(raw: string): {
       case "status":
       case "checks": {
         const key = value.toLowerCase();
+        // GitHub's `status:pending` has no list filter; dropped like other GitHub-only qualifiers.
+        if (qualifierKey === "status" && key === "pending") {
+          recordIgnored(token);
+          continue;
+        }
         if (!Object.hasOwn(CHECKS_VALUES, key)) break;
         if (negated) recordIgnored(token);
         else checks = CHECKS_VALUES[key];
