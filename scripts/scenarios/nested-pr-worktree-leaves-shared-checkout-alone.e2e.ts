@@ -74,13 +74,14 @@ test(
 
       // Repository grouping folds the nested project into the monorepo's picker row.
       // Desktop persists client settings in userdata/client-settings.json rather than localStorage.
+      const clientSettingsJson = `${JSON.stringify({ sidebarProjectGroupingMode: "separate" })}\n`;
       await runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           yield* fs.makeDirectory(`${ONICODE_HOME}/userdata`, { recursive: true });
           yield* fs.writeFileString(
             `${ONICODE_HOME}/userdata/client-settings.json`,
-            `${JSON.stringify({ sidebarProjectGroupingMode: "separate" })}\n`,
+            clientSettingsJson,
           );
         }),
       );
