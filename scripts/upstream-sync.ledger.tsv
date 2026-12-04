@@ -6583,3 +6583,4 @@ f83e156de3	take	fix(web): round the compact voice recording pill (#41557) (adapt
 27e86abafc	take	fix(server): fixed-time tasks no longer skip an on-time slot after downtime (#48502)
 3590f250e8	take	fix(web): show the platform shortcut for inline comments (#40274) (preserved ~/icons and text-muted-foreground)
 77b5d096b1	take	fix(web): keep escaped-bracket footnotes across Markdown file chunks (#48228)
+9d7da29c4e	take	fix(server): streaming replies no longer open an empty transaction per text snapshot (#48545)
