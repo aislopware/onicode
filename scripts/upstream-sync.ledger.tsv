@@ -6456,3 +6456,4 @@ c5832caf03	take	replaced removed sidebar brand link with Shift+click on New thre
 e9461c1012	take	merged react imports cleanly in Sidebar.browser.test.tsx
 3eb5894919	take	kept removed HOSTED_LINK out of threadLinks.ts and adapted composerContextReferences.test.ts to custom oni-thread links
 450925de8a	take	fix(web): retrying a failed or cancelled project clone from its toast shows progress and completion
+e0661db2c8	take	adapted: preserved text-foreground in SidebarDraftBlock and rounded-sm border-border thumbnails in ComposerStashMenu
