@@ -6647,3 +6647,4 @@ bdb17cac1b	take	resolved conflict omitting removed SettingsAuth modal test
 93f85f48fb	take	kept Onicode's already-hoisted alternateShortcuts and alternateShortcutLabel in ChatComposer.tsx; dropped redundant alternateSendShortcutLabel
 81d586b035	take	preserved windowsSystem32Path cwd and windowsEnvOutput helper in DesktopShellEnvironment
 e84fee0825	take	fix(web): empty images are no longer attached as broken previews (#48691)
+f8125c712f	take	adapted single-channel DesktopRemoteUpdates: took single-snapshot downloadedVersion freshness check, preserved preparedFileLost/forgetLostDownload recovery, omitted multi-channel channel/targetVersion fields and tests
