@@ -246,6 +246,8 @@ const TERMINAL_SHELL_PROGRAMS = new Set([
 // per o or O in a bundle (`-euo pipefail`).
 export function shellOptionValues(program: string, flag: string): number {
   if (flag.startsWith("--")) {
+    // zsh reads the emulation mode from the word after `--emulate`.
+    if (program === "zsh") return flag === "--emulate" ? 1 : 0;
     return (program === "bash" || program === "sh") && SHELL_LONG_OPTIONS_WITH_VALUE.has(flag)
       ? 1
       : 0;
