@@ -18,6 +18,7 @@ import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
 
 const requestLogPath = process.env.ONICODE_ACP_REQUEST_LOG_PATH;
 const sessionListNextCursor = process.env.ONICODE_ACP_SESSION_LIST_NEXT_CURSOR;
+const listedAdditionalDirectory = process.env.ONICODE_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.ONICODE_ACP_ANTIGRAVITY === "1";
 const antigravityThoughtLevel = process.env.ONICODE_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.ONICODE_ACP_RESUME_THOUGHT_LEVEL;
@@ -779,6 +780,9 @@ const program = Effect.gen(function* () {
           {
             sessionId,
             cwd: request.cwd ?? process.cwd(),
+            ...(listedAdditionalDirectory === undefined
+              ? {}
+              : { additionalDirectories: [listedAdditionalDirectory] }),
             title: "Mock session",
             updatedAt: "1970-01-01T00:00:00.000Z",
           },

@@ -6529,3 +6529,4 @@ efbd62a7a7	take	added finally cleanup removing fake glab from ONICODE_HOME/bin a
 e1a0323a45	take	adapted scenario for Electron native context menu (desktop.chooseContextMenuItem), dual provider subscribeServerConfig wait, and RPC finally cleanup
 e2702a5e5e	take	kept Onicode Intl.Segmenter String.ts (passes Old Hangul natively); took test + scenario
 170b5f7419	take	applied 1-line openedStandaloneBlock fix in Onicode resumable markdownChunks.ts
+3bcbfb0eea	take	fix(acp-registry): preserve literal edge whitespace in ACP session directory paths (#48340)
