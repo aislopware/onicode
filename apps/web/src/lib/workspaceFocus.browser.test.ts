@@ -340,6 +340,35 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
     expect(list.scrollTop).toBe(scrolled);
     expect([rows[17], rows[19]]).toContain(document.activeElement);
+
+    // Same-frame portalled menu close -> row refocus -> row removal must not run the stale menu recovery.
+    const menuA = fixture.append(
+      '<div data-slot="menu-popup" role="menu"><div role="menuitem" tabindex="0">Unlink</div></div>',
+    );
+    const itemA = menuA.querySelector<HTMLElement>('[role="menuitem"]')!;
+    rows[17]!.focus({ preventScroll: true });
+    itemA.focus();
+    menuA.remove();
+    rows[17]!.focus({ preventScroll: true });
+    rows[17]!.remove();
+    const scrolledA = list.scrollTop;
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(list.scrollTop).toBe(scrolledA);
+    expect([rows[16], rows[19]]).toContain(document.activeElement);
+
+    // Removing the row together with its portalled menu still recovers to the row's neighbour.
+    const menuB = fixture.append(
+      '<div data-slot="menu-popup" role="menu"><div role="menuitem" tabindex="0">Unlink</div></div>',
+    );
+    const itemB = menuB.querySelector<HTMLElement>('[role="menuitem"]')!;
+    rows[16]!.focus({ preventScroll: true });
+    itemB.focus();
+    menuB.remove();
+    rows[16]!.remove();
+    const scrolledB = list.scrollTop;
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(list.scrollTop).toBe(scrolledB);
+    expect([rows[15], rows[19]]).toContain(document.activeElement);
   });
 
   it("falls back to the main content when the whole area disappears", async () => {
