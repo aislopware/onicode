@@ -469,6 +469,11 @@ export class ExternalLauncher extends Context.Service<
     readonly resolveAvailableEditors: () => Effect.Effect<ReadonlyArray<EditorId>>;
     /** Requires file-manager in resolveAvailableEditors; Linux relies on its directory-handler probe. */
     readonly resolveFileManagerRevealKind: () => Effect.Effect<FileManagerRevealKind | undefined>;
+    /** Settled variants wait for an expired value's refresh instead of answering stale. */
+    readonly resolveSettledAvailableEditors: () => Effect.Effect<ReadonlyArray<EditorId>>;
+    readonly resolveSettledFileManagerRevealKind: () => Effect.Effect<
+      FileManagerRevealKind | undefined
+    >;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
   }
 >()("onicode/process/externalLauncher") {}
@@ -940,7 +945,7 @@ export const make = Effect.gen(function* () {
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
-  const cachedStockWindowsFolderVerb = yield* makeStaleWhileRevalidate(
+  const { read: cachedStockWindowsFolderVerb } = yield* makeStaleWhileRevalidate(
     hasStockWindowsFolderVerb().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
@@ -950,10 +955,16 @@ export const make = Effect.gen(function* () {
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
     resolveAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors;
+      return yield* cachedAvailableEditors.read;
+    }),
+    resolveSettledAvailableEditors: Effect.fnUntraced(function* () {
+      return yield* cachedAvailableEditors.settled;
     }),
     resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
-      return yield* cachedFileManagerRevealKind;
+      return yield* cachedFileManagerRevealKind.read;
+    }),
+    resolveSettledFileManagerRevealKind: Effect.fnUntraced(function* () {
+      return yield* cachedFileManagerRevealKind.settled;
     }),
     launchEditor: Effect.fnUntraced(
       function* (input) {
