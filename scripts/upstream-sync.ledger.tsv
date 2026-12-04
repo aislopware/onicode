@@ -6820,3 +6820,4 @@ b46456401b	take	Preserve Onicode threadModel step enrichment in WorkflowEngine.t
 91db08de08	take	Rewrite t3_* MCP tool names to oni_* in PeerLinkRequests.ts and orchestration.ndjson (only upstream issue attribution pingdotgg/t3code#49066 kept in source metadata)
 cb953d521f	take	Keep ComposerCommandMenu.tsx untouched (Onicode already uses shared ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); port ComposerCommandMenu.browser.test.tsx regression test with longItems
 8e685b0d1e	take	Port sheet-cells.ts/.test.ts verbatim; replace JSZip with fflate zipSync/strToU8 and fix Control+p to ControlOrMeta+p in scenario
+a4c4703215	take	fix(shared): keep footnotes with nonbreaking spaces linked in long Markdown files (#49077)
