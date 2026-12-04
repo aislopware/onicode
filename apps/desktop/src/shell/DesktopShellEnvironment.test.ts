@@ -1182,4 +1182,38 @@ describe("DesktopShellEnvironment", () => {
       assert.equal(env.XDG_SESSION_TYPE, "wayland");
     }),
   );
+
+  it.effect("keeps ONICODE_PREPEND_PATH ahead of login-shell and cached PATH entries", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const first: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+      yield* runShellEnvironment({
+        env: first,
+        stateDir,
+        platform: "darwin",
+        handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }),
+      });
+
+      const env: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/shims/bin:/usr/bin",
+        ONICODE_PREPEND_PATH: "/shims/bin",
+      };
+      yield* runShellEnvironment({
+        env,
+        stateDir,
+        platform: "darwin",
+        handler: () => envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" }),
+        use: (service) =>
+          Effect.gen(function* () {
+            yield* service.installIntoProcess;
+            assert.equal(env.PATH, "/shims/bin:/opt/homebrew/bin:/usr/bin");
+            yield* service.awaitDiscovery;
+            assert.equal(env.PATH, "/shims/bin:/opt/homebrew/bin:/usr/bin");
+            return true;
+          }),
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

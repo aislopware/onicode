@@ -341,6 +341,28 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>Body</p>",
       "<p data-rtf-whitespace></p><hr><p data-rtf-whitespace>Last note</p>",
     ]);
+    expect(pages(String.raw`{\rtf1\ansi Body{\footnote First\par\page Second}}`)).toEqual([
+      "<p data-rtf-whitespace>Body</p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+  });
+
+  it("keeps the body table state out of RTF footnotes", () => {
+    const source = String.raw`{\rtf1\ansi\trowd\cellx2000\intbl Body{\footnote First\par\page Second}\line Continued\cell\row}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body Continued\t<br></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+  });
+
+  it("keeps an RTF footnote on the last page without body text", () => {
+    const source = String.raw`{\rtf1\ansi Body\page{\footnote First\page Second}}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body</p>",
+      "<p data-rtf-whitespace></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
   });
 
   it("shows LibreOffice superscript and subscript runs raised or lowered with \\up and \\dn", () => {
@@ -517,6 +539,9 @@ O, then {\up0 level} again.}
     const fallbacks = openRtf(bytes("{\\rtf1\\b\\uc1\\u-10179\\_\\uc0\\u-8576 }"));
     if (fallbacks.type !== "document") throw new Error("Expected document");
     expect(fallbacks.pages[0]!.html).toBe("<p data-rtf-whitespace><strong>🚀</strong></p>");
+    const longFallback = openRtf(bytes(String.raw`{\rtf1\ansi\uc11\u945abcdefghijkZ}`));
+    if (longFallback.type !== "document") throw new Error("Expected document");
+    expect(longFallback.pages[0]!.html).toBe("<p data-rtf-whitespace>αZ</p>");
     const escapedBreak = openRtf(bytes("{\\rtf1\\b A\\u66\\\nC\\par D}"));
     if (escapedBreak.type !== "document") throw new Error("Expected document");
     expect(escapedBreak.pages[0]!.html).toBe(

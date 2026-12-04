@@ -106,9 +106,9 @@ export function isWebhookDedupeTemplate(template: string): boolean {
 
 const WebhookDedupeTemplate = Schema.String.check(
   Schema.makeFilter(
-    (template) =>
-      isWebhookDedupeTemplate(template) ||
-      "Expected a template with placeholders, such as {{headers.x-github-delivery}} or {{body.issue.id}}.",
+    (value) =>
+      isWebhookDedupeTemplate(value) ||
+      "Expected at least one request placeholder ({{body.<path>}}, {{headers.<name>}}, {{query.<name>}} or {{request}}), such as {{body.id}}.",
   ),
 );
 
@@ -119,7 +119,7 @@ const ScheduledTaskWebhookDedupe = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })),
   ),
 }).annotate({
-  description: "Replay and coalesce key templates. Window in seconds, default 120.",
+  description: "Key templates such as {{body.id}}. Window in seconds, default 120.",
 });
 
 export const MAX_WEBHOOK_FILTERS = 16;

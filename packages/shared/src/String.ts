@@ -1,5 +1,11 @@
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+// Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
+const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
+const PREPEND =
+  /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u0D4E\u{110BD}\u{110CD}\u{111C2}\u{111C3}\u{113D1}\u{1193F}\u{11941}\u{11A84}-\u{11A89}\u{11D46}\u{11F02}]/u;
+const CONTROL = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
+const ZWJ = "\u200d";
 
 // Hermes has no Intl.Segmenter; there marks, skin tones, ZWJ joins and tag-sequence flags stay
 // with their base.
@@ -28,11 +34,32 @@ const joinsPrevious = (text: string, at: number) => {
   return (
     point === 0x200d ||
     text.charCodeAt(at - 1) === 0x200d ||
+    // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
+    point === 0x0e33 ||
+    point === 0x0eb3 ||
     (point >= 0x1f3fb && point <= 0x1f3ff) ||
     (point >= 0xe0020 && point <= 0xe007f) ||
     /\p{M}/u.test(String.fromCodePoint(point))
   );
 };
+
+/** Trims a cut prefix, also dropping trailing Prepend characters that would join `next` (UAX #29 GB9b). */
+export function trimCutPrefix(prefix: string, next: string): string {
+  const trimmed = prefix.trimEnd();
+  const after = trimmed.length < prefix.length ? prefix.slice(trimmed.length) : next;
+  const cp = after.codePointAt(0);
+  const c = cp === undefined ? "" : String.fromCodePoint(cp);
+  if (!c || (CONTROL.test(c) && !PREPEND.test(c) && !EXTENDER.test(c) && c !== ZWJ)) return trimmed;
+  let end = trimmed.length;
+  while (end > 0) {
+    const ch = Array.from(trimmed.slice(Math.max(0, end - 2), end)).at(-1) ?? "";
+    if (!PREPEND.test(ch)) break;
+    end -= ch.length;
+  }
+  return end === trimmed.length
+    ? trimmed
+    : trimCutPrefix(trimmed.slice(0, end), trimmed.slice(end));
+}
 
 function segmentClusterAt(
   segments: Intl.Segmenter,
@@ -130,7 +157,8 @@ export function truncate(text: string, maxLength = 50): string {
     end = codePointEnd(trimmed, end);
   }
   if (end >= trimmed.length) return trimmed;
-  return `${trimmed.slice(0, graphemeFloor(trimmed, end)).trimEnd()}...`;
+  const cut = graphemeFloor(trimmed, end);
+  return `${trimCutPrefix(trimmed.slice(0, cut), trimmed.slice(cut))}...`;
 }
 
 const isWhitespace = (text: string, at: number) => /\s/.test(text.charAt(at));

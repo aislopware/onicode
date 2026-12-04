@@ -183,7 +183,7 @@ describe("diff comment drafts", () => {
     await click("Comment");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
       expect.objectContaining({ text: "Keep this draft" }),
-      expect.objectContaining({ text: "Second thought", diff: "@@ -0,0 +1,1 @@\n+new" }),
+      expect.objectContaining({ text: "Second thought", diff: "@@ -1,0 +1,1 @@\n+new" }),
     ]);
   });
 

@@ -1,7 +1,8 @@
+// @effect-diagnostics globalTimers:off - Queues an abort as a separate task, as a UI event would be.
 import * as NodeZlib from "node:zlib";
 import * as DateTime from "effect/DateTime";
 import { strToU8, zipSync } from "fflate";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { boundedZip } from "./boundedZip.ts";
 
 // Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
@@ -23,6 +24,53 @@ function zipWithRawNames(entries: ReadonlyArray<readonly [number[], string]>) {
 const ascii = (text: string) => Array.from(text, (char) => char.charCodeAt(0));
 
 describe("boundedZip", () => {
+  it("rejects an unencrypted ZIP with an already-aborted signal", async () => {
+    const bytes = zipSync({ "a.txt": strToU8("hello") }).buffer;
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    controller.abort(reason);
+
+    await expect(boundedZip(bytes, undefined, { signal: controller.signal })).rejects.toBe(reason);
+  });
+
+  it("stops inflating an unencrypted ZIP mid-archive when aborted before a later entry", async () => {
+    // Second entry would exceed entryLimit if read; aborting after the yield must win over that error.
+    const bytes = zipSync(
+      {
+        "a.txt": strToU8("hello"),
+        "b.txt": strToU8("x".repeat(200)),
+      },
+      { level: 6 },
+    ).buffer;
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000));
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    setTimeout(() => controller.abort(reason));
+
+    await expect(
+      boundedZip(bytes, 100, { ratioFloor: 50_000, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+
+  it("lets an abort from another task land when setImmediate is a microtask, as in React Native", async () => {
+    // Multiple 16 KiB stored slices ensure entry.read itself yields on the abort interval.
+    const payload = new Uint8Array(64 * 1024);
+    for (let i = 0; i < payload.length; i++) payload[i] = (i * 31) & 0xff;
+    const bytes = zipSync({ "a.bin": [payload, { level: 0 }] }).buffer;
+    vi.stubGlobal("setImmediate", (callback: () => void) => queueMicrotask(callback));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000));
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    setTimeout(() => controller.abort(reason));
+
+    await expect(
+      boundedZip(bytes, undefined, { ratioFloor: 100_000, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+
   it("decodes unflagged names as UTF-8, else CP437, without merging entries", async () => {
     const files = await boundedZip(
       zipWithRawNames([

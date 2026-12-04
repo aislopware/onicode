@@ -4,6 +4,11 @@ import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+// Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
+const DIALOG_SELECTOR =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
+const POPUP_SELECTOR =
+  '[data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"]), [role="menu"], [role="listbox"]';
 const FOCUS_BOUNDARY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"])';
 const FOCUSABLE_SELECTOR =
@@ -164,6 +169,21 @@ export function createWorkspaceFocusController(doc: Document) {
   // clicked area after any later key press, so the ring and window return read this mark.
   let keyboardArea: HTMLElement | undefined;
   let previousTarget: EventTarget | null = null;
+  let recoveryFrame = 0;
+  const cancelRecovery = () => {
+    cancelAnimationFrame(recoveryFrame);
+    recoveryFrame = 0;
+  };
+  // A portalled popup leaves its workspace area in the DOM, so remember the trigger it came
+  // from in case the trigger's row unmounts before the popup finishes closing.
+  let popupOrigin:
+    | {
+        element: HTMLElement;
+        names: string[];
+        list: HTMLElement | undefined;
+        top: number;
+      }
+    | undefined;
   const unmarkKeyboardArea = () => {
     keyboardArea?.removeAttribute("data-workspace-keyboard-focus");
     keyboardArea = undefined;
@@ -192,12 +212,19 @@ export function createWorkspaceFocusController(doc: Document) {
     if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
   };
   const remember = (event: FocusEvent) => {
+    cancelRecovery();
     if (event.target !== keyboardArea) unmarkKeyboardArea();
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
     const arrived = event.target !== previousTarget;
     previousTarget = event.target;
-    if (!(event.target instanceof HTMLElement)) return;
+    if (!(event.target instanceof HTMLElement)) {
+      popupOrigin = undefined;
+      return;
+    }
     const area = workspaceArea(event.target);
+    if (area?.dataset.workspaceArea || !event.target.closest(POPUP_SELECTOR)) {
+      popupOrigin = undefined;
+    }
     if (!area?.dataset.workspaceArea) return;
     if (arrived && standsInFor(event.target, area)) markKeyboardArea(event.target);
     lastArea = areaNames(area);
@@ -206,8 +233,22 @@ export function createWorkspaceFocusController(doc: Document) {
   // Focus moving between a file tree's rows stays inside its shadow root and fires no focusin
   // here, so the row focus leaves the tree from is recorded as it goes.
   const rememberLeaving = (event: FocusEvent) => {
-    const area = event.target instanceof HTMLElement ? workspaceArea(event.target) : null;
-    if (area?.dataset.workspaceArea) record(event, area);
+    if (!(event.target instanceof HTMLElement)) return;
+    const area = workspaceArea(event.target);
+    if (!area?.dataset.workspaceArea) return;
+    record(event, area);
+    if (
+      event.relatedTarget instanceof HTMLElement &&
+      !workspaceArea(event.relatedTarget) &&
+      event.relatedTarget.closest(POPUP_SELECTOR)
+    ) {
+      popupOrigin = {
+        element: event.target,
+        names: areaNames(event.target),
+        list: scrollingAncestors(event.target)[0],
+        top: event.target.getBoundingClientRect().top,
+      };
+    }
   };
   doc.addEventListener("focusin", remember);
   doc.addEventListener("focusout", rememberLeaving);
@@ -392,14 +433,27 @@ export function createWorkspaceFocusController(doc: Document) {
   const recover = (event: FocusEvent) => {
     const lost = event.target;
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const names = areaNames(lost);
-    const areaName = names.at(-1);
-    const recoveryArea = areaName === "conversation" ? "composer" : areaName;
     const label = lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
-    requestAnimationFrame(() => {
+    const origin =
+      names.length === 0 && !dialog && lost.closest(POPUP_SELECTOR) ? popupOrigin : undefined;
+    const originList = origin
+      ? origin.element.isConnected
+        ? (scrollingAncestors(origin.element)[0] ?? origin.list)
+        : origin.list
+      : undefined;
+    const originTop = origin
+      ? origin.element.isConnected
+        ? origin.element.getBoundingClientRect().top
+        : origin.top
+      : 0;
+    cancelRecovery();
+    recoveryFrame = requestAnimationFrame(() => {
+      recoveryFrame = 0;
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
@@ -408,20 +462,32 @@ export function createWorkspaceFocusController(doc: Document) {
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
-      const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-        (element) =>
-          element.tagName === lost.tagName &&
-          ((lost.id && element.id === lost.id) ||
-            (label && element.getAttribute("aria-label") === label)) &&
-          sameNames(areaNames(element), names) &&
-          isWorkspaceElementVisible(element) &&
-          !element.matches(":disabled"),
-      );
+      const useOrigin = origin !== undefined && !origin.element.isConnected;
+      if (useOrigin && popupOrigin === origin) popupOrigin = undefined;
+      const effectiveNames = useOrigin ? origin.names : names;
+      const effectiveAreaName = effectiveNames.at(-1);
+      const effectiveRecoveryArea =
+        effectiveAreaName === "conversation" ? "composer" : effectiveAreaName;
+      const effectiveList = useOrigin ? originList : list;
+      const effectiveTop = useOrigin ? originTop : lostTop;
+      const remounted = useOrigin
+        ? undefined
+        : Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+            (element) =>
+              element.tagName === lost.tagName &&
+              ((lost.id && element.id === lost.id) ||
+                (label && element.getAttribute("aria-label") === label)) &&
+              sameNames(areaNames(element), names) &&
+              isWorkspaceElementVisible(element) &&
+              !element.matches(":disabled"),
+          );
       const distance = (element: HTMLElement) =>
-        Math.abs(element.getBoundingClientRect().top - lostTop);
+        Math.abs(element.getBoundingClientRect().top - effectiveTop);
       const neighbour =
-        !lost.isConnected && list?.isConnected && recoveryArea === areaName
-          ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+        (useOrigin || !lost.isConnected) &&
+        effectiveList?.isConnected &&
+        effectiveRecoveryArea === effectiveAreaName
+          ? Array.from(effectiveList.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
               .filter(
                 (element) =>
                   element.tabIndex >= 0 &&
@@ -436,10 +502,17 @@ export function createWorkspaceFocusController(doc: Document) {
       if (remounted) remounted.focus({ preventScroll: true });
       else if (neighbour) neighbour.focus({ preventScroll: true });
       else if (
-        !recoveryArea ||
-        !focusTarget({ area: recoveryArea, within: names.slice(0, -1), keepScroll: true })
-      )
-        focus("content");
+        !effectiveRecoveryArea ||
+        !focusTarget({
+          area: effectiveRecoveryArea,
+          within: effectiveNames.slice(0, -1),
+          keepScroll: true,
+        })
+      ) {
+        if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
+        // A dialog without a tabindex cannot take focus.
+        if (doc.activeElement !== dialog) focus("content");
+      }
     });
   };
   doc.addEventListener("focusout", recover);
@@ -501,6 +574,8 @@ export function createWorkspaceFocusController(doc: Document) {
     request,
     dispose: () => {
       cancelRequest();
+      cancelRecovery();
+      popupOrigin = undefined;
       unmarkKeyboardArea();
       doc.removeEventListener("focusin", remember);
       doc.removeEventListener("focusout", rememberLeaving);

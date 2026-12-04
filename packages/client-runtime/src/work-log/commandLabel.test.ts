@@ -6,6 +6,7 @@ describe("commandProgramName", () => {
   it.each([
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
+    ["bash -c - '-e'", "-e"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
     ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ["zsh -O -c 'echo hi'", "echo"],
@@ -55,6 +56,7 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    ["bash - -c 'git status'", "bash"],
     ["zsh -onoclobber run.sh", "zsh"],
     ["my-shell -c 'git status'", "my-shell"],
     ["$HOME/.bun/bin/bun test", "bun"],
@@ -327,6 +329,12 @@ describe("commandDisplayText with shell option terminators", () => {
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("commandDisplayText with trailing shell separators", () => {
+  it.each(["bash -c 'echo hi'&", "bash -c 'echo hi';"])("keeps the wrapper in %s", (input) => {
+    expect(commandDisplayText(input)).toBe(input);
   });
 });
 

@@ -264,7 +264,7 @@ function shellCommandArgumentIndex(
   let commandMode = false;
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
-    if (option === "--") return commandMode ? index + 1 : null;
+    if (option === "--" || option === "-") return commandMode ? index + 1 : null;
     if (!/^[-+]/.test(option)) return commandMode ? index : null;
     // Option values come before the script, as in `bash -co pipefail 'ls'`.
     const values = shellOptionValues(shell, option);
@@ -1950,7 +1950,7 @@ export function withVisibleControlCharacters(text: string): string {
 function withoutShellWrapper(command: string): string {
   const trimmed = command.trim();
   const split = splitFirstShellCommand(trimmed);
-  if (split.remainingCommand !== null) return trimmed;
+  if (split.remainingCommand !== null || split.separator !== null) return trimmed;
   const joined = trimmed.includes("\\\n") ? withoutShellLineContinuations(trimmed, false) : trimmed;
   let tokens = tokenizeShellCommand(joined);
   const executable = tokens?.[0]?.split(/[\\/]/u).at(-1)?.toLowerCase();

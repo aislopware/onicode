@@ -719,14 +719,17 @@ describe("question answer paths", () => {
       };
       const path = NodePath.join(config.attachmentsDir, `${file.id}.ipynb`);
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+      const record = "North\n\n\nSouth";
+      const code = [`record = """${record}"""\n`, "print(43 * 7)\n", "print(record)"];
       const notebook = JSON.stringify({
         cells: [
           { cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] },
           {
             cell_type: "code",
-            source: ["print(43 * 7)"],
+            source: code,
             outputs: [
               { output_type: "stream", name: "stdout", text: "\u001b[32m301\u001b[0m\n" },
+              { output_type: "stream", name: "stdout", text: [record, "\n"] },
               { output_type: "stream", name: "stdout", text: "Status: 10%" },
               { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
               { output_type: "stream", name: "stdout", text: "Processing…\r\u001b[2KDone\n" },
@@ -782,6 +785,7 @@ describe("question answer paths", () => {
                 evalue: "\u001b[31mdivision by zero\u001b[0m",
                 traceback: [
                   "\u001b[32mCell In[1], line 1\u001b[0m",
+                  "",
                   "\u001b[31m----> 1 1 / 0\u001b[0m",
                   "ZeroDivisionError: division by zero",
                 ],
@@ -820,8 +824,9 @@ describe("question answer paths", () => {
       expect(NodeFS.existsSync(`${path}.v2.txt`)).toBe(false);
       const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
-      expect(extracted).toContain("Output:\n301\n");
-      expect(extracted).toContain("301\nStatus: Done\nDone\n");
+      expect(extracted).toContain(
+        `## Cell 2 (code)\n${code.join("")}\nOutput:\n301\n${record}\nStatus: Done\nDone\n`,
+      );
       expect(extracted).not.toContain("Status: 10%");
       expect(extracted).toContain("100%|##########|\ndone\n");
       expect(extracted).not.toContain("10%|#");
@@ -830,7 +835,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
       expect(extracted).toContain("**No missing readings**");
       expect(extracted).toContain("**Complete**");
-      expect(extracted).toContain("Plain summary\n");
+      expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
       expect(extracted).not.toContain("<script>");
@@ -838,7 +843,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("## Cell 4 (code)\ntotal = 42\n\n## Cell 5 (code)");
       expect(extracted).toMatch(/## Cell 5 \(code\)\ndisplay\(chart\)$/u);
       expect(extracted).toContain(
-        "ZeroDivisionError: division by zero\nCell In[1], line 1\n----> 1 1 / 0\nZeroDivisionError: division by zero",
+        "ZeroDivisionError: division by zero\nCell In[1], line 1\n\n----> 1 1 / 0\nZeroDivisionError: division by zero",
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
@@ -934,6 +939,21 @@ describe("question answer paths", () => {
           ],
         },
         {
+          ext: "epub",
+          bounded: true,
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="a" href="dawn.xht" media-type="application/xhtml+xml"/><item id="b" href="dusk.xht" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+            "dawn.xht":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Take the 07:15 ferry.</p></body></html>',
+            "dusk.xht":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
           ext: "docx",
           bounded: true,
           parts: {
@@ -941,6 +961,16 @@ describe("question answer paths", () => {
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Before</w:t></w:r><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>Box text</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r><w:r><w:t>After</w:t></w:r></w:p></w:body></w:document>',
           },
           expected: ["Before\nBox text\nAfter"],
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            // Pretty-printed WordprocessingML: only <w:t> text is document content.
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n  <w:body>\n    <w:p>\n      <w:r>\n        <w:t xml:space="preserve">Invoice </w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>INV-</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve">0042: $1</w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>200</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve"> due.</w:t>\n      </w:r>\n    </w:p>\n  </w:body>\n</w:document>',
+          },
+          expected: ["Invoice INV-0042: $1200 due."],
         },
         {
           ext: "epub",

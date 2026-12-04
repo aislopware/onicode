@@ -29,6 +29,12 @@ describe("truncate", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 
+  it("keeps Thai and Lao AM vowels with their consonant", () => {
+    expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
+  });
+
   it.each([
     ["before a joiner", "👩‍💻", 1],
     ["after a joiner", "👩‍💻", 2],
@@ -39,6 +45,13 @@ describe("truncate", () => {
     expect(truncate(`Title ${emoji} notes`, 6 + offset)).toBe("Title...");
   });
 
+  it("moves the cut back so prepend signs stay with their following character", () => {
+    expect(truncate(`${"a".repeat(49)}\u0600\u0661 notes`, 50)).toBe(`${"a".repeat(49)}...`);
+    expect(truncate(`${"a".repeat(48)}\u0600 notes`, 50)).toBe(`${"a".repeat(48)}...`);
+    expect(truncate(`${"a".repeat(48)}\u0600\u0601\u0661 notes`, 50)).toBe(`${"a".repeat(48)}...`);
+    expect(truncate(`${"a".repeat(49)}\u0600\nnotes`, 50)).toBe(`${"a".repeat(49)}\u0600...`);
+  });
+
   it("keeps marks, skin tones and ZWJ emoji whole without Intl.Segmenter, as on Hermes", async () => {
     vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
     vi.resetModules();
@@ -47,6 +60,9 @@ describe("truncate", () => {
       expect(hermesTruncate("cafe\u0301!", 4)).toBe("caf...");
       expect(hermesTruncate("नमस्ते", 3)).toBe("नम...");
       expect(hermesTruncate("บ้านที่", 6)).toBe("บ้าน...");
+      expect(hermesTruncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+      expect(hermesTruncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+      expect(hermesTruncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
       expect(hermesTruncate("👍🏽".repeat(3), 3)).toBe("👍🏽...");
       expect(hermesTruncate("👩\u200d👩\u200d👦!", 3)).toBe("...");
       expect(hermesTruncate("Trip 🇯🇵🇰🇷 plans", 6)).toBe("Trip...");

@@ -20,6 +20,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Sheet } from "../../components/ui/Sheet";
 import { ShimmeringWorkContent } from "./thread-work-log";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { worktreeSetupCardMode } from "./worktree-setup-state";
 
 export interface WorktreeSetupCardProps {
   snapshot: WorktreeSetupSnapshot;
@@ -67,18 +68,15 @@ interface SetupDetailsControl {
 }
 
 export function WorktreeSetupCard(
-  props: WorktreeSetupCardProps & SetupDetailsControl & { readonly chipOnFoldRow: boolean },
+  props: WorktreeSetupCardProps & SetupDetailsControl & { readonly chipCarried: boolean },
 ) {
-  // Once the agent has the turn, running setup is a chip on the live Working row.
-  // Zen has no Working row, so the card stays until setup ends.
-  if (
-    worktreeSetupHandedOff(props) &&
-    (props.chipOnFoldRow || props.snapshot.phase !== "running")
-  ) {
-    // As on web, only a setup that went wrong stays in view.
-    return setupWentWrong(props.snapshot) ? <WorktreeSetupSummaryRow {...props} /> : null;
-  }
-  return <WorktreeSetupHeaderCard {...props} />;
+  const mode = worktreeSetupCardMode(
+    props.snapshot,
+    worktreeSetupHandedOff(props),
+    props.chipCarried,
+  );
+  if (mode === "summary") return <WorktreeSetupSummaryRow {...props} />;
+  return mode === "card" ? <WorktreeSetupHeaderCard {...props} /> : null;
 }
 
 function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsControl) {
@@ -186,15 +184,6 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetai
  * Setup that ended after the agent took the turn, as one row under the prompt, like web's
  * collapsed summary. Tapping it opens the details.
  */
-function setupWentWrong(snapshot: WorktreeSetupSnapshot): boolean {
-  return (
-    snapshot.phase === "failed" ||
-    snapshot.phase === "cancelled" ||
-    (snapshot.phase === "done" &&
-      snapshot.stages.some((stage) => stage.id === "setup-script" && stage.status === "failed"))
-  );
-}
-
 function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsControl) {
   const { snapshot } = props;
   const gt = useGT();

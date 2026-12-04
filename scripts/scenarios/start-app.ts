@@ -72,9 +72,11 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
     directory: path.join(home, "bin"),
     name: "cursor",
     source: [
-      'import { writeFileSync } from "node:fs";',
+      'import { renameSync, writeFileSync } from "node:fs";',
       "const lines = process.argv.slice(2).map((arg) => `${arg}\\n`);",
-      'writeFileSync(new URL("../editor-args.txt", import.meta.url), lines.join(""));',
+      'const temp = new URL("../editor-args.txt.tmp", import.meta.url);',
+      'writeFileSync(temp, lines.join(""));',
+      'renameSync(temp, new URL("../editor-args.txt", import.meta.url));',
     ].join("\n"),
   });
   const noModel = writeFakeCli({
@@ -257,6 +259,8 @@ const startApp = Effect.fn("startApp")(function* (input: {
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
       (yield* HostProcess.Platform) === "win32" ? ";" : ":",
     ),
+    // Keep scenario shims ahead of package-manager node_modules/.bin and login-shell PATH refreshes.
+    ONICODE_PREPEND_PATH: path.join(input.home, "bin"),
     ONICODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
   };

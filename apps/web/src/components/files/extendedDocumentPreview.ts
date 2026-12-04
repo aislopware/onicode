@@ -1099,7 +1099,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           script: null,
           font: defaultFont,
         };
-      else if (word === "uc") state.uc = Math.max(0, Math.min(10, arg));
+      else if (word === "uc") state.uc = Math.max(0, arg);
       else if (word === "u") {
         fallback = 0;
         // TextEdit writes a soft line break as U+2028, where Chromium does not break the line.
@@ -1142,6 +1142,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (!hidden() && word === "par") paragraphMark();
       else if (!hidden() && word === "line") html += lineBreak();
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
+      // A footnote has no page of its own, so its \page is one of these breaks.
       else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
       } else {

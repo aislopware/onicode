@@ -237,7 +237,10 @@ describe("Open VSX themes", () => {
     zip["extension/themes/demo.json"] = `{
         "colors": {
           "editor.background": "#181818",
-          "editor.foreground": "#eeeeee"
+          "editor.foreground": "#eeeeee",
+          "button.background": "#3b82f6",
+          "input.background": "#334155",
+          "input.border": "#64748b"
         }
       }`;
     const packagedManifest = {
@@ -320,6 +323,8 @@ describe("Open VSX themes", () => {
     expect(themeColorToHex(paired.colors.searchMatchActiveForeground)).toBe("#ffffff");
     expect(themeColorToHex(paired.colors.searchMatchBackground)).toBe("#bbddff");
     expect(themeColorToHex(paired.colors.searchMatchForeground)).toBe("#112233");
+    const solo = themes.find((theme) => theme.id !== paired.id)!;
+    expect(themeColorToHex(solo.colors.input)).toBe("#334155");
 
     packagedManifest.contributes.themes[0]!.label = "Renamed Dark";
     packagedManifest.contributes.themes[1]!.label = "Renamed Light";
@@ -342,6 +347,18 @@ describe("Open VSX themes", () => {
       true,
     );
     packagedManifest.contributes.themes.pop();
+
+    const emojiLabelThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `${"A".repeat(47)}🎨`,
+    });
+    expect(emojiLabelThemes[0]?.collection?.label).toBe("A".repeat(47));
+
+    const oversizedGraphemeThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `e${"\u0301".repeat(50)}`,
+    });
+    expect(oversizedGraphemeThemes[0]?.collection?.label).toBe(extension.collectionId);
 
     packagedManifest.contributes.themes[2]!.path = "./themes/missing.json";
     rebuildPackage();

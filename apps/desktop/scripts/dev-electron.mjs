@@ -80,6 +80,18 @@ await waitForResources({
 
 const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;
+// Keep scenario shim directories ahead of package-manager node_modules/.bin (e.g. gt).
+const prependPath =
+  hostPlatform === "win32" ? childEnv.ONICODE_PREPEND_PATH?.trim() : childEnv.ONICODE_PREPEND_PATH;
+if (prependPath) {
+  const pathKey =
+    hostPlatform === "win32"
+      ? (Object.keys(childEnv).find((key) => key.toLowerCase() === "path") ?? "PATH")
+      : "PATH";
+  childEnv[pathKey] = [prependPath, childEnv[pathKey] ?? ""]
+    .filter(Boolean)
+    .join(hostPlatform === "win32" ? ";" : ":");
+}
 const devProtocolClient = resolveDevProtocolClient();
 if (devProtocolClient) {
   childEnv.ONICODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;

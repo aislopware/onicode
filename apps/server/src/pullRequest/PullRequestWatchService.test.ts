@@ -132,6 +132,13 @@ interface HarnessOptions {
   readonly detailState?: PullRequestDetail["state"];
   readonly detailHeadSha?: string;
   readonly detailFailure?: PullRequestService.PullRequestError;
+  /** Holds only the first project lookup, so a later call can finish first. */
+  readonly holdProject?: {
+    readonly reached: Deferred.Deferred<void>;
+    readonly release: Deferred.Deferred<void>;
+  };
+  /** Holds every summary read until this many reads are in flight at once. */
+  readonly holdReadsUntil?: number;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -141,6 +148,10 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const reads = yield* Ref.make<ReadonlyArray<string>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
+  let projectLookups = 0;
+  const { holdReadsUntil } = options;
+  let summaryReadCount = 0;
+  const readsArrived = yield* Deferred.make<void>();
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
@@ -152,26 +163,43 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     }),
     Layer.mock(PullRequestService.PullRequestService)({
       withSharedProjectReads: (effect) => effect,
-      addressedProject: () => Effect.succeed(project ?? undefined),
+      addressedProject: () =>
+        (options.holdProject === undefined || projectLookups++ > 0
+          ? Effect.void
+          : Deferred.succeed(options.holdProject.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(options.holdProject.release)),
+            )
+        ).pipe(Effect.as(project ?? undefined)),
       summary: (input) =>
-        options.readHangs !== undefined
-          ? Deferred.succeed(options.readHangs, undefined).pipe(Effect.andThen(Effect.never))
-          : options.readFailure !== undefined
-            ? Effect.fail(options.readFailure)
-            : Effect.succeed({
-                ...input,
-                provider: SourceControlProviderKind.make("github"),
-                title: "Pull request",
-                url: `https://github.com/${input.repository}/pull/${input.number}`,
-                state: options.readState ?? "open",
-                ...(options.readChecksState !== undefined && {
-                  checksState: options.readChecksState,
-                }),
-                ...(options.readHeadSha !== undefined && { headSha: options.readHeadSha }),
-                headBranch: "feature",
-                baseBranch: "main",
-                updatedAt: "2026-08-20T00:00:00.000Z",
-              }),
+        (holdReadsUntil === undefined
+          ? Effect.void
+          : Effect.suspend(() =>
+              ++summaryReadCount >= holdReadsUntil
+                ? Deferred.succeed(readsArrived, undefined)
+                : Deferred.await(readsArrived),
+            )
+        ).pipe(
+          Effect.andThen(() =>
+            options.readHangs !== undefined
+              ? Deferred.succeed(options.readHangs, undefined).pipe(Effect.andThen(Effect.never))
+              : options.readFailure !== undefined
+                ? Effect.fail(options.readFailure)
+                : Effect.succeed({
+                    ...input,
+                    provider: SourceControlProviderKind.make("github"),
+                    title: "Pull request",
+                    url: `https://github.com/${input.repository}/pull/${input.number}`,
+                    state: options.readState ?? "open",
+                    ...(options.readChecksState !== undefined && {
+                      checksState: options.readChecksState,
+                    }),
+                    ...(options.readHeadSha !== undefined && { headSha: options.readHeadSha }),
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    updatedAt: "2026-08-20T00:00:00.000Z",
+                  }),
+          ),
+        ),
       invalidate: () => Ref.update(reads, (calls) => [...calls, "invalidate"]),
       detail: () =>
         Ref.update(reads, (calls) => [...calls, "detail"]).pipe(
@@ -489,6 +517,33 @@ describe("PullRequestWatchService", () => {
       yield* harness.setWatching(true, { repository: "onicode/onicode", number: 1 });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.watch", number: 1, watching: true },
+      ]);
+    }),
+  );
+
+  it.effect("registers a start only when no later stop has run", () =>
+    Effect.gen(function* () {
+      const target = { url: "https://github.com/onicode/onicode/pull/9" };
+      const holdProject = {
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const stopped = yield* makeHarness({ holdProject });
+      const starting = yield* stopped.setWatching(true, target).pipe(Effect.forkChild);
+      yield* Deferred.await(holdProject.reached);
+      yield* stopped.setWatching(false, target);
+      yield* Deferred.succeed(holdProject.release, undefined);
+      expect(yield* Fiber.join(starting)).toMatchObject({ watching: false });
+      expect(yield* Ref.get(stopped.commands)).toMatchObject([{ watching: false }]);
+
+      const overlapping = yield* makeHarness({ holdReadsUntil: 2 });
+      const first = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
+      const second = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      expect(yield* Ref.get(overlapping.commands)).toMatchObject([
+        { watching: true },
+        { watching: true },
       ]);
     }),
   );

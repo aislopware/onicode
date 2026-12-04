@@ -23,6 +23,10 @@ function consume(event: KeyboardEvent): void {
   event.stopPropagation();
 }
 
+function isCommandPaletteShortcutEvent(event: KeyboardEvent): boolean {
+  return isCommandPaletteMounted() && !isImeKeyDown(event);
+}
+
 const toggleOverlay =
   (command: Parameters<typeof overlayModeForCommand>[0]): CommandHandler =>
   (event) => {
@@ -52,9 +56,9 @@ export function installCommandPaletteCommands(
     {},
     {
       capture: true,
-      when: isCommandPaletteMounted,
+      when: isCommandPaletteShortcutEvent,
       onKeyDown: (event) => {
-        if (isImeKeyDown(event) || event.key !== "Escape") return false;
+        if (event.key !== "Escape") return false;
         const { open, mode } = useCommandPaletteStore.getState();
         if (!open || mode === "command") return false;
         consume(event);
@@ -114,7 +118,7 @@ export function installCommandPaletteCommands(
     },
     {
       ...options,
-      when: isCommandPaletteMounted,
+      when: isCommandPaletteShortcutEvent,
       context: () => {
         const threadRef = readRouteThreadRef();
         return {

@@ -350,6 +350,7 @@ function parseMarkdown(markdown: string) {
 }
 
 interface ParsedLinkSource {
+  readonly text: string;
   readonly source: string;
   readonly links: ReadonlyMap<number, { end: number; href: string | undefined; label: string }>;
   readonly skippedRanges: ReadonlyArray<{ start: number; end: number }> | undefined;
@@ -360,9 +361,41 @@ interface ParsedLinkSource {
 const PARSED_SOURCES_KEPT = 8;
 const parsedSources = new Map<string, ParsedLinkSource>();
 
+// An HTML tag's quoted attribute may hold a backtick, which must not open a code span. As in
+// CommonMark, escapes and code are read left to right first, so only real tags are masked.
+const BACKTICK_TAG_SCAN = new RegExp(
+  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
+  "gm",
+);
+
+// Masks whole tags, attribute links included, keeping offsets and line breaks.
+function maskBacktickTags(markdown: string) {
+  if (!markdown.includes("<") || !markdown.includes("`")) return markdown;
+  const pattern = new RegExp(BACKTICK_TAG_SCAN);
+  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lineIndex = 0;
+  let masked = "";
+  let cursor = 0;
+  for (let match = pattern.exec(markdown); match !== null; match = pattern.exec(markdown)) {
+    const ticks = match.groups?.ticks;
+    if (ticks !== undefined) {
+      lines ??= codeSpanLines(markdown);
+      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
+        lineIndex++;
+      const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
+      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
+    } else if (match[0].startsWith("<") && match[0].includes("`")) {
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, "x");
+      cursor = pattern.lastIndex;
+    }
+  }
+  return masked + markdown.slice(cursor);
+}
+
 function parsedLinkSource(markdown: string): ParsedLinkSource {
   const cached = parsedSources.get(markdown);
   if (cached) return cached;
+  const text = maskBacktickTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
@@ -370,9 +403,9 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
     INDENTED_CODE_LINE.test(markdown) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
-  const source = threadLinkSource(markdown);
+  const source = threadLinkSource(text);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  const unparsed = { source, links, skippedRanges: undefined, definitions: [] };
+  const unparsed = { text, source, links, skippedRanges: undefined, definitions: [] };
   if (!scanCode && !scanLabels) return unparsed;
 
   const root = parseMarkdown(markdown);
@@ -422,7 +455,7 @@ function parsedLinkSource(markdown: string): ParsedLinkSource {
       }
     }
   }
-  const parsed = { source: scanCode ? markdown : source, links, skippedRanges, definitions };
+  const parsed = { text, source: scanCode ? text : source, links, skippedRanges, definitions };
   if (parsedSources.size >= PARSED_SOURCES_KEPT) {
     parsedSources.delete(parsedSources.keys().next().value!);
   }
@@ -467,7 +500,7 @@ export function replaceThreadLinks(
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace, onDefinition)}`;
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
-  const { source, links, skippedRanges, definitions } = parsedLinkSource(markdown);
+  const { text, source, links, skippedRanges, definitions } = parsedLinkSource(markdown);
   if (onDefinition) for (const definition of definitions) onDefinition(definition);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
@@ -490,10 +523,10 @@ export function replaceThreadLinks(
     }
     const spanTicks = match.groups?.spanTicks;
     if (spanTicks !== undefined) {
-      lines ??= codeSpanLines(markdown);
+      lines ??= codeSpanLines(text);
       while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
         lineIndex++;
-      const spanEnd = findCodeSpanEnd(markdown, match.index, spanTicks.length, lines, lineIndex);
+      const spanEnd = findCodeSpanEnd(text, match.index, spanTicks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
       continue;
     }

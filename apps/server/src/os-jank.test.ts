@@ -271,6 +271,38 @@ effectIt.effect("re-reading an fnm login shell does not pile up its multishell f
   }),
 );
 
+effectIt.effect("keeps ONICODE_PREPEND_PATH ahead of login-shell PATH on refresh", () =>
+  Effect.gen(function* () {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-prepend-"));
+    const shell = NodePath.join(dir, "bash");
+    NodeFS.writeFileSync(
+      shell,
+      [
+        "#!/bin/sh",
+        'printf "__ONICODE_ENV_PATH_START__\\n/opt/homebrew/bin:/usr/bin\\n__ONICODE_ENV_PATH_END__\\n"',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const env: NodeJS.ProcessEnv = {
+      SHELL: shell,
+      PATH: "/shims/bin:/usr/bin",
+      ONICODE_PREPEND_PATH: "/shims/bin",
+    };
+
+    try {
+      yield* refreshPathFromLoginShell().pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provide(NodeServices.layer),
+      );
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+
+    assert.equal(env.PATH, "/shims/bin:/opt/homebrew/bin:/usr/bin");
+  }),
+);
+
 effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
   Effect.gen(function* () {
     const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
