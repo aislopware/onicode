@@ -12,7 +12,11 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const project = await onicode.project("demo", { "notes.txt": "Workspace notes" });
-    const thread = await onicode.thread({ project, title: "Shared terminals", messages: ["Start"] });
+    const thread = await onicode.thread({
+      project,
+      title: "Shared terminals",
+      messages: ["Start"],
+    });
     const threadId = ThreadId.make(thread.threadId);
     await onicode.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
