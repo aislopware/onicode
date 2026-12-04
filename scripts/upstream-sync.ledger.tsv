@@ -6376,3 +6376,4 @@ bb7885f76d	take	fix(acp): Antigravity threads keep the user's HTTP MCP servers (
 bd08aef05f	take	fix(web): preserve dictation when moving a draft (#47883)
 300daeb7f3	take	adapted: preserved Onicode ISOLATED_PROFILE_FILES staging in antigravityAuthSupport.ts and prose style in docs/user/providers-antigravity.md
 bcf08fe20e	take	fix(mobile): dragging in the focused composer selects text instead of going back (#44048)
+33dde1dfd5	take	fix(preview): stalled remote browser links no longer get stuck in fast frame pipelining (#47912)
