@@ -6464,3 +6464,4 @@ dc11614464	take	kept Onicode's @onicode/shared/String graphemeFloor/graphemeCeil
 c89933c0f5	take	adapted: stripped removed feedback_request from turnFoldReplies.ts and preserved segment.interrupted guard + non-interrupted lastTextLength in provider-acp adapter.ts
 9a08ffb840	skip	removed T3 Connect ManagedEndpointRuntime surface
 cc6e771595	take	adapted: preserved windows param on tokenizeShellCommand alongside redirections map
+7b6a2c96f6	take	fix(web): voice setup stops reporting a saved microphone as unplugged before device ids are known (cleaned 3 obsolete keys across 11 web locales)
