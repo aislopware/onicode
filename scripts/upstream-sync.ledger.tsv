@@ -6815,3 +6815,4 @@ e389f8cbcc	take	Gate closeTextStreams(context, interrupted) on trackSteer && con
 cf0d9386b3	take	Preserve prefix oni-recreate-stop- in ProviderTurnStartService.test.ts; adapt scenario branding and clean up writeFakeCli git-stub.mjs/git-env.json sidecars in finally
 193196e071	take	Omit removed thread.guest-share-updated case in ProjectionStore.ts; clean apply on ThreadSettlementService.ts and tests
 da4eae1e64	take	Port diskImage.ts/.test.ts and both binary .dmg fixtures verbatim; adapt scenario to ./onicode.ts, onicode fixture, and ControlOrMeta+p
+b46456401b	take	Preserve Onicode threadModel step enrichment in WorkflowEngine.ts get(), detailCut import + onicode/workflows/WorkflowStore + stepsCancelled single-UPDATE in WorkflowStore.ts, legacy subscribed test in Workflows.test.ts, ~/icons + onicode/no-unreasoned-state-sync in WorkflowInbox.tsx, and @onicode/* imports
