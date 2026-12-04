@@ -6683,3 +6683,4 @@ a2b1b80a1d	take	kept backgroundSubagentRunId import and HOSTED_LINK removed in t
 1ea4d11ca0	take	fix(source-control-core): a PR merged into a branch before that branch's PR was linked is not stacked on it (#48758)
 af548589be	take	adapted ignored-file-search-reaches-large-inventory scenario to startSecondEnvironment, onicode.open('/'), and unpair remote environment in try/finally
 06bdfb4a03	take	kept Onicode narrowedCursorSpan (already Math.floor integer) in CursorUsageAccounts.ts; took Math.floor/Math.ceil date rounding in accountUsage.ts
+0f5bd3f542	take	fix(server): stop re-casing Codex model display names (#48794)
