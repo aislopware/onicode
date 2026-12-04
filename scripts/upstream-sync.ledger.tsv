@@ -6508,3 +6508,4 @@ c08a0e97b6	take	fix(source-control): keep clipped repository error details valid
 caadd9d34f	take	fix(web): keep the sync label from shifting the timeline (#48344)
 9d6d77edb5	take	kept bootSplashMarkPlugin and Onicode thirdPartyLicensesPlugin; verified web prod build preserves ghostty-vt/ghostty-write-pty/sql-wasm/pdfjs decoders
 068ec692ae	take	kept OC monogram test row and project-monogram-keeps-tai-tham-stack scenario
+ee25688e26	take	preserved yield* serving in onicode.ts and added finally viewport restore to 1280x800 in diff-comment-escape scenario
