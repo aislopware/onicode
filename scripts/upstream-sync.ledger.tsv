@@ -6637,3 +6637,4 @@ ef9e09041b	take	fix(web): opening a workflow run keeps the question you picked (
 5e54dfcd97	take	omitted telemetry-only settledDiscovery and replaced DO_NOT_TRACK test assertion with HOMEBREW_PREFIX; kept fallback cache preservation
 06d91822a0	take	fix(server): preview_act refuses modifiers on actions that would drop them (#48672)
 c3bb661802	take	fix(client-runtime): name a Windows UNC share-root project after its share (#48649)
+aadf2c577c	take	adopted upstream isClaudeConversationNotFoundResult in onMessage over Onicode's narrower bufferWakeMessage lastTurn===null guard; unified continuationOffers array in test harness

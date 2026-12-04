@@ -20297,7 +20297,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const deadStreamEnded = yield* Deferred.make<void>();
     let opened = 0;
     const openedOptions: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput["options"]> = [];
-    let continuationOffers = 0;
+    const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: DEFAULT_CLAUDE_SETTINGS,
@@ -20318,10 +20318,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       random: yield* SecureRandom.SecureRandom,
       idAllocator,
       continuationRequests: {
-        offer: () =>
-          Effect.sync(() => {
-            continuationOffers += 1;
-          }),
+        offer: (request) => Effect.sync(() => continuationOffers.push(request)),
       },
       queryRunner: {
         allocateSessionId: Effect.succeed(`native-${name}`),
@@ -20391,7 +20388,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         attachments: [],
         providerTurnOrdinal,
       });
-    return { runtime, turnInput, openedOptions, continuationOffers: () => continuationOffers };
+    return { runtime, turnInput, openedOptions, continuationOffers };
   });
 
   it.effect("shows Claude's root refusal when its query exits before the turn starts", () =>
@@ -20471,7 +20468,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       }
       // That frame is the failed start's own, not background output to wake the thread for.
-      assert.equal(harness.continuationOffers(), 0);
+      assert.equal(harness.continuationOffers.length, 0);
       assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
       // A failed resume is what sends the next turn to a fresh native session.
       const resumed = yield* harness.runtime
@@ -20493,6 +20490,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "does not wake a background continuation from Claude's conversation-not-found result",
+    () =>
+      Effect.gen(function* () {
+        // Claude Code reports the missing conversation as an error result, then exits.
+        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
+          "claude-query-conversation-missing-result",
+          Stream.concat(
+            Stream.make(
+              makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000048677",
+                result: "",
+                subtype: "error_during_execution",
+                isError: true,
+                numTurns: 0,
+                errors: ["No conversation found with session ID: native-missing"],
+              }),
+            ),
+            Stream.fail(
+              new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                method: "fromAsyncIterable",
+                cause: new ClaudeAdapterV2.ClaudeConversationNotFoundError({
+                  cause: new Error("Claude Code process exited with code 1"),
+                }),
+              }),
+            ),
+          ),
+        );
+        const started = yield* harness.runtime
+          .startTurn(harness.turnInput("a", 1))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        // The failed turn's prompt never ran. A wake would start an empty provider continuation
+        // that recovers into a fresh session and completes without sending that prompt.
+        assert.deepStrictEqual(
+          harness.continuationOffers.map((offer) => offer.threadId),
+          [],
+          "the conversation-not-found result was offered as a background wake",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("fails a turn whose Claude query ends before its first frame", () =>
