@@ -6672,3 +6672,4 @@ f76442825f	take	fix(web): terminal honors OS key remaps like Caps Lock as Escape
 fe2261aeb7	take	clean port; allowed pingdotgg/t3code#48743 issue provenance metadata in evals/pr-content/run.ts
 9c493981a3	take	fix(web): give workflow questions distinct keyboard focus targets (#48755)
 9936c8eca0	take	fix(web): open HFS+ disk images with a bare DDM partition label (#48729)
+d8116008b7	take	fix(server): installed voice models work while another model downloads (#48728)
