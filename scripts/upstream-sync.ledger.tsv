@@ -6488,3 +6488,4 @@ a227ce2a62	take	adapted: preserved languageName fallback in extendedDocumentPrev
 3accf45a68	take	adapted: preserved fflate/Onicode imports and used await using _settings = setup() in FilePreviewPanel.browser.test.tsx
 58c7ed1148	take	adapted: preserved nullable definedKeys and CommonMark i+2 self-closing HTML comment fix in markdownChunks.ts
 23edd5bf83	take	adapted: preserved text-foreground/80 contrast, detail.changedFiles.toLocaleString(locale), and ~/icons Hugeicons in ThreadDetailsPrRow.tsx
+bf0694e4c4	take	kept Onicode's Intl.Segmenter String.ts (already keeps all 6 Unicode 17 conjuncts whole); took String.test.ts and thread-title-keeps-khmer-conjunct.e2e.ts
