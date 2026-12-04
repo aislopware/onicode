@@ -6645,3 +6645,4 @@ bdb17cac1b	take	resolved conflict omitting removed SettingsAuth modal test
 89ff6d4cf5	take	preserved OfficeArchive in epubPreview.ts and TestArchive in FilePreviewPanel.test.ts (zero JSZip)
 20e1f016ce	take	fix(desktop): long startup failure logs no longer begin with a garbled character (#48692)
 93f85f48fb	take	kept Onicode's already-hoisted alternateShortcuts and alternateShortcutLabel in ChatComposer.tsx; dropped redundant alternateSendShortcutLabel
+81d586b035	take	preserved windowsSystem32Path cwd and windowsEnvOutput helper in DesktopShellEnvironment
