@@ -6288,6 +6288,7 @@ interface ActiveClaudeProviderRetry {
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
   readonly startedAt: DateTime.Utc;
+  readonly lastAttemptAt: DateTime.Utc;
   readonly itemOrdinal: number;
 }
 
@@ -7946,22 +7947,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }).pipe(Effect.withSpan("ClaudeAdapterV2.completeProviderRetry"));
         });
 
-        // A hung request can take many minutes per attempt, so the budget spans the
-        // whole retry window rather than counting attempts.
+        // A hung request can take many minutes per attempt, so the budget is silence since
+        // the latest attempt. The CLI's own max_retries bounds a run of quick failed attempts.
         const failExpiredProviderRetry = Effect.fn("ClaudeAdapterV2.failExpiredProviderRetry")(
-          function* (context: ActiveClaudeTurnContext, startedAt: DateTime.Utc) {
-            const isCurrentRetry = Effect.gen(function* () {
+          function* (context: ActiveClaudeTurnContext, attemptAt: DateTime.Utc) {
+            const currentRetry = Effect.gen(function* () {
               const retry = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
-              return retry?.startedAt === startedAt && (yield* Ref.get(activeTurn)) === context
-                ? retry
-                : undefined;
+              return (yield* Ref.get(activeTurn)) === context ? retry : undefined;
             });
-            const retry = yield* isCurrentRetry;
-            if (retry === undefined) return;
+            const retry = yield* currentRetry;
+            if (retry?.lastAttemptAt !== attemptAt) return;
+            // Once the stop is sent, a later attempt in the same window must not skip forced settlement.
             yield* failStalledTurn(
               context,
               { ...retry.failure, retryable: false },
-              Effect.map(isCurrentRetry, (current) => current !== undefined),
+              Effect.map(currentRetry, (current) => current?.startedAt === retry.startedAt),
             );
           },
         );
@@ -13414,6 +13414,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
+              lastAttemptAt: updatedAt,
               itemOrdinal,
             };
             yield* Ref.update(providerRetries, (current) => {
@@ -13439,20 +13440,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 updatedAt,
               }),
             });
-            if (previous === undefined) {
-              // Only the wait is interruptible: a fired failure runs on its own fiber.
-              context.providerRetryWatch = yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
-                Effect.andThen(
-                  failExpiredProviderRetry(context, state.startedAt).pipe(
-                    Effect.forkIn(sessionScope),
-                  ),
+            // Only the wait is interruptible: a fired failure runs on its own fiber.
+            yield* clearTurnWatch(context, "providerRetryWatch");
+            context.providerRetryWatch = yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
+              Effect.andThen(
+                failExpiredProviderRetry(context, state.lastAttemptAt).pipe(
+                  Effect.forkIn(sessionScope),
                 ),
-                Effect.forkIn(sessionScope),
-              );
-              // A turn that settled meanwhile already cleared its watch, so drop the new one too.
-              if ((yield* Ref.get(activeTurn)) !== context) {
-                yield* clearTurnWatch(context, "providerRetryWatch");
-              }
+              ),
+              Effect.forkIn(sessionScope),
+            );
+            // A turn that settled meanwhile already cleared its watch, so drop the new one too.
+            if ((yield* Ref.get(activeTurn)) !== context) {
+              yield* clearTurnWatch(context, "providerRetryWatch");
             }
             return;
           }

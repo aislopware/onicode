@@ -6446,3 +6446,4 @@ b1091276d1	take	fix(web): hide the empty Turn submenu in the Diff scope menu bef
 bffe728df3	take	added finally cleanup for thread search combobox in scenario for chained desktop runs
 751e6d7ca8	take	passed Onicode base + skipAccents args to isWordStart in makeWordEndCheck and added finally cleanup for thread search combobox in scenario
 065277a899	take	preserved mainAppLocationVersion/appModalFocusSettled and boolean return on useCloseAppModal, dropped removed SHELL_LESS_PATHS, adapted Electron hash-router assertions and sessionStorage cleanup in scenario
+5dea97de40	take	added lastAttemptAt retry budget reset on every api_retry while preserving Onicode context.providerRetryWatch and clearTurnWatch on completion and turn settlement
