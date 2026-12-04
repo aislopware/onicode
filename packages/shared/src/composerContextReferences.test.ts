@@ -692,6 +692,35 @@ describe("threadLinkContextReferences", () => {
   const reference = (environmentId: string, threadId: string, label: string) =>
     `[${label}](oni-context://v1/thread/${threadContextRecord(thread(environmentId, threadId), label).contextId})`;
 
+  it.each([
+    [
+      '<span title="[Target](oni-thread://v2/env/id)">Reference</span>',
+      "[Target](oni-thread://v2/env/id)",
+    ],
+    ['<span title="<oni-thread://v2/env/id>">Reference</span>', "<oni-thread://v2/env/id>"],
+  ])("keeps pasted thread URLs in HTML attributes literal (%s)", (html, url) => {
+    const pasted = threadLinkContextReferences(
+      `Example: ${html}; real: ${url}`,
+      [],
+      () => "Target",
+    );
+    expect(pasted).toEqual({
+      text: `Example: ${html}; real: ${reference("env", "id", "Target")}`,
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    });
+  });
+
+  it("still converts thread autolinks immediately adjacent to a masked HTML tag", () => {
+    const url = "<oni-thread://v2/env/id>";
+    const tag = `<span title="${url}">`;
+    const chip = reference("env", "id", "Target");
+    const pasted = threadLinkContextReferences(`${url}${tag}${url}</span>`, [], () => "Target");
+    expect(pasted).toEqual({
+      text: `${chip}${tag}${chip}</span>`,
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    });
+  });
+
   it("makes a chip of v2 links and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
