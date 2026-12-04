@@ -271,7 +271,6 @@ it("gives the last attachment slot to a readable image after an empty one", asyn
         isRevertingCheckpointRef: { current: false },
         setThreadError,
         countReservedAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
-        addComposerImage: (image) => store.addImages(target, [image]),
         addComposerImagesToDraft: (images) => store.addImages(target, images),
         addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
         removeComposerImageFromDraft: () => {},
