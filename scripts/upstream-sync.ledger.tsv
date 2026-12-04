@@ -6623,3 +6623,4 @@ d1d9364985	take	fix(web): dismissing pull request checkout toast releases draft 
 ce4db6ab44	take	fix(web): open nested-project diff files when the repository folder ends in a space (#48637)
 d9d6a4d49e	take	fix(web): match accented project and environment names with decomposed accents in settings scope picker (#48636)
 5a84b93f39	take	fix(web): copying a link right after an exclamation mark no longer pastes back as an image (#48642)
+b6d875a929	take	fix(web): match accented environment names with decomposed accents in the Environments map (#48644)

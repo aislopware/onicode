@@ -29,6 +29,7 @@ import {
   type FleetNode,
   type FleetStack,
   fleetLinkBackOffered,
+  fleetNameMatches,
   fleetSummary,
   fleetTwoWayLinks,
   isLinkEdge,
@@ -388,11 +389,10 @@ function StackDetails({
       },
     ];
   });
-  const needle = query.trim().toLocaleLowerCase();
-  const shown =
-    needle === ""
-      ? members
-      : members.filter((member) => member.label.toLocaleLowerCase().includes(needle));
+  const filtering = query.trim() !== "";
+  const shown = filtering
+    ? members.filter((member) => fleetNameMatches(member.label, query))
+    : members;
   const range =
     stack.firstLabel === stack.lastLabel
       ? stack.firstLabel
@@ -443,11 +443,11 @@ function StackDetails({
               onKeyDown={(event) => clearSearchOnEscape(event, query, () => setQuery(""))}
             />
           </div>
-          {needle === "" ? null : (
+          {filtering ? (
             <span role="status" className="text-muted-foreground">
               {gt`${{ shown: shown.length }} of ${{ count: members.length }}`}
             </span>
-          )}
+          ) : null}
         </div>
       ) : null}
       <div
