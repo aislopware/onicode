@@ -16,8 +16,10 @@ test(
 
     await row.tap();
     await expect(row).toBeFocused();
+    const palette = screen.getByTestId("command-palette");
     await browser.keyboard.press("ControlOrMeta+k");
-    await screen.getByTestId("command-palette").getByRole("combobox").fill("Open settings");
+    await palette.getByRole("combobox").fill("Open settings");
+    await expect(palette.getByRole("option", "Open settings")).toBeVisible();
     await browser.keyboard.press("Enter");
     await expect(settings).toBeVisible();
     await browser.keyboard.press("Escape");

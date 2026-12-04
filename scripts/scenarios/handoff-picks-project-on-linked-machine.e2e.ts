@@ -41,7 +41,7 @@ const repository = {
 test(
   "A move can choose between projects on a linked machine",
   WEB,
-  async ({ onicode, desktop, app, screen }) => {
+  async ({ onicode, desktop, app, browser, screen }) => {
     const source = await onicode.project("Source checkout", repository);
     const origin = app.baseUrl ?? "";
     const remote = await startSecondEnvironment(SECOND_HOME);
@@ -86,17 +86,46 @@ test(
       await expect(screen.getByRole("option", /^First checkout/)).toBeVisible();
       await screen.getByRole("option", /^Second checkout/).tap();
       await screen.getByRole("button", /^Move to /).tap();
-      await screen.getByText(/^This thread continues on /).waitFor();
-      await runPromise(
+      // ThreadHandoffFollower replaces the route immediately once departed, so wait on the
+      // destination shell stream and verify the UI follows to the moved thread.
+      const movedThreadId = await runPromise(
         Effect.gen(function* () {
           const destination = yield* rpcClient(SECOND_HOME, host);
-          const item = yield* destination["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
-          if (item._tag !== "Some" || item.value.kind !== "snapshot") throw Error("No snapshot");
-          const { projects, threads } = item.value.snapshot;
-          const moved = threads.find(({ title }) => title === "Ready to move");
-          expect(projects.find(({ id }) => id === moved?.projectId)?.workspaceRoot).toBe(second);
-        }).pipe(Effect.scoped),
+          const projects = new Map<string, string>();
+          const found = yield* destination["orchestration.subscribeShell"]({}).pipe(
+            Stream.map((item) => {
+              if (item.kind === "snapshot") {
+                for (const project of item.snapshot.projects) {
+                  projects.set(project.id, project.workspaceRoot);
+                }
+                const moved = item.snapshot.threads.find(({ title }) => title === "Ready to move");
+                return moved === undefined
+                  ? undefined
+                  : { threadId: moved.id, workspaceRoot: projects.get(moved.projectId) };
+              }
+              if (item.kind === "project.updated") {
+                projects.set(item.project.id, item.project.workspaceRoot);
+              }
+              if (item.kind === "thread.updated" && item.thread.title === "Ready to move") {
+                return {
+                  threadId: item.thread.id,
+                  workspaceRoot: projects.get(item.thread.projectId),
+                };
+              }
+              return undefined;
+            }),
+            Stream.filter((entry): entry is NonNullable<typeof entry> => entry !== undefined),
+            Stream.runHead,
+          );
+          if (found._tag !== "Some") throw Error("Moved thread never arrived on destination");
+          expect(found.value.workspaceRoot).toBe(second);
+          return found.value.threadId;
+        }).pipe(Effect.scoped, Effect.timeout("60 seconds")),
       );
+      await expect
+        .poll(async () => decodeURIComponent(new URL(await browser.url()).hash))
+        .toContain(movedThreadId);
+      await expect(screen.getByRole("button", /^Move to /)).toBeHidden();
     } finally {
       // Opening the moved thread pairs this app with the destination, and the desktop app keeps
       // paired environments between scenarios, so a later one pairing the same label would find two.

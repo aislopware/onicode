@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { DesktopStack, evaluateInMain, RESET_WINDOW } from "./scenarios/desktop-main.ts";
+import { createUserdataResetter } from "./scenarios/reset-userdata.ts";
 
 // e2e loads this module for its values, so the paths and the host are resolved once, here.
 const resolved = await Effect.gen(function* () {
@@ -92,6 +93,8 @@ const DESKTOP_ENV = [
   "XDG_*",
 ];
 
+const resetScenarioUserdata = createUserdataResetter(ONICODE_HOME);
+
 const devWindow: BrowserProvider = {
   name: "dev desktop window",
   scope: "attempt",
@@ -100,14 +103,9 @@ const devWindow: BrowserProvider = {
       Effect.tap(({ inspectPort }) =>
         Effect.promise(() => evaluateInMain(inspectPort, RESET_WINDOW)),
       ),
-      // The desktop shell keeps client settings, such as the app language, in a file that
-      // clearing the window's storage misses. Removed once the page is unloaded.
-      Effect.tap(() =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          yield* fs.remove(`${ONICODE_HOME}/userdata/client-settings.json`, { force: true });
-        }),
-      ),
+      // Remove persisted desktop shell files (client settings, saved remote environments) and
+      // restore baseline server settings once the window is unloaded.
+      Effect.tap(() => resetScenarioUserdata()),
       Effect.map(({ cdpPort }) => ({
         id: "dev-window",
         cdpEndpoint: `http://${LOOPBACK}:${cdpPort}`,

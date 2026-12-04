@@ -1,0 +1,58 @@
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+const RESET_USERDATA_FILES = [
+  "client-settings.json",
+  "connection-catalog.json",
+  "saved-environments.json",
+] as const;
+
+const CONNECTION_CATALOG_PREFIX = "connection-catalog.json.";
+
+/**
+ * Clears per-scenario desktop shell state persisted in `userdata` once the window is unloaded,
+ * and restores the initial server `settings.json` if an earlier scenario exited before cleanup.
+ */
+export const createUserdataResetter = (homeDir: string) => {
+  let baselineSettings: string | undefined;
+
+  return Effect.fn("scenarios.resetUserdata")(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const userdataDir = path.join(homeDir, "userdata");
+
+    for (const file of RESET_USERDATA_FILES) {
+      yield* fs.remove(path.join(userdataDir, file), { force: true });
+    }
+
+    const entries = yield* fs.readDirectory(userdataDir).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed<ReadonlyArray<string>>([]),
+      ),
+    );
+    for (const entry of entries) {
+      if (entry.startsWith(CONNECTION_CATALOG_PREFIX)) {
+        yield* fs.remove(path.join(userdataDir, entry), { force: true });
+      }
+    }
+
+    const settingsPath = path.join(userdataDir, "settings.json");
+    const currentSettings = yield* fs.readFileString(settingsPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed<string | null>(null),
+      ),
+    );
+    if (baselineSettings === undefined) {
+      if (currentSettings !== null) {
+        baselineSettings = currentSettings;
+      }
+      return;
+    }
+    if (currentSettings !== baselineSettings) {
+      yield* fs.writeFileString(settingsPath, baselineSettings);
+    }
+  });
+};
