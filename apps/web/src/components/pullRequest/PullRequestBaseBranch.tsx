@@ -2,7 +2,7 @@ import type { PullRequestUpdateMethod } from "@onicode/contracts";
 import { T, useGT, plural, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { TriangleAlertIcon } from "~/icons";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -28,6 +28,7 @@ function PullRequestBaseFreshnessWarning({
   freshness,
   pending,
   onUpdate,
+  hidden,
   iconClassName,
   className,
   children,
@@ -36,18 +37,21 @@ function PullRequestBaseFreshnessWarning({
   readonly freshness: BaseFreshness;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  readonly hidden: boolean;
   readonly iconClassName?: string | undefined;
   readonly className?: string;
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const [open, setOpen] = useState(false);
+  if (hidden && open) setOpen(false);
   const summary =
     freshness.behindBy === null
       ? gt`This branch is out-of-date with ${{ baseBranch }}.`
       : gt`${plural({ count: freshness.behindBy }, { one: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: freshness.behindBy.toLocaleString(locale) }} commit.`, other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: freshness.behindBy.toLocaleString(locale) }} commits.` })}`;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         openOnHover
         delay={0}
@@ -101,6 +105,7 @@ export function PullRequestBaseBranch({
   stacked,
   pending,
   onUpdate,
+  hidden = false,
   iconClassName,
 }: {
   readonly baseBranch: string;
@@ -108,6 +113,7 @@ export function PullRequestBaseBranch({
   readonly stacked: boolean;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  readonly hidden?: boolean;
   readonly iconClassName?: string;
 }) {
   const gt = useGT();
@@ -128,6 +134,7 @@ export function PullRequestBaseBranch({
         freshness={freshness}
         pending={pending}
         onUpdate={onUpdate}
+        hidden={hidden}
         iconClassName={iconClassName}
         className="max-w-[40%]"
       >
