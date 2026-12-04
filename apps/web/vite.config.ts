@@ -18,6 +18,7 @@ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { FrozenBrowserWatchdog } from "./test/frozenBrowserWatchdog";
+import { WeightedShardSequencer } from "./test/weightedShardSequencer";
 import { bootSplashMarkPlugin } from "./vite/bootSplashMark";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
@@ -55,8 +56,8 @@ const unitTestProject = {
   extends: true,
   test: {
     name: "unit",
-    include: ["src/**/*.test.{ts,tsx}"],
-    exclude: ["src/**/*.browser.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "test/**/*.test.ts"],
+    exclude: ["**/*.browser.test.{ts,tsx}"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: [
@@ -393,6 +394,9 @@ export default defineConfig(() => {
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
+      sequence: {
+        sequencer: WeightedShardSequencer,
+      },
       reporters: [...configDefaults.reporters, new FrozenBrowserWatchdog()],
     },
   };

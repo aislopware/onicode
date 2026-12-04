@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { DesktopStack, evaluateInMain, RESET_WINDOW } from "./scenarios/desktop-main.ts";
+import { createUserdataResetter } from "./scenarios/reset-userdata.ts";
 
 // e2e loads this module for its values, so the paths and the host are resolved once, here.
 const resolved = await Effect.gen(function* () {
@@ -26,6 +27,10 @@ const resolved = await Effect.gen(function* () {
     startApp: path.join(scripts, "scenarios/start-app.ts"),
     // Writing a scenario: the launcher URL of a desktop stack left running, which skips startup.
     runningApp: env.ONICODE_SCENARIO_APP_URL,
+    // Software WebM recording under xvfb competes with Chromium on hosted CI runners and is
+    // unused on passing runs (traces and failure screenshots remain). Opt in with
+    // ONICODE_SCENARIO_VIDEO=1 when a CI video is specifically needed.
+    desktopVideo: env.CI && env.ONICODE_SCENARIO_VIDEO !== "1" ? ("off" as const) : ("on" as const),
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
     inheritEnv: (env.ONICODE_SCENARIO_INHERIT_ENV ?? "")
@@ -88,6 +93,8 @@ const DESKTOP_ENV = [
   "XDG_*",
 ];
 
+const resetScenarioUserdata = createUserdataResetter(ONICODE_HOME);
+
 const devWindow: BrowserProvider = {
   name: "dev desktop window",
   scope: "attempt",
@@ -96,14 +103,9 @@ const devWindow: BrowserProvider = {
       Effect.tap(({ inspectPort }) =>
         Effect.promise(() => evaluateInMain(inspectPort, RESET_WINDOW)),
       ),
-      // The desktop shell keeps client settings, such as the app language, in a file that
-      // clearing the window's storage misses. Removed once the page is unloaded.
-      Effect.tap(() =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          yield* fs.remove(`${ONICODE_HOME}/userdata/client-settings.json`, { force: true });
-        }),
-      ),
+      // Remove persisted desktop shell files (client settings, saved remote environments) and
+      // restore baseline server settings once the window is unloaded.
+      Effect.tap(() => resetScenarioUserdata()),
       Effect.map(({ cdpPort }) => ({
         id: "dev-window",
         cdpEndpoint: `http://${LOOPBACK}:${cdpPort}`,
@@ -121,6 +123,7 @@ const config: E2EConfig = {
       name: "desktop",
       // Platform "web": the renderer is a web page, which is what `WEB` scenarios select.
       engine: web({ browser: devWindow, viewport: null }),
+      video: resolved.desktopVideo,
       app:
         resolved.runningApp === undefined
           ? {

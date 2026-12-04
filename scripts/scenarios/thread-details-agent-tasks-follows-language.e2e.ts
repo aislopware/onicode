@@ -15,7 +15,7 @@ test("Agent tasks follows the German language setting", WEB, async ({ onicode, a
 
   await app.screenshot("german-thread-details-options");
   await expect(screen.getByRole("menuitemcheckbox", "Agent tasks", { exact: true })).toHaveCount(0);
-  await expect(screen.getByRole("menuitemcheckbox", "Agent-Aufgaben", { exact: true })).toHaveCount(
-    1,
-  );
+  await expect(
+    screen.getByRole("menuitemcheckbox", "Aufgaben des Agenten", { exact: true }),
+  ).toHaveCount(1);
 });

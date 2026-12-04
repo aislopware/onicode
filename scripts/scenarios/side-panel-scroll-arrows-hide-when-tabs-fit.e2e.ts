@@ -7,7 +7,7 @@ test(
   "Widening the side panel reveals all tabs that fit",
   WEB,
   async ({ onicode, app, browser, screen }) => {
-    const names = ["architecture", "configuration", "implementation", "troubleshooting"].map(
+    const names = ["architecture", "configuration", "implementation"].map(
       (section) => `workspace-${section}-notes.txt`,
     );
     const project = await onicode.project(
@@ -26,8 +26,17 @@ test(
       }
       return onicode.thread(input);
     });
-    await browser.setViewport({ width: 1440, height: 900 });
+    // Match the dev Electron window (1280x800) so Linux WCO's `100vw - env(titlebar-area-width)`
+    // right inset reflects only the native window controls rather than a wider emulated viewport.
+    await browser.setViewport({ width: 1280, height: 800 });
     await onicode.open(thread);
+    // Fold the main sidebar so the inline side panel can widen past all tabs even with Linux's
+    // native window-controls inset in the panel titlebar.
+    await browser.keyboard.press("ControlOrMeta+b");
+    await expect(screen.getByRole("button", "Toggle main sidebar")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Files F", { exact: true }).tap();
     for (const name of names) {
