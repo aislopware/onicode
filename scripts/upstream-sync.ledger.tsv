@@ -6477,3 +6477,4 @@ b4b9059c0f	take	adapted: preserved CAPACITY_REASON, ANTIGRAVITY_CAPACITY_MAX_RET
 d54e1ebfdb	take	adapted: preserved translatableError(msg('Preview closed.')) alongside clearTimeout(prefixTimer)
 02fab0a687	take	fix(shell): escape backslashes in fish login-shell PATH capture commands (#48171)
 a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel in scenario finally
+43328e8f0a	skip	removed Telemetry / ToolFailures surface
