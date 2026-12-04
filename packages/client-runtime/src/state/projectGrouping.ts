@@ -123,7 +123,27 @@ export function groupIconFallbacks<
 }
 
 /**
- * Each grouped project's `groupIconFallbacks`, by scoped project key, grouped as the thread lists
+ * The members whose icons a checkout's rows fall back to, in the order its group's own row tries
+ * them: the representative first, then the rest, never the checkout itself.
+ */
+export function memberIconFallbacks<
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
+>(
+  members: ReadonlyArray<TProject>,
+  representative: Pick<TProject, "environmentId" | "id">,
+  member: Pick<TProject, "environmentId" | "id">,
+) {
+  const others = groupIconFallbacks(members, member);
+  const first = others.find(
+    (candidate) =>
+      candidate.environmentId === representative.environmentId &&
+      candidate.id === representative.id,
+  );
+  return first ? [first, ...others.filter((candidate) => candidate !== first)] : others;
+}
+
+/**
+ * Each grouped project's `memberIconFallbacks`, by scoped project key, grouped as the thread lists
  * group. An array whose members are unchanged since `previous` keeps its identity, and so does the
  * map when none changed, so rows and selectors skip re-rendering when another project changes.
  */
@@ -146,7 +166,7 @@ export function projectIconFallbacksByKey<TProject extends EnvironmentProject>(
     const members = group.members.map((member) => member.project);
     for (const member of members) {
       const key = scopedProjectKey(scopeProjectRef(member.environmentId, member.id));
-      const next = groupIconFallbacks(members, member);
+      const next = memberIconFallbacks(members, group.representative, member);
       const before = previous.get(key);
       const kept = before !== undefined && arrayElementsEqual(before, next);
       if (!kept) reused = false;
