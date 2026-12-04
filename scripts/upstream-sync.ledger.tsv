@@ -6695,3 +6695,4 @@ d1bcb92d39	take	clean port on top of #997/#998; verified ONICODE_TERMINAL_SHELL 
 b9815442ff	take	fix(web): preserve bold at the start of italic text in composer (#48805)
 30364bc82b	take	kept Onicode 32-entry LRU flow cache extended to flowLineMarkers (htmlStarts + definitionStarts)
 2c8953dafd	take	kept HOSTED_LINK removed and definitions extraction; verified oni-thread:// in threadLinks.test.ts
+888b4a4764	skip	mobile bottom HostPressurePill absent on Onicode (kept maintainer 2026-11-16 header pill + HostPressureBanner design; ledger 0319f32a2c/7fe33cc483/531c977e54)
