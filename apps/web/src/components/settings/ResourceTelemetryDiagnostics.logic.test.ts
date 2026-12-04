@@ -83,7 +83,7 @@ describe("formatSamplingStatus", () => {
     function SamplingLabels() {
       const messages = useMessages();
       return [1_000, 5_000, 15_000]
-        .map((intervalMs) => formatSamplingStatus(intervalMs, messages))
+        .map((intervalMs) => formatSamplingStatus(intervalMs, "fr", messages))
         .join("\n");
     }
 
