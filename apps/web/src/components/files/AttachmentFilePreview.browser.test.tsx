@@ -3348,6 +3348,34 @@ it.each(["rtf", "epub", "ods"] as const)(
   },
 );
 
+it("does not call an OpenDocument sheet empty when its values are beyond the column limit", async () => {
+  const file = new Blob([
+    zipSync({
+      "content.xml": strToU8(
+        '<office:document><table:table table:name="Shipments"><table:table-row><table:table-cell table:number-columns-repeated="50"/><table:table-cell office:value-type="string"><text:p>Final shipment</text:p></table:table-cell></table:table-row></table:table></office:document>',
+      ),
+    }),
+  ]);
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="shipments.ods"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await vi.waitFor(
+    () => expect(screen.container.textContent).toContain("Limited to 500 rows and 50 columns"),
+    { timeout: 10_000 },
+  );
+  expect(screen.container.textContent).not.toContain("This sheet is empty.");
+  expect(screen.container.textContent).toContain(
+    "This sheet has values beyond the previewed columns.",
+  );
+});
+
 it("opens each spreadsheet sheet at its own reading position", async () => {
   const table = (name: string) =>
     `<table:table table:name="${name}">${Array.from(
