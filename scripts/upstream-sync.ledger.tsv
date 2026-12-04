@@ -6527,3 +6527,4 @@ e00ef1f0ee	take	converted all 7 footnote key sites in Onicode resumable markdown
 3c7d5356aa	take	added subscribeServerConfig wait and finally provider removal in acp-question-requires-enough-choices scenario
 efbd62a7a7	take	added finally cleanup removing fake glab from ONICODE_HOME/bin and temp remotes in fork-request scenario
 e1a0323a45	take	adapted scenario for Electron native context menu (desktop.chooseContextMenuItem), dual provider subscribeServerConfig wait, and RPC finally cleanup
+e2702a5e5e	take	kept Onicode Intl.Segmenter String.ts (passes Old Hangul natively); took test + scenario
