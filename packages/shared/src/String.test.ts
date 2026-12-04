@@ -152,5 +152,7 @@ describe("graphemeFloor and graphemeCeil", () => {
     // Spacing marks that UAX #29 puts in their own cluster (e.g. Myanmar tall AA U+102B) stay with their base.
     expect([graphemeFloor("a\u1000\u102Bb", 2), graphemeCeil("a\u1000\u102Bb", 2)]).toEqual([1, 3]);
     expect([graphemeFloor("a\u1000\u102Bb", 1), graphemeCeil("a\u1000\u102Bb", 1)]).toEqual([1, 1]);
+    // Katakana with a combining voice mark (U+3099 < U+30A0) stays whole.
+    expect([graphemeFloor("カ\u3099", 1), graphemeCeil("カ\u3099", 1)]).toEqual([0, 2]);
   });
 });
