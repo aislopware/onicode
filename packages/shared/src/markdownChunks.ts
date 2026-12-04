@@ -352,6 +352,8 @@ interface MarkdownSplitResume {
   readonly afterHeading: boolean;
   /** Labels whose first definition was too large to share, so a later one must not win. */
   readonly omittedDefinitions: ReadonlySet<string>;
+  /** Normalized labels already shared from earlier chunks, so later duplicates are not re-shared. */
+  readonly sharedIdentifiers: ReadonlySet<string>;
   /** What is left of the document-wide budget for parsing ambiguous HTML flows. */
   readonly parseBudget: number;
   readonly footnoteMode: MarkdownFootnoteMode;
@@ -364,30 +366,43 @@ interface MarkdownSplitResume {
   readonly capturedFootnotes?: readonly FootnoteDefinition[];
 }
 
-function hasDefinitionLabel(lines: readonly string[], start: number): boolean {
-  const opener = LINK_DEFINITION_START.exec(lines[start]!);
-  if (!opener) return false;
+/** The raw label of a definition starting on `lines[start]`, read through `content` of each line. */
+function definitionLabel(
+  lines: readonly string[],
+  start: number,
+  content = (line: string) => line,
+): string | undefined {
+  const opener = LINK_DEFINITION_START.exec(content(lines[start]!));
+  if (!opener) return;
 
   let column = opener[0].length;
   let labelChars = 0;
+  const label: string[] = [];
   for (let index = start; index < lines.length; index++) {
-    const line = lines[index]!;
-    if (BLANK_LINE.test(line)) return false;
+    const line = content(lines[index]!);
+    if (BLANK_LINE.test(line)) return;
     const end = line.endsWith("\r") ? line.length - 1 : line.length;
+    const from = column;
     for (; column < end && labelChars <= LINK_LABEL_MAX_CHARS; column++, labelChars++) {
       const char = line[column];
-      if (char === "]") return line[column + 1] === ":";
-      if (char === "[") return false;
+      if (char === "]") {
+        label.push(line.slice(from, column));
+        return line[column + 1] === ":" ? label.join("\n") : undefined;
+      }
+      if (char === "[") return;
       if (char === "\\" && /[\\[\]]/.test(line[column + 1] ?? "")) {
         column++;
         labelChars++;
       }
     }
-    if (labelChars > LINK_LABEL_MAX_CHARS) return false;
+    if (labelChars > LINK_LABEL_MAX_CHARS) return;
+    label.push(line.slice(from, end));
     column = 0;
   }
-  return false;
 }
+
+const hasDefinitionLabel = (lines: readonly string[], start: number) =>
+  definitionLabel(lines, start) !== undefined;
 
 function endsDefinitionRun(line: string) {
   // The preview treats display math as a block even when plain Remark would consume its opener.
@@ -551,6 +566,53 @@ function listItemPrefix(column: number): string {
   let remaining = column;
   for (; remaining > 5; remaining -= 2) prefix += "- ";
   return `${prefix}-${" ".repeat(remaining - 1)}`;
+}
+
+// Quote, list and footnote openers before a line's content, so a nested definition label shows.
+const CONTAINED_PREFIX =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^\s\\[\]]|\\.)+\]:))*[ \t]*/;
+const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line)![0].length);
+// What could end or decode differently in an angle-bracket destination or a quoted title.
+const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
+const escapeDefinitionLiteral = (value: string) =>
+  value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
+
+/** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
+function readContainedLinks(lines: readonly string[], start: number) {
+  const found = new Map<
+    number,
+    { text: string; identifier: string; end: number; title: boolean }
+  >();
+  let tree;
+  try {
+    tree = parseMarkdownWithMath(lines.join("\n"));
+  } catch {
+    // Deeply nested containers can exhaust the parser's stack.
+    return;
+  }
+  const pending: Array<readonly [node: RootContent, contained: boolean]> = tree.children.map(
+    (node) => [node, false],
+  );
+  for (const [node, contained] of pending) {
+    if (contained && node.type === "definition" && node.position) {
+      const title = node.title == null ? "" : ` "${escapeDefinitionLiteral(node.title)}"`;
+      found.set(start + node.position.start.line - 1, {
+        // The identifier keeps the label's escapes, so it reads back as the same label.
+        text: `[${node.identifier}]: <${escapeDefinitionLiteral(node.url)}>${title}`,
+        identifier: node.identifier,
+        end: start + node.position.end.line - 1,
+        title: node.title != null,
+      });
+    } else if ("children" in node) {
+      const containsChildren =
+        contained ||
+        node.type === "blockquote" ||
+        node.type === "list" ||
+        node.type === "footnoteDefinition";
+      for (const child of node.children) pending.push([child, containsChildren]);
+    }
+  }
+  return found;
 }
 
 const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
@@ -1054,6 +1116,7 @@ function initialResume(
     afterDefinition: false,
     afterHeading: false,
     omittedDefinitions: new Set(),
+    sharedIdentifiers: new Set(),
     parseBudget: HTML_PARSE_BUDGET_CHARS,
     footnoteMode,
     footnoteDefinitions: 0,
@@ -1176,6 +1239,23 @@ function scanMarkdown(
   let definitionsLength = definitionsBefore.length;
   let { afterBlankLine, afterHeading, definitionChars } = from;
   const omittedDefinitions = new Set(from.omittedDefinitions);
+  const sharedIdentifiers = new Set(from.sharedIdentifiers);
+  // Later copies of a label cannot change where its references go, so only the first is shared.
+  const shareDefinition = (definition: { text?: string; identifier: string }) => {
+    if (sharedIdentifiers.has(definition.identifier)) return;
+    if (omittedDefinitions.has(definition.identifier)) return;
+    if (
+      definition.text !== undefined &&
+      definitionChars + definition.text.length < SHARED_DEFINITIONS_MAX_CHARS
+    ) {
+      sharedIdentifiers.add(definition.identifier);
+      definitions.push(definition.text);
+      definitionsLength += (definitionsLength > 0 ? 1 : 0) + definition.text.length;
+      definitionChars += definition.text.length + 1;
+    } else {
+      omittedDefinitions.add(definition.identifier);
+    }
+  };
   // The local index of the last line of the latest definition; -1 makes line 0 follow one.
   let definitionEnd = from.afterDefinition ? -1 : -2;
   let pendingDefinitions: ReturnType<typeof readLinkDefinitions> | undefined;
@@ -1188,7 +1268,10 @@ function scanMarkdown(
   let parseBudget = from.parseBudget;
   let afterClosedBlock = false;
   let afterPlainProse = false;
-  const resetFlow = (start: number) => {
+  // No quote or list started before this line is still open.
+  let containerBoundary = 0;
+  const resetFlow = (start: number, closesContainers = true) => {
+    if (closesContainers) containerBoundary = start;
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
@@ -1243,7 +1326,89 @@ function scanMarkdown(
   let containedFootnotes = new Map<number, number>();
   let containedFootnotesParsedThrough = -1;
   let containedFootnotesSkipped = false;
+  let containedLinks = new Map<number, { text?: string; identifier: string }>();
+  let containedLinksParsedThrough = -1;
   let pendingFootnoteBlanks: string[] = [];
+  const charsBetween = (start: number, endExclusive: number, limit = Infinity) => {
+    let total = 0;
+    for (let i = start; i < endExclusive; i++) {
+      total += textLines[i]!.length + 1;
+      if (total > limit) return total;
+    }
+    return total;
+  };
+  // Ends a container's lines; past `beforeCap` plus the cap, `capped` says a line was left out.
+  const containerEnd = (fromIndex: number, beforeCap: number) => {
+    let end = fromIndex + 1;
+    let spanChars = textLines[fromIndex]!.length;
+    while (end < textLines.length) {
+      let next = end;
+      let addedChars = 0;
+      while (next < textLines.length && BLANK_LINE.test(textLines[next]!)) {
+        addedChars += textLines[next]!.length + 1;
+        next++;
+      }
+      const nextLine = textLines[next];
+      if (nextLine === undefined) break;
+      if (next === end) {
+        if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine)) break;
+      } else if (!(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine))) {
+        // After blank lines only indented or container lines can continue it.
+        break;
+      }
+      const nextSpanChars = spanChars + addedChars + 1 + nextLine.length;
+      if (beforeCap + nextSpanChars > SHARED_FOOTNOTES_MAX_CHARS) {
+        return { end, capped: next === end, spanChars };
+      }
+      spanChars = nextSpanChars;
+      end = next + 1;
+    }
+    return { end, capped: false, spanChars };
+  };
+  // Definitions nested in containers are found by parsing the container, as the line scan cannot.
+  const shareContainedLinkAt = (lineIndex: number, mayParse: boolean) => {
+    const line = textLines[lineIndex]!;
+    if (
+      mayParse &&
+      lineIndex > containedLinksParsedThrough &&
+      definitionChars < SHARED_DEFINITIONS_MAX_CHARS &&
+      line.includes("[") &&
+      !LINK_DEFINITION_START.test(line) &&
+      CONTAINED_PREFIX.exec(line)![0].length > 0
+    ) {
+      const label = definitionLabel(textLines, lineIndex, containedContent);
+      if (label !== undefined) {
+        containedLinksParsedThrough = lineIndex;
+        containedLinks = new Map();
+        const start = containerBoundary;
+        const beforeChars = charsBetween(start, lineIndex, SHARED_FOOTNOTES_MAX_CHARS + 1);
+        const { end, capped } =
+          beforeChars > SHARED_FOOTNOTES_MAX_CHARS
+            ? { end: lineIndex + 1, capped: false }
+            : containerEnd(lineIndex, beforeChars);
+        // Past the cap the container's start is unknown, so its definitions stay local.
+        const found =
+          beforeChars > SHARED_FOOTNOTES_MAX_CHARS
+            ? undefined
+            : readContainedLinks(textLines.slice(start, end), start);
+        for (const [first, definition] of found ?? []) {
+          // A cut window may have left out the title on the line after the definition.
+          const complete =
+            !capped ||
+            definition.title ||
+            !LINK_TITLE_START.test(containedContent(textLines[definition.end + 1] ?? ""));
+          containedLinks.set(first, complete ? definition : { identifier: definition.identifier });
+        }
+        if (found) containedLinksParsedThrough = Math.max(lineIndex, capped ? end - 2 : end - 1);
+        if (!found?.has(lineIndex) && (capped || !found)) {
+          // Unknown here, so a later copy of the label must not be shared in its place.
+          containedLinks.set(lineIndex, { identifier: footnoteLabelKey(label).toLowerCase() });
+        }
+      }
+    }
+    const link = containedLinks.get(lineIndex);
+    if (link) shareDefinition(link);
+  };
   // 0 not prose, 1 paragraph text, 2 heading or break, 3 list item or quote opener, 4 table row.
   const bodyLines = sharedFootnotes ? new Uint8Array(textLines.length) : null;
   let pieceStartIndex = 0;
@@ -1352,6 +1517,18 @@ function scanMarkdown(
     let closedBlock = false;
     let plainProse = false;
     let setextHeading = false;
+    if (!inFrontmatter) {
+      // A block at the margin after a blank line closes every quote and list.
+      if (
+        index > 0 &&
+        BLANK_LINE.test(textLines[index - 1]!) &&
+        /^[^\s>]/.test(line) &&
+        !CONTAINER_MARKERS.test(line)
+      ) {
+        containerBoundary = index;
+      }
+      shareContainedLinkAt(index, closes === null && index > definitionEnd);
+    }
     if (bodyLines !== null) bodyLines[index] = 0;
     if (inFootnoteDef && !inFrontmatter && closes === null && index > definitionEnd) {
       if (containedFootnoteEnd >= 0) {
@@ -1424,6 +1601,7 @@ function scanMarkdown(
           afterDefinition: index === definitionEnd + 1,
           afterHeading,
           omittedDefinitions: new Set(omittedDefinitions),
+          sharedIdentifiers: new Set(sharedIdentifiers),
           parseBudget,
           footnoteMode: from.footnoteMode,
           footnoteDefinitions: capturedFootnotes.length,
@@ -1474,30 +1652,7 @@ function scanMarkdown(
       if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
         if (index > containedFootnotesParsedThrough) {
           // Parse this container's lines once; past the cap its definitions stay local.
-          let end = index + 1;
-          let spanChars = textLines[index]!.length;
-          while (end < textLines.length) {
-            let next = end;
-            let addedChars = 0;
-            while (next < textLines.length && BLANK_LINE.test(textLines[next]!)) {
-              addedChars += textLines[next]!.length + 1;
-              next++;
-            }
-            const nextLine = textLines[next];
-            if (nextLine === undefined) break;
-            const nextSpanChars = spanChars + addedChars + 1 + nextLine.length;
-            if (next === end) {
-              if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine)) break;
-            } else if (
-              // After blank lines only indented or container lines can continue it, up to the cap.
-              !(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine)) ||
-              nextSpanChars > SHARED_FOOTNOTES_MAX_CHARS
-            ) {
-              break;
-            }
-            spanChars = nextSpanChars;
-            end = next + 1;
-          }
+          const { end, capped, spanChars } = containerEnd(index, 0);
           // The container may continue lines above it, but a long paragraph above cannot be inside it.
           let start = flowStart;
           let totalChars = spanChars;
@@ -1523,7 +1678,7 @@ function scanMarkdown(
               }
             }
           }
-          containedFootnotesSkipped = totalChars > SHARED_FOOTNOTES_MAX_CHARS;
+          containedFootnotesSkipped = capped || totalChars > SHARED_FOOTNOTES_MAX_CHARS;
           containedFootnotes = containedFootnotesSkipped
             ? new Map()
             : readContainedFootnotes(textLines.slice(start, end), start);
@@ -1768,18 +1923,7 @@ function scanMarkdown(
           if (definition) {
             startsDefinition = true;
             definitionEnd = definition.end;
-            if (!omittedDefinitions.has(definition.identifier)) {
-              if (
-                definition.text !== undefined &&
-                definitionChars + definition.text.length < SHARED_DEFINITIONS_MAX_CHARS
-              ) {
-                definitions.push(definition.text);
-                definitionsLength += (definitionsLength > 0 ? 1 : 0) + definition.text.length;
-                definitionChars += definition.text.length + 1;
-              } else {
-                omittedDefinitions.add(definition.identifier);
-              }
-            }
+            shareDefinition(definition);
           }
         }
         paragraphOpen =
@@ -1882,12 +2026,16 @@ function scanMarkdown(
       containedFootnotes = new Map();
       containedFootnotesParsedThrough = -1;
       containedFootnotesSkipped = false;
+      containedLinks = new Map();
+      containedLinksParsedThrough = -1;
       pendingFootnoteBlanks = [];
       ambiguousHtml = false;
       resetFlow(held.index);
       definitionEnd = held.resume.afterDefinition ? held.index - 1 : -2;
       omittedDefinitions.clear();
       for (const label of held.resume.omittedDefinitions) omittedDefinitions.add(label);
+      sharedIdentifiers.clear();
+      for (const label of held.resume.sharedIdentifiers) sharedIdentifiers.add(label);
       resume = held.resume;
       offset = held.resume.start;
       linesBefore = held.resume.linesBefore;
@@ -1920,7 +2068,7 @@ function scanMarkdown(
     previousIndent = indent;
     if (afterBlankLine) {
       ambiguousHtml = false;
-      resetFlow(index + 1);
+      resetFlow(index + 1, inFrontmatter);
     }
     afterHeading =
       !inFrontmatter &&
