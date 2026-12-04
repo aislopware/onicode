@@ -2533,6 +2533,7 @@ it("a folder dropped with the caret inside the prompt keeps its path", async () 
 });
 
 it("choice-only pending question keeps keyboard focus in the composer", async () => {
+  await page.viewport(1400, 900);
   const thread = threadWithHistory("thread-choice-question-focus", 1);
   const asking = threadWithQuestion("thread-choice-question-focus", "Pick an option?");
   const [request] = asking.runtimeRequests ?? [];

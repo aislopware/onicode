@@ -3044,14 +3044,15 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        let failShowRef = false;
+        let failRefSnapshot = false;
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) =>
-              failShowRef &&
+              failRefSnapshot &&
               ChildProcess.isStandardCommand(command) &&
-              command.args.includes("show-ref")
+              command.args.includes("for-each-ref") &&
+              command.args.includes("refs/replace")
                 ? Effect.succeed(makeNonRepositoryHandle())
                 : delegate.spawn(command),
             ),
@@ -3077,7 +3078,7 @@ it.effect(
         assert.isFalse(yield* hasBranch("old-feature"));
 
         yield* runGit(["branch", "new-feature"]);
-        failShowRef = true;
+        failRefSnapshot = true;
         assert.isNull(yield* driver.readRefSnapshot(cwd));
         assert.isTrue(yield* hasBranch("new-feature"));
       }),

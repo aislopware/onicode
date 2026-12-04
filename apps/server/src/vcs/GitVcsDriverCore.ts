@@ -6797,12 +6797,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ]
           : [];
       // A refresh coalesces into a snapshot that still misses a branch created outside Onicode
-      // without a checkout, so a refreshed query reads its exact name from Git.
+      // without a checkout, so a refreshed query reads its exact name from Git. Compare names
+      // case-insensitively so loose refs on macOS/Windows do not duplicate an existing branch.
       const queriedName = input.refresh === true ? input.query : undefined;
+      const queriedLower = queriedName?.toLowerCase();
       const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
         queriedName !== undefined &&
-        queriedName !== currentBranch &&
-        !snapshot.localBranches.some((ref) => ref.name === queriedName) &&
+        currentBranch?.toLowerCase() !== queriedLower &&
+        !snapshot.localBranches.some((ref) => ref.name.toLowerCase() === queriedLower) &&
         (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
           ? [
               {
