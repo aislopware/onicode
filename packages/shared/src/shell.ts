@@ -780,14 +780,17 @@ const resolverPathDirectoryListings = new Map<
   { readonly modified: number; readonly listing: ResolverPathDirectoryListing }
 >();
 
-const resolverPathDirectoryReads = new Map<string, Promise<ReadonlySet<string> | undefined>>();
+const resolverPathDirectoryReads = new Map<
+  string,
+  Promise<ResolverPathDirectoryListing | undefined>
+>();
 
 // The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules. Concurrent
 // cold lookups share one read, so parallel startup probes do not each list every PATH directory.
 function listResolverPathDirectory(
   directory: string,
   isAbsolute: (path: string) => boolean,
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ResolverPathDirectoryListing | undefined> {
   const inFlight = resolverPathDirectoryReads.get(directory);
   if (inFlight) return inFlight;
   const read = readResolverPathDirectory(directory, isAbsolute).finally(() => {
