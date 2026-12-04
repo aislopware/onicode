@@ -6465,3 +6465,4 @@ c89933c0f5	take	adapted: stripped removed feedback_request from turnFoldReplies.
 9a08ffb840	skip	removed T3 Connect ManagedEndpointRuntime surface
 cc6e771595	take	adapted: preserved windows param on tokenizeShellCommand alongside redirections map
 7b6a2c96f6	take	fix(web): voice setup stops reporting a saved microphone as unplugged before device ids are known (cleaned 3 obsolete keys across 11 web locales)
+59d84c03d6	take	perf(server): turns no longer re-snapshot repositories they left alone (clean take; multi-submodule partial ref write noted in followups)
