@@ -6385,3 +6385,4 @@ b8fa4b2fbf	take	adapted: retargeted LruByteCache pinned-tile patch onto Onicode'
 52f8d53c55	take	fix(server): read the full shared-string index in XLSX attachments (#47937)
 63dc9d4237	take	fix(mobile): render inline SVG data URLs with uppercase scheme or MIME type (#47832)
 1fd398ce6c	take	adapted: preserved Onicode fakeEnvironment.ts extensions alongside holdConfig/settings and mocked primary/target in WorkflowsPage.browser.test.tsx
+fda9e005ca	skip	Onicode uses react-native-enriched-markdown 1.2.0-oni.34 fork tarball; tracked 4-file math-fallback wrap diff for aislopware/enriched-markdown 1.2.0-oni.35+
