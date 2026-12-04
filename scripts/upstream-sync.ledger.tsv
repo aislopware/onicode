@@ -6597,3 +6597,4 @@ dfa94efccf	take	perf(client-runtime): mobile resume replaces a dead socket witho
 6ac963b680	take	fix(web): keep uppercase mailto links clickable in Markdown (#48082) (adopted upstream normalizeHrefScheme over Onicode's hardcoded mailto regex)
 e8e282c511	skip	kept Onicode's @onicode/client-runtime/byteSize (Intl.NumberFormat + localized units already wired; apps/web/src/lib/formatBytes.ts absent)
 9719d0ad24	take	fix(web): return focus to background activity controls when the advanced dialog closes (#48593)
+35e77aa5af	take	fix(contracts): preserve literal edge whitespace in browser import profile directories (#48324)
