@@ -679,7 +679,7 @@ export function extractInlineCodeSpans(text: string): string[] {
 function visitMarkdownLines(
   text: string,
   /** `block`: a text line that starts a block, so no code span or label reaches back past it. */
-  visit: (line: string, start: number, code: boolean, block?: boolean) => void,
+  visit: (line: string, start: number, code: boolean, block?: boolean, heading?: boolean) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
@@ -815,7 +815,7 @@ function visitMarkdownLines(
         continue;
       }
       const heading = ATX_HEADING_PATTERN.test(content);
-      visit(line, start, false, !paragraph || heading);
+      visit(line, start, false, !paragraph || heading, heading);
       if (heading || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content))) {
         paragraph = false;
       } else if (
@@ -939,26 +939,30 @@ export function markdownLinkDestinationScanner(markdown: string) {
   };
 }
 
-// Code block lines become spaces, keeping every offset; `blocks` holds where text blocks start.
-function blankCodeBlocks(text: string): { markdown: string; blocks: number[] } {
-  const blocks: number[] = [];
-  if (!/ {4}|\t|```|~~~/.test(text)) return { markdown: text, blocks };
+// Code block lines become spaces, keeping every offset; `boundaries` holds block starts and heading ends.
+function linkScanSource(text: string): { markdown: string; boundaries: number[] } {
+  const boundaries: number[] = [];
+  if (!/ {4}|\t|```|~~~|#/.test(text)) return { markdown: text, boundaries };
   let blanked = "";
   let copied = 0;
-  visitMarkdownLines(text, (line, start, code, block) => {
-    if (block) blocks.push(start);
+  visitMarkdownLines(text, (line, start, code, block, heading) => {
+    if (block) boundaries.push(start);
+    if (heading) boundaries.push(start + line.length);
     if (!code) return;
     blanked += text.slice(copied, start) + line.replace(/[^\r]/g, " ");
     copied = start + line.length;
   });
-  return { markdown: blanked + text.slice(copied), blocks };
+  return { markdown: blanked + text.slice(copied), boundaries };
 }
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
-// (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block end closes its labels.
-function visitLinkTails(text: string, visit: (href: string, from: number, to: number) => void) {
+// (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block boundary closes its labels.
+function visitLinkTails(
+  text: string,
+  visit: (href: string, from: number, to: number, imageStart?: number) => void,
+) {
   if (!text.includes("[")) return;
-  const { markdown, blocks } = blankCodeBlocks(text);
+  const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, new RegExp(PARAGRAPH_END, "g"));
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -969,13 +973,15 @@ function visitLinkTails(text: string, visit: (href: string, from: number, to: nu
     closersByLength.set(run[0].length, closers);
   }
   const bracket = new RegExp(String.raw`${ESCAPE}|!\[|[[\]]|\`+|${PARAGRAPH_END}`, "g");
-  const openers: boolean[] = [];
-  let block = 0;
+  const openers: Array<number | { imageStart: number }> = [];
+  let generation = 0;
+  let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
-    while ((blocks[block] ?? Infinity) <= match.index) {
+    while ((boundaries[boundaryIndex] ?? Infinity) <= match.index) {
       openers.length = 0;
-      block += 1;
+      boundaryIndex += 1;
     }
+    const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
     if (match[0].startsWith("\\")) continue;
     if (match[0].startsWith("`")) {
       const length = match[0].length;
@@ -984,24 +990,26 @@ function visitLinkTails(text: string, visit: (href: string, from: number, to: nu
       const end = closers.ends[closers.next];
       if (
         end !== undefined &&
-        end - length <= paragraphEnd(bracket.lastIndex) &&
-        end - length < (blocks[block] ?? Infinity)
+        end <= nextBoundary &&
+        end - length <= paragraphEnd(bracket.lastIndex)
       ) {
         bracket.lastIndex = end;
       }
     } else if (match[0].startsWith("\n")) {
       openers.length = 0;
     } else if (match[0].endsWith("[")) {
-      openers.push(match[0] === "![");
+      openers.push(match[0] === "![" ? { imageStart: match.index } : generation);
     } else if (openers.length > 0) {
-      const image = openers.pop();
+      const opener = openers.pop()!;
+      const imageStart = typeof opener === "number" ? undefined : opener.imageStart;
+      if (imageStart === undefined && opener !== generation) continue;
       const destination = scanDestination(match.index + 1);
-      if (!destination) continue;
-      // A link cannot contain a link, but it can contain an image.
-      if (!image) openers.length = 0;
+      if (!destination || destination.end > nextBoundary) continue;
+      // Deactivate older links without dropping enclosing image labels.
+      if (imageStart === undefined) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit(href, match.index + 1, destination.end);
+      visit(href, match.index + 1, destination.end, imageStart);
     }
   }
 }
@@ -1009,11 +1017,14 @@ function visitLinkTails(text: string, visit: (href: string, from: number, to: nu
 export function extractMarkdownLinkHrefs(text: string): string[] {
   // Runs on every streamed chunk; without a label there is nothing to scan.
   if (!text.includes("[")) return [];
-  const hrefs: string[] = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href) => {
-    if (href) hrefs.push(href);
+  const hrefs: Array<{ href: string; offset: number }> = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, imageStart) => {
+    if (imageStart !== undefined) {
+      while ((hrefs.at(-1)?.offset ?? -Infinity) > imageStart) hrefs.pop();
+    }
+    if (href) hrefs.push({ href, offset: from });
   });
-  return hrefs;
+  return hrefs.map(({ href }) => href);
 }
 
 export function resolveMarkdownFileLinkTarget(

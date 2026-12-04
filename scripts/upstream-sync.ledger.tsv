@@ -6796,3 +6796,4 @@ a42329e46c	take	Added QUOTED_SLASH_COMMAND and quoteSlashCommands while preservi
 f12f153155	take	Used Onicode's isImeKeyDown(event.nativeEvent) on RetentionControl wrapper onKeyDown and preserved Intl.NumberFormat(locale).
 8941adb5b3	take	Preserved Onicode's runsById/runRanAfter ordering in Orchestrator.ts while adopting narrowed backgroundTurns load, and preserved Wave 18 #1085 multi-continuation runIdsMatch and doc comment in ProjectionStore.ts.
 975b7aa892	take	fix(server): a rejected commit-all keeps what a terminal staged while hooks ran (#49028)
+b992c196d4	take	Preserved Onicode's block starts, PARAGRAPH_END, ESCAPE, and !text.includes('[') fast paths while adding '#' to linkScanSource fast-path regex, pushing heading end boundaries, and adopting openers generation/imageStart pruning in markdownLinks.ts.
