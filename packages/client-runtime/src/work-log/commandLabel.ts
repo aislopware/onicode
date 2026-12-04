@@ -510,7 +510,11 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
 
 // `windows` follows Windows argument rules: backslashes are literal unless a run of them
 // ends at a double quote.
-function tokenizeShellCommand(command: string, windows = false): string[] | null {
+function tokenizeShellCommand(
+  command: string,
+  windows = false,
+  redirections?: Map<number, boolean>,
+): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
   let current = "";
@@ -521,6 +525,12 @@ function tokenizeShellCommand(command: string, windows = false): string[] | null
   const parameterExpansionSubstitutionDepths: number[] = [];
   let tokenStarted = false;
   let tokenHasQuotes = false;
+  const pushToken = () => {
+    if (tokenHasQuotes && redirections?.has(tokens.length)) {
+      redirections.set(tokens.length, true);
+    }
+    tokens.push(current);
+  };
 
   for (let index = 0; index < input.length; index += 1) {
     const character = input[index]!;
@@ -683,9 +693,19 @@ function tokenizeShellCommand(command: string, windows = false): string[] | null
         (tokenHasQuotes || !REDIRECTION_TOKEN_PREFIX.test(current))) ||
         (character === "&" && input[index + 1] === ">"))
     ) {
-      tokens.push(current);
+      pushToken();
       current = "";
       tokenHasQuotes = false;
+    }
+    if (
+      redirections &&
+      (character === "<" || character === ">") &&
+      substitutionDepth === 0 &&
+      parameterExpansionSubstitutionDepths.length === 0 &&
+      !tokenHasQuotes &&
+      REDIRECTION_TOKEN_PREFIX.test(current)
+    ) {
+      redirections.set(tokens.length, false);
     }
     if (hasWordSeparator(character)) {
       if (substitutionDepth > 0 || parameterExpansionSubstitutionDepths.length > 0) {
@@ -694,7 +714,7 @@ function tokenizeShellCommand(command: string, windows = false): string[] | null
         continue;
       }
       if (tokenStarted) {
-        tokens.push(current);
+        pushToken();
         current = "";
         tokenStarted = false;
         tokenHasQuotes = false;
@@ -714,7 +734,7 @@ function tokenizeShellCommand(command: string, windows = false): string[] | null
   ) {
     return null;
   }
-  if (tokenStarted) tokens.push(current);
+  if (tokenStarted) pushToken();
   return tokens;
 }
 
@@ -1088,14 +1108,18 @@ function withoutShellLineContinuations(command: string, joinCrlf = true): string
   return normalizedCommand;
 }
 
-function indexAfterShellRedirection(tokens: ReadonlyArray<string>, index: number): number | null {
+function indexAfterShellRedirection(
+  tokens: ReadonlyArray<string>,
+  index: number,
+  hasQuotedOperand = false,
+): number | null {
   const token = tokens[index];
   if (!token || /^[<>]\(/u.test(token)) return null;
   const match = token.match(
-    /^(?:(?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:<<<|<<-|<<|<>|>>|>\||<&|>&|<|>))|&>>|&>)(.*)$/u,
+    /^(?:(?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:<<<|<<-|<<|<>|>>|>\||<&|>&|<|>))|&>>|&>)(.*)$/su,
   );
   if (!match) return null;
-  if (match[1]) return index + 1;
+  if (match[1] || hasQuotedOperand) return index + 1;
   return tokens[index + 1] === undefined ? tokens.length + 1 : index + 2;
 }
 
@@ -1498,6 +1522,7 @@ function isOrGuardExit(program: string, separator: string | null, afterOrGuard: 
 function wrappedShellCommandProgramName(
   wrapper: string,
   tokens: ReadonlyArray<string>,
+  redirections: ReadonlyMap<number, boolean>,
   start: number,
   depth: number,
   remainingCommand: string | null,
@@ -1522,18 +1547,34 @@ function wrappedShellCommandProgramName(
     if (tokens[index] === "--") index += 1;
     else if (tokens[index]?.startsWith("-")) return null;
   } else if (wrapper === "exec") {
+    let needsName = false;
     while (index < tokens.length) {
+      const hasQuotedOperand = redirections.get(index);
+      const indexAfterRedirection =
+        hasQuotedOperand === undefined
+          ? null
+          : indexAfterShellRedirection(tokens, index, hasQuotedOperand);
+      if (indexAfterRedirection !== null) {
+        if (indexAfterRedirection > tokens.length) return null;
+        index = indexAfterRedirection;
+        continue;
+      }
+      if (needsName) {
+        needsName = false;
+        index += 1;
+        continue;
+      }
       const option = tokens[index]!;
       if (option === "--") {
         index += 1;
         break;
       }
-      if (option === "-a") {
-        if (tokens[index + 1] === undefined) return null;
-        index += 2;
+      if (/^-[cl]*a$/u.test(option)) {
+        needsName = true;
+        index += 1;
         continue;
       }
-      if (/^-a.+/u.test(option) || /^-[cl]+$/u.test(option)) {
+      if (/^-[cl]*a.+/u.test(option) || /^-[cl]+$/u.test(option)) {
         index += 1;
         continue;
       }
@@ -1637,7 +1678,12 @@ function parseCommandProgramName(
     /^\s*((?:\.{1,2}|%[A-Za-z_][A-Za-z0-9_]*%|\$env:[A-Za-z_][A-Za-z0-9_]*)\\[^\s<>&|;]+)/iu,
   )?.[1];
   if (windowsPath) return staticProgramName(windowsPath);
-  const tokens = tokenizeShellCommand(withoutShellLineContinuations(commandSplit.firstCommand));
+  const redirections = new Map<number, boolean>();
+  const tokens = tokenizeShellCommand(
+    withoutShellLineContinuations(commandSplit.firstCommand),
+    false,
+    redirections,
+  );
   if (tokens === null) return null;
   if (
     tokens.length === 1 &&
@@ -1849,6 +1895,7 @@ function parseCommandProgramName(
       return wrappedShellCommandProgramName(
         tokenProgram,
         tokens,
+        redirections,
         index + 1,
         depth,
         commandSplit.remainingCommand,

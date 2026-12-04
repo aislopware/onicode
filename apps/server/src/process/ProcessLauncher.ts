@@ -124,8 +124,11 @@ const isHostable = (stdio: NodeChildProcess.SpawnOptions["stdio"]) =>
 interface Launcher {
   readonly worker: NodeChildProcess.ChildProcess;
   readonly children: Map<number, HostedChild>;
+  /** Spawns failed for a late reply, whose child is killed if it starts after all. */
+  readonly abandoned: Map<number, { readonly groupLeader: boolean }>;
   readonly ready: Deferred.Deferred<boolean>;
   closed: boolean;
+  stopping: boolean;
   /** Counts messages from the launcher, so a slow server is not mistaken for a hung launcher. */
   heard: number;
 }
@@ -138,21 +141,24 @@ const syncRef = (launcher: Launcher) => {
   }
 };
 
-const killChild = (child: HostedChild) => {
-  if (child.pid === undefined) return;
-  if (child.groupLeader) {
+const killTarget = (pid: number, groupLeader: boolean) => {
+  if (groupLeader) {
     try {
-      process.kill(-child.pid, "SIGKILL");
+      process.kill(-pid, "SIGKILL");
     } catch {
       // The group is gone.
     }
   }
   // A leader may have left the group it led.
   try {
-    process.kill(child.pid, "SIGKILL");
+    process.kill(pid, "SIGKILL");
   } catch {
     // Already gone.
   }
+};
+
+const killChild = (child: HostedChild) => {
+  if (child.pid !== undefined) killTarget(child.pid, child.groupLeader);
 };
 
 // Pids of this server's launchers, whose children the server spawned.
@@ -191,6 +197,7 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
   const executablePath = yield* HostProcess.ExecutablePath;
   const args = yield* launcherArguments();
   let current: Launcher | undefined;
+  const retired = new Set<Launcher>();
   // A launcher that never starts will not start next time either; stop forking for it.
   let unavailable = false;
   let warned = false;
@@ -200,7 +207,10 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
   const close = (launcher: Launcher, hung = false) => {
     if (launcher.closed) return;
     launcher.closed = true;
+    launcher.stopping = true;
     if (current === launcher) current = undefined;
+    retired.delete(launcher);
+    launcher.abandoned.clear();
     const ready = Deferred.isDoneUnsafe(launcher.ready);
     if (!ready) unavailable = true;
     Deferred.doneUnsafe(launcher.ready, Exit.succeed(false));
@@ -223,6 +233,38 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
     if (hung || !ready) launcher.worker.kill("SIGKILL");
   };
 
+  const retireIfIdle = (launcher: Launcher) => {
+    if (!retired.has(launcher) || launcher.closed || launcher.stopping) return;
+    if (launcher.children.size > 0) return;
+    launcher.stopping = true;
+    if (launcher.worker.connected) {
+      launcher.worker.send({ type: "shutdown" } satisfies LauncherRequest, () => {});
+    }
+  };
+
+  // Fails one spawn whose reply is late and stops sending new spawns to this launcher.
+  // Running children stay alive, since a slow launcher is not a dead one. With no other
+  // child, stop the launcher as nothing else depends on it.
+  const abandon = (launcher: Launcher, child: HostedChild) => {
+    if (launcher.closed || child.started || child.settled) return;
+    if (launcher.children.size <= 1) {
+      close(launcher, true);
+      return;
+    }
+    if (current === launcher) {
+      current = undefined;
+      retired.add(launcher);
+    }
+    launcher.children.delete(child.id);
+    launcher.abandoned.set(child.id, { groupLeader: child.groupLeader });
+    for (const stream of child.stdio) stream?.destroy();
+    killChild(child);
+    syncRef(launcher);
+    child.fail(
+      Object.assign(new Error("The process launcher did not respond."), { code: "ETIMEDOUT" }),
+    );
+  };
+
   const onEvent = (
     launcher: Launcher,
     event: LauncherEvent,
@@ -236,6 +278,14 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
     const child = launcher.children.get(event.id);
     if (child === undefined) {
       socket?.destroy();
+      const late = launcher.abandoned.get(event.id);
+      if (late !== undefined) {
+        if (event.type === "pid") killTarget(event.pid, late.groupLeader);
+        if (event.type === "exit" || event.type === "error") {
+          launcher.abandoned.delete(event.id);
+          retireIfIdle(launcher);
+        }
+      }
       return;
     }
     switch (event.type) {
@@ -257,9 +307,12 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
       case "spawn":
         // A lost handle would otherwise read as a command that printed nothing.
         if (child.pipes.some((fd) => child.stdio[fd] == null)) {
+          launcher.children.delete(event.id);
           killChild(child);
           for (const stream of child.stdio) stream?.destroy();
+          syncRef(launcher);
           child.fail(new Error("The process launcher did not hand over the command's pipes."));
+          retireIfIdle(launcher);
           break;
         }
         child.started = true;
@@ -269,12 +322,14 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
         launcher.children.delete(event.id);
         syncRef(launcher);
         if (!child.settled) child.exit(event.code, event.signal);
+        retireIfIdle(launcher);
         break;
       case "error":
         if (child.pid !== undefined || child.settled) break;
         launcher.children.delete(event.id);
         syncRef(launcher);
         child.fail(Object.assign(new Error(event.error.message), event.error));
+        retireIfIdle(launcher);
         break;
     }
   };
@@ -301,8 +356,10 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
     const launcher: Launcher = {
       worker,
       children: new Map(),
+      abandoned: new Map(),
       ready: Deferred.makeUnsafe(),
       closed: false,
+      stopping: false,
       heard: 0,
     };
     worker.unref();
@@ -359,7 +416,7 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
         () =>
           setImmediate(() => {
             if (child.started || child.settled) return;
-            if (launcher.heard === heard) close(launcher, true);
+            if (launcher.heard === heard) abandon(launcher, child);
             else watch(launcher.heard);
           }),
         Duration.toMillis(replyTimeout),
@@ -422,14 +479,18 @@ export const make = Effect.fn("ProcessLauncher.make")(function* (
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
       shutDown = true;
-      const launcher = current;
-      if (launcher === undefined) return Effect.void;
+      const live = [...(current ? [current] : []), ...retired];
       // Commands spawned from here on fork the server instead.
       current = undefined;
-      if (launcher.closed || !launcher.worker.connected || !Deferred.isDoneUnsafe(launcher.ready)) {
-        return Effect.sync(() => close(launcher));
-      }
-      return shutDownGracefully(launcher);
+      retired.clear();
+      return Effect.forEach(
+        live,
+        (launcher) =>
+          launcher.closed || !launcher.worker.connected || !Deferred.isDoneUnsafe(launcher.ready)
+            ? Effect.sync(() => close(launcher))
+            : shutDownGracefully(launcher),
+        { concurrency: "unbounded", discard: true },
+      );
     }),
   );
   // Start while the server is still small; the launcher's own fork is the last full-size one.

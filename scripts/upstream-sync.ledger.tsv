@@ -6455,3 +6455,108 @@ dbc5fe7082	take	preserved picked field on AddProjectInput and adapted deduplicat
 c5832caf03	take	replaced removed sidebar brand link with Shift+click on New thread button and added finally cleanup for project filter in scenario
 e9461c1012	take	merged react imports cleanly in Sidebar.browser.test.tsx
 3eb5894919	take	kept removed HOSTED_LINK out of threadLinks.ts and adapted composerContextReferences.test.ts to custom oni-thread links
+450925de8a	take	fix(web): retrying a failed or cancelled project clone from its toast shows progress and completion
+e0661db2c8	take	adapted: preserved text-foreground in SidebarDraftBlock and rounded-sm border-border thumbnails in ComposerStashMenu
+7b7ca65f9a	take	adapted: kept T3-free Cloudflare comment in PreviewTunnel.ts and updated IPv6 loopback connect-error test status 403->404
+dc11614464	take	kept Onicode's @onicode/shared/String graphemeFloor/graphemeCeil over ThreadSearch inline segmenter, added Katakana fast path to shared isSimpleCode and took both ThreadSearch tests
+7eba80e431	take	adapted: preserved ParsedLinkSource cache and replaced removed HOSTED_LINK fixtures with oni-thread://v2/ links
+399584f004	take	fix(web): undo selection wrapping without deleting the selected text (#48102)
+c89933c0f5	take	adapted: stripped removed feedback_request from turnFoldReplies.ts and preserved segment.interrupted guard + non-interrupted lastTextLength in provider-acp adapter.ts
+9a08ffb840	skip	removed T3 Connect ManagedEndpointRuntime surface
+cc6e771595	take	adapted: preserved windows param on tokenizeShellCommand alongside redirections map
+7b6a2c96f6	take	fix(web): voice setup stops reporting a saved microphone as unplugged before device ids are known (cleaned 3 obsolete keys across 11 web locales)
+59d84c03d6	take	perf(server): turns no longer re-snapshot repositories they left alone (clean take; multi-submodule partial ref write noted in followups)
+e3cfabeaf9	take	kept Onicode's ProcessLauncher.ts (no patch/lockfile edit); implemented abandon/retire directly in ProcessLauncher.ts and adapted ClaudeAgentSdkQueryRunner.test.ts
+a75e74eb48	take	adapted: kept HOSTED_LINK removed and adapted threadLinks.test.ts fixtures to oni-thread://v2/
+7ca670595c	take	adapted: kept Onicode's fflate over JSZip, fixed ControlOrMeta+p, added finally Worker.prototype.postMessage restore
+5ac8f4aaae	take	adapted: preserved RTF inCell/textBox/shptxt/intbl arg!==0 and paragraphMark in extendedDocumentPreview.ts; fixed ControlOrMeta+p in scenario
+4b8199987c	take	adapted: scoped WS addInitScript to project cwd with finally cleanup and fixed ControlOrMeta+p
+6be435d617	take	adapted: preserved merged-stream notebookText(group.text) cap and fixed ControlOrMeta+p in scenario
+b020481e35	skip	removed Agent Feedback surface
+b4b9059c0f	take	adapted: preserved CAPACITY_REASON, ANTIGRAVITY_CAPACITY_MAX_RETRIES, and REJECTED_TOOL_DECLARATION
+d54e1ebfdb	take	adapted: preserved translatableError(msg('Preview closed.')) alongside clearTimeout(prefixTimer)
+02fab0a687	take	fix(shell): escape backslashes in fish login-shell PATH capture commands (#48171)
+a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel in scenario finally
+43328e8f0a	skip	removed Telemetry / ToolFailures surface
+85b15b92e0	take	adapted: preserved Onicode focusWhenRemoved assertion alongside composer toHaveFocus wait
+97d385152c	take	adapted: kept fflate over JSZip, fixed ControlOrMeta+p, used page-scoped evaluate with finally cleanup in scenario
+e1b810e48f	take	adapted: preserved steerMissedRunId + queueStartsAwaitingCapture and fixed upstream cross-provider dispatchMessage handoff truncation via omitOlderCompletedRunsForProviderInstanceId with regression tests
+443e4c49a8	take	kept Onicode's byteSize.ts + formatAttachmentSize(sizeBytes, locale, resolve) and fflate; took missing attachments/ZipArchiveView tests + adapted scenario with English restore in finally
+0becaf00e8	take	fix(shared): count words separated by an unspaced en dash in text direction (#48144)
+ed60abf9a4	take	adapted: fixed ControlOrMeta+p and scoped WS addInitScript to project cwd with finally cleanup
+a227ce2a62	take	adapted: preserved languageName fallback in extendedDocumentPreview.ts and fixed ControlOrMeta+p in scenario
+3accf45a68	take	adapted: preserved fflate/Onicode imports and used await using _settings = setup() in FilePreviewPanel.browser.test.tsx
+58c7ed1148	take	adapted: preserved nullable definedKeys and CommonMark i+2 self-closing HTML comment fix in markdownChunks.ts
+23edd5bf83	take	adapted: preserved text-foreground/80 contrast, detail.changedFiles.toLocaleString(locale), and ~/icons Hugeicons in ThreadDetailsPrRow.tsx
+bf0694e4c4	take	kept Onicode's Intl.Segmenter String.ts (already keeps all 6 Unicode 17 conjuncts whole); took String.test.ts and thread-title-keeps-khmer-conjunct.e2e.ts
+7c34669e94	take	kept Onicode's expo-sharing@58.0.24; retargeted SharingReactActivityLifecycleListener.kt addOnNewIntentListener hunk onto patches/expo-sharing@58.0.24.patch and updated pnpm-lock.yaml
+6a4651b206	take	adapted: adopted Android Coroutine/Dispatchers.IO + MediaStore.Video + iOS .video + ToastAndroid while preserving coded native errors (CodedException/promise.reject + saveErrorMessage + 3 translated video error keys across 11 mobile locales) and gallery savingImage/beginSaveImage coordination
+52b9df3730	take	fix(web): say that resource telemetry samples once per second in French (#48312)
+2f38dc4db8	take	adapted: kept Onicode's fflate over JSZip in AttachmentFilePreview.browser.test.tsx and centered empty-state classes in OfficeViewer.tsx
+420a68070b	take	adapted: applied Simplified Chinese zh.json label updates strictly to keys present in Onicode catalogs
+6525758c29	take	fix(web): show copyable error details in aligned device source rows (#48002)
+a1ed7da864	take	adapted: preserved typographic ellipsis in selectedPatchLoadingLabel and border-border bg-muted styling in DiffPanel.tsx
+35d3784d19	skip	reads ~/.claude.json for claude.ai account IDs via removed resolveSyncedPluginBucket; Onicode reads Claude only through the Agent SDK (see 2cd799642b, 4c47939f9d)
+058172e83e	take	fix(web): find French theme color labels with decomposed accents (#48292)
+11b0c0ac47	take	adapted: preserved OdfStyles/wordStyleRunHidden parameter types in documentTextWorker.ts
+a067c0fd1c	take	kept Onicode Bearer httpAuthorization & omitted absent upstream microphone refresh test
+da240fa590	take	kept Onicode runningThreadTabs helper and updated it to use statusUrlOf
+b1b4a01cf6	take	fix(server): device hub error diagnostics keep emoji whole at the 2,000-character limit (#48287)
+c08a0e97b6	take	fix(source-control): keep clipped repository error details valid Unicode (#48286)
+1b9b0eb951	take	preserved probedPathDirectory (directory) for cased paths and updated bare-drive test to expect listed casing C:\codex.cmd
+752355a548	take	fix(client-runtime): preserve negative zero in JSON tool output (#48234)
+caadd9d34f	take	fix(web): keep the sync label from shifting the timeline (#48344)
+9d6d77edb5	take	kept bootSplashMarkPlugin and Onicode thirdPartyLicensesPlugin; verified web prod build preserves ghostty-vt/ghostty-write-pty/sql-wasm/pdfjs decoders
+068ec692ae	take	kept OC monogram test row and project-monogram-keeps-tai-tham-stack scenario
+ee25688e26	take	preserved yield* serving in onicode.ts and added finally viewport restore to 1280x800 in diff-comment-escape scenario
+82eacef94b	take	kept .normalize('NFC') in markdownMinimapPreview alongside markdownPlainText(options)
+32a917c921	take	preserved Onicode 4m BOOT_TIMEOUT and HUB_EMULATOR_WAIT_FAILED/awaitEmulatorOnline recovery, falling through into boot completion and serve-emu warm-up
+9a676f342a	take	kept Onicode radio-group.tsx styling and swapped border-border-3 -> border-foreground/55
+679441f6b0	take	preserved sideChat filter/locale/threadTitleText, typographic ellipsis placeholder, second-environment.ts unpair & WS stub restore in finally
+ab07a0989f	take	fix(web): follow prose direction in pull request editors (#48233)
+caefe8aeae	take	integrated GFM table/math/footnote scanner into Onicode resumable splitMarkdown preserving nullable definedKeys and held-cut reset
+9ba2879064	take	kept Onicode preview toggle and highlights imports alongside CopyTextButton
+e915e31bcf	take	test(server): the non-interactive status test no longer runs the developer's ssh (#48323)
+88df74df7a	take	renumbered upstream 127_ScheduledRunPromptIndex to 139_ScheduledRunPromptIndex across Migrations.ts and reconcileV2PreviewMigration.test.ts
+27c6c1ef33	take	kept _oni/empty sentinel, adapted scenario to inline radiogroup picker + subscribeServerConfig devReplay waits
+85b38005d9	take	kept 'an Onicode-owned' Antigravity test title alongside interrupted install lock test
+39d3eaa0bd	take	kept ~/icons and formatAttachmentSize arg order in EpubViewer
+58fdc24e67	take	fix(web): SQLite paging keeps keyboard focus while the next page loads (#48142)
+e00ef1f0ee	take	converted all 7 footnote key sites in Onicode resumable markdownChunks.ts to footnoteLabelKey
+4ec5222ffd	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-pagination-token scenario
+3c7d5356aa	take	added subscribeServerConfig wait and finally provider removal in acp-question-requires-enough-choices scenario
+efbd62a7a7	take	added finally cleanup removing fake glab from ONICODE_HOME/bin and temp remotes in fork-request scenario
+e1a0323a45	take	adapted scenario for Electron native context menu (desktop.chooseContextMenuItem), dual provider subscribeServerConfig wait, and RPC finally cleanup
+e2702a5e5e	take	kept Onicode Intl.Segmenter String.ts (passes Old Hangul natively); took test + scenario
+170b5f7419	take	applied 1-line openedStandaloneBlock fix in Onicode resumable markdownChunks.ts
+3bcbfb0eea	take	fix(acp-registry): preserve literal edge whitespace in ACP session directory paths (#48340)
+51c35570b2	take	fix(web): a diff file that appears after another was expanded stays folded (#48360)
+21920009e0	take	added subscribeServerConfig wait and finally provider removal in acp-short-answer-stays-visible scenario
+8b9558986e	take	resolved ChatView.browser.test.tsx imports and dropped absent stylesheet injection (index.css already loaded)
+62c98d9d50	take	added subscribeServerConfig wait for demo-sign-in-agent inside try/finally
+d5fe438036	take	preserved ~/icons, useMoreCharactersLabel, previewFailureError/previewError, formatAttachmentSize arg order, and 19985B demo.dmg fixture
+a6bdede631	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-full-pages scenario
+ba8bd2476d	take	kept Onicode locale param on formatSamplingStatus alongside formatHistoryWindowLabel
+23cddb531e	take	added finally restoring/removing pi provider and pi-history dirs in usage scenario
+a94df7ee91	take	fix(web): settings search finds Version Control by its Japanese section title (#48413)
+314aa326d7	take	fix(web): find French keybindings and custom source badges with decomposed accents (#48415)
+98fd43f78b	take	fix(web): clicking the color picker saturation/brightness plane keeps focus for arrow-key fine-tuning (#48372)
+5874179a1a	take	adapted ThreadLaunchService.test.ts to sessions.findOwners + added subscribeServerConfig wait and finally provider removal in scenario
+c091fe4735	take	fix(mobile): give shared images a sendable name when resolved metadata is blank (#48384)
+96b686ddcd	take	fix(azure-devops): load PR templates from default refs ending in a nonbreaking space (#48414)
+fe6b58839f	take	wired mountedRef & isFocused guards into Onicode connect() keeping ScrollViewInstance/TextInputInstance imports and onicode/no-unreasoned-state-sync
+b2d430e7b1	take	kept fflate, ControlOrMeta+p, and per-pass Worker.postMessage layout hook with finally cleanup in docx bookmark scenario
+ccecc0ab89	take	clean take; verified Sidebar.browser.test.tsx
+7efcb353ca	take	bumped only @cursor/sdk 1.5.3->1.5.4 + patch swap + vp i; preserved claude-agent-sdk ^0.3.332 and SteerAckOutcome
+77480e69dc	take	added subscribeServerConfig devReplay waits after custom upsert and original restore in scenario
+c2e3cec139	take	preserved Onicode environmentProviderAction (reinstall/update), Cancel provider update row, and canWriteAccess/canWriteSettings alongside per-provider updatingProviders
+1594341f07	take	fix(mobile): link file paths split across lines inside Markdown code spans (#48115)
+32b4ca1e3f	take	fix(web): link picker keeps searching until other environments answer (#48459)
+8bb108ae52	take	fix(shared): avoid doubling lone Indic conjuncts in automatic project monograms (#48155)
+cbc90f205f	take	preserved intbl arg !== 0 & shptxt in extendedDocumentPreview.ts; adapted ControlOrMeta+p in scenario
+74eaca7d5a	take	adapted ControlOrMeta+k and Escape finally cleanup in quoted-thread-search scenario
+fcaf77c5de	take	kept HOSTED_LINK removed; adapted test and Electron HashHistory scenario to <oni-thread://v2/...> + environmentId(app.baseUrl)
+dd458e8549	take	swapped JSZip->fflate, ControlOrMeta+p, and finally Worker.postMessage restore in xlsx-sheet-timeout scenario
+4597c8577c	take	added subscribeServerConfig wait and finally cleanup to acp-session-list-keeps-empty-cursor scenario
+68921db9e0	take	resolved cli.ts import conflict omitting absent brand-assets
+cc050e021a	take	integrated CONTAINER_MARKERS/readContainedFootnotes into Onicode resumable scanMarkdown

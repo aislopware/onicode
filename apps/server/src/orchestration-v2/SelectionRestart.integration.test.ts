@@ -1037,6 +1037,10 @@ it.live.each(accountSwitchModes)(
             return yield* orchestrator.getThreadProjection(threadId);
           });
         const first = yield* dispatch("first", selection);
+        if (mode === "separate-home") {
+          // A second completed run ensures direct cross-provider dispatch keeps older runs in handoff coverage.
+          yield* dispatch("first-follow-up", selection);
+        }
         const originalThread = first.providerThreads.find(
           (thread) => thread.id === first.thread.activeProviderThreadId,
         )!;
@@ -1061,6 +1065,9 @@ it.live.each(accountSwitchModes)(
         if (separateHome) {
           assert.notEqual(targetThread.id, originalThread.id);
           assert.lengthOf(second.contextHandoffs, 1);
+          if (mode === "separate-home") {
+            assert.deepEqual(second.contextHandoffs[0]!.coveredRunOrdinals, { from: 1, to: 2 });
+          }
           assert.deepEqual(
             second.turnItems.flatMap((item) =>
               item.type === "handoff" ? [item.contextHandoffId] : [],
@@ -1069,7 +1076,7 @@ it.live.each(accountSwitchModes)(
           );
           assert.lengthOf(second.contextTransfers, 1);
           assert.isEmpty(resumes);
-          assert.notEqual(messages[1], "second");
+          assert.notEqual(messages.at(-1), "second");
           return;
         }
         assert.equal(targetThread.id, originalThread.id);

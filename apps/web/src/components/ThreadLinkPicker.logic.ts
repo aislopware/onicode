@@ -13,31 +13,27 @@ export function threadLinkMatcher(query: string, locale?: string) {
 
 /**
  * The threads a pull request or an issue can be linked to: the environment's unarchived ones
- * whose `searchText` matches the query, newest first. Side chats are left out, as linked-thread
- * answers leave them out.
+ * matching `matches`, newest first. Side chats are left out, as linked-thread answers leave them
+ * out. The link is stored on `environmentId`, so a thread on another environment is never a
+ * candidate.
  */
 export function threadLinkCandidates<
-  T extends {
+  Thread extends {
     readonly environmentId: EnvironmentId;
     readonly archivedAt: string | null;
     readonly updatedAt: string;
-    readonly lineage: Pick<OrchestrationV2ThreadShell["lineage"], "sideChat">;
+    readonly lineage?: Pick<OrchestrationV2ThreadShell["lineage"], "sideChat">;
   },
->(
-  threads: ReadonlyArray<T>,
-  environmentId: EnvironmentId,
-  query: string,
-  searchText: (thread: T) => string,
-  locale?: string,
-): T[] {
-  const matches = threadLinkMatcher(query, locale);
-  return threads
-    .filter(
-      (thread) =>
-        thread.environmentId === environmentId &&
-        thread.archivedAt === null &&
-        thread.lineage.sideChat !== true &&
-        matches(searchText(thread)),
-    )
+>(threads: readonly Thread[], environmentId: EnvironmentId, matches: (thread: Thread) => boolean) {
+  const isActiveMatch = (thread: Thread) =>
+    thread.archivedAt === null && thread.lineage?.sideChat !== true && matches(thread);
+  const candidates = threads
+    .filter((thread) => thread.environmentId === environmentId && isActiveMatch(thread))
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return {
+    candidates,
+    matchesElsewhere:
+      candidates.length === 0 &&
+      threads.some((thread) => thread.environmentId !== environmentId && isActiveMatch(thread)),
+  };
 }

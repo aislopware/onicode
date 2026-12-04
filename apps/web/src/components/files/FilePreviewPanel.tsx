@@ -2146,6 +2146,12 @@ function LargeFileActions(props: {
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(props.name),
     onCopy: setCopiedPath,
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy file`,
+        description: error.message,
+      }),
   });
   const isCopied = hasCopied && copiedPath === props.absolutePath;
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);

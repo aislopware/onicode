@@ -39,6 +39,20 @@ describe("truncate", () => {
     expect(truncate("Go क्\u200cष notes", 6)).toBe("Go क्\u200c...");
   });
 
+  it("keeps Unicode 17 conjuncts whole at the title cutoff", () => {
+    const prefix = "a".repeat(47);
+    for (const conjunct of ["ក្ក", "က္က", "ᩈ᩠ᩈ", "ᬓ᭄ᬓ", "ꦏ꧀ꦏ", "𑼒𑽂𑼒"]) {
+      expect(truncate(`${prefix} ${conjunct} additional text`), conjunct).toBe(`${prefix}...`);
+      expect(truncate(`${prefix.slice(1)} ${conjunct} additional text`)).toBe(
+        `${prefix.slice(1)} ${conjunct}...`,
+      );
+    }
+  });
+
+  it("keeps conjoining Hangul syllables whole at the title cutoff", () => {
+    expect(truncate(`${"a".repeat(48)} ᄒᆞᆫ글 follows`)).toBe(`${"a".repeat(48)}...`);
+  });
+
   it("keeps Thai and Lao AM vowels with their consonant", () => {
     expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
     expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
@@ -152,5 +166,7 @@ describe("graphemeFloor and graphemeCeil", () => {
     // Spacing marks that UAX #29 puts in their own cluster (e.g. Myanmar tall AA U+102B) stay with their base.
     expect([graphemeFloor("a\u1000\u102Bb", 2), graphemeCeil("a\u1000\u102Bb", 2)]).toEqual([1, 3]);
     expect([graphemeFloor("a\u1000\u102Bb", 1), graphemeCeil("a\u1000\u102Bb", 1)]).toEqual([1, 1]);
+    // Katakana with a combining voice mark (U+3099 < U+30A0) stays whole.
+    expect([graphemeFloor("カ\u3099", 1), graphemeCeil("カ\u3099", 1)]).toEqual([0, 2]);
   });
 });

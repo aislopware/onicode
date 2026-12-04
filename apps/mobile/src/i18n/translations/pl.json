@@ -14443,5 +14443,12 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "adf5b34fa8c2558e": "Nie udało się zapisać filmu",
+  "803b8be95bc84f86": ["Zapisano w ", ["folder"]],
+  "bfea4e1c08096661": "Zapisywanie filmu…",
+  "aaa8d2ef5b9ce1ab": "Zapisz film",
+  "5138d0c99964f132": "Zdjęcia nie mogły zapisać tego filmu.",
+  "73155b553496a866": "Film nie jest już dostępny.",
+  "a4c85958aeddf08c": "Nie udało się zapisać filmu w Filmach."
 }

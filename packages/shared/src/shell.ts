@@ -123,12 +123,12 @@ async function resolveSpawnExecutableWithNode(
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
     if (normalizedPathEntry.length === 0) continue;
     const directory = probedPathDirectory(normalizedPathEntry, path.join);
-    const names =
+    const listing =
       platform === "win32"
         ? await listResolverPathDirectory(directory, path.isAbsolute)
         : undefined;
     for (const candidate of candidates) {
-      if (isAbsentFromListing(names, candidate)) continue;
+      if (isAbsentFromListing(listing?.names, candidate)) continue;
       const candidatePath = path.join(directory, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
       // and the cwd can change while the probe waits.
@@ -140,7 +140,10 @@ async function resolveSpawnExecutableWithNode(
           continue;
         }
       }
-      if (await isExecutable(probePath)) return probePath;
+      if (await isExecutable(probePath)) {
+        const cased = listedCandidateName(listing?.casedNames, candidate);
+        return cased === candidate ? probePath : path.join(directory, cased);
+      }
     }
   }
   return undefined;
@@ -283,7 +286,11 @@ export function buildEnvironmentCaptureCommand(
     .filter(Boolean)
     .map((entry) => NodePath.posix.resolve(entry))
     .join(POSIX_PATH_DELIMITER);
-  const lookupPrintenv = `${PRINTENV_LOOKUP_COMMAND} '${inheritedPath.replaceAll("'", "'\\''")}'`;
+  const escapedPath =
+    executableName === "fish"
+      ? inheritedPath.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
+      : inheritedPath.replaceAll("'", "'\\''");
+  const lookupPrintenv = `${PRINTENV_LOOKUP_COMMAND} '${escapedPath}'`;
   const { assignment, orElse } = syntax ?? POSIX_CAPTURE_SYNTAX;
   const resolvePrintenv = `${assignment}${lookupPrintenv}); `;
 
@@ -658,6 +665,8 @@ interface PathDirectoryListing {
   readonly modified: number | null | undefined;
   /** Lowercased entry names; undefined when the directory cannot be listed. */
   readonly names: ReadonlySet<string> | undefined;
+  /** Entry names as the directory spells them; undefined with `names`. */
+  readonly casedNames: ReadonlySet<string> | undefined;
   readonly reusable: boolean;
 }
 
@@ -683,6 +692,20 @@ function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: 
 // (`C:\codex.cmd`), so list and probe the joined directory.
 function probedPathDirectory(entry: string, join: (...segments: Array<string>) => string): string {
   return join(entry, ".");
+}
+
+// A case-folded probe can succeed under a spelling the directory does not hold.
+function listedCandidateName(
+  casedNames: ReadonlySet<string> | undefined,
+  candidate: string,
+): string {
+  if (!casedNames || casedNames.has(candidate) || !LISTED_NAME_PATTERN.test(candidate)) {
+    return candidate;
+  }
+  for (const entry of casedNames) {
+    if (entry.toLowerCase() === candidate.toLowerCase()) return entry;
+  }
+  return candidate;
 }
 
 // The listing must start after the mtime's timestamp step has passed, and a relative entry
@@ -711,9 +734,16 @@ const listPathDirectory = Effect.fnUntraced(function* (
   const path = yield* Path.Path;
   const modified = yield* directoryMtime(directory);
   if (modified === null) {
-    return { modified, names: NO_DIRECTORY_NAMES, reusable: path.isAbsolute(directory) };
+    return {
+      modified,
+      names: NO_DIRECTORY_NAMES,
+      casedNames: NO_DIRECTORY_NAMES,
+      reusable: path.isAbsolute(directory),
+    };
   }
-  if (modified === undefined) return { modified, names: undefined, reusable: false };
+  if (modified === undefined) {
+    return { modified, names: undefined, casedNames: undefined, reusable: false };
+  }
   const listedAtMs = yield* Clock.currentTimeMillis;
   const entries = yield* FileSystem.FileSystem.use((fileSystem) =>
     fileSystem.readDirectory(directory),
@@ -721,6 +751,7 @@ const listPathDirectory = Effect.fnUntraced(function* (
   return {
     modified,
     names: entries && new Set(entries.map((entry) => entry.toLowerCase())),
+    casedNames: entries && new Set(entries),
     reusable:
       entries !== undefined && isReusableListing(directory, modified, listedAtMs, path.isAbsolute),
   };
@@ -739,19 +770,27 @@ export const PathDirectoryListings = Context.Reference(
   { defaultValue: () => Effect.runSync(makePathDirectoryListings) },
 );
 
+interface ResolverPathDirectoryListing {
+  readonly names: ReadonlySet<string>;
+  readonly casedNames: ReadonlySet<string>;
+}
+
 const resolverPathDirectoryListings = new Map<
   string,
-  { readonly modified: number; readonly names: ReadonlySet<string> }
+  { readonly modified: number; readonly listing: ResolverPathDirectoryListing }
 >();
 
-const resolverPathDirectoryReads = new Map<string, Promise<ReadonlySet<string> | undefined>>();
+const resolverPathDirectoryReads = new Map<
+  string,
+  Promise<ResolverPathDirectoryListing | undefined>
+>();
 
 // The spawn resolver's counterpart of `PathDirectoryListings`, under the same rules. Concurrent
 // cold lookups share one read, so parallel startup probes do not each list every PATH directory.
 function listResolverPathDirectory(
   directory: string,
   isAbsolute: (path: string) => boolean,
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ResolverPathDirectoryListing | undefined> {
   const inFlight = resolverPathDirectoryReads.get(directory);
   if (inFlight) return inFlight;
   const read = readResolverPathDirectory(directory, isAbsolute).finally(() => {
@@ -764,24 +803,30 @@ function listResolverPathDirectory(
 async function readResolverPathDirectory(
   directory: string,
   isAbsolute: (path: string) => boolean,
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ResolverPathDirectoryListing | undefined> {
   let modified: number;
   try {
     const stats = await NodeFS.promises.stat(directory);
     if (!stats.isDirectory()) return undefined;
     modified = stats.mtimeMs;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? NO_DIRECTORY_NAMES : undefined;
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { names: NO_DIRECTORY_NAMES, casedNames: NO_DIRECTORY_NAMES }
+      : undefined;
   }
   const cached = resolverPathDirectoryListings.get(directory);
-  if (cached?.modified === modified) return cached.names;
+  if (cached?.modified === modified) return cached.listing;
   resolverPathDirectoryListings.delete(directory);
   // This resolver runs outside Effect, so it has no Clock to read.
   // @effect-diagnostics-next-line globalDate:off
   const listedAtMs = Date.now();
-  let names: ReadonlySet<string>;
+  let listing: ResolverPathDirectoryListing;
   try {
-    names = new Set((await NodeFS.promises.readdir(directory)).map((entry) => entry.toLowerCase()));
+    const entries = await NodeFS.promises.readdir(directory);
+    listing = {
+      names: new Set(entries.map((entry) => entry.toLowerCase())),
+      casedNames: new Set(entries),
+    };
   } catch {
     return undefined;
   }
@@ -790,9 +835,9 @@ async function readResolverPathDirectory(
       const oldest = resolverPathDirectoryListings.keys().next().value;
       if (oldest !== undefined) resolverPathDirectoryListings.delete(oldest);
     }
-    resolverPathDirectoryListings.set(directory, { modified, names });
+    resolverPathDirectoryListings.set(directory, { modified, listing });
   }
-  return names;
+  return listing;
 }
 
 // An injected resolver or locator may answer differently for the same search, so its
@@ -919,8 +964,15 @@ const findOnPath = Effect.fnUntraced(function* (
           ? path.join(cwd, candidate)
           : path.join(directory, candidate);
       if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
-        matches.push(match);
-        if (isLast(match)) return matches;
+        const cased = listedCandidateName(listing?.casedNames, candidate);
+        const returned =
+          cased === candidate
+            ? match
+            : anchorsCwd && pathEntry === "."
+              ? path.join(cwd, cased)
+              : path.join(directory, cased);
+        matches.push(returned);
+        if (isLast(returned)) return matches;
         break;
       }
     }

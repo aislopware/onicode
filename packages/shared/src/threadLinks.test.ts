@@ -180,6 +180,29 @@ describe("thread links", () => {
     }
   });
 
+  it.each([
+    String.raw`[Example](oni-thread://v2/there/t1 "say \"hi\"")`,
+    String.raw`[<oni-thread://v2/there/t1>](https://example.com 'a \'b')`,
+    "[<oni-thread://v2/there/t1>](oni-thread://v2/there/t2 (My Title))",
+    "[<oni-thread://v2/there/t1>](oni-thread://v2/there/t2 (first\nsecond))",
+    '[Example](oni-thread://v2/there/t1 "first\r\nsecond")',
+  ])("keeps titled Markdown intact: %s", (markdown) => {
+    expect(replaceThreadLinks(markdown, () => "[There](oni-thread://v2/there/t1)")).toBe(markdown);
+  });
+
+  it.each([
+    ["(", ")"],
+    ['"', '"'],
+    ["'", "'"],
+  ])("replaces thread autolinks after a blank line in a %s...%s title", (open, close) => {
+    for (const blankLine of ["\r\r", "\n\n", "\n \t\n", "\r\n\r\n"]) {
+      const markdown = `[x](https://example.com ${open}a${blankLine}<oni-thread://v2/there/t1>${close})`;
+      expect(replaceThreadLinks(markdown, () => "[There](oni-thread://v2/there/t1)")).toBe(
+        `[x](https://example.com ${open}a${blankLine}[There](oni-thread://v2/there/t1)${close})`,
+      );
+    }
+  });
+
   it.each(["", "!"])("rewrites a plain multiline label (%j)", (prefix) => {
     const markdown = `${prefix}[Release\nnotes](oni-thread://v2/there/t1)`;
     expect(replaceThreadLinks(markdown, (_link, label) => `{${label}}`)).toBe(
@@ -597,17 +620,47 @@ describe("thread links", () => {
     for (const [markdown, expected] of [
       [`[ ${autolink} ](https://example.com)`],
       [`[${autolink}](<https://example.com/a b> "Title")`],
+      [`[${autolink}]( https://example.com "Example")`],
+      [`[${autolink}](\n<https://example.com>)`],
+      [`[${autolink}]( "two words")`],
+      [`[${autolink}](<https://example.com/a\\>b>)`],
+      [
+        `[${autolink}]( https://example.com/a(b(c))) ${autolink}`,
+        `[${autolink}]( https://example.com/a(b(c))) ${relabeled}`,
+      ],
+      [
+        `[${autolink}](https://example.com/a\\(b) ${autolink}`,
+        `[${autolink}](https://example.com/a\\(b) ${relabeled}`,
+      ],
+      [
+        `[${autolink}](https://example.com/a(b ${autolink})`,
+        `[${relabeled}](https://example.com/a(b ${relabeled})`,
+      ],
+      [
+        `[${autolink}]( https://example.com) ${autolink}`,
+        `[${autolink}]( https://example.com) ${relabeled}`,
+      ],
       [`[${autolink}](oni-thread://v2/local/id "Title")`],
       [`[a](https://example.com/x_(y)) ${autolink}`, `[a](https://example.com/x_(y)) ${relabeled}`],
+      [`(${autolink}) **${autolink}**`, `(${relabeled}) **${relabeled}**`],
       [`[[[ [old](oni-thread://v2/there/t1)`, `[[[ ${relabeled}`],
       [`\\\\[old](oni-thread://v2/there/t1)`, `\\\\${relabeled}`],
+      [`\\\\\\\\[old](oni-thread://v2/there/t1)`, `\\\\\\\\${relabeled}`],
       [`\\[old](oni-thread://v2/there/t1) \\${autolink}`],
+      [`\\[ ${autolink} ](https://example.com)`, `\\[ ${relabeled} ](https://example.com)`],
     ] as const) {
       expect(relabelThreadLinks(markdown, local, title)).toBe(expected ?? markdown);
       expect(threadLinkRefs(markdown, local)).toEqual(
         expected === undefined ? [] : [ref("there", "t1")],
       );
     }
+  });
+
+  it("rewrites a thread link after many unclosed website links", () => {
+    const openers = "[x](".repeat(50_000);
+    expect(replaceThreadLinks(`${openers} <oni-thread://v2/local/prose>`, () => "linked")).toBe(
+      `${openers} linked`,
+    );
   });
 
   it("keeps Markdown reference link definitions intact when relabeling", () => {

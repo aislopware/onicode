@@ -147,8 +147,10 @@ function graphemeAt(text: string, index: number): { start: number; end: number }
   return { start, end };
 }
 
-// Nothing below U+0300 or in the basic Han block joins its neighbor, except CR LF.
-const isSimpleCode = (code: number) => code < 0x300 || (code >= 0x4e00 && code <= 0x9fff);
+// Nothing below U+0300, in Katakana (U+30A0..U+30FF), or in basic Han (U+4E00..U+9FFF)
+// joins its neighbor, except CR LF. Combining voice marks U+3099/U+309A are below U+30A0.
+const isSimpleCode = (code: number) =>
+  code < 0x300 || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff);
 const surelySplits = (text: string, index: number) => {
   const before = text.charCodeAt(index - 1);
   const after = text.charCodeAt(index);

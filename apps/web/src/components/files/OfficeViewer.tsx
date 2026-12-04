@@ -367,7 +367,11 @@ function ExtendedOfficeViewer(props: {
           </FileSurfaceNotice>
           {sheet.rowCount === 0 ? (
             <p className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
-              <T>This sheet is empty.</T>
+              {sheet.truncated ? (
+                <T>This sheet has values beyond the previewed columns.</T>
+              ) : (
+                <T>This sheet is empty.</T>
+              )}
             </p>
           ) : (
             <PreviewPositionKey
