@@ -6665,3 +6665,4 @@ e9e7599c55	take	fix(client-runtime): match canonically equivalent machine names 
 f76442825f	take	fix(web): terminal honors OS key remaps like Caps Lock as Escape (#48715)
 38bc7af6fc	take	fix(shared): match escaped whitespace in Markdown footnote back-links (#48726)
 17a92a4adf	take	kept ~/icons, @onicode/client-runtime/byteSize, onicode:host-pressure-dismissals, onicode/no-unreasoned-state-sync, and Onicode hostPressuresAtom wired to environmentServerConfigsAtom (while keeping presentationConfigAtom stripping hostPressure); extended ChatCanvasTimelineContext with previewKey to preserve mini-player gesture inset settling; kept issueSummaries/SIDEBAR_GROUP_STATUS_LINKS in issues.ts and issuePreviewsEnabled+serverBrowser in ChatMarkdown.tsx
+60c92b8206	take	swapped JSZip to fflate zipSync/strToU8 and Control+p to ControlOrMeta+p in document-save-keeps-filename-visible scenario; kept onicode/no-unreasoned-state-sync
