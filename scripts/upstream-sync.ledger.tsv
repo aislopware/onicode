@@ -6657,3 +6657,4 @@ ea19959cb0	take	fix(web): compressed images with maximum-length names can be sen
 1e53e4255a	take	preserved watchStarting in ThreadPullRequestsPanel.tsx; verified aislopware/onicode fixture URL
 966d23455c	take	omitted stripped installRelayTelemetryEnabled import in window.test.ts
 5c9b36d97d	take	preserved Onicode withOwedDelegateHolds wrapper in derivePendingBackgroundWork fallback
+e9e7599c55	take	fix(client-runtime): match canonically equivalent machine names in composer mentions (#48718)
