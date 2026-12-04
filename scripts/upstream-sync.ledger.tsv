@@ -6773,3 +6773,4 @@ d0799705f9	take	Preserved Onicode provider-acp/adapter.ts extensions; used oni-a
 c1a1ef5c01	take	Kept ProjectContentSearchDialog.tsx untouched (Onicode already uses ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); ported browser regression test and verified 6/6 pass.
 2bfbbbca77	take	Renumbered migration 129->141_PendingSettleScripts.ts (Migrations.ts + both reconcileV2PreviewMigration.test.ts manifests); preserved onicode/orchestration-v2/PendingSettleScripts service tag, projectId: project.id, __ONI_SETUP_DONE___, and Onicode's waitingScripts/coverSharing/releaseWaitingScripts shared-worktree settlement coordination integrated with PendingSettleScripts enqueue/dequeue/commandWritten.
 56488e9a59	take	Preserved prefix: onicode-commit-index- in snapshotCommitIndex.
+75ba1e99ba	take	Appended needsOwnTurn after Onicode's extra nextTurnSelectionHarness parameters and preserved capabilitiesGate/selectionGate in SteeringCompletion.integration.test.ts.
