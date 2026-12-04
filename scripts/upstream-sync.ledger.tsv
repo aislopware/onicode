@@ -6485,3 +6485,4 @@ e1b810e48f	take	adapted: preserved steerMissedRunId + queueStartsAwaitingCapture
 0becaf00e8	take	fix(shared): count words separated by an unspaced en dash in text direction (#48144)
 ed60abf9a4	take	adapted: fixed ControlOrMeta+p and scoped WS addInitScript to project cwd with finally cleanup
 a227ce2a62	take	adapted: preserved languageName fallback in extendedDocumentPreview.ts and fixed ControlOrMeta+p in scenario
+3accf45a68	take	adapted: preserved fflate/Onicode imports and used await using _settings = setup() in FilePreviewPanel.browser.test.tsx
