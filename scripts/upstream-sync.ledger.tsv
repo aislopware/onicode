@@ -6620,3 +6620,4 @@ e95cb8114d	take	fix(server): a workflow signal with an infinite ttl no longer di
 d1d9364985	take	fix(web): dismissing pull request checkout toast releases draft immediately (#48625) (preserved typographic ellipsis in browser test)
 3693a811fe	take	fix(web): stop copying stray backticks next to unselected inline code (#48634)
 3b747f3260	take	fix(desktop): server failure logs keep characters split across output reads (#48639)
+ce4db6ab44	take	fix(web): open nested-project diff files when the repository folder ends in a space (#48637)
