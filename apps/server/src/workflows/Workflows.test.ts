@@ -3040,7 +3040,7 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a step or sleep with an option it cannot read says which and what it takes", () =>
+it.effect("a step or sleep with an option it cannot use says which and what it takes", () =>
   Effect.gen(function* () {
     assert.throws(
       () =>
@@ -3055,6 +3055,11 @@ it.effect("a step or sleep with an option it cannot read says which and what it 
     assert.include(
       String(Exit.isFailure(slept) ? Cause.squash(slept.cause) : ""),
       'sleep("z") cannot read "soon" as a duration. Write one such as "5 minutes".',
+    );
+    const forever = yield* Effect.exit(sleep("z", "Infinity") as unknown as Effect.Effect<void>);
+    assert.include(
+      String(Exit.isFailure(forever) ? Cause.squash(forever.cause) : ""),
+      'sleep("z") needs a finite duration. Use wait(...) to wait without a timeout.',
     );
   }),
 );

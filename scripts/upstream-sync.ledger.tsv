@@ -6611,3 +6611,4 @@ fefce0398d	take	fix(web): match French slash command descriptions with decompose
 d605537915	take	fix(server): Claude installed globally with pnpm on Windows starts again (#48615)
 0e902cfacb	take	fix(mobile): report empty shared images as empty instead of oversized (#48617)
 ff0318ba16	take	fix(clients): match accented authors and labels with decomposed accents in pull request filters (#48613)
+c8b2203ae3	take	fix(server): a workflow sleep with an infinite duration no longer pauses its run with 'Invalid time value' (#48624)
