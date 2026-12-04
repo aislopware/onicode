@@ -36,7 +36,7 @@ test(
       const databasePath = await runPromise(
         Effect.map(Path.Path, (path) => path.join(ONICODE_HOME, "userdata", "statev2.sqlite")),
       );
-      using db = new NodeSqlite.DatabaseSync(databasePath);
+      using db = new NodeSqlite.DatabaseSync(databasePath, { timeout: 30_000 });
       db.exec(`
         CREATE TRIGGER reject_first_turn_checkpoint
         BEFORE INSERT ON orchestration_v2_projection_checkpoints
