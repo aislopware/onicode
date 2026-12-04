@@ -6747,3 +6747,4 @@ fe016ced2d	take	adapted scenario shortcut to ControlOrMeta+p and binary fixture 
 cc5bc75389	take	kept stronger Onicode useLocalDispatchState and test; applied ChatView redundant reset removal and useThreadLifecycle guard/test
 52b33a5e2a	take	adapted xlsx scenario to fflate (no JSZip) and ControlOrMeta+p
 735b6a32e6	take	adapted async await using setup() and onicode.renderBrowserFile in FilePreviewPanel.browser.test.tsx
+381e982f84	take	adapted onNavigationBlocked nextLocation.state in Sidebar.tsx and server.getConfig+shadow-DOM focusEditor in scenario
