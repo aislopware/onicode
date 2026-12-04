@@ -1116,14 +1116,14 @@ export function PullRequestDetailPanel({
       return;
     }
     setHandoff(kind);
-    let cancelled = false;
+    const cancel = new AbortController();
     const toastId = toastManager.add({
       type: "loading",
       title: m(
         msg`Preparing the ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout…`,
       ),
       onClose: () => {
-        cancelled = true;
+        cancel.abort();
       },
     });
     const projectRef = scopeProjectRef(
@@ -1135,7 +1135,7 @@ export function PullRequestDetailPanel({
       (session) => session,
       () => null,
     );
-    if (cancelled) {
+    if (cancel.signal.aborted) {
       setHandoff(null);
       return;
     }
@@ -1148,21 +1148,28 @@ export function PullRequestDetailPanel({
       });
       return;
     }
+    const checkout = prepareThread.run({
+      reference: handoffSummary.url,
+      mode,
+      threadId: opened.threadId,
+    });
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
-      prepareThread.run({
-        reference: handoffSummary.url,
-        mode,
-        threadId: opened.threadId,
-      }),
-      () => cancelled,
+      mode,
+      checkout,
+      cancel.signal,
     );
-    setHandoff(null);
-    if (cancelled || prepared._tag === "Cancelled") {
-      if (!cancelled) toastManager.close(toastId);
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
       return;
     }
+    setHandoff(null);
     if (prepared._tag === "Failure") {
       toastManager.update(toastId, {
         type: "error",
