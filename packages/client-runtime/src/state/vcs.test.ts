@@ -687,12 +687,18 @@ describe("cached VCS refs", () => {
   );
 
   it.effect(
-    "does not clear persisted refs on the first local picker status observation when no digest was recorded yet",
+    "reloads live refs without clearing persisted refs when the picker observes an unset digest",
     () =>
       Effect.gen(function* () {
         const refsDigest = yield* Ref.make("refs-a");
         const clears = yield* Ref.make(0);
+        const listRefsRequests = yield* Queue.unbounded<VcsListRefsInput>();
         const client = {
+          [WS_METHODS.vcsListRefs]: (input: VcsListRefsInput) =>
+            Effect.sync(() => {
+              Queue.offerUnsafe(listRefsRequests, input);
+              return LIVE_REFS;
+            }),
           [WS_METHODS.vcsRefreshStatus]: () =>
             Ref.get(refsDigest).pipe(Effect.map((digest) => ({ refsDigest: digest }))),
         } as unknown as WsRpcProtocolClient;
@@ -710,20 +716,23 @@ describe("cached VCS refs", () => {
           _environmentId,
           effect,
         ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+          _environmentId,
+          stream,
+        ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const cache = cacheWithRefs(Option.some(CACHED_REFS), {
+          clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
+        });
         const runtime = Atom.runtime(
           Layer.merge(
             Layer.succeed(
               EnvironmentRegistry.EnvironmentRegistry,
               EnvironmentRegistry.EnvironmentRegistry.of({
                 run,
+                followStream,
               } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
             ),
-            Layer.succeed(
-              Persistence.EnvironmentCacheStore,
-              cacheWithRefs(Option.none(), {
-                clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
-              }),
-            ),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cache),
           ),
         );
         const atoms = createVcsEnvironmentAtoms(runtime);
@@ -731,19 +740,69 @@ describe("cached VCS refs", () => {
           Effect.sync(() => registry.dispose()),
         );
         const target = { environmentId: TARGET.environmentId, input: { cwd: "/repo" } };
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            registry.mount(
+              atoms.listRefs({
+                environmentId: TARGET.environmentId,
+                input: { cwd: "/repo", limit: 100 },
+              }),
+            ),
+          ),
+          (unmount) => Effect.sync(unmount),
+        );
+        expect(yield* Queue.take(listRefsRequests)).toEqual({ cwd: "/repo", limit: 100 });
 
+        // First online picker observation keeps persisted refs intact while forcing a live reload.
         yield* atoms.refreshLocalStatusForPicker.run(registry, target);
         expect(yield* Ref.get(clears)).toBe(0);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(0);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(1);
+        expect(yield* Queue.take(listRefsRequests)).toEqual({
+          cwd: "/repo",
+          limit: 100,
+          refresh: true,
+        });
 
+        // A repeat observation with the same digest is a no-op.
         yield* atoms.refreshLocalStatusForPicker.run(registry, target);
         expect(yield* Ref.get(clears)).toBe(0);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(0);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(1);
+        expect(yield* Queue.size(listRefsRequests)).toBe(0);
+
+        // After an invalidation clears digests (e.g. background status revision move), an external
+        // worktree/ref change observed on the next picker open still forces a live server reload.
+        yield* invalidateCachedVcsRefs(registry, {
+          environmentId: TARGET.environmentId,
+          cwd: "/repo",
+        }).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
+        expect(yield* Ref.get(clears)).toBe(1);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(2);
+        expect(yield* Queue.take(listRefsRequests)).toEqual({
+          cwd: "/repo",
+          limit: 100,
+          refresh: true,
+        });
 
         yield* Ref.set(refsDigest, "refs-b");
         yield* atoms.refreshLocalStatusForPicker.run(registry, target);
         expect(yield* Ref.get(clears)).toBe(1);
-        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(1);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
+        expect(yield* Queue.take(listRefsRequests)).toEqual({
+          cwd: "/repo",
+          limit: 100,
+          refresh: true,
+        });
+
+        // A subsequent known digest change clears persisted refs and reloads live refs.
+        yield* Ref.set(refsDigest, "refs-c");
+        yield* atoms.refreshLocalStatusForPicker.run(registry, target);
+        expect(yield* Ref.get(clears)).toBe(2);
+        expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(4);
+        expect(yield* Queue.take(listRefsRequests)).toEqual({
+          cwd: "/repo",
+          limit: 100,
+          refresh: true,
+        });
       }),
   );
 

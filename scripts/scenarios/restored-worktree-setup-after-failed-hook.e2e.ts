@@ -61,6 +61,7 @@ test(
       Effect.gen(function* () {
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
+        if (!projection.worktreePath) throw new Error("The thread has no linked worktree");
         yield* client["server.updateSettings"]({
           patch: {
             projectSettingsOverrides: {
@@ -79,7 +80,6 @@ test(
             },
           },
         });
-        if (!projection.worktreePath) throw new Error("The thread has no linked worktree");
         return { projectId: projection.projectId, worktreePath: projection.worktreePath };
       }).pipe(Effect.scoped),
     );
