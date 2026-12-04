@@ -46,6 +46,7 @@ import { parseGrepOutput } from "@onicode/shared/grepOutput";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
 import { modelSelectionsEqual } from "@onicode/shared/model";
+import { looksLikeInterimNarration } from "@onicode/shared/orchestrationV2Timeline";
 import { type SelfInvocation, selfInvocationArgs } from "@onicode/shared/nodeRuntime";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import {
@@ -4627,11 +4628,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
-        // still an answer; only the run's last reply would survive the fold otherwise.
+        // still an answer, except short pre-reasoning narration superseded by a full final reply.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const lastTextLength =
+            context.closingAssistantSegments
+              .findLast((segment) => segment.interrupted !== true && segment.text.trim().length > 0)
+              ?.text.trim().length ?? 0;
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
             // A reply a steer cut off stays interrupted, not an answer.
             if (segment.finalAnswer === true || segment.interrupted === true) continue;
+            const trimmed = segment.text.trim();
+            if (trimmed.length === 0) continue;
+            if (
+              trimmed.length < 180 &&
+              lastTextLength > trimmed.length * 2 &&
+              looksLikeInterimNarration(trimmed)
+            ) {
+              continue;
+            }
             segment.finalAnswer = true;
             yield* textEmissionPermit.withPermit(
               writeTextSegment(context, "assistant", segment, true),
