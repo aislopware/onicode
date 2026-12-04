@@ -228,6 +228,8 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   );
 });
 
+const isInputRequired = Schema.is(McpSchema.InputRequired);
+
 const decodeModeLimit = Schema.decodeUnknownOption(
   Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
 );
@@ -1132,7 +1134,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
             Effect.onExit(
               Effect.fnUntraced(function* (exit) {
                 if (thread === undefined) return;
-                if (exit._tag === "Success" && exit.value instanceof McpSchema.InputRequired) {
+                if (exit._tag === "Success" && isInputRequired(exit.value)) {
                   return;
                 }
                 if (exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)) {

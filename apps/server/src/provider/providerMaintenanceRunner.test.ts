@@ -130,9 +130,12 @@ function mockHandle(result: {
   readonly code?: number;
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
 }) {
+  const exitCode =
+    result.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0));
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
-    exitCode: result.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -1571,6 +1574,10 @@ describe("providerMaintenanceRunner", () => {
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(1),
                   exitCode: Deferred.await(exit),
+                  exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                    _tag: "Exited",
+                    code,
+                  })),
                   isRunning: Effect.succeed(true),
                   kill: () => Effect.sync(() => kills.push("kill")),
                   unref: Effect.succeed(Effect.void),
@@ -1648,6 +1655,10 @@ describe("providerMaintenanceRunner", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Deferred.await(exit),
+                exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Effect.succeed(true),
                 kill: () => Effect.sync(() => kills.push("kill")),
                 unref: Effect.succeed(Effect.void),
@@ -1721,6 +1732,10 @@ describe("providerMaintenanceRunner", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Deferred.await(exit),
+                exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Effect.succeed(true),
                 kill: (options) =>
                   Effect.sync(() =>
@@ -1808,6 +1823,10 @@ describe("providerMaintenanceRunner", () => {
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(1),
                   exitCode: Deferred.await(firstExit),
+                  exitStatus: Effect.map(Deferred.await(firstExit), (code) => ({
+                    _tag: "Exited",
+                    code,
+                  })),
                   isRunning: Effect.succeed(true),
                   kill: () =>
                     Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(143)).pipe(
@@ -1920,6 +1939,10 @@ describe("providerMaintenanceRunner", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Deferred.await(exit),
+                exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Effect.succeed(true),
                 kill: () =>
                   Effect.sync(() => kills.push("kill")).pipe(
@@ -2010,6 +2033,10 @@ describe("providerMaintenanceRunner", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Deferred.await(exit),
+                exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Effect.succeed(true),
                 kill: () =>
                   Effect.sync(() => kills.push("kill")).pipe(
@@ -2095,6 +2122,10 @@ describe("providerMaintenanceRunner", () => {
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(1),
                   exitCode: Deferred.await(exit),
+                  exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                    _tag: "Exited",
+                    code,
+                  })),
                   isRunning: Effect.succeed(true),
                   kill: () =>
                     Effect.sync(() => kills.push("kill")).pipe(
@@ -2182,6 +2213,10 @@ describe("providerMaintenanceRunner", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Deferred.await(firstExit),
+                exitStatus: Effect.map(Deferred.await(firstExit), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Effect.succeed(true),
                 kill: () =>
                   Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(143)).pipe(

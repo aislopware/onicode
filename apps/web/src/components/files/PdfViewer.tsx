@@ -732,6 +732,7 @@ export default function PdfViewer(props: {
               <FileSurfaceFailure
                 message={thrownErrorMessage(error, messages) ?? error.message}
                 onRetry={() => {
+                  scroll.current?.focus({ preventScroll: true });
                   setError(null);
                   setPdf(null);
                   setRetrying(true);

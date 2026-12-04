@@ -63,20 +63,29 @@ describe("pull requests route search", () => {
     expect(search).toMatchObject({ repository, selectedHost: host, number: 7 });
   });
 
-  it("truncates long text filters without leaving a lone surrogate", () => {
-    const boundary = `${"a".repeat(199)}🐛`;
-    const encoded = encodeURIComponent(boundary);
-    const search = matchedSearch(
-      `/pull-requests?q=${encoded}&labels=${encoded}&host=${encoded}&author=${encoded}`,
-    );
-    const expected = "a".repeat(199);
-    expect(search).toMatchObject({
-      q: expected,
-      labels: [expected],
-      host: expected,
-      author: expected,
-    });
-  });
+  it.each([
+    ["surrogate pair", 199, "😀"],
+    ["flag", 198, "🇺🇸"],
+    ["joined emoji", 198, "👨‍👩‍👧‍👦"],
+  ])(
+    "cuts a long search, host, author, and label before a %s crossing the limit",
+    (_, prefixLength, cluster) => {
+      const q = "a".repeat(prefixLength);
+      const host = "h".repeat(prefixLength);
+      const author = "b".repeat(prefixLength);
+      const label = "c".repeat(prefixLength);
+      expect(
+        matchedSearch(
+          `/pull-requests?${new URLSearchParams({
+            q: `${q}${cluster} rest`,
+            host: `${host}${cluster}`,
+            author: `${author}${cluster}`,
+            labels: `${label}${cluster}`,
+          })}`,
+        ),
+      ).toMatchObject({ q, host, author, labels: [label] });
+    },
+  );
 
   it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
     const matched = matchedSearch(

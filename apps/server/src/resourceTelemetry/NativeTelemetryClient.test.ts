@@ -192,6 +192,7 @@ it.effect("does not ask a monitor built before memory pressure for it", () => {
   const monitor = ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(4242),
     exitCode: Effect.never,
+    exitStatus: Effect.never,
     isRunning: Effect.succeed(true),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),

@@ -2,10 +2,11 @@ import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
+import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -940,6 +941,16 @@ export function NewTaskFlowProvider(
     }
     return result;
   })();
+
+  const offersNoRepositoryChoice =
+    workspaceMode === "worktree" && worktreeRepositoryChoices?.length === 0;
+  const refreshRepositoryChoices = useEffectEvent(refreshWorktreeRepositoryChoices);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- a hidden repository picker has nothing to press; re-read the folders when it is offered or the app returns, as a repository may have had its first commit since
+  useEffect(() => {
+    if (!offersNoRepositoryChoice) return;
+    refreshRepositoryChoices();
+    return subscribeAppActive(() => refreshRepositoryChoices());
+  }, [offersNoRepositoryChoice]);
 
   const value = {
     activeNewTask,

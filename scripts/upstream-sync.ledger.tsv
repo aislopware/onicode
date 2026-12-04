@@ -6271,3 +6271,103 @@ ef8a3830b0	take	fix(client-runtime): highlight all -e scripts in multi-line osas
 2674f6dcaa	take	adapted: keep ANTIGRAVITY_ACP_DIRECTORY_NAME, HostProcess.Environment, onicodeRange >=0.12.0, and Onicode user docs prose
 48dfa2f755	take	fix(server): retrying after a failed checkout hook runs worktree setup (#47679)
 74863446f6	take	fix(mobile): keep fresh context when editing a pending message (#47666)
+42dbf4debc	take	chore(deps): upgrade Effect to 4.2.0 (retargeted 3 patches from 4.1.7; kept Onicode's halfOpen loop in layerWithSpawn for ProcessLauncher.ts and #403 stdio hunk; skipped 4 removed-surface tests; updated relocated serviceProtection.test.ts + 4 Onicode-only makeHandle mocks; regenerated pnpm-lock.yaml)
+17e22395ff	take	fix(web): navigate protocol-relative URLs from the Browser address bar (kept Onicode's replace(/^.*@/, "") multi-@ host parsing)
+60f5ae4636	take	fix(server): restoring a worktree from the terminal runs setup before the next turn (adopted upstream on-disk setup markers + kept Onicode's projections.getThreadShell delete-race guard, 4-arg withWorkspaceLease, and layerThreadWorktreeRestoreProvided)
+ddb9d3ec86	take	test(server): update failed-recreate restore test for on-disk setup markers (kept Onicode's layerThreadShell)
+7d4b3c502b	take	perf(server): cut shell snapshot and enrichment query overhead (adopted upstream workspaceRoots DB filter + kept Onicode's changedRoots set for favicon-only refreshes; awaited post-synchronized enrichment refresh in ws.test.ts)
+4e2e266b3d	take	fix(server): commit on new branch stops when another checkout switches branches (adopted upstream startPoint check inside Onicode's guardCheckoutMove; kept refuseCaseVariantBranch; cleaned up writeFakeCli sidecars in scenario finally)
+e94846ea4f	take	fix(web): keep display math intact while chat replies stream (#47697)
+3c2bd92901	take	fix(client-runtime): completed git actions keep their result when the connection drops (added finally dataset cleanup in desktop scenario)
+f3e735b5cf	take	fix(web): Changes keeps where you scroll while patches are loading (added finally releaseChangesPatches/attribute cleanup in desktop scenario)
+59b69dff53	take	fix(client-runtime): routed worktrees start from a base branch created outside the app (adapted multi-environment scenario to Onicode desktop second-environment.ts, hash routing, List view, ENVIRONMENT_LABEL, and finally teardown)
+2872c5b710	take	fix(client-runtime): opening the branch picker offline keeps its saved branches (kept Onicode's lastLocalOnly + refreshLocalStatusAndRefsForPicker assertions in vcs.test.ts; adapted multi-environment scenario to Onicode desktop second-environment.ts, ENVIRONMENT_LABEL, List view, and finally teardown)
+1b5100705a	take	fix(server): device quick start examples work in PowerShell (#47719)
+917962892c	take	fix(oxlint): catch destructured process runtime reads (#47667)
+7c9c61be62	take	fix(server): retrying a turn reruns setup that failed in a restored worktree (kept Onicode's projections.getThreadShell delete-race guard, 4-arg withWorkspaceLease, deleted-thread test cases, and layerThreadShell)
+8d845c322c	take	fix(oxlint): detect aliased Schema namespace imports (#47669)
+951f1f899a	take	fix(server): the branch picker drops branches deleted outside Onicode (added finally dataset cleanup in desktop scenario)
+eb157fa9e2	skip	Removed T3 release pipeline (scripts/resolve-previous-release-tag.{ts,test.ts} deleted in Onicode)
+7b36f05276	take	fix(server): restored worktrees recover branches published to a separate push remote (preserved Onicode's head = "HEAD" default on remoteRefContainsHead)
+46b51ce6d4	take	fix(server): pull_request_merge no longer reports a finished merge as a failed call (kept Onicode's .pipe(oneProjectRead))
+8ccce44431	take	fix(client-runtime): highlight Node --print scripts read from stdin or paired with -e (#47728)
+94b7882e01	take	fix(mobile): preserve Windows directory separators before ampersands in Markdown links (#47712)
+e36111b64a	take	fix(server): non-directory or unsearchable cwd fails to spawn as it does natively on Linux (#47744)
+26e8ab6fa9	skip	T3 hosted docs publishing via Blume (apps/docs, apps/marketing, T3-branded images and app.t3.codes/T3 Connect references)
+530f0ed423	take	fix(client-runtime): highlight fish -c scripts after value-taking options (#47743)
+8fc71a2eec	take	fix(web): keep standalone tool rows expanded across thread switches (#47746)
+f94cd88464	take	fix(server): a scheduled task no longer fires several times for one slot when the clock steps back (#47722)
+61a69e5594	take	fix(mobile): clean up server process resources (omitted --no-browser in environment.ts and preserved EXPO_PUBLIC_ONI_BEHAVIOR_PROBE in session.ts)
+2cd4074925	take	fix(server): finish worktree recovery that a stopped turn interrupted (kept Onicode's checkWorktreeSource, projections.getThreadShell, 4-arg withWorkspaceLease, and cleaned up writeFakeCli sidecars + pause marker in scenario finally)
+c5651d74d6	take	fix(contracts): allow Space key in preview_act press input (#47738)
+d771f9f201	take	fix(web): Restore device defaults also resets sidebar thread rows and thread details (#47764)
+f6fe575b1b	take	fix(contracts): allow 4096-char paths in filesystem.getMetadata (preserved FilesystemBrowseResult import in filesystem.test.ts)
+cb0bdcc00b	take	fix(server): workflow rescans reload a file when a helper it imports changes (kept Onicode's watchFolder error handling with recursive: !single and haltStrategy: left; used Onicode.workflow global in new tests and updated docs/user/workflows.md)
+5b670136d2	take	fix(web): recalling a message ending in a file chip keeps it a chip (relocated to shared packages/client-runtime/src/composerPromptHistory.ts for desktop + mobile)
+12a3d99aa0	skip	Only modifies removed state.devUrl web listener (Onicode has no web app and already resolves IPv6 loopback via state.host)
+ce060f9b11	take	fix(mobile): fail audit on missing candidate screens (#47653)
+8c259c2ac9	take	fix(contracts): preserve Unicode whitespace in oni_thread_import branch names (#47773)
+ae203ef62e	take	fix(web): choice-only questions keep keyboard focus in the composer (#47768)
+4698ccc38d	take	fix(web): retrying a failed PDF preview keeps keyboard focus (preserved Onicode's flex min-h-full wrapper and thrownErrorMessage)
+773616ad06	take	fix(server): canonicalize IPv6 addresses when checking if an SSH device host is local (#47763)
+c07856e291	take	fix(shared): accept explicit HTTP preview URLs with no slash after the scheme (#47748)
+c0bc34b014	take	fix(mobile): render inline SVG data URLs with literal percent signs (#47778)
+270025fe5b	take	fix(server): extract EPUB chapters from their manifest fallbacks (#47753)
+b94204ddb3	take	fix(contracts): preserve trailing spaces in task folder repository paths (#47733)
+67df91f684	skip	Removed T3 release pipeline (.github/workflows/release-desktop.yml does not exist in Onicode)
+ac1ab0484f	take	fix(web): ignore inherited Object properties in settings anchor redirects (#47789)
+c383a39e60	take	fix(mobile): show active agents first in the Agents sheet (#47690)
+5f982be56b	take	fix(mobile): keep joined emoji and skin tones intact in shortened Git branch labels (kept Onicode's graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts; took upstream regression tests)
+8594c74fec	take	fix(mobile): honor SVG dimensions written in absolute units (#47770)
+496df4028a	take	perf(server): skip unnecessary thread search snippet segmentation (kept Onicode's graphemeFloor/graphemeCeil in ThreadSearch.ts + added Han fast path 0x4e00..0x9fff to shared surelySplits in String.ts; took upstream tests)
+c9e231cdf3	take	fix(contracts): preserve literal text in preview_wait_for (#47784)
+6d49f5ec95	skip	Superseded by Onicode libghostty-vt 1.0.3 (19da8d4c) in #793 with Zig 0.17.1, unified oni_terminal_core, and colorScheme support
+5ae083264d	take	fix(client-runtime): tool output keeps the key order the tool returned (#47793)
+0a9eee8680	skip	Removed T3 Connect/cloud surface (cli/connect.ts, cloud/CliTokenManager.{ts,test.ts})
+63130cf701	take	fix(server): restart the process launcher when its socket is deleted (added socketPath restart hunks to @effect__platform-node-shared@4.2.0.patch preserving allowHalfOpen and #403 stdio hunks; regenerated pnpm-lock.yaml hash via vp i)
+baf8956263	take	fix(provider-core): offer npm updates for a native Windows binary in a global npm install (#47850)
+fb85642e74	take	fix(contracts): keep the exact parent path in filesystem browse results (kept PositiveInt import; FilesystemBrowseResult.parentPath already NonBlankString)
+c5ad70ec33	take	fix(preview): streamed remote browser tabs no longer cap at one frame per round trip or 10 fps (#47794)
+8e50a53372	take	fix(server): reused PR worktrees without a head ref no longer follow an unrelated nested upstream branch (#47799)
+61de182e53	take	Keep SideChatSource + onError(msg, threadRef) in web useSideChat, mock useWorkspacePageStillShows in mobile test, clean sessionStorage in scenario finally
+33369749ea	take	fix(server): Codex threads resumed or forked keep the selected reasoning effort (#47811)
+ac52b02cc9	take	fix(contracts): preserve literal repository paths in review RPCs (#47804)
+c670bedae6	take	fix(server): event-log pruning no longer rereads every command receipt each pass (#47862)
+5ae07fe180	take	fix(web): a slow commit link no longer opens Diff after you leave the thread (#47806)
+7f08ea65b3	take	fix(contracts): allow valid deep directories in filesystem.browse (#47817)
+69155fccd4	take	Cleanly ported; clean worktreeFoldersRead dataset attribute in scenario finally
+7f24a38cf2	take	Keep Onicode's useAssetUrlState + props.saving/onSave in LargeFileActions and await using setup() in test
+9b6695525c	take	fix(speech): keep literal paths when linking an existing voice model (#47814)
+53988a546d	take	fix(client-runtime): reconnecting during a worktree retry shows the new attempt (#47816)
+a8b0c036fa	take	fix(web): reopening a When editor right after closing it shows what Save will write (#47826)
+2b49138670	take	fix(server): preserve actionable errors when replaying rejected commands (#47838)
+e378a3dcaa	take	Keep useFormattingLocale + locale arg in composerChipSizeSuffix alongside fileDisplayName
+e82da03f76	take	Keep Onicode graphemeFloor/Intl.Segmenter truncate and extend Hermes fallback with Indic conjuncts + ZWNJ
+ba712c2186	take	Keep Onicode's media player it.each alongside new Escape right-panel test
+ec008688d9	take	Preserve panelRef + forwardedRightPanelOpen vs activeRightPanelOpen in ReopenClosedViewShortcut and keep usagePageOpen in commandPaletteCommands
+0dd30d0261	take	fix(scripts): check:changed passes each changed test once on Windows (#47884)
+8246c8ffad	take	Drop unused trimAsciiWhitespace import and match Onicode's Unicode ellipsis 'Search refs…' in browser test and scenario
+9a46fb5e67	take	Preserve Onicode's !localChangesChecked guard after taskFolder removal branch in storageCleanup.ts
+6b6e4a5a4a	take	Cleanly ported; close dialog and clean workspaceMoveReply dataset in scenario finally
+ed910cc588	take	Cleanly ported
+6b94e86631	take	Keep ImportThreadsRow import alongside sameSnoozePresets in SettingsPanels.tsx
+afbb61924f	take	Acquire seedLock before writing SEEDED_DEV_DATABASE_MARKER
+c764f20bf0	take	Preserve Windows capture imports and Wave 5 ONICODE_PREPEND_PATH precedence in DesktopShellEnvironment.ts
+505b494b09	take	fix(web): keep spaces next to copied chat links (#47843)
+a45309f77f	skip	Already fixed on Onicode (0 [aria-invalid] selectors in apps/web/src/components/ui/)
+9b85186ca9	take	fix(pi): preserve literal whitespace in session directory overrides (#47855)
+e2f72ba19a	take	Expose isCurrent on Onicode's captureProjectView so submitBrowseFolder shares the same snapshot
+4fec70c4ba	take	Fix Control+k to ControlOrMeta+k and close palette in finally in scenario
+d1bdc102c2	take	fix(server): read EPUB chapters with nonstandard filenames (#47861)
+ea96d22eeb	skip	Absent EAS mobile release workflow (.github/workflows/release-mobile.yml removed in Onicode)
+912b9483d6	take	fix(dev): keep watching after an existing nested source directory is swapped (#47863)
+16a2033d58	take	Keep LETTER_MARK base tracking alongside COMBINING_ACCENT skip in foldSearchField; fix Control+k to ControlOrMeta+k and close palette in finally
+8828a8c34b	take	Swap JSZip to fflate zipSync/strToU8 in AttachmentFilePreview test and keep border-border in BinaryViewer
+f1da8a0348	skip	Upstream-only .github/VOUCHED.td contributor registry
+2d8b4ca8de	take	Keep Onicode's blocks + fast-path '[' check in visitLinkTails and extractMarkdownLinkHrefs
+94451e985f	take	Cleanly ported all 11 mobile locales; verified ComposerEditor.ios.test.tsx and i18n:check
+dfba2c3b05	take	fix(mobile): keep CR-delimited code fences from closing chat folds early (#47865)
+3067c49847	take	fix(web): keep escaped-bracket footnotes across PR attachments (#47870)
+84cb0f411a	take	Use graphemeFloor for optional maxLength searchString, port route search test into pullRequestsRouteSearch.browser.test.ts, clean localStorage preferences in scenario finally
+bb7885f76d	take	fix(acp): Antigravity threads keep the user's HTTP MCP servers (#47463)
+445255964a	take	fix(shared): link bare prose absolute file paths that end with #L line anchors (#47900)

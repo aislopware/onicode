@@ -2142,9 +2142,12 @@ function LargeFileActions(props: {
   onSave: (() => void) | null;
 }) {
   const gt = useGT();
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(props.name),
+    onCopy: setCopiedPath,
   });
+  const isCopied = hasCopied && copiedPath === props.absolutePath;
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   // The URL the viewer mints; only a draft's failure falls back to the preview.
   const assetUrl = useAssetUrlState(
@@ -2167,8 +2170,9 @@ function LargeFileActions(props: {
         onPress={() => {
           const copy = props.copyContents.current;
           if (!copy) return;
+          const path = props.absolutePath;
           void copy()
-            .then((text) => copyToClipboard(text, undefined))
+            .then((text) => copyToClipboard(text, path))
             .catch(showError);
         }}
       >

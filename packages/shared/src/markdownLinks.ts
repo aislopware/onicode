@@ -29,6 +29,8 @@ const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
 
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
 
+const HASH_POSITION_PATTERN = /#L\d+(?:C\d+|-L?\d+)?$/i;
+
 const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+|-L?\d+)?)$/i;
 
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
@@ -650,9 +652,20 @@ function normalizeLoneCarriageReturns(text: string): string {
 
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  let masked = "";
+  let copied = 0;
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, start, end) => {
+      masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
+      copied = end;
+    });
+  }
   const spans: string[] = [];
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, _start, code) => {
-    if (!code) collectLineCodeSpans(line, spans);
+  const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) return;
+    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
   });
   return spans;
 }
@@ -943,11 +956,9 @@ function blankCodeBlocks(text: string): { markdown: string; blocks: number[] } {
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block end closes its labels.
-export function extractMarkdownLinkHrefs(text: string): string[] {
-  // Runs on every streamed chunk; without a label there is nothing to scan.
-  if (!text.includes("[")) return [];
-  const { markdown, blocks } = blankCodeBlocks(normalizeLoneCarriageReturns(text));
-  const hrefs: string[] = [];
+function visitLinkTails(text: string, visit: (href: string, from: number, to: number) => void) {
+  if (!text.includes("[")) return;
+  const { markdown, blocks } = blankCodeBlocks(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, new RegExp(PARAGRAPH_END, "g"));
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -990,9 +1001,18 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      if (href) hrefs.push(href);
+      visit(href, match.index + 1, destination.end);
     }
   }
+}
+
+export function extractMarkdownLinkHrefs(text: string): string[] {
+  // Runs on every streamed chunk; without a label there is nothing to scan.
+  if (!text.includes("[")) return [];
+  const hrefs: string[] = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href) => {
+    if (href) hrefs.push(href);
+  });
   return hrefs;
 }
 
@@ -1088,14 +1108,18 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
     )
       continue;
     // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-    const basename = path.slice(path.lastIndexOf("/") + 1);
+    const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
+    const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
+    const basename = filePath.slice(filePath.lastIndexOf("/") + 1);
     if (
       !POSITION_SUFFIX_PATTERN.test(path) &&
       !FILE_EXTENSION_PATTERN.test(basename) &&
       !EXTENSIONLESS_FILE_NAMES.has(basename)
     )
       continue;
-    if (!parseMarkdownFileLink(path)) continue;
+    if (hashPosition && /[?#]/.test(filePath)) continue;
+    const parsed = parseMarkdownFileLink(path);
+    if (!parsed || (hashPosition && parsed.line === undefined)) continue;
     paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;

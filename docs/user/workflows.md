@@ -40,7 +40,7 @@ Start it with `onicode workflow start release --input '{"name":"v1.4"}' --key v1
 
 Saving checks that the file loads, does not duplicate a workflow name and version, and does not remove a version with unfinished runs. A file that fails these checks keeps its last working version while the Workflows page (and the server log) shows why; other files are not affected. A change held back by unfinished runs goes in by itself once those runs end or are cancelled. Mistakes inside a workflow body surface when a run hits them and pauses. To change steps while runs are unfinished, add the new body under a higher `version` and keep the old one until those runs end.
 
-Dot-files and subfolders are ignored. Keep shared helpers in a subfolder and restart the server after editing an imported file.
+Dot-files and subfolders are ignored. Keep shared helpers in a subfolder; edits to them reload the workflows that import them.
 
 ## Start and steer
 

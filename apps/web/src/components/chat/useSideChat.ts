@@ -6,7 +6,6 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
-  type ThreadId,
 } from "@onicode/contracts";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { StartThreadTurnInput } from "@onicode/client-runtime/operations";
@@ -16,6 +15,10 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
+import {
+  makeUnconfirmedSideChatForks,
+  sideChatHasStarted,
+} from "@onicode/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -27,6 +30,8 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+
+const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
@@ -56,12 +61,6 @@ export function useSideChat(input: {
   readonly onError: (message: string, threadRef: ScopedThreadRef) => void;
 }) {
   const pendingRef = useRef(false);
-  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
-  const unconfirmedForkRef = useRef<{
-    readonly threadRef: ScopedThreadRef;
-    readonly targetThreadId: ThreadId;
-    readonly commandId: CommandId;
-  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
@@ -70,7 +69,11 @@ export function useSideChat(input: {
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
-  const start = async (source: SideChatSource, message: SideChatMessage | undefined) => {
+  const start = async (
+    source: SideChatSource,
+    message: SideChatMessage | undefined,
+    reuseUnconfirmed = true,
+  ): Promise<boolean> => {
     const { threadRef, runtimeMode, modelSelection } = source;
     const reportFailure = (
       failure: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
@@ -80,13 +83,17 @@ export function useSideChat(input: {
       const error = squashAtomCommandFailure(failure);
       input.onError(thrownErrorMessage(error, m) ?? fallback, threadRef);
     };
-    const unconfirmed = unconfirmedForkRef.current;
-    const { targetThreadId, commandId } =
-      unconfirmed !== null &&
-      unconfirmed.threadRef.environmentId === threadRef.environmentId &&
-      unconfirmed.threadRef.threadId === threadRef.threadId
-        ? unconfirmed
-        : { targetThreadId: newThreadId(), commandId: CommandId.make(randomUUID()) };
+    const reused = reuseUnconfirmed
+      ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
+          readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
+        )
+      : null;
+    const { targetThreadId, commandId } = reused ?? {
+      targetThreadId: newThreadId(),
+      commandId: CommandId.make(randomUUID()),
+    };
+    // Stored before sending so a reload while the fork is in flight still resends it.
+    unconfirmedForks.write(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -97,9 +104,10 @@ export function useSideChat(input: {
         title: "Side chat",
       },
     });
-    unconfirmedForkRef.current = isAtomCommandOutcomeUnknown(fork)
-      ? { threadRef, targetThreadId, commandId }
-      : null;
+    const outcomeUnknown =
+      fork._tag === "Failure" &&
+      (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
+    if (!outcomeUnknown) unconfirmedForks.write(threadRef, null);
     if (fork._tag === "Failure") {
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
@@ -112,11 +120,13 @@ export function useSideChat(input: {
       });
     const targetRef = scopeThreadRef(threadRef.environmentId, targetThreadId);
     if (!(await waitForThreadShell(targetRef))) {
+      discard();
+      // The resent fork's side chat was deleted since; start a new one instead.
+      if (reused !== null) return start(source, message, false);
       input.onError(
         m(msg("The side chat was created, but it did not reach this client.")),
         threadRef,
       );
-      discard();
       return false;
     }
     const sideChat = readThreadShell(targetRef);
@@ -125,6 +135,8 @@ export function useSideChat(input: {
       discard();
       return false;
     }
+    // A reused side chat not yet loaded at the retry may turn out to have its own run.
+    if (reused !== null && sideChatHasStarted(sideChat)) return start(source, message, false);
     if (runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,

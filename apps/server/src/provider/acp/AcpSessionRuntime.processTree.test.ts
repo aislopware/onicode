@@ -940,6 +940,10 @@ const makeFakeDarwinAcpChild = Effect.fn("AcpSessionRuntimeProcessTreeTest.makeF
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(input.pid),
       exitCode: Deferred.await(exitCode),
+      exitStatus: Effect.map(Deferred.await(exitCode), (code) => ({
+        _tag: "Exited",
+        code,
+      })),
       isRunning: Effect.sync(() => running),
       kill: () => stopChild,
       stdin,

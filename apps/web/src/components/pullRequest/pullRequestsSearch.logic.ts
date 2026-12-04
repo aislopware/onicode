@@ -1,9 +1,9 @@
 import { EnvironmentId, ProjectId } from "@onicode/contracts";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { PullRequestListSort } from "./pullRequestListPreferences";
+import { boundPullRequestFilterText, PullRequestListSort } from "./pullRequestListPreferences";
 import { type PullRequestsSearch } from "./usePullRequestListView";
 
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
@@ -11,15 +11,11 @@ const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 const decodePullRequestListSort = Schema.decodeUnknownOption(PullRequestListSort);
 
-function truncateSearchText(value: string, maxLength: number): string {
-  return value.slice(0, splitsSurrogatePair(value, maxLength) ? maxLength - 1 : maxLength);
-}
-
 function searchString(value: unknown, maxLength?: number) {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  return maxLength === undefined ? trimmed : truncateSearchText(trimmed, maxLength);
+  return maxLength === undefined ? trimmed : trimmed.slice(0, graphemeFloor(trimmed, maxLength));
 }
 
 function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
@@ -31,7 +27,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = truncateSearchText(rawValue.trim(), 200);
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -59,11 +55,17 @@ export function pullRequestsSearchFromUrl(raw: Record<string, unknown>): PullReq
         : undefined,
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
-    host: searchString(raw.host, 200),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
     selectedHost: searchString(raw.selectedHost),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
-    q: typeof raw.q === "string" && raw.q ? truncateSearchText(raw.q, 200) : undefined,
+    q:
+      typeof raw.q === "string" && raw.q
+        ? boundPullRequestFilterText(raw.q) || undefined
+        : undefined,
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:
       raw.review === "approved" ||
@@ -74,8 +76,8 @@ export function pullRequestsSearchFromUrl(raw: Record<string, unknown>): PullReq
         : undefined,
     checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
     author:
-      typeof raw.author === "string" && raw.author.trim()
-        ? truncateSearchText(raw.author.trim(), 200)
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
         : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   };
