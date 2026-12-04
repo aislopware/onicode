@@ -6449,3 +6449,4 @@ bffe728df3	take	added finally cleanup for thread search combobox in scenario for
 5dea97de40	take	added lastAttemptAt retry budget reset on every api_retry while preserving Onicode context.providerRetryWatch and clearTurnWatch on completion and turn settlement
 7559944b6c	take	ported HTTP origin failover cleanly onto Bearer environmentHttpAuth (stripped all Relay/DPoP), adapted supervisor keepRunning/flat active lease/closed, preserved translatableError on web upload queue and unguarded checkHttpOrigin on mobile
 71217d7188	take	kept Onicode broader latestStartedRun filter in Orchestrator.ts untouched and ported regression test using RunExecutionService.checkpointCaptureEffectId
+bdbc06a6bd	take	clean port
