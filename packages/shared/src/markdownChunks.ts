@@ -132,22 +132,39 @@ function indentationColumn(whitespace: string, column = 0): number {
   return column;
 }
 // A streamed reply rescans its last piece on every append; only the growing flow is new text.
-const htmlFlowStarts = new Map<string, readonly number[]>();
+const htmlFlowMarkers = new Map<
+  string,
+  { readonly htmlStarts: readonly number[]; readonly definitionStarts: readonly number[] }
+>();
 const HTML_FLOW_CACHE_ENTRIES = 32;
 
-/** Lines, from 0, where `flowText` starts an HTML node. */
-function flowHtmlStarts(flowText: string): readonly number[] {
-  const cached = htmlFlowStarts.get(flowText);
+/** Lines, from 0, where `flowText` starts an HTML node or link reference definition. */
+function flowLineMarkers(flowText: string): {
+  readonly htmlStarts: readonly number[];
+  readonly definitionStarts: readonly number[];
+} {
+  const cached = htmlFlowMarkers.get(flowText);
   if (cached) return cached;
-  const starts: number[] = [];
-  for (const node of flowParser.parse(flowText).children) {
-    if (node.type === "html" && node.position) starts.push(node.position.start.line - 1);
+  const flow = flowParser.parse(flowText);
+  const htmlStarts: number[] = [];
+  for (const node of flow.children) {
+    if (node.type === "html" && node.position) htmlStarts.push(node.position.start.line - 1);
   }
-  if (htmlFlowStarts.size >= HTML_FLOW_CACHE_ENTRIES) {
-    htmlFlowStarts.delete(htmlFlowStarts.keys().next().value!);
+  const definitionStarts: number[] = [];
+  const nodes: RootContent[] = [...flow.children];
+  for (const node of nodes) {
+    if (node.type === "definition" && node.position) {
+      definitionStarts.push(node.position.start.line - 1);
+    } else if ("children" in node) {
+      nodes.push(...node.children);
+    }
   }
-  htmlFlowStarts.set(flowText, starts);
-  return starts;
+  const markers = { htmlStarts, definitionStarts };
+  if (htmlFlowMarkers.size >= HTML_FLOW_CACHE_ENTRIES) {
+    htmlFlowMarkers.delete(htmlFlowMarkers.keys().next().value!);
+  }
+  htmlFlowMarkers.set(flowText, markers);
+  return markers;
 }
 
 // A <details> or <table> wraps the Markdown between its tags, across the blank lines that end
@@ -1178,6 +1195,7 @@ function scanMarkdown(
   let flowStart = 0;
   let parsedThrough = 0;
   let htmlStarts: Set<number> | undefined;
+  let flowDefinitions: Set<number> | undefined;
   let parseBudget = from.parseBudget;
   let afterClosedBlock = false;
   let afterPlainProse = false;
@@ -1185,6 +1203,7 @@ function scanMarkdown(
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
+    flowDefinitions = undefined;
   };
   let resume = from.start > 0 ? from : undefined;
   let pieceStart = from.start;
@@ -1317,6 +1336,8 @@ function scanMarkdown(
     const blank = BLANK_LINE.test(line);
     const whitespace = /^[ \t]*/.exec(line)![0];
     const indent = indentationColumn(whitespace);
+    const afterEmptyListItem =
+      emptyListItem && !blank && indent < (nestedListIndents.at(-1) ?? listContentIndent);
     if (emptyListItem) {
       const itemIndent = nestedListIndents.at(-1) ?? listContentIndent;
       if (blank || indent < itemIndent) {
@@ -1690,10 +1711,15 @@ function scanMarkdown(
             }
             parsedThrough = end;
             htmlStarts = new Set();
+            flowDefinitions = new Set();
             if (index < end) {
               const flowText = textLines.slice(flowStart, end).join("\n");
               parseBudget -= flowText.length;
-              for (const line of flowHtmlStarts(flowText)) htmlStarts.add(flowStart + line);
+              const markers = flowLineMarkers(flowText);
+              for (const startLine of markers.htmlStarts) htmlStarts.add(flowStart + startLine);
+              for (const startLine of markers.definitionStarts) {
+                flowDefinitions.add(flowStart + startLine);
+              }
             }
           }
           if (index === flowStart || htmlStarts?.has(index)) closes = closesAtBlankLine;
@@ -1711,6 +1737,8 @@ function scanMarkdown(
         if (
           !ambiguousHtml &&
           (offset === 0 ||
+            afterEmptyListItem ||
+            flowDefinitions?.has(index) ||
             afterBlankLine ||
             index === definitionEnd + 1 ||
             afterHeading ||
