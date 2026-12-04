@@ -6427,3 +6427,4 @@ ad0e10d215	take	adapted: preserved Onicode translatableError in usePullRequestLi
 90c74e69a4	take	fix(web): PR pickers and menus hold the panel still while open (#47800)
 fa80b9240e	take	fix(shared): keep short diff-like PR heading links in the summary (#48017)
 18be0923e2	take	adapted: converted location.pathname assertion in sidebar-drag-escape-keeps-pull-requests-open.e2e.ts to Electron hash-router check
+7cd10cb55b	take	adapted: preserved Onicode stored/stale fileMetadata cache invalidation and updated all cache keys to normalizeFileMetadataPath
