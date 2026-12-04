@@ -6438,3 +6438,4 @@ f3de72d8ff	take	fix(client-runtime): select Me in the PR author menu for typed a
 57bf03d114	take	adapted: preserved Onicode shared-domain CDP multiplexing alongside #758 Page.addScriptToEvaluateOnNewDocument runImmediately and initialEvents buffering
 2b348c0a18	skip	kept Onicode @pierre/diffs@1.7.2 whose RowSource already memoizes rows (#rowsById/#tokenRows/#plainRows); upstream patches older 1.7.0-beta.4
 23c6d11d9e	take	aligned picker icons with titles via PickerRowContent while preserving Onicode projectIconFallbacks, threadTitleText, noteHoveredRow, and higher-contrast muted-foreground tokens
+eec394de84	take	ported withLockedCommitIndex and hook reconciliation while preserving --ignore-submodules=none on diffCached and NetworkLinks mock
