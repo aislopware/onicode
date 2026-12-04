@@ -6555,3 +6555,4 @@ c2e3cec139	take	preserved Onicode environmentProviderAction (reinstall/update), 
 8bb108ae52	take	fix(shared): avoid doubling lone Indic conjuncts in automatic project monograms (#48155)
 cbc90f205f	take	preserved intbl arg !== 0 & shptxt in extendedDocumentPreview.ts; adapted ControlOrMeta+p in scenario
 74eaca7d5a	take	adapted ControlOrMeta+k and Escape finally cleanup in quoted-thread-search scenario
+fcaf77c5de	take	kept HOSTED_LINK removed; adapted test and Electron HashHistory scenario to <oni-thread://v2/...> + environmentId(app.baseUrl)
