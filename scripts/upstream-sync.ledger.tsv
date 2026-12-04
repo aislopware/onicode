@@ -6556,3 +6556,4 @@ c2e3cec139	take	preserved Onicode environmentProviderAction (reinstall/update), 
 cbc90f205f	take	preserved intbl arg !== 0 & shptxt in extendedDocumentPreview.ts; adapted ControlOrMeta+p in scenario
 74eaca7d5a	take	adapted ControlOrMeta+k and Escape finally cleanup in quoted-thread-search scenario
 fcaf77c5de	take	kept HOSTED_LINK removed; adapted test and Electron HashHistory scenario to <oni-thread://v2/...> + environmentId(app.baseUrl)
+dd458e8549	take	swapped JSZip->fflate, ControlOrMeta+p, and finally Worker.postMessage restore in xlsx-sheet-timeout scenario
