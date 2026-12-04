@@ -6440,3 +6440,4 @@ f3de72d8ff	take	fix(client-runtime): select Me in the PR author menu for typed a
 23c6d11d9e	take	aligned picker icons with titles via PickerRowContent while preserving Onicode projectIconFallbacks, threadTitleText, noteHoveredRow, and higher-contrast muted-foreground tokens
 eec394de84	take	ported withLockedCommitIndex and hook reconciliation while preserving --ignore-submodules=none on diffCached and NetworkLinks mock
 ddc72ec5c9	take	wired modelCatalogSwitchedByOptions into unified OrchestratorMcpService.validateModelSelection (keeping project/handlers.ts untouched) and preserved lastAppliedModel trim/update in provider-acp adapter
+629d180bac	take	preserved useStableCallback wrapper on planForwardNavigation for sidebar render isolation and kept flushSync import in Sidebar.browser.test.tsx
