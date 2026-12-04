@@ -75,10 +75,12 @@ export async function stubIssueDetail(browser: Browser) {
       queueMicrotask(() => reply({ _tag: "Success", value: detail }));
     };
   });
-  return () =>
-    browser
+  return async () => {
+    await browser
       .evaluate(() => {
         window.dispatchEvent(new Event("oni:restore-issue-detail-stub"));
+        return null;
       })
       .catch(() => undefined);
+  };
 }
