@@ -6619,3 +6619,4 @@ b338d3de25	take	feat(web): Workflows is one workspace where you decide in place 
 e95cb8114d	take	fix(server): a workflow signal with an infinite ttl no longer dies with 'Invalid time value' (#48629)
 d1d9364985	take	fix(web): dismissing pull request checkout toast releases draft immediately (#48625) (preserved typographic ellipsis in browser test)
 3693a811fe	take	fix(web): stop copying stray backticks next to unselected inline code (#48634)
+3b747f3260	take	fix(desktop): server failure logs keep characters split across output reads (#48639)
