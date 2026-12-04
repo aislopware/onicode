@@ -6557,3 +6557,4 @@ cbc90f205f	take	preserved intbl arg !== 0 & shptxt in extendedDocumentPreview.ts
 74eaca7d5a	take	adapted ControlOrMeta+k and Escape finally cleanup in quoted-thread-search scenario
 fcaf77c5de	take	kept HOSTED_LINK removed; adapted test and Electron HashHistory scenario to <oni-thread://v2/...> + environmentId(app.baseUrl)
 dd458e8549	take	swapped JSZip->fflate, ControlOrMeta+p, and finally Worker.postMessage restore in xlsx-sheet-timeout scenario
+4597c8577c	take	added subscribeServerConfig wait and finally cleanup to acp-session-list-keeps-empty-cursor scenario
