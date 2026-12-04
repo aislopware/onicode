@@ -6572,3 +6572,4 @@ b361513bf7	take	fix(web): a successful autosave clears the file's earlier save e
 c1abdd94c5	take	fix(server): a repeated workflow signal says it was already delivered (#48534) (adapted handlers.test.ts helper call -> lastResult)
 c69357b1d3	take	fix(web): ignore modifier keys on spreadsheet sheet tabs (#48530) (kept Onicode fflate zipFixture instead of JSZip)
 2ff5e5ec34	skip	guest share links removed in Onicode (apps/web/src/components/guest/ absent)
+68ae429f22	take	fix(desktop): keep asking pwsh when it times out at Windows startup (#48550) (kept Onicode System32 cwd, extractWindowsEnvironmentValues/windowsEnvOutput, and telemetry stripped)
