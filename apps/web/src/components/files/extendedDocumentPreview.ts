@@ -659,12 +659,12 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const kernelspec = record(metadata.kernelspec);
   const languageName = (value: unknown) =>
     typeof value === "string" ? value.replaceAll(/[^a-z\d+#-]/gi, "").slice(0, 40) : "";
+  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
     languageName(record(metadata.language_info).name) ||
     languageName(kernelspec.language) ||
-    (typeof kernelspec.name === "string" && kernelspec.name.toLowerCase() === "python3"
-      ? "python"
-      : "text");
+    (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "text");
   const cells: NotebookCell[] = notebook.cells.map((value) => {
     const cell = record(value);
     // Count outputs as shown: consecutive stream records of one name join into one block.
