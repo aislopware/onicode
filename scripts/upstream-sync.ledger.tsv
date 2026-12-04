@@ -6607,3 +6607,4 @@ d1ca5ac3b1	take	fix(web): settings search finds Voice Cleanup by its French sect
 8f15cafaa6	take	fix(web): picking a color swatch recolors the active image text label (#48606) (dropped unused upstream context helper annotatedFileName)
 0f624e48ad	take	feat(history): load 2x more earlier turns and reach the last user message (#48561) (omitted removed GuestPage files; preserved payloadField jsonb helper; wire-safe additive hasEarlierUserMessage)
 fefce0398d	take	fix(web): match French slash command descriptions with decomposed accents (#48611)
+1ed3a19f7b	take	fix(server): a failed turn start no longer drops a large native Claude session (#48610)
