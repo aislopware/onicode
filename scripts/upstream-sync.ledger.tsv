@@ -6394,3 +6394,4 @@ d9cdcf3bae	take	adapted: preserved Onicode HTML comment stripping alongside anch
 79a096445c	take	fix: a waiting workflow question keeps focus and its typed reason when the run's steps load (#47995)
 ee2203a203	take	adapted: kept Onicode wall-clock 1h/15m desktop poller and PopoverHeader markup; took available-offer check-failure guard (skipping auto-download when check fails), card title/idle error detail/dialog appCheck/serversOnly, non-nightly tests, and 11 web i18n files
 0a24df734e	take	fix(server): honor directory-only ignore rules for names ending in a backslash (#47952)
+ad805ff2ca	take	fix(server): honor full-segment globstars with extra stars in workspace ignore rules (#47962)
