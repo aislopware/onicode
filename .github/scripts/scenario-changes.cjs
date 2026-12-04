@@ -1,6 +1,6 @@
-// Decides which scenario suites (desktop / ios) a pull request change needs.
-// Strictly fail-open: push to main, manual dispatches, missing diff lists, shared harness files,
-// deleted scenario files, or unrecognized paths run both suites.
+// Decides which scenario suites (desktop / ios) and desktop suite mode (pr / full) a workflow run needs.
+// PRs and routine pushes run 100% Linux (never iOS) with the fast Tier-1 + impacted desktop suite.
+// Nightly schedule and workflow_dispatch run full desktop and/or iOS suites on demand.
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -10,7 +10,9 @@ const DESKTOP_ONLY_EXACT = new Set([
   "scripts/scenarios/desktop-main.ts",
   "scripts/scenarios/desktop.ts",
   "scripts/scenarios/shard-weights.json",
+  "scripts/scenarios/tier1-pr.json",
   "scripts/scenario-shard.ts",
+  "scripts/lib/scenario-selection.ts",
   "apps/desktop/scripts/dev-electron.mjs",
   "apps/desktop/src/app/DesktopEnvironment.ts",
 ]);
@@ -71,13 +73,50 @@ function decide(files, full, readFile = defaultReadFile) {
   return { desktop, ios };
 }
 
+function resolveWorkflowPlan({
+  eventName,
+  files = null,
+  inputSuite = "",
+  inputTarget = "",
+  readFile = defaultReadFile,
+}) {
+  if (eventName === "schedule") {
+    return { desktop: true, ios: true, suite: "full" };
+  }
+  if (eventName === "workflow_dispatch") {
+    const suite = inputSuite === "pr" ? "pr" : "full";
+    const target = inputTarget === "desktop" || inputTarget === "ios" ? inputTarget : "all";
+    return {
+      desktop: target !== "ios",
+      ios: target !== "desktop",
+      suite,
+    };
+  }
+  if (eventName === "pull_request" || eventName === "push") {
+    const classified = decide(files, false, readFile);
+    return {
+      desktop: classified.desktop,
+      ios: false,
+      suite: "pr",
+    };
+  }
+  // Unknown event fails open to full Linux desktop coverage without waking macOS runners.
+  return { desktop: true, ios: false, suite: "full" };
+}
+
 function main() {
   let pathsFile = null;
   let full = false;
+  let eventName = null;
+  let inputSuite = "";
+  let inputTarget = "";
   for (let index = 2; index < process.argv.length; index++) {
     const arg = process.argv[index];
     if (arg === "--paths") pathsFile = process.argv[++index];
     else if (arg === "--full") full = true;
+    else if (arg === "--event") eventName = process.argv[++index];
+    else if (arg === "--suite") inputSuite = process.argv[++index] || "";
+    else if (arg === "--target") inputTarget = process.argv[++index] || "";
     else throw new Error(`Unknown argument: ${arg}`);
   }
   const files =
@@ -88,7 +127,10 @@ function main() {
           .split(/\r?\n/)
           .map((line) => line.trim())
           .filter(Boolean);
-  const outputs = decide(files, full);
+  const outputs =
+    eventName !== null
+      ? resolveWorkflowPlan({ eventName, files, inputSuite, inputTarget })
+      : decide(files, full);
   for (const [key, value] of Object.entries(outputs)) {
     process.stdout.write(`${key}=${value}\n`);
   }
@@ -96,4 +138,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { classifyPath, decide };
+module.exports = { classifyPath, decide, resolveWorkflowPlan };

@@ -208,6 +208,10 @@ jobs:
             echo "CCACHE_DIR=$HOME/Library/Caches/onicode-ccache" >> "$GITHUB_ENV"
             echo "CCACHE_MAXSIZE=30G" >> "$GITHUB_ENV"
           fi
+      # Verify Apple SDK swiftc module tests before installing or building an iOS release.
+      - name: Test iOS native modules
+        if: matrix.platform == 'ios'
+        run: for test in apps/mobile/modules/*/tests/run-ios.sh; do bash "$test"; done
       # React Native's Gradle plugin targets JDK 17; the Ubuntu image defaults to a newer one.
       - name: Use JDK 17 for Gradle
         if: matrix.platform == 'android'

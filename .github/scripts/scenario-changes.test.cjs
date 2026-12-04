@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 
-const { decide } = require("./scenario-changes.cjs");
+const { decide, resolveWorkflowPlan } = require("./scenario-changes.cjs");
 
 describe("scenario-changes", () => {
   it("runs only desktop when a PR changes desktop-only scenario or desktop harness files", () => {
@@ -14,6 +14,8 @@ describe("scenario-changes", () => {
         [
           "scripts/scenarios/desktop-main.ts",
           "scripts/scenarios/shard-weights.json",
+          "scripts/scenarios/tier1-pr.json",
+          "scripts/lib/scenario-selection.ts",
           "apps/desktop/scripts/dev-electron.mjs",
         ],
         false,
@@ -71,6 +73,71 @@ describe("scenario-changes", () => {
         false,
       ),
       { desktop: true, ios: true },
+    );
+  });
+
+  it("keeps pull_request and push 100% Linux (ios=false, suite=pr) while failing open for desktop", () => {
+    for (const eventName of ["pull_request", "push"]) {
+      assert.deepStrictEqual(
+        resolveWorkflowPlan({
+          eventName,
+          files: ["scripts/scenarios/replay-turn-streams.e2e.ts"],
+        }),
+        { desktop: true, ios: false, suite: "pr" },
+      );
+      assert.deepStrictEqual(
+        resolveWorkflowPlan({
+          eventName,
+          files: [".github/workflows/scenarios.yml"],
+        }),
+        { desktop: true, ios: false, suite: "pr" },
+      );
+      assert.deepStrictEqual(
+        resolveWorkflowPlan({
+          eventName,
+          files: ["scripts/scenarios/mobile-opens-a-seeded-thread.e2e.ts"],
+        }),
+        { desktop: false, ios: false, suite: "pr" },
+      );
+      assert.deepStrictEqual(
+        resolveWorkflowPlan({
+          eventName,
+          files: null,
+        }),
+        { desktop: true, ios: false, suite: "pr" },
+      );
+    }
+  });
+
+  it("runs full desktop + iOS on schedule and honors workflow_dispatch target/suite inputs", () => {
+    assert.deepStrictEqual(resolveWorkflowPlan({ eventName: "schedule" }), {
+      desktop: true,
+      ios: true,
+      suite: "full",
+    });
+    assert.deepStrictEqual(
+      resolveWorkflowPlan({
+        eventName: "workflow_dispatch",
+        inputSuite: "full",
+        inputTarget: "all",
+      }),
+      { desktop: true, ios: true, suite: "full" },
+    );
+    assert.deepStrictEqual(
+      resolveWorkflowPlan({
+        eventName: "workflow_dispatch",
+        inputSuite: "pr",
+        inputTarget: "desktop",
+      }),
+      { desktop: true, ios: false, suite: "pr" },
+    );
+    assert.deepStrictEqual(
+      resolveWorkflowPlan({
+        eventName: "workflow_dispatch",
+        inputSuite: "full",
+        inputTarget: "ios",
+      }),
+      { desktop: false, ios: true, suite: "full" },
     );
   });
 });

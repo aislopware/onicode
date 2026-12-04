@@ -1,18 +1,34 @@
 name: Scenarios
 
 # The end-to-end suites of scripts/scenarios: the dev Electron app under xvfb, and the iOS app on
-# a simulator. They run when a scenario, the harness, or what the harness starts the app through
-# changes, and by hand. They stay out of the `Check` gate: neither has a long enough record to
-# block every pull request on it.
-# Later pull requests restore the iOS dev client that ios-dev-client.yml builds on main.
+# a simulator. Pull requests and routine pushes to main run 100% Linux with the 2-tier desktop
+# selection (Tier-1 PR scenarios + changed scenarios + feature-area matches across 3 LPT shards).
+# Nightly schedule and workflow_dispatch run the full 370+ desktop suite (6 shards) and iOS
+# scenarios on demand. Neither suite is part of the `Check` gate.
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "Desktop scenario scope: full (all desktop scenarios across 6 shards) or pr (Tier 1 + impacted scenarios across 3 shards)."
+        type: choice
+        options: [full, pr]
+        default: full
+      target:
+        description: "Platforms to run."
+        type: choice
+        options: [all, desktop, ios]
+        default: all
+  # Nightly full regression (all desktop scenarios + iOS scenarios), 45 minutes after
+  # ios-dev-client.yml (`30 19 * * *`) so native changes have a warm iOS dev client ready.
+  schedule:
+    - cron: "15 20 * * *"
   push:
     branches: [main]
     paths:
       - scripts/scenarios/**
       - scripts/scenario-shard.ts
       - scripts/lib/scenario-shards.ts
+      - scripts/lib/scenario-selection.ts
       - scripts/e2e.config.ts
       - scripts/prove-scenario.ts
       - scripts/package.json
@@ -29,6 +45,7 @@ on:
       - scripts/scenarios/**
       - scripts/scenario-shard.ts
       - scripts/lib/scenario-shards.ts
+      - scripts/lib/scenario-selection.ts
       - scripts/e2e.config.ts
       - scripts/prove-scenario.ts
       - scripts/package.json
@@ -44,16 +61,15 @@ on:
 permissions:
   contents: read
 
-# A pull request cancels its older run. Pushes to main wait for the run in progress, and the
-# newest replaces any push already waiting.
+# A pull request cancels its older run. Runs on main wait for the run in progress, and the newest
+# replaces any run already waiting.
 concurrency:
   group: scenarios-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Decides whether a pull request touches desktop scenarios, iOS scenarios, or shared harness
-  # files (failing open to both on main pushes, dispatches, shared files, or errors). This keeps
-  # desktop-only scenario PRs from queueing the single-slot Mac Studio iOS runner.
+  # Decides which platforms run, whether desktop runs the thin PR suite or the full suite, and how
+  # many balanced Linux shards desktop needs. PRs and routine pushes never trigger macOS/iOS jobs.
   changes:
     name: Scenario changes
     runs-on: ubuntu-26.04
@@ -61,40 +77,93 @@ jobs:
     outputs:
       desktop: ${{ steps.detect.outputs.desktop }}
       ios: ${{ steps.detect.outputs.ios }}
+      suite: ${{ steps.detect.outputs.suite }}
+      desktop_shards: ${{ steps.detect.outputs.desktop_shards }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           sparse-checkout: |
-            .github/scripts/scenario-changes.cjs
-            scripts/scenarios/
+            /package.json
+            /scripts/package.json
+            /.github/scripts/scenario-changes.cjs
+            /scripts/scenario-shard.ts
+            /scripts/lib/scenario-selection.ts
+            /scripts/lib/scenario-shards.ts
+            /scripts/scenarios/
           sparse-checkout-cone-mode: false
 
-      - name: Classify changed scenario paths
+      - name: Classify changed scenario paths and shard plan
         id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          INPUT_SUITE: ${{ inputs.suite }}
+          INPUT_TARGET: ${{ inputs.target }}
         run: |
-          set -uo pipefail
-          if [[ "$EVENT_NAME" != pull_request ]]; then
-            node .github/scripts/scenario-changes.cjs --full | tee -a "$GITHUB_OUTPUT"
-            exit "${PIPESTATUS[0]}"
+          set -euo pipefail
+          paths_args=()
+          changed_file="$RUNNER_TEMP/changed-paths"
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            if git rev-parse --verify --quiet HEAD^1 >/dev/null && git diff --name-only --no-renames HEAD^1 HEAD > "$changed_file"; then
+              paths_args=(--paths "$changed_file")
+            else
+              echo "Could not diff pull request against HEAD^1. Failing open to Tier-1 desktop scenarios."
+            fi
+          elif [[ "$EVENT_NAME" == push ]]; then
+            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
+              && git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$BEFORE_SHA" 2>/dev/null \
+              && git diff --name-only --no-renames "$BEFORE_SHA" HEAD > "$changed_file"; then
+              paths_args=(--paths "$changed_file")
+            elif git rev-parse --verify --quiet HEAD^1 >/dev/null && git diff --name-only --no-renames HEAD^1 HEAD > "$changed_file"; then
+              paths_args=(--paths "$changed_file")
+            else
+              echo "Could not diff push against base commit. Failing open to Tier-1 desktop scenarios."
+            fi
           fi
-          if git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"; then
-            node .github/scripts/scenario-changes.cjs --paths "$RUNNER_TEMP/changed-paths" | tee -a "$GITHUB_OUTPUT"
-            exit "${PIPESTATUS[0]}"
+
+          plan_kv="$(node .github/scripts/scenario-changes.cjs \
+            --event "$EVENT_NAME" \
+            --suite "$INPUT_SUITE" \
+            --target "$INPUT_TARGET" \
+            "${paths_args[@]}")"
+          printf '%s\n' "$plan_kv" | tee -a "$GITHUB_OUTPUT"
+
+          desktop="$(awk -F= '$1=="desktop"{print $2}' <<< "$plan_kv")"
+          suite="$(awk -F= '$1=="suite"{print $2}' <<< "$plan_kv")"
+          if [[ "$desktop" != "false" ]]; then
+            shard_args=(--plan --suite "$suite")
+            if (( ${#paths_args[@]} > 0 )); then
+              shard_args+=(--changed-files "$changed_file")
+            fi
+            shard_plan="$(node scripts/scenario-shard.ts "${shard_args[@]}")"
+            echo "Desktop scenario plan: $shard_plan"
+            shards="$(jq -c '.shards' <<< "$shard_plan")"
+            echo "desktop_shards=$shards" | tee -a "$GITHUB_OUTPUT"
+            {
+              echo "### Desktop Scenario Plan"
+              echo ""
+              echo "- **Event:** \`$EVENT_NAME\`"
+              echo "- **Suite:** \`$suite\`"
+              echo "- **Selected scenarios:** \`$(jq -r '.selectedCount' <<< "$shard_plan")\` across \`$(jq -r '.shardCount' <<< "$shard_plan")\` shards"
+              if [[ "$suite" == "pr" ]]; then
+                echo "- **Breakdown:** \`$(jq -r '.tier1Count' <<< "$shard_plan")\` Tier 1 + \`$(jq -r '.changedCount' <<< "$shard_plan")\` PR-changed + \`$(jq -r '.areaMatchedCount' <<< "$shard_plan")\` area-matched (capped: \`$(jq -r '.cappedAreaCount' <<< "$shard_plan")\`)"
+                echo "- **Matched areas:** $(jq -r 'if (.matchedAreas | length) > 0 then (.matchedAreas | map("`" + . + "`") | join(", ")) else "none" end' <<< "$shard_plan")"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "desktop_shards=[1]" | tee -a "$GITHUB_OUTPUT"
           fi
-          echo "Could not diff against HEAD^1. Running both scenario suites."
-          node .github/scripts/scenario-changes.cjs --full | tee -a "$GITHUB_OUTPUT"
 
   # One stack serves a run's scenarios one after another, so the suite is split across runners
-  # instead: each shard starts its own app. Six shards keep full CI (13) + Scenarios (6) <= 19
-  # hosted jobs while preventing 30m timeouts as the scenario suite grows past 350 tests.
+  # instead: each shard starts its own app. PRs run the thin Tier-1 + impacted set across 3 Linux
+  # shards (~2-4m wall-clock); nightly/dispatch full runs and >90-scenario diffs scale to 6 shards
+  # while staying under the 20-job hosted runner cap.
   desktop:
     name: Desktop scenarios ${{ matrix.shard }}
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.desktop != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -104,12 +173,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.changes.outputs.desktop_shards || '[1,2,3]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # PR merge commit + base parent so changed scenarios run first in their shard.
+          # PR merge commit + base parent so changed scenarios select and run first in their shard.
           fetch-depth: 2
           sparse-checkout: |
             /*
@@ -173,27 +242,45 @@ jobs:
       - name: Allow Electron's sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # e2e's own --shard cuts the sorted list into equal counts, and one slice then held most
-      # of the slow scenarios. This one balances by the run times in shard-weights.json, and on
-      # PR runs prioritizes scenarios added or modified by the PR to run first via --changed-since.
+      # Balances the selected scenarios across shards by recorded run time (shard-weights.json),
+      # and on PR runs prioritizes scenarios added or modified by the PR to run first.
       - name: Run the desktop scenarios
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          SUITE: ${{ needs.changes.outputs.suite }}
         run: |
           changed_args=()
-          priority_args=()
+          selection_args=()
+          changed_file="$RUNNER_TEMP/changed-paths"
           if [[ "$EVENT_NAME" == pull_request ]] && git rev-parse --verify --quiet HEAD^1 >/dev/null && git merge-base HEAD^1 HEAD >/dev/null 2>&1; then
-            if git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"; then
-              priority_args=(--priority-files "$RUNNER_TEMP/changed-paths")
+            if git diff --name-only --no-renames HEAD^1 HEAD > "$changed_file"; then
+              selection_args=(--changed-files "$changed_file" --priority-files "$changed_file")
               changed_args=(--changed-since HEAD^1)
             fi
+          elif [[ "$EVENT_NAME" == push ]]; then
+            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
+              && git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$BEFORE_SHA" 2>/dev/null \
+              && git diff --name-only --no-renames "$BEFORE_SHA" HEAD > "$changed_file"; then
+              selection_args=(--changed-files "$changed_file" --priority-files "$changed_file")
+            elif git rev-parse --verify --quiet HEAD^1 >/dev/null && git diff --name-only --no-renames HEAD^1 HEAD > "$changed_file"; then
+              selection_args=(--changed-files "$changed_file" --priority-files "$changed_file")
+            fi
           fi
-          read -ra files < <(node scripts/scenario-shard.ts ${{ matrix.shard }}/${{ strategy.job-total }} "${priority_args[@]}")
+          read -ra files < <(node scripts/scenario-shard.ts ${{ matrix.shard }}/${{ strategy.job-total }} --suite "$SUITE" "${selection_args[@]}")
+          if (( ${#files[@]} == 0 )); then
+            echo "No desktop scenarios assigned to shard ${{ matrix.shard }}/${{ strategy.job-total }}."
+            exit 0
+          fi
+          echo "Running ${#files[@]} desktop scenarios on shard ${{ matrix.shard }}/${{ strategy.job-total }} (suite=$SUITE)."
           xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" vp run scenarios --target desktop "${changed_args[@]}" "${files[@]}"
 
       - name: Print the summary
         if: ${{ !cancelled() }}
-        run: cat scripts/.e2e/summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [[ -f scripts/.e2e/summary.md ]]; then
+            cat scripts/.e2e/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload traces and captures
         if: ${{ failure() }}
@@ -207,15 +294,13 @@ jobs:
             !scripts/.e2e/**/*.zip
           retention-days: 7
 
-  # Main and pull requests from this repository's branches run on the self-hosted runner on the
-  # maintainers' Mac Studio, which keeps the dev client, CocoaPods and Metro's cache between runs.
-  # A fork's pull request runs on a hosted runner: its code must never reach that machine, and
-  # the runner's job-started hook refuses it too.
+  # Nightly and manual pre-release iOS verification only — never runs on pull_request or routine
+  # pushes so PR CI stays 100% Linux and Mac Studio is not woken on every commit.
   ios:
     name: iOS scenarios
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
-    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ios != 'false' }}
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
     timeout-minutes: 90
     env:
       # The shared client cache needs a login this job does not have; actions/cache stands in on
@@ -225,7 +310,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # PR merge commit + base parent so changed iOS scenarios run first.
           fetch-depth: 2
           sparse-checkout: |
             /*
@@ -314,14 +398,7 @@ jobs:
           restore-keys: metro-ios-
 
       - name: Run the iOS scenarios
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          changed_args=()
-          if [[ "$EVENT_NAME" == pull_request ]] && git rev-parse --verify --quiet HEAD^1 >/dev/null && git merge-base HEAD^1 HEAD >/dev/null 2>&1; then
-            changed_args=(--changed-since HEAD^1)
-          fi
-          vp run scenarios --target ios "${changed_args[@]}"
+        run: vp run scenarios --target ios
 
       - name: Save Metro's cache
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && steps.metro_cache.outputs.cache-hit != 'true' }}
@@ -332,7 +409,10 @@ jobs:
 
       - name: Print the summary
         if: ${{ !cancelled() }}
-        run: cat scripts/.e2e/summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [[ -f scripts/.e2e/summary.md ]]; then
+            cat scripts/.e2e/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload traces and captures
         if: ${{ failure() }}

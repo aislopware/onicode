@@ -186,12 +186,12 @@ wait behind iOS. If the runner is offline its jobs wait in the queue; cancel the
 The repository is public, and code from a fork's pull request must never run there. The
 organization's runner group admits only this repository and `oni-browser-use`, but it cannot be
 pinned to workflows: GitHub accepts only refs that exist, never `refs/pull/<n>/merge`, so a
-restricted group would refuse every pull request run. The runner's job-started hook
-(`~/runner-hooks/job-started.sh` in the VM) is the check. Before any step runs it refuses every
-job but `release.yml` dispatched on `main` (here and in `oni-browser-use`), `ios-dev-client.yml`
-and `scenarios.yml` on `main`, and `scenarios.yml` on a pull request whose head is a branch of
-this repository. A workflow that
-starts using the runner needs an entry there.
+restricted group would refuse every pull request run. The runner's job-started hook (`~/runner-hooks/job-started.sh` in the VM) is the check. Before any
+step runs it refuses every job but `release.yml` dispatched on `main` (here and in
+`oni-browser-use`), and `ios-dev-client.yml` and `scenarios.yml` on `main` (nightly and manual
+dispatch; pull requests and routine pushes stay 100% Linux). `release.yml` also runs
+`apps/mobile/modules/*/tests/run-ios.sh` before building an iOS release. A workflow that starts
+using the runner needs an entry there.
 Locally, from `apps/mobile`, whose `eas.json` holds the profiles:
 
 ```sh

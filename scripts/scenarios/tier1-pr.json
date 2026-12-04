@@ -1,0 +1,58 @@
+{
+  "categories": {
+    "electron-shell": [
+      "scenarios/about-shows-version-and-reopens-welcome.e2e.ts",
+      "scenarios/appearance-reaches-the-native-shell.e2e.ts",
+      "scenarios/application-menu-opens-settings-and-zooms.e2e.ts",
+      "scenarios/missing-update-feed-is-explained.e2e.ts",
+      "scenarios/native-folder-picker-adds-a-project.e2e.ts",
+      "scenarios/rebound-shortcut-drives-its-command.e2e.ts",
+      "scenarios/turn-shows-in-sidebar-and-window-title.e2e.ts",
+      "scenarios/welcome-leads-to-a-first-project-and-turn.e2e.ts"
+    ],
+    "thread-lifecycle": [
+      "scenarios/archived-thread-returns-from-settings.e2e.ts",
+      "scenarios/deleted-thread-is-gone-after-confirming.e2e.ts",
+      "scenarios/fork-title-regenerates-from-inherited-history.e2e.ts",
+      "scenarios/pinned-thread-leads-the-sidebar.e2e.ts",
+      "scenarios/renamed-thread-keeps-its-new-title.e2e.ts",
+      "scenarios/settled-thread-returns-when-unsettled.e2e.ts",
+      "scenarios/snoozed-thread-wakes-from-its-shelf.e2e.ts"
+    ],
+    "turns-and-orchestration": [
+      "scenarios/answered-question-continues-the-turn.e2e.ts",
+      "scenarios/follow-up-continues-the-thread.e2e.ts",
+      "scenarios/queued-edit-uses-selected-model.e2e.ts",
+      "scenarios/replay-turn-streams.e2e.ts",
+      "scenarios/stopped-turn-can-be-continued.e2e.ts",
+      "scenarios/supervised-turn-waits-for-approval.e2e.ts",
+      "scenarios/thread-opens-by-link.e2e.ts"
+    ],
+    "git-and-checkpoints": [
+      "scenarios/branch-picker-sees-external-worktree.e2e.ts",
+      "scenarios/confirmed-push-keeps-its-branch.e2e.ts",
+      "scenarios/diff-context-menu-preserves-leading-space.e2e.ts",
+      "scenarios/partial-commit-keeps-excluded-staging.e2e.ts",
+      "scenarios/project-checkout-thread-rewinds-chat-only.e2e.ts",
+      "scenarios/worktree-thread-reverts-its-files.e2e.ts"
+    ],
+    "terminal": [
+      "scenarios/terminal-large-paste-reaches-program.e2e.ts",
+      "scenarios/terminal-runs-in-the-project-checkout.e2e.ts"
+    ],
+    "multi-environment": [
+      "scenarios/handoff-picks-project-on-linked-machine.e2e.ts",
+      "scenarios/remote-environment-runs-a-turn.e2e.ts"
+    ],
+    "workspace-surfaces": [
+      "scenarios/attachment-paste-survives-thread-switch.e2e.ts",
+      "scenarios/browser-panel-loads-a-page-in-a-webview.e2e.ts",
+      "scenarios/command-palette-runs-commands-and-opens-threads.e2e.ts",
+      "scenarios/files-panel-browses-and-previews.e2e.ts",
+      "scenarios/scheduled-task-runs-pauses-and-is-deleted.e2e.ts",
+      "scenarios/sidebar-search-opens-a-thread.e2e.ts",
+      "scenarios/voice-setup-keeps-connected-microphone.e2e.ts",
+      "scenarios/workflow-panel-toggle-keeps-selected-run.e2e.ts"
+    ]
+  }
+}
