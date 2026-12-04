@@ -6754,3 +6754,4 @@ c45cc63853	take	adapted onicode/no-unreasoned-state-sync, router:false comments,
 d76b2d7660	take	reused existing createdSession in claudeQueryLeftNoSession, added live-context guards in reuseLive/openQuery/firstInit preserving installedAtInit and background work checks, and kept openedOptions in test
 527abfe31e	take	applied 3 surgical deltas onto existing captureWatches/reactOnceCaptureGivesUp with RunExecutionService.checkpointCaptureEffectId, plus DROP TRIGGER IF EXISTS in scenario
 316f8edd9c	take	kept fflate, ControlOrMeta+p, ControlOrMeta+ArrowDown/ArrowRight, and cleanup-xlsx-scroll-hook try/finally
+9f5dc8d7ab	take	adapted scenario to ONICODE_TERMINAL_SHELL, reversible WebSocket.prototype.send hook in try/finally, and macOS Meta+a/Meta+Shift+C select-all/copy
