@@ -147,7 +147,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  oni_thread_search: McpToolAccess.reads((input) =>
+  oni_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
