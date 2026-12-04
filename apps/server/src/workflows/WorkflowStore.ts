@@ -964,6 +964,7 @@ export const make = Effect.gen(function* () {
         `,
       );
     }),
+    // Progress is cached by watchers. Once a step write commits, its notification must go out.
     stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
       const at = yield* now;
       const rows = yield* sql<{ attempts: number | bigint }>`
@@ -973,8 +974,11 @@ export const make = Effect.gen(function* () {
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
             started_at = excluded.started_at
         RETURNING attempts
-      `.pipe(Effect.orDie);
-      yield* PubSub.publish(changes, runId);
+      `.pipe(
+        Effect.orDie,
+        Effect.tap(() => PubSub.publish(changes, runId)),
+        Effect.uninterruptible,
+      );
       return Number(rows[0]?.attempts ?? 1);
     }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
@@ -998,7 +1002,7 @@ export const make = Effect.gen(function* () {
               : Effect.void,
           ),
         ),
-      );
+      ).pipe(Effect.uninterruptible);
     }),
     waitOpened: Effect.fn("WorkflowStore.waitOpened")(function* (wait) {
       const at = yield* now;
@@ -1263,7 +1267,8 @@ export const make = Effect.gen(function* () {
             turn.turnId ?? null,
           ]),
         );
-        const closed = yield* sql`
+        // A stop that did not get through is asked again; only a step it ends tells the watchers.
+        yield* sql`
           UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
           WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
             AND (
@@ -1277,9 +1282,13 @@ export const make = Effect.gen(function* () {
               ))
             )
           RETURNING name
-        `.pipe(Effect.orDie);
-        // A stop that did not get through is asked again; only a step it ends tells the watchers.
-        if (closed.length > 0) yield* PubSub.publish(changes, runId);
+        `.pipe(
+          Effect.orDie,
+          Effect.tap((closed) =>
+            closed.length > 0 ? PubSub.publish(changes, runId) : Effect.void,
+          ),
+          Effect.uninterruptible,
+        );
       },
     ),
     cancelStopReady: Effect.fn("WorkflowStore.cancelStopReady")(function* (runId) {

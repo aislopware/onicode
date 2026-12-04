@@ -6767,3 +6767,4 @@ b77fb7ebac	take	renumbered migration 128->140 with COALESCE(restart/usageLimit/m
 419d9aae29	take	Adopted armMode in onPointerEnter and onClick while preserving Onicode's if (event.buttons === 0) mid-press guard, ~/icons, border-border, and data-markdown-details-panel.
 97163606c5	take	Preserved font-oni-bold in UsageRouteScreen.tsx; adapted iOS scenario to APP_ID/SCHEME/MOBILE_ONI_HOME with nested try/finally restoring English language, removing temporary pi provider, and deleting pi-history.
 456816fea9	take	Kept Onicode's identity-preserving useProjectIconFallbacksByKey across all 7 web/mobile UI files; exported memberIconFallbacks (with archivedAt constraint) and wired group.representative first inside projectIconFallbacksByKey.
+266e191b8b	take	Imported only WorkflowRunProgress in WorkflowEngine.ts; kept Onicode's single UPDATE...RETURNING query in WorkflowStore.ts stepsCancelled wrapped with Effect.tap + Effect.uninterruptible.
