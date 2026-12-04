@@ -6701,3 +6701,4 @@ b9815442ff	take	fix(web): preserve bold at the start of italic text in composer 
 3b1d9c1adf	take	fix(web): scrolled spreadsheet header dividers no longer bleed into the select-all corner (#48806)
 95d0195689	take	fix(web): PR diff line links scroll to files further down a long diff (#48807)
 8f7a62b8ab	take	preserved definedKeys === null || in extractFootnoteRefs, adapted held rewind + containedFootnotesSkipped, and kept Onicode abrupt-comment refs in test expectation
+059360828d	take	kept Onicode ExternalLauncher without launchBrowser
