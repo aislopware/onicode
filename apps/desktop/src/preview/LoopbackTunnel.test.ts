@@ -918,6 +918,20 @@ it.effect("on darwin runs one owner lookup at a time, shared by the clients that
   }),
 );
 
+/** Holds 127.0.0.1:`port` when it is free; does nothing when something already has it. */
+const holdIpv4Port = (port: number) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<NodeNet.Server>((resolve) => {
+          const server = NodeNet.createServer();
+          server.once("error", () => resolve(server));
+          server.listen(port, "127.0.0.1", () => resolve(server));
+        }),
+    ),
+    closeServer,
+  );
+
 it.effect.each(
   [
     { case: "an IPv4 server", host: "127.0.0.1" },
@@ -931,6 +945,9 @@ it.effect.each(
 )("moves a forward to a free port when $case takes its own here", ({ host }) =>
   Effect.gen(function* () {
     const decoy = yield* listenDecoy(host);
+    // A ::1 port is free again on 127.0.0.1, and the endpoint taking it would make the forward
+    // dial the endpoint itself. Holding it keeps the endpoint off it.
+    yield* holdIpv4Port(addressPort(decoy.server));
     const endpoint = yield* listenEndpoint();
     const remotePort = addressPort(decoy.server);
     const { tunnel } = yield* makeTunnel(
