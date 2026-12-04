@@ -2327,6 +2327,83 @@ describe("providerMaintenanceRunner", () => {
       }),
   );
 
+  it.effect(
+    "clears removed sibling state before cancelling when interrupted during a retarget",
+    () =>
+      Effect.gen(function* () {
+        const CODEX_WORK = ProviderInstanceId.make("codex_work");
+        const clearingRemoved = yield* Deferred.make<void>();
+        const allowClearRemoved = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make(() => Effect.die("spawner should not run"));
+
+        yield* Effect.gen(function* () {
+          const { registry } = yield* makeRegistry(
+            [
+              { ...baseProvider, version: "0.9.0" },
+              { ...baseProvider, instanceId: CODEX_WORK, version: "0.9.0" },
+            ],
+            { installedVersionAfterUpdate: "1.0.0" },
+          );
+          const updater = yield* makeTestRunner({
+            ...registry,
+            setProviderMaintenanceActionState: (input) =>
+              input.state === null && input.instanceIds.includes(CODEX_WORK)
+                ? Deferred.succeed(clearingRemoved, undefined).pipe(
+                    Effect.andThen(Deferred.await(allowClearRemoved)),
+                    Effect.andThen(registry.setProviderMaintenanceActionState(input)),
+                  )
+                : registry.setProviderMaintenanceActionState(input),
+            getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider, options) =>
+              Effect.succeed(
+                makeProviderMaintenanceCapabilities({
+                  provider,
+                  packageName: "@openai/codex",
+                  // Both instances initially share "brew"; fresh resolution moves CODEX_INSTANCE_ID
+                  // to "/opt/homebrew/bin/brew", dropping CODEX_WORK as an idle removed sibling.
+                  updateExecutable:
+                    options?.fresh && instanceId === CODEX_INSTANCE_ID
+                      ? "/opt/homebrew/bin/brew"
+                      : "brew",
+                  updateArgs: ["upgrade", "--cask", "codex"],
+                  updateLockKey: "homebrew-retarget-cancel",
+                }),
+              ),
+          });
+
+          const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+          yield* Deferred.await(clearingRemoved);
+
+          const cancel = yield* updater
+            .cancelProviderUpdate({ provider: CODEX_DRIVER })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Deferred.succeed(allowClearRemoved, undefined);
+
+          const [cancelled, answered] = yield* Effect.all([Fiber.join(cancel), Fiber.join(update)]);
+          for (const { providers } of [cancelled, answered]) {
+            const primaryState = providers.find(
+              (entry) => entry.instanceId === CODEX_INSTANCE_ID,
+            )?.updateState;
+            const removedState = providers.find(
+              (entry) => entry.instanceId === CODEX_WORK,
+            )?.updateState;
+            assert.deepStrictEqual(
+              [primaryState?.status, primaryState?.message],
+              ["failed", "Update cancelled."],
+            );
+            assert.strictEqual(removedState, undefined);
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerNonWindowsPlatform,
+              layerLatestVersionHttpClient("1.0.0"),
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ),
+        );
+      }),
+  );
+
   it.effect("cancelling an update while its final state is written keeps the finished state", () =>
     Effect.gen(function* () {
       const kills: Array<string> = [];

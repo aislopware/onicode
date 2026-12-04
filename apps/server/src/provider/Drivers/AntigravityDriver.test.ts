@@ -224,6 +224,28 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ? Stream.fromIterable(installSteps)
         : SubscriptionRef.changes(installState)),
     start: Effect.succeed(installSteps[0] ?? options.installState ?? noManagedRuntime),
+    acquireInstall: Effect.gen(function* () {
+      const before = yield* SubscriptionRef.get(installState);
+      const started = installSteps[0] ?? options.installState ?? noManagedRuntime;
+      const beforeRunning =
+        before.phase === "downloading" ||
+        before.phase === "extracting" ||
+        before.phase === "verifying";
+      const owned =
+        started.operationId !== null &&
+        (!beforeRunning || before.operationId !== started.operationId);
+      if (owned && started.operationId !== null) {
+        const operationId = started.operationId;
+        yield* Effect.addFinalizer((exit) =>
+          Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)
+            ? Effect.sync(() => {
+                cancelledOperations.push(operationId);
+              })
+            : Effect.void,
+        );
+      }
+      return started;
+    }),
     cancel: (operationId) =>
       Effect.sync(() => {
         cancelledOperations.push(operationId);

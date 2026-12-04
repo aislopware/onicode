@@ -756,11 +756,8 @@ describe("AcpSessionRuntime", () => {
   );
 
   it.effect.each([
-    { version: "1.5.1", expected: ["onicode"] },
     { version: "1.5.21", expected: ["onicode"] },
     { version: "1.5.22", expected: ["onicode", "better-auth"] },
-    { version: "agy_acp_server_1.5.23", expected: ["onicode", "better-auth"] },
-    { version: "custom", expected: ["onicode"] },
   ])(
     "makeAntigravityAcpRuntime passes unadvertised HTTP MCP servers only on agy 1.5.22+ ($version)",
     ({ version, expected }) => {

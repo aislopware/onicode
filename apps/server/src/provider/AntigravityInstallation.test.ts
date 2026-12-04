@@ -1800,4 +1800,112 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect((yield* afterSweep.installation.state).canRemove).toBe(false);
       }),
   );
+
+  it.effect(
+    "acquireInstall cancels owned installs even when interrupted mid-start, and never cancels a concurrent start",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+
+        // Scenario 1: interrupting during the release manifest check aborts without starting an install.
+        const manifestEntered = yield* Deferred.make<void>();
+        const neverManifest = yield* Deferred.make<void>();
+        const duringRefresh = yield* makeHarness({
+          native: true,
+          beforeManifest: Deferred.succeed(manifestEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(neverManifest)),
+          ),
+        });
+        const refreshFiber = yield* Effect.scoped(
+          duringRefresh.installation.acquireInstall.pipe(Effect.andThen(Effect.never)),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(manifestEntered);
+        yield* Fiber.interrupt(refreshFiber);
+        expect((yield* duringRefresh.installation.state).phase).toBe("idle");
+
+        // Scenario 2: interrupting while startUnderGate is inside its uninterruptible section
+        // still cancels the spawned install once gate releases (zero leak, zero deadlock).
+        const insideStartGate = yield* Deferred.make<void>();
+        const allowStartGate = yield* Deferred.make<void>();
+        let gateHookArmed = false;
+        let gateHookFired = false;
+        const pausedFs = FileSystem.FileSystem.of({
+          ...fs,
+          exists: (targetPath) => {
+            if (gateHookArmed && !gateHookFired && targetPath.endsWith("active.json")) {
+              gateHookFired = true;
+              return Deferred.succeed(insideStartGate, undefined).pipe(
+                Effect.andThen(Deferred.await(allowStartGate)),
+                Effect.andThen(fs.exists(targetPath)),
+              );
+            }
+            return fs.exists(targetPath);
+          },
+        });
+        const midStart = yield* makeHarness({
+          native: true,
+          fileSystem: pausedFs,
+          body: Stream.never,
+        });
+        gateHookArmed = true;
+        const midStartFiber = yield* Effect.scoped(
+          midStart.installation.acquireInstall.pipe(Effect.andThen(Effect.never)),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(insideStartGate);
+        const interruptMidStart = yield* Fiber.interrupt(midStartFiber).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(allowStartGate, undefined);
+        yield* Fiber.join(interruptMidStart);
+        expect((yield* terminalState(midStart.installation)).phase).toBe("cancelled");
+        // Gate must be released after cancel so subsequent state/cancel operations do not deadlock.
+        expect((yield* midStart.installation.state).phase).toBe("cancelled");
+
+        // Scenario 3 (TOCTOU): another install starts via `installation.start` while
+        // `acquireInstall`'s release manifest fetch is in flight; interrupting `acquireInstall`
+        // must not cancel that unrelated install.
+        const firstManifestEntered = yield* Deferred.make<void>();
+        const allowFirstManifest = yield* Deferred.make<void>();
+        const allowDownload = yield* Deferred.make<void>();
+        const joinedState = yield* Deferred.make<string | null>();
+        let manifestCalls = 0;
+        const racing = yield* makeHarness({
+          native: true,
+          beforeManifest: Effect.suspend(() => {
+            manifestCalls += 1;
+            if (manifestCalls === 1) {
+              return Deferred.succeed(firstManifestEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(allowFirstManifest)),
+              );
+            }
+            return Effect.void;
+          }),
+          body: Stream.fromEffect(
+            Deferred.await(allowDownload).pipe(Effect.as(new Uint8Array(completeArchive))),
+          ),
+        });
+        const acquireFiber = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* racing.installation.acquireInstall;
+            yield* Deferred.succeed(joinedState, started.operationId);
+            return yield* Effect.never;
+          }),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(firstManifestEntered);
+
+        const userStarted = yield* racing.installation.start;
+        expect(userStarted.phase).toBe("downloading");
+        yield* Deferred.succeed(allowFirstManifest, undefined);
+        expect(yield* Deferred.await(joinedState)).toBe(userStarted.operationId);
+
+        yield* Fiber.interrupt(acquireFiber);
+        const afterInterrupt = yield* racing.installation.state;
+        expect(afterInterrupt.operationId).toBe(userStarted.operationId);
+        expect(afterInterrupt.phase).toBe("downloading");
+
+        yield* Deferred.succeed(allowDownload, undefined);
+        expect((yield* terminalState(racing.installation)).phase).toBe("succeeded");
+        yield* Deferred.await(racing.stagingReleased);
+      }),
+  );
 });

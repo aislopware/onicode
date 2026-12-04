@@ -6974,10 +6974,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? yield* readConfigValue(input.cwd, "core.ignorecase").pipe(
             Effect.map((value) => {
               const normalized = value?.toLowerCase();
-              return (
+              if (
                 normalized === "true" ||
-                (normalized !== "false" && (hostPlatform === "darwin" || hostPlatform === "win32"))
-              );
+                normalized === "1" ||
+                normalized === "yes" ||
+                normalized === "on"
+              ) {
+                return true;
+              }
+              if (
+                normalized === "false" ||
+                normalized === "0" ||
+                normalized === "no" ||
+                normalized === "off"
+              ) {
+                return false;
+              }
+              return hostPlatform === "darwin" || hostPlatform === "win32";
             }),
             Effect.orElseSucceed(() => hostPlatform === "darwin" || hostPlatform === "win32"),
           )
