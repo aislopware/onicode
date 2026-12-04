@@ -6444,3 +6444,4 @@ ddc72ec5c9	take	wired modelCatalogSwitchedByOptions into unified OrchestratorMcp
 29840822c2	take	fix(client-runtime): do not start shell comments inside parameter expansions in command labels (#48048)
 b1091276d1	take	fix(web): hide the empty Turn submenu in the Diff scope menu before any turn completes (#48056)
 bffe728df3	take	added finally cleanup for thread search combobox in scenario for chained desktop runs
+751e6d7ca8	take	passed Onicode base + skipAccents args to isWordStart in makeWordEndCheck and added finally cleanup for thread search combobox in scenario
