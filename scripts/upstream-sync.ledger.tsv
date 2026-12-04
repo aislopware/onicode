@@ -6709,3 +6709,4 @@ ec5b28fd0b	take	kept terminalIdsClaimedByPanel, dropTerminals, and isPullRequest
 2e2a8fcd6b	take	clean port on top of #1011; verified oni-stray-core-worktree- prefix
 751a04bd48	take	kept ~/icons TriangleAlertIcon and locale/.toLocaleString(locale) in PullRequestBaseBranch.tsx
 fe8e4762af	take	wrapped wasm browser.route + holdRenderer in try/finally unroute + releaseRenderer in terminal-closed-while-loading-leaves-panel.e2e.ts
+6fedd4f194	take	fix(server): reject invalid script IDs when creating a project (#48816)
