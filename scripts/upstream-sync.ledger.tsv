@@ -6688,3 +6688,4 @@ af548589be	take	adapted ignored-file-search-reaches-large-inventory scenario to 
 5d9b0c0f76	take	fix(client-runtime): stop loading earlier history at a lone human steer (#48720)
 22c0bc1799	take	preserved Onicode CODE_PAGES, ignoreBOM: true, and 2-arg streaming decode(input, options) in makeRtfDecoder
 faa1e25734	take	adapted Sidebar.wokeRow.browser.test.tsx with Onicode primary/target mock and router:false comment
+29c3370bb0	take	resolved import conflict and provided SharedCheckoutGuard mock in GitWorkflowService.test.ts; verified oni-* temp prefixes
