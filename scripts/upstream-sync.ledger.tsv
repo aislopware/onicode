@@ -6540,3 +6540,4 @@ ba8bd2476d	take	kept Onicode locale param on formatSamplingStatus alongside form
 23cddb531e	take	added finally restoring/removing pi provider and pi-history dirs in usage scenario
 a94df7ee91	take	fix(web): settings search finds Version Control by its Japanese section title (#48413)
 314aa326d7	take	fix(web): find French keybindings and custom source badges with decomposed accents (#48415)
+98fd43f78b	take	fix(web): clicking the color picker saturation/brightness plane keeps focus for arrow-key fine-tuning (#48372)
