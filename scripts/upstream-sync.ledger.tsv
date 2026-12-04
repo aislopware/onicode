@@ -6757,3 +6757,4 @@ d76b2d7660	take	reused existing createdSession in claudeQueryLeftNoSession, adde
 9f5dc8d7ab	take	adapted scenario to ONICODE_TERMINAL_SHELL, reversible WebSocket.prototype.send hook in try/finally, and macOS Meta+a/Meta+Shift+C select-all/copy
 26f685ef4e	take	unified lastReportTimes and childAtWorkSinceReport preserving Onicode reportedChildId/wakesConversation/hasUnreadWakingInboxMessage, plus Onicode branding
 27972f4bae	take	clean port with scenario branding (@onicode/contracts, ONICODE_HOME, ./onicode.ts)
+10342ef269	take	skipped redundant Orchestrator.ts cancelUnsettledEffects hunk already on main; wired ThreadCommandExecutor deletion check in ProviderSessionManager + layers/tests
