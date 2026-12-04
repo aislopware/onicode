@@ -122,8 +122,17 @@ test(
         .getByText("Couldn't load pull requests", { exact: true })
         .first()
         .waitFor({ timeout: 60_000 });
-      await screen.getByLabel("Pull requests, switch list").tap();
-      await screen.getByRole("button", "Issues").tap();
+      const switchList = screen.getByLabel("Pull requests, switch list");
+      const issuesOption = screen.getByRole("button", "Issues");
+      await switchList.tap();
+      // iOS can drop the first tap on the header switcher while the error state finishes settling.
+      await issuesOption.waitFor({ timeout: 10_000 }).catch(async () => {
+        if (!(await issuesOption.isVisible())) {
+          await switchList.tap({ timeout: 10_000 }).catch(() => {});
+        }
+        await issuesOption.waitFor({ timeout: 15_000 });
+      });
+      await issuesOption.tap();
       await screen.getByRole("button", /Release check 60,/).waitFor({ timeout: 60_000 });
 
       const lastOfFirstPage = screen.getByRole("button", /Release check 11,/);
