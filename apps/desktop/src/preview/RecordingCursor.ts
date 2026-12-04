@@ -10,6 +10,7 @@ import {
   type RecordingInputOptions,
   type RecordingKeyPress,
 } from "./RecordingInput.ts";
+import { createSvg } from "./SvgIcon.ts";
 
 // Modal dialogs, popovers and fullscreen elements paint above any z-index, so the cursors live in
 // the top layer as manual popovers and move back to its front whenever the page adds to it.
@@ -41,14 +42,51 @@ export function installRecordingCursor(
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-onicode-recording-cursor", "");
   cursor.popover = "manual";
-  cursor.innerHTML =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="24" viewBox="0 0 16 24"><path d="M1 1v18l4-4 4 8 3-1.5-4-8H15Z" fill="black" stroke="white" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  cursor.appendChild(
+    createSvg(document, [
+      "svg",
+      { width: "16", height: "24", viewBox: "0 0 16 24" },
+      [
+        [
+          "path",
+          {
+            d: "M1 1v18l4-4 4 8 3-1.5-4-8H15Z",
+            fill: "black",
+            stroke: "white",
+            "stroke-width": "1.5",
+            "stroke-linejoin": "round",
+          },
+        ],
+      ],
+    ]),
+  );
   const agentCursor = document.createElement("div");
   agentCursor.setAttribute("aria-hidden", "true");
   agentCursor.setAttribute("data-onicode-recording-agent-cursor", "");
   agentCursor.popover = "manual";
-  agentCursor.innerHTML =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="var(--recording-cursor-background,white)" stroke="var(--recording-cursor-primary,#2563eb)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
+  agentCursor.appendChild(
+    createSvg(document, [
+      "svg",
+      {
+        width: "20",
+        height: "20",
+        viewBox: "0 0 24 24",
+        fill: "var(--recording-cursor-background,white)",
+        stroke: "var(--recording-cursor-primary,#2563eb)",
+        "stroke-width": "2",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      },
+      [
+        [
+          "path",
+          {
+            d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+          },
+        ],
+      ],
+    ]),
+  );
   document.documentElement.append(cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {

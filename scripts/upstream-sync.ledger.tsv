@@ -6563,3 +6563,4 @@ cc050e021a	take	integrated CONTAINER_MARKERS/readContainedFootnotes into Onicode
 b361513bf7	take	fix(web): a successful autosave clears the file's earlier save error (#48462) (adapted scenario: ControlOrMeta+p and cwd-scoped WS hook cleanup)
 49cf444a1b	take	fix(scripts): traced client metrics runs no longer crash on unmapped frames (#48495)
 0ba1418323	take	fix(server): a large footnote no longer erases a DOCX attachment's body text (#48479)
+6035509917	take	fix(desktop): browser annotations work on pages that require Trusted Types (#47731) (kept Onicode adoptedStyleSheets in RecordingCursor.ts and both PickPreload tests)
