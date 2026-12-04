@@ -988,7 +988,7 @@ export const make = Effect.gen(function* () {
           },
         };
       }
-      const download = yield* downloadAvailableUpdate(true, lost, retainedVersion);
+      const download = yield* downloadAvailableUpdate(true, lost, lost.version);
       if (!download.completed) {
         return {
           accepted: download.accepted,
