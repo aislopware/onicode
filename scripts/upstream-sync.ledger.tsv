@@ -6434,3 +6434,4 @@ e8821f84d9	take	fix(shared): keep attached context when a code fence is still op
 f3de72d8ff	take	fix(client-runtime): select Me in the PR author menu for typed author:@me (#47945)
 191c2a342e	take	adapted: kept Onicode base-character isWordStart without unused continuesWord, added finally search reset to quoted-thread-search-excludes-longer-hindi-title.e2e.ts
 6b12843cbe	take	fix(web): Restore device defaults also resets font smoothing (#47970)
+0b309b121e	take	adapted: kept Onicode base-character isWordStart with skipAccents and added finally search reset to quoted-thread-search-finds-decomposed-acronym-title.e2e.ts
