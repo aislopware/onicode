@@ -6656,3 +6656,4 @@ ea19959cb0	take	fix(web): compressed images with maximum-length names can be sen
 7ad756c5ca	take	preserved Onicode isCodexFinalAnswerItem, replaceAppNotes/additionalContext, rejectIfRetired, and withAppServerDeadline while integrating clientUserMessageId and pendingSteers tracking; updated capacity-keep-steered-notes replay fixture
 1e53e4255a	take	preserved watchStarting in ThreadPullRequestsPanel.tsx; verified aislopware/onicode fixture URL
 966d23455c	take	omitted stripped installRelayTelemetryEnabled import in window.test.ts
+5c9b36d97d	take	preserved Onicode withOwedDelegateHolds wrapper in derivePendingBackgroundWork fallback
