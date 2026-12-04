@@ -6495,3 +6495,4 @@ bf0694e4c4	take	kept Onicode's Intl.Segmenter String.ts (already keeps all 6 Uni
 2f38dc4db8	take	adapted: kept Onicode's fflate over JSZip in AttachmentFilePreview.browser.test.tsx and centered empty-state classes in OfficeViewer.tsx
 420a68070b	take	adapted: applied Simplified Chinese zh.json label updates strictly to keys present in Onicode catalogs
 6525758c29	take	fix(web): show copyable error details in aligned device source rows (#48002)
+a1ed7da864	take	adapted: preserved typographic ellipsis in selectedPatchLoadingLabel and border-border bg-muted styling in DiffPanel.tsx
