@@ -12,6 +12,7 @@ import {
   projectIconFallbacksByKey,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
+  resolveProjectDisplayTitle,
   resolveScratchProjectScopeKey,
   sortProjectsByGroupOrder,
   type ProjectGroupingSettings,
@@ -706,5 +707,94 @@ describe("memberIconFallbacks", () => {
     const members = [web, server, root, remoteRoot];
     expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
     expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
+  });
+});
+
+describe("resolveProjectDisplayTitle", () => {
+  it("uses a group's single rename for a later-joined checkout while preserving subfolders and single-member groups", () => {
+    const remote = EnvironmentId.make("remote");
+    const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
+      makeProject(id, root, {
+        title: "onicode",
+        repositoryIdentity: { ...repositoryIdentity, rootPath: root },
+        ...overrides,
+      });
+    const renamed = checkout("renamed", "/work/onicode", {
+      title: "Onicode",
+      hasCustomTitle: true,
+    });
+    const otherRename = checkout("other-rename", "/work/onicode-other", {
+      title: "Other",
+      hasCustomTitle: true,
+    });
+    const joined = checkout("joined", "/remote/onicode", { environmentId: remote });
+    const renamedSubfolder = makeProject("web", "/remote/onicode/apps/web", {
+      environmentId: remote,
+      title: "Web",
+      hasCustomTitle: true,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/onicode" },
+    });
+    const joinedSubfolder = makeProject("web", "/work/onicode/apps/web", {
+      title: "web",
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/onicode" },
+    });
+
+    expect(resolveProjectDisplayTitle(joined, [renamed, joined], settings("repository"))).toBe(
+      "Onicode",
+    );
+    expect(
+      resolveProjectDisplayTitle(
+        joinedSubfolder,
+        [renamedSubfolder, joinedSubfolder],
+        settings("repository_path"),
+      ),
+    ).toBe("Web");
+    const unrenamed = checkout("unrenamed", "/work/alt-folder", { title: "alt-folder" });
+    expect(resolveProjectDisplayTitle(joined, [unrenamed, joined], settings("repository"))).toBe(
+      "onicode",
+    );
+    const identitylessSubfolder = makeProject("web-newer", "/work/onicode/apps/web", {
+      title: "web",
+      repositoryIdentity: null,
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    });
+    expect(
+      resolveProjectDisplayTitle(
+        identitylessSubfolder,
+        [renamed, joinedSubfolder, identitylessSubfolder],
+        settings("repository"),
+      ),
+    ).toBe("web");
+    const identitylessRenamedSubfolder = makeProject(
+      "web-renamed-newer",
+      "/remote/onicode/apps/web",
+      {
+        environmentId: remote,
+        title: "Web",
+        hasCustomTitle: true,
+        repositoryIdentity: null,
+        updatedAt: "2026-07-02T00:00:00.000Z",
+      },
+    );
+    const subfolderRenameGroupProjects = [joined, renamedSubfolder, identitylessRenamedSubfolder];
+    expect(
+      resolveProjectDisplayTitle(joined, subfolderRenameGroupProjects, settings("repository")),
+    ).toBe("onicode");
+    expect(
+      buildProjectGroups({
+        projects: subfolderRenameGroupProjects,
+        settings: settings("repository"),
+      })[0]?.label,
+    ).toBe("Onicode");
+    const staleDuplicate = checkout("stale", "/work/onicode", {
+      title: "onicode",
+      updatedAt: "2025-12-31T00:00:00.000Z",
+    });
+    expect(
+      resolveProjectDisplayTitle(staleDuplicate, [staleDuplicate, renamed], settings("separate")),
+    ).toBe("onicode");
+    expect(
+      resolveProjectDisplayTitle(joined, [renamed, otherRename, joined], settings("repository")),
+    ).toBe("onicode");
   });
 });
