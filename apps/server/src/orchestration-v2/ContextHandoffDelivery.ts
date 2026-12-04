@@ -17,6 +17,10 @@ import {
   selectHistory,
 } from "@onicode/provider-core/server/handoffBudget";
 
+// agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
+const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
+const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
+
 type CommandMessage = {
   readonly role: string;
   readonly text: string;
@@ -170,11 +174,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         if (seen.has(message.itemId)) return false;
         seen.add(message.itemId);
         return true;
-      });
-    const oldContext = pending
-      .filter((handoff) => handoff.history === undefined)
-      .map((handoff) => handoff.summaryText)
-      .join("\n\n");
+      })
+      .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+    const oldContext = quoteSlashCommands(
+      pending
+        .filter((handoff) => handoff.history === undefined)
+        .map((handoff) => handoff.summaryText)
+        .join("\n\n"),
+    );
     const fullCoverage =
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
