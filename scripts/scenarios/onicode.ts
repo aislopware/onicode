@@ -102,6 +102,10 @@ const decodeRuntimeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ origin: Schema.String, startedAt: Schema.String })),
 );
 
+const decodeDiskRuntimeMode = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ defaultRuntimeMode: Schema.optional(Schema.String) })),
+);
+
 const McpToolResult = Schema.Struct({
   isError: Schema.optional(Schema.Boolean),
   structuredContent: Schema.optional(Schema.Unknown),
@@ -538,42 +542,82 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
         const rpc = yield* connectRpc(origin, token).pipe(
           Effect.mapError((cause) => new ScenarioError({ message: `rpc connect: ${cause}` })),
         );
-        // On a cold server, wait for `devReplay` discovery before testing `model: "default"`, so
-        // `oni_thread_launch` rejects it with the advertised-models error instead of starting it.
-        if (model === "default") {
+        // Scenarios sometimes write `defaultRuntimeMode` directly to `userdata/settings.json`
+        // right before calling `onicode.thread()`. Wait for the server's file watcher to apply it
+        // (and for `devReplay` discovery when probing `model: "default"` on a cold server).
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const diskRuntimeMode = yield* fs
+          .readFileString(path.join(home, "userdata", "settings.json"))
+          .pipe(
+            Effect.map((raw) =>
+              Option.flatMap(decodeDiskRuntimeMode(raw), (parsed) =>
+                Option.fromNullishOr(parsed.defaultRuntimeMode),
+              ),
+            ),
+            Effect.orElseSucceed((): Option.Option<string> => Option.none()),
+          );
+        if (Option.isSome(diskRuntimeMode) || model === "default") {
           const config = yield* rpc["server.getConfig"]({}).pipe(
             Effect.mapError(
               (cause) => new ScenarioError({ message: `server.getConfig: ${cause}` }),
             ),
           );
+          const expectedMode = Option.getOrUndefined(diskRuntimeMode);
+          const needsModeSync =
+            expectedMode !== undefined && config.settings.defaultRuntimeMode !== expectedMode;
           const devReplay = config.providers.find(
             (provider) => provider.instanceId === "devReplay",
           );
-          if (devReplay !== undefined && devReplay.models.length === 0) {
+          const needsModelSync =
+            model === "default" && devReplay !== undefined && devReplay.models.length === 0;
+          if (needsModeSync || needsModelSync) {
+            let modeReady = !needsModeSync;
+            let modelsReady = !needsModelSync;
             yield* rpc.subscribeServerConfig({ omitKeybindings: true }).pipe(
-              Stream.map((event): ReadonlyArray<{ readonly slug: string }> | undefined => {
+              Stream.filter((event) => {
                 if (event.type === "snapshot") {
-                  return event.config.providers.find(
+                  if (
+                    expectedMode !== undefined &&
+                    event.config.settings.defaultRuntimeMode === expectedMode
+                  ) {
+                    modeReady = true;
+                  }
+                  const snapshotReplay = event.config.providers.find(
                     (provider) => provider.instanceId === "devReplay",
-                  )?.models;
-                }
-                if (event.type === "providerStatuses") {
-                  return event.payload.providers.find(
+                  );
+                  if (snapshotReplay !== undefined && snapshotReplay.models.length > 0) {
+                    modelsReady = true;
+                  }
+                } else if (event.type === "settingsUpdated") {
+                  if (
+                    expectedMode !== undefined &&
+                    event.payload.settings.defaultRuntimeMode === expectedMode
+                  ) {
+                    modeReady = true;
+                  }
+                } else if (event.type === "providerStatuses") {
+                  const updatedReplay = event.payload.providers.find(
                     (provider) => provider.instanceId === "devReplay",
-                  )?.models;
-                }
-                if (event.type === "providerStatusDeltas") {
+                  );
+                  if (updatedReplay !== undefined && updatedReplay.models.length > 0) {
+                    modelsReady = true;
+                  }
+                } else if (event.type === "providerStatusDeltas") {
                   const entry = event.payload.providers.find(
                     (provider) => provider.instanceId === "devReplay",
                   );
-                  return entry !== undefined && "models" in entry ? entry.models : undefined;
+                  if (
+                    entry !== undefined &&
+                    "models" in entry &&
+                    entry.models !== undefined &&
+                    entry.models.length > 0
+                  ) {
+                    modelsReady = true;
+                  }
                 }
-                return undefined;
+                return modeReady && modelsReady;
               }),
-              Stream.filter(
-                (models): models is ReadonlyArray<{ readonly slug: string }> =>
-                  models !== undefined && models.length > 0,
-              ),
               Stream.runHead,
               Effect.timeoutOption("5 seconds"),
               Effect.mapError(
