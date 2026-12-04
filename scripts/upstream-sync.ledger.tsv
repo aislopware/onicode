@@ -6818,3 +6818,4 @@ da4eae1e64	take	Port diskImage.ts/.test.ts and both binary .dmg fixtures verbati
 b46456401b	take	Preserve Onicode threadModel step enrichment in WorkflowEngine.ts get(), detailCut import + onicode/workflows/WorkflowStore + stepsCancelled single-UPDATE in WorkflowStore.ts, legacy subscribed test in Workflows.test.ts, ~/icons + onicode/no-unreasoned-state-sync in WorkflowInbox.tsx, and @onicode/* imports
 5fefe64ccb	take	fix(contracts): managed policy Codex launch arguments keep a trailing escaped space (#49076)
 91db08de08	take	Rewrite t3_* MCP tool names to oni_* in PeerLinkRequests.ts and orchestration.ndjson (only upstream issue attribution pingdotgg/t3code#49066 kept in source metadata)
+cb953d521f	take	Keep ComposerCommandMenu.tsx untouched (Onicode already uses shared ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); port ComposerCommandMenu.browser.test.tsx regression test with longItems
