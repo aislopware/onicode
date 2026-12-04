@@ -3,6 +3,7 @@ import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@onicode/c
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";
+import { ENVIRONMENT_LABEL } from "./start-app.ts";
 
 declare global {
   interface Window {
@@ -108,8 +109,10 @@ test(
     await voice.tap();
     const destination = screen.getByRole("combobox", "Transcribe with");
     await destination.tap();
-    // The only paired environment is the first choice after Off.
-    await screen.getByRole("option").nth(1).tap();
+    await screen
+      .getByRole("group", "On an environment")
+      .getByRole("option", ENVIRONMENT_LABEL, { exact: true })
+      .tap();
     // The desktop window routes through the URL hash, so reopen the thread rather than its pathname.
     await onicode.open(thread);
     await voice.tap();

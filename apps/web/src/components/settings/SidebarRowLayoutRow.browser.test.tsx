@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -16,6 +16,12 @@ describe("SidebarRowLayoutRow", () => {
     await userEvent.click(screen.getByRole("button", { name: "Customize" }));
     const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
     await expect.element(dialog).toBeVisible();
+    // Wait for the dialog's enter transition (scale-98 -> scale-100) to settle so drag coordinates
+    // and drop geometry match the final layout.
+    await vi.waitFor(() => {
+      expect(dialog.element().hasAttribute("data-starting-style")).toBe(false);
+      expect(dialog.element().getAnimations()).toEqual([]);
+    });
 
     const releases: EventTarget[] = [];
     const record = (event: MouseEvent) => {

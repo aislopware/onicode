@@ -1,50 +1,42 @@
+import { CommandId, ThreadId } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./onicode.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./onicode.ts";
 
-const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
-const decodeSettings = Schema.decodeEffect(SettingsJson);
-const encodeSettings = Schema.encodeEffect(SettingsJson);
-
-const threadRuntimeSettings = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const settingsPath = (yield* Path.Path).join(ONICODE_HOME, "userdata/settings.json");
-  const original = yield* fs.readFileString(settingsPath);
-  const settings = yield* decodeSettings(original);
-  return {
-    supervise: fs.writeFileString(
-      settingsPath,
-      yield* encodeSettings({ ...settings, defaultRuntimeMode: "approval-required" }),
-    ),
-    restore: fs.writeFileString(settingsPath, original),
-  };
-});
+const decodeStarted = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
+);
 
 test(
   "A queued message shows its @-file mention by name, not as a raw link",
   WEB,
   async ({ onicode, app, screen, browser }) => {
-    const settings = await runPromise(threadRuntimeSettings);
-    try {
-      // Supervised mode makes the approval recording wait for an answer, which holds its turn
-      // open for as long as the message takes to queue.
-      await runPromise(settings.supervise);
-      await onicode.open("/settings/threads");
-      await expect(screen.getByRole("combobox", "Default permissions")).toHaveText(/Supervised/);
-      const project = await onicode.project("demo", { "src/foo.ts": "export {};\n" });
-      const thread = await onicode.thread({
+    const project = await onicode.project("demo", { "src/foo.ts": "export {};\n" });
+    const { cli } = makeState(ONICODE_HOME);
+    // bench-stream runs for minutes without a pending approval (which composer send declines),
+    // keeping the turn active deterministically while the follow-up sits in the queue.
+    const started = await runPromise(
+      cli([
+        "thread",
+        "start",
         project,
-        title: "Long work",
-        messages: ["Change the file"],
-        model: "approval",
-      });
-      await onicode.open(thread);
-      await screen.getByRole("button", "Approve", { exact: true }).waitFor();
+        "Keep working",
+        "--title",
+        "Long work",
+        "--provider",
+        "devReplay",
+        "--model",
+        "bench-stream",
+        "--json",
+      ]),
+    );
+    const { threadId } = await runPromise(decodeStarted(started.stdout));
+    try {
+      await onicode.open({ threadId });
+      await screen.getByText("Working for", { exact: false }).waitFor();
 
       const composer = screen.getByRole("textbox");
       await composer.pressSequentially("Review @foo");
@@ -57,7 +49,17 @@ test(
       await expect(queued).toContainText("Review foo.ts");
       await app.screenshot("queued-row");
     } finally {
-      await runPromise(settings.restore);
+      // Stop the long stream so background replay frames do not leak into later scenarios.
+      await runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
+          yield* client["orchestration.dispatchCommand"]({
+            type: "thread.stop",
+            commandId: CommandId.make(`stop-${threadId}`),
+            threadId: ThreadId.make(threadId),
+          });
+        }).pipe(Effect.scoped, Effect.ignore),
+      );
     }
   },
 );
