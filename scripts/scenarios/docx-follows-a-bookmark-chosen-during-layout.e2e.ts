@@ -29,48 +29,57 @@ function documentWithContents() {
 }
 
 test(
-  "A DOCX contents link chosen before layout finishes jumps to the appendix",
+  "A slow DOCX contents link jumps to the appendix only if the reader has stayed put",
   WEB,
   async ({ onicode, app, browser, screen }) => {
     await onicode.project("demo", { "guide.docx": documentWithContents() });
+    const installLayoutHoldHook = () =>
+      browser.evaluate(() => {
+        const postMessage = Worker.prototype.postMessage;
+        const restore = () => {
+          if (Worker.prototype.postMessage !== postMessage) {
+            Worker.prototype.postMessage = postMessage;
+          }
+        };
+        document.addEventListener(
+          "cleanup-docx-layout-hook",
+          () => {
+            restore();
+            document.dispatchEvent(new Event("resume-docx-layout"));
+            delete document.documentElement.dataset.docxLayoutHeld;
+          },
+          { once: true },
+        );
+        Worker.prototype.postMessage = function (
+          this: Worker,
+          request: { method?: string },
+          options?: Transferable[] | StructuredSerializeOptions,
+        ) {
+          // Keep the worker's real provisional layout until the reader follows the link.
+          if (request.method === "layout") {
+            restore();
+            document.addEventListener(
+              "resume-docx-layout",
+              () => Reflect.apply(postMessage, this, [request, options]),
+              { once: true },
+            );
+            document.documentElement.dataset.docxLayoutHeld = "true";
+            return;
+          }
+          Reflect.apply(postMessage, this, [request, options]);
+        };
+        return null;
+      });
+    const cleanupLayoutHoldHook = () =>
+      browser.evaluate(() => {
+        document.dispatchEvent(new Event("cleanup-docx-layout-hook"));
+        delete document.documentElement.dataset.docxLayoutHeld;
+        return null;
+      });
+
     await onicode.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
-    await browser.evaluate(() => {
-      const postMessage = Worker.prototype.postMessage;
-      const restore = () => {
-        if (Worker.prototype.postMessage !== postMessage) {
-          Worker.prototype.postMessage = postMessage;
-        }
-      };
-      document.addEventListener(
-        "cleanup-docx-layout-hook",
-        () => {
-          restore();
-          document.dispatchEvent(new Event("resume-docx-layout"));
-          delete document.documentElement.dataset.docxLayoutHeld;
-        },
-        { once: true },
-      );
-      Worker.prototype.postMessage = function (
-        this: Worker,
-        request: { method?: string },
-        options?: Transferable[] | StructuredSerializeOptions,
-      ) {
-        // Keep the worker's real provisional layout until the reader follows the link.
-        if (request.method === "layout") {
-          restore();
-          document.addEventListener(
-            "resume-docx-layout",
-            () => Reflect.apply(postMessage, this, [request, options]),
-            { once: true },
-          );
-          document.documentElement.dataset.docxLayoutHeld = "true";
-          return;
-        }
-        Reflect.apply(postMessage, this, [request, options]);
-      };
-      return null;
-    });
+    await installLayoutHoldHook();
 
     try {
       await browser.keyboard.press("ControlOrMeta+p");
@@ -107,11 +116,44 @@ test(
         await app.screenshot("position-after-following-the-contents-link");
       }
     } finally {
+      await cleanupLayoutHoldHook();
+    }
+
+    await onicode.open();
+    await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
+    await installLayoutHoldHook();
+    try {
+      await browser.keyboard.press("ControlOrMeta+p");
+      await screen.getByPlaceholder("Search files…").fill("guide.docx");
+      await screen.getByRole("option", "guide.docx", { exact: false }).tap();
+      await browser.locator('html[data-docx-layout-held="true"]').waitFor({
+        state: "attached",
+        timeout: 40_000,
+      });
+      await screen.getByRole("link", "Appendix", { exact: true }).tap();
+
+      const scrollPosition = () =>
+        browser.evaluate(() => document.querySelector("[data-office-pages]")?.scrollTop ?? 0);
+      const bounds = await browser.evaluate(() => {
+        const rect = document.querySelector("[data-office-pages]")?.getBoundingClientRect();
+        if (!rect) throw new Error("Document scroller did not open");
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      await browser.mouse.move(bounds.x, bounds.y);
+      await browser.mouse.wheel(0, 320);
+      await expect.poll(scrollPosition).toBeGreaterThan(0);
+      const readingPosition = await scrollPosition();
+
       await browser.evaluate(() => {
-        document.dispatchEvent(new Event("cleanup-docx-layout-hook"));
-        delete document.documentElement.dataset.docxLayoutHeld;
+        document.dispatchEvent(new Event("resume-docx-layout"));
         return null;
       });
+      await browser.locator('[aria-label="Page 21"]').waitFor({ state: "attached" });
+      await app.screenshot("position-after-scrolling-while-the-contents-link-waits");
+      const positionAfterLayout = await scrollPosition();
+      expect(Math.abs(positionAfterLayout - readingPosition) < 100).toBe(true);
+    } finally {
+      await cleanupLayoutHoldHook();
     }
   },
 );
