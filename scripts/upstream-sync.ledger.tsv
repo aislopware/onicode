@@ -6462,3 +6462,4 @@ dc11614464	take	kept Onicode's @onicode/shared/String graphemeFloor/graphemeCeil
 7eba80e431	take	adapted: preserved ParsedLinkSource cache and replaced removed HOSTED_LINK fixtures with oni-thread://v2/ links
 399584f004	take	fix(web): undo selection wrapping without deleting the selected text (#48102)
 c89933c0f5	take	adapted: stripped removed feedback_request from turnFoldReplies.ts and preserved segment.interrupted guard + non-interrupted lastTextLength in provider-acp adapter.ts
+9a08ffb840	skip	removed T3 Connect ManagedEndpointRuntime surface
