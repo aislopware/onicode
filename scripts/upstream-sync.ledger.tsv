@@ -6536,3 +6536,4 @@ e2702a5e5e	take	kept Onicode Intl.Segmenter String.ts (passes Old Hangul nativel
 62c98d9d50	take	added subscribeServerConfig wait for demo-sign-in-agent inside try/finally
 d5fe438036	take	preserved ~/icons, useMoreCharactersLabel, previewFailureError/previewError, formatAttachmentSize arg order, and 19985B demo.dmg fixture
 a6bdede631	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-full-pages scenario
+ba8bd2476d	take	kept Onicode locale param on formatSamplingStatus alongside formatHistoryWindowLabel
