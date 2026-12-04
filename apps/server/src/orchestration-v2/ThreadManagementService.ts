@@ -1183,9 +1183,16 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
-    const target = yield* getProjectThreadRecords(input, ["runs"]);
+    const readRuns = getProjectThreadRecords(
+      input,
+      ["runs"],
+      input.runId === undefined
+        ? undefined
+        : { runIds: [input.runId], includeRestartContinuations: true },
+    ).pipe(Effect.map(({ runs }) => runs));
+    const runs = yield* readRuns;
     const runForOutput = Effect.gen(function* () {
-      const asked = target.runs.filter((run) => run.outputSchema !== undefined);
+      const asked = runs.filter((run) => run.outputSchema !== undefined);
       const owing = latestRun({
         runs: asked.filter(
           (run) =>
@@ -1195,7 +1202,7 @@ const make = Effect.gen(function* () {
       });
       if (owing !== undefined) return owing;
       const answered = latestRun({ runs: asked });
-      const latest = latestRun(target);
+      const latest = latestRun({ runs });
       if (answered === undefined || latest === undefined || latest.id === answered.id) {
         return latest;
       }
@@ -1211,10 +1218,10 @@ const make = Effect.gen(function* () {
     });
     const selectedRun =
       input.runId !== undefined
-        ? target.runs.find((candidate) => candidate.id === input.runId)
+        ? runs.find((candidate) => candidate.id === input.runId)
         : input.untilOutput === true
           ? yield* runForOutput
-          : (latestUnheldRun(target.runs) ?? undefined);
+          : (latestUnheldRun(runs) ?? undefined);
     if (input.runId !== undefined && selectedRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
         threadId: input.threadId,
@@ -1373,7 +1380,7 @@ const make = Effect.gen(function* () {
     });
     // One timeout covers the first read too: it can wait on a steer that is still on its way.
     const wait = Effect.gen(function* () {
-      const initial = yield* evaluate(target.runs);
+      const initial = yield* evaluate(runs);
       if (initial.settled) return Option.some(initial);
       // A declined continuation records no event, so its effect settling wakes
       // the wait too.
@@ -1414,11 +1421,7 @@ const make = Effect.gen(function* () {
           ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))
           : Stream.empty,
       ).pipe(
-        Stream.mapEffect(() =>
-          getProjectThreadRecords(input, ["runs"]).pipe(
-            Effect.flatMap((current) => evaluate(current.runs)),
-          ),
-        ),
+        Stream.mapEffect(() => readRuns.pipe(Effect.flatMap((current) => evaluate(current)))),
         Stream.filter((current) => current.settled),
         Stream.runHead,
       );
@@ -1429,7 +1432,7 @@ const make = Effect.gen(function* () {
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
     return settledResult(
-      yield* evaluate((yield* getProjectThreadRecords(input, ["runs"])).runs, false),
+      yield* readRuns.pipe(Effect.flatMap((current) => evaluate(current, false))),
     );
   });
 
