@@ -6481,3 +6481,4 @@ a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel 
 85b15b92e0	take	adapted: preserved Onicode focusWhenRemoved assertion alongside composer toHaveFocus wait
 97d385152c	take	adapted: kept fflate over JSZip, fixed ControlOrMeta+p, used page-scoped evaluate with finally cleanup in scenario
 e1b810e48f	take	adapted: preserved steerMissedRunId + queueStartsAwaitingCapture and fixed upstream cross-provider dispatchMessage handoff truncation via omitOlderCompletedRunsForProviderInstanceId with regression tests
+443e4c49a8	take	kept Onicode's byteSize.ts + formatAttachmentSize(sizeBytes, locale, resolve) and fflate; took missing attachments/ZipArchiveView tests + adapted scenario with English restore in finally

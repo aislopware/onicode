@@ -167,6 +167,7 @@ import { ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentFileScreen } from "./AttachmentFileScreen";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { FormattingLocaleContext } from "../../i18n/formattingLocale";
 
 function setup() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -320,6 +321,20 @@ it("words a damaged archive's reason where it renders", async () => {
     expect(screen.container.textContent).toContain(
       "[[This is not a readable ZIP archive.] Save the ZIP to open it in another app.]",
     ),
+  );
+});
+
+it("shows the browse limit in the app's formatting locale", async () => {
+  const screen = setup();
+  await act(async () =>
+    screen.root.render(
+      <FormattingLocaleContext value="de">
+        <ZipArchiveView {...screen.props} sizeBytes={51 * 1024 * 1024} />
+      </FormattingLocaleContext>,
+    ),
+  );
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("Browsing works up to [50,0 MB]."),
   );
 });
 
