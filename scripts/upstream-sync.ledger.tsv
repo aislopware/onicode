@@ -6460,3 +6460,4 @@ e0661db2c8	take	adapted: preserved text-foreground in SidebarDraftBlock and roun
 7b7ca65f9a	take	adapted: kept T3-free Cloudflare comment in PreviewTunnel.ts and updated IPv6 loopback connect-error test status 403->404
 dc11614464	take	kept Onicode's @onicode/shared/String graphemeFloor/graphemeCeil over ThreadSearch inline segmenter, added Katakana fast path to shared isSimpleCode and took both ThreadSearch tests
 7eba80e431	take	adapted: preserved ParsedLinkSource cache and replaced removed HOSTED_LINK fixtures with oni-thread://v2/ links
+399584f004	take	fix(web): undo selection wrapping without deleting the selected text (#48102)
