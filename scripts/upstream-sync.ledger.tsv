@@ -6524,3 +6524,4 @@ e915e31bcf	take	test(server): the non-interactive status test no longer runs the
 58fdc24e67	take	fix(web): SQLite paging keeps keyboard focus while the next page loads (#48142)
 e00ef1f0ee	take	converted all 7 footnote key sites in Onicode resumable markdownChunks.ts to footnoteLabelKey
 4ec5222ffd	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-pagination-token scenario
+3c7d5356aa	take	added subscribeServerConfig wait and finally provider removal in acp-question-requires-enough-choices scenario
