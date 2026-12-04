@@ -14,7 +14,11 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as Clock from "effect/Clock";
-import { isWslSharePath } from "@onicode/shared/path";
+import {
+  isWindowsAbsolutePath,
+  isWslSharePath,
+  normalizeProjectPathForComparison,
+} from "@onicode/shared/path";
 import { resolveProjectScripts } from "@onicode/shared/projectScripts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -495,7 +499,12 @@ export const make = Effect.gen(function* () {
         projectId,
         workspaceRoot === undefined
           ? planAndCommit
-          : workspaceLocks.withLock(workspaceRoot, planAndCommit),
+          : workspaceLocks.withLock(
+              isWindowsAbsolutePath(workspaceRoot)
+                ? normalizeProjectPathForComparison(workspaceRoot)
+                : workspaceRoot,
+              planAndCommit,
+            ),
       )
       .pipe(
         Effect.mapError((error) =>
@@ -616,7 +625,16 @@ export const make = Effect.gen(function* () {
             .list({ includeDeleted: true })
             .pipe(
               Effect.map((rows) =>
-                Option.fromUndefinedOr(rows.find((row) => row.workspaceRoot === normalized)),
+                Option.fromUndefinedOr(
+                  rows.find((row) => row.workspaceRoot === normalized) ??
+                    (isWindowsAbsolutePath(normalized)
+                      ? rows.find(
+                          (row) =>
+                            normalizeProjectPathForComparison(row.workspaceRoot) ===
+                            normalizeProjectPathForComparison(normalized),
+                        )
+                      : undefined),
+                ),
               ),
             )
         : projects.findActiveByWorkspaceRoot(normalized)
