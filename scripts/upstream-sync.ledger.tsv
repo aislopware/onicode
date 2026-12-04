@@ -6414,3 +6414,4 @@ ff4d267910	take	fix(mobile): let escaped backticks stay literal when finding cha
 644f450b3e	take	fix(usage): stop model aliases from corrupting bucket source paths (#47992)
 db6121815f	take	fix(web): copied headings keep a trailing # sign (#47998)
 441254951a	take	fix(server): do not treat malformed ignore character classes as literal paths (#47974)
+fc65ae0380	take	fix(web): keep indented code blocks on the next line of a list item in CR-only Markdown (#47993)
