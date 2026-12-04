@@ -192,6 +192,8 @@ describe("commandProgramName", () => {
     ['env -S "FOO=a;b" git status', "git"],
     ["env -S 'FOO=1\\_git\\_status'", "git"],
     ['env -S "FOO=1 # note" git status', "git"],
+    ["env -a app git status", "git"],
+    ["env --argv0 app git status", "git"],
     ["sudo --preserve-env=PATH vp test run", "vp"],
     ["sudo --preserve-env vp test run", "vp"],
     ["sudo --prompt='' --command-timeout=30 vp test run", "vp"],
