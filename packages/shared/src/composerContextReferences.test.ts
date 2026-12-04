@@ -716,6 +716,38 @@ describe("threadLinkContextReferences", () => {
     ]);
   });
 
+  it("makes only a chip from a padded Markdown thread link", () => {
+    const paste = (text: string) => threadLinkContextReferences(text, [], () => "Target");
+    const expected = {
+      text: reference("env", "id", "Target"),
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    };
+    const custom = "oni-thread://v2/env/id";
+    for (const destination of [custom, `<${custom}>`]) {
+      expect(paste(`[Target](${destination})`)).toEqual(expected);
+      for (const padding of [" ", "\t", "\n", "\r\n"]) {
+        const markdown = `[Target](${padding}${destination}${padding})`;
+        expect(paste(markdown), JSON.stringify(markdown)).toEqual(expected);
+      }
+    }
+  });
+
+  it("does not consume labeled link markup across a blank line", () => {
+    const destination = "<oni-thread://v2/env/id>";
+    const padding = "\n \t\n";
+    for (const [before, after] of [
+      [padding, ""],
+      ["", padding],
+    ]) {
+      const result = threadLinkContextReferences(
+        `[Target](${before}${destination}${after})`,
+        [],
+        () => "Target",
+      );
+      expect(result.text).toBe(`[Target](${before}${reference("env", "id", "Target")}${after})`);
+    }
+  });
+
   it("prefers the record the copy carried, and names an unknown thread plainly", () => {
     const copied = threadContextRecord(thread("env-1", "t1"), "Copied title");
     const pasted = threadLinkContextReferences(
