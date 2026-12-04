@@ -6399,3 +6399,4 @@ ad805ff2ca	take	fix(server): honor full-segment globstars with extra stars in wo
 536a33ccb5	take	fix(web): copy literal invalid follow-ups without rewriting nested citations (#47967)
 4e34478b78	take	fix(client-runtime): highlight Node eval scripts after warning and unhandled-rejection options (#47966)
 df32222807	take	fix(web): reset reopened empty drafts to the project model (#47951)
+358cc548f7	take	fix(usage): skip out-of-range transcript timestamps instead of failing the daily summary (#47972)
