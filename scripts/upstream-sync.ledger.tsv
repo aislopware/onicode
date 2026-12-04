@@ -6388,3 +6388,4 @@ b8fa4b2fbf	take	adapted: retargeted LruByteCache pinned-tile patch onto Onicode'
 fda9e005ca	skip	Onicode uses react-native-enriched-markdown 1.2.0-oni.34 fork tarball; tracked 4-file math-fallback wrap diff for aislopware/enriched-markdown 1.2.0-oni.35+
 70b8353377	take	adapted: wired AsarSafeFileSystem in server.ts without reintroducing removed layerRelayClient
 30d67b1c95	take	fix(mobile): dragging the conversation dismisses the keyboard on iOS (#47170)
+52682d10f9	skip	Onicode manages mobile app version independently via appVersion
