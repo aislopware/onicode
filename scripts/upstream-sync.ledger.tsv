@@ -6479,3 +6479,4 @@ d54e1ebfdb	take	adapted: preserved translatableError(msg('Preview closed.')) alo
 a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel in scenario finally
 43328e8f0a	skip	removed Telemetry / ToolFailures surface
 85b15b92e0	take	adapted: preserved Onicode focusWhenRemoved assertion alongside composer toHaveFocus wait
+97d385152c	take	adapted: kept fflate over JSZip, fixed ControlOrMeta+p, used page-scoped evaluate with finally cleanup in scenario
