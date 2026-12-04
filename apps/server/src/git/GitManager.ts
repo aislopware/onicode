@@ -38,7 +38,6 @@ import {
   isDeliveredProviderTurn,
   ModelSelection,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
   type ProjectId,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
@@ -62,7 +61,7 @@ import {
   sanitizeFeatureBranchName,
 } from "@onicode/shared/git";
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
-import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
+import { graphemeFloor } from "@onicode/shared/String";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -85,6 +84,7 @@ import {
 import {
   historicalMessage,
   renderHistory,
+  limitCommandOutput,
   selectHistory,
 } from "@onicode/provider-core/server/handoffBudget";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -337,7 +337,6 @@ const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
 const BRANCH_PR_LOOKUP_CONCURRENCY = 4;
 const PR_THREAD_CONTEXT_BYTES = 16_000;
 const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined };
-const PR_THREAD_COMMAND_OUTPUT_CHARS = 2_000;
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 // A run's selection is its active attempt's: a steer's restart rewrites it, and the projection
 // keeps no model for the attempt it superseded. A refused start never reached the model.
@@ -662,15 +661,6 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
 function limitContext(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
   return `${value.slice(0, graphemeFloor(value, maxChars))}\n\n[truncated]`;
-}
-
-// Preserve command evidence when selectHistory drops oversized items; test verdicts are at the tail.
-function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-  if (item.type !== "command_execution" || item.output === undefined) return item;
-  if (item.output.length <= PR_THREAD_COMMAND_OUTPUT_CHARS) return item;
-  const output = item.output;
-  const tail = output.slice(graphemeCeil(output, output.length - PR_THREAD_COMMAND_OUTPUT_CHARS));
-  return { ...item, output: `[truncated]\n${tail}` };
 }
 
 function shortenSha(sha: string | undefined): string | null {
