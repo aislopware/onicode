@@ -6451,3 +6451,4 @@ bffe728df3	take	added finally cleanup for thread search combobox in scenario for
 71217d7188	take	kept Onicode broader latestStartedRun filter in Orchestrator.ts untouched and ported regression test using RunExecutionService.checkpointCaptureEffectId
 bdbc06a6bd	take	clean port
 cc19795ea7	take	wrapped offline scenario phase in try/finally dispatching scenario-online and clearing onicode:sidebar:settled-expanded
+dbc5fe7082	take	preserved picked field on AddProjectInput and adapted deduplication to Onicode unified captureProjectView
