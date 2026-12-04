@@ -27,6 +27,21 @@ import {
 } from "./presentation.js";
 import { oniToolSentence } from "./oniToolSentences.ts";
 
+describe("liveThoughtLine", () => {
+  it.each(["The area is 3 * 4 * 5 cubic units.", "Matching glob * and the * literal."])(
+    "preserves literal markers in %s",
+    (thought) => {
+      expect(liveThoughtLine(thought)).toBe(thought);
+    },
+  );
+
+  it("strips emphasis without removing spaced underscores", () => {
+    expect(liveThoughtLine("*em* and _a b_ leave _ these _ alone.")).toBe(
+      "em and a b leave _ these _ alone.",
+    );
+  });
+});
+
 function commandItem(
   fields: Partial<Extract<OrchestrationV2TurnItem, { type: "command_execution" }>> = {},
 ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {

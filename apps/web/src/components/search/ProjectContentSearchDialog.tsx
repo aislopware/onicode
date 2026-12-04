@@ -1,7 +1,7 @@
 import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@onicode/contracts";
 
-import { T, useGT, useMessages } from "gt-react";
+import { plural, T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useState, type ReactNode } from "react";
 
@@ -245,9 +245,9 @@ function OpenContentSearchDialog(props: {
               <T>Invalid regular expression</T>
             </span>
           ) : search.truncated ? (
-            gt`${{ results: matches.length.toLocaleString(locale) }}+ results in ${{ files: fileCount.toLocaleString(locale) }} files`
+            gt`${{ results: matches.length.toLocaleString(locale) }}+ results in ${{ files: fileCount.toLocaleString(locale) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           ) : (
-            gt`${{ results: matches.length.toLocaleString(locale) }} results in ${{ files: fileCount.toLocaleString(locale) }} files`
+            gt`${{ results: matches.length.toLocaleString(locale) }} ${plural({ resultCount: matches.length }, { one: "result", other: "results" })} in ${{ files: fileCount.toLocaleString(locale) }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           )}
         </div>
       ) : null}

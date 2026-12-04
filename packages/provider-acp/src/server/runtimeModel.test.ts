@@ -2110,6 +2110,40 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(docRead), "doc read").toBeUndefined();
   });
 
+  // regression: #48623 omp 19.1 replaced xd:// devices with tool commands run through `bash`.
+  it("recovers Onicode identity from OMP tool commands run through bash", () => {
+    const command = 'mcp__onicode_html_render "clean-call probe" 80 --path /tmp/probe/probe.html';
+    const text = JSON.stringify({
+      htmlRender: {
+        attachmentId: "synthetic-attachment-html",
+        title: "clean-call probe",
+        height: 80,
+      },
+      message: "Shown to the reader above your reply.",
+    });
+    const created = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
+      title: command,
+      kind: "execute",
+      status: "pending",
+      rawInput: { command },
+    });
+    const completed = mergeToolCallState(
+      created,
+      toolCallFromUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text } }],
+      }),
+    );
+
+    const expected = { server: "onicode", tool: "html_render" };
+    expect(extractMcpToolCallIdentity(created), "pending call").toMatchObject(expected);
+    expect(extractMcpToolCallIdentity(completed), "completed call").toMatchObject(expected);
+  });
+
   it("does not claim an agent's own tool that shares an Onicode tool name", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",

@@ -177,6 +177,16 @@ describe("reading qualifiers out of a typed query", () => {
       ],
     });
     expect(
+      ["-status:pending fix", "status:pending fix", "STATUS:Pending fix"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "fix", filters: {}, ignoredQualifiers: ["-status:pending"] },
+      { text: "fix", filters: {}, ignoredQualifiers: ["status:pending"] },
+      { text: "fix", filters: {}, ignoredQualifiers: ["STATUS:Pending"] },
+    ]);
+    expect(parsePullRequestQuery("checks:pending fix").text).toBe("checks:pending fix");
+    expect(
       parsePullRequestQuery("-review:constructor -checks:__proto__ -status:maybe -author: fix"),
     ).toEqual({
       text: "-review:constructor -checks:__proto__ -status:maybe -author: fix",
@@ -241,6 +251,18 @@ describe("reading qualifiers out of a typed query", () => {
         author: prefix,
       },
     );
+  });
+
+  it("spends the cap on distinct labels, not on repeats of one", () => {
+    expect(parsePullRequestQuery(`${"label:bug ".repeat(10)}label:release`).filters.labels).toEqual(
+      [["bug"], ["release"]],
+    );
+    expect(parsePullRequestQuery(`label:${"bug,".repeat(10)}release`).filters.labels).toEqual([
+      ["bug", "release"],
+    ]);
+    expect(
+      parsePullRequestQuery(`${"-label:wip ".repeat(10)}-label:draft`).filters.excludedLabels,
+    ).toEqual(["wip", "draft"]);
   });
 });
 

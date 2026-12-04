@@ -6588,3 +6588,101 @@ f83e156de3	take	fix(web): round the compact voice recording pill (#41557) (adapt
 8472581f89	take	fix(web): a commit link in a side chat opens that commit in the parent's Diff tab (#48573)
 4a26c79d81	take	fix(client-runtime): pasted negated GitHub PR qualifiers no longer empty PR search (#48578)
 da1d9c45b3	take	fix(web): ArrowUp in project content search clears the sticky file header (#48581)
+3becc7f6f1	take	fix(web): file links in a message no longer render three times per metadata check (#48555)
+a439f70b60	take	fix(web): diff panel file headers no longer render again on every panel update (#48554)
+22f4ae056a	take	fix(web): a navigation no longer renders the chat view two extra times (#48553) (adapted: applied test to assistantCitationNavigation.browser.test.ts; restored client settings in AppSidebarLayout.browser.test.tsx)
+dfa94efccf	take	perf(client-runtime): mobile resume replaces a dead socket without waiting for its probe to time out (#48468) (adapted: Relay-free Replacement/connectReplacement + Effect.onError + preserved probeUnanswered/closed + SSH_ENTRY in supervisor.test.ts)
+8bc91366b4	take	fix(web): open HFS+ .dmg images whose partition label contains GPT, Driver, MBR, or Patches (#48588)
+7d43fb8119	take	fix(web): GitHub star prompt dismissal now persists across servers and reinstalls (#47320) (preserved aislopware/onicode, onicode:github-star-prompt:* keys, ~/icons; dropped removed sessionMethod in test; wire-safe additive setting)
+6ac963b680	take	fix(web): keep uppercase mailto links clickable in Markdown (#48082) (adopted upstream normalizeHrefScheme over Onicode's hardcoded mailto regex)
+e8e282c511	skip	kept Onicode's @onicode/client-runtime/byteSize (Intl.NumberFormat + localized units already wired; apps/web/src/lib/formatBytes.ts absent)
+9719d0ad24	take	fix(web): return focus to background activity controls when the advanced dialog closes (#48593)
+35e77aa5af	take	fix(contracts): preserve literal edge whitespace in browser import profile directories (#48324)
+8f69a9a46d	take	fix(server): provider instances can be named "Cursor" or "Grok" again (#48571)
+f16b95e659	take	fix(server): reject viewport height units after abrupt or bang-closed HTML5 comments (#48602) (kept Onicode's shared @onicode/shared/htmlSyntax HTML_COMMENT/HTML_TAG_ATTRIBUTES; took regression tests)
+8cda315079	take	fix(server): unloading a Codex thread also unloads its native subagents (#48599) (delegated Onicode's unloadDetachedThreads to unloadUnattachedProviderThreads)
+4731fcbe87	take	fix(web): multi-file OpenCode apply_patch diffs name every file relative to the workspace (#48601)
+d1ca5ac3b1	take	fix(web): settings search finds Voice Cleanup by its French section title (#48607)
+7b3400aeb3	take	fix(mobile): terminal font sizes use the app language's decimal separator (#48605) (adapted iOS scenario to oni-mobile.ts SCHEME/APP_ID)
+8f15cafaa6	take	fix(web): picking a color swatch recolors the active image text label (#48606) (dropped unused upstream context helper annotatedFileName)
+0f624e48ad	take	feat(history): load 2x more earlier turns and reach the last user message (#48561) (omitted removed GuestPage files; preserved payloadField jsonb helper; wire-safe additive hasEarlierUserMessage)
+fefce0398d	take	fix(web): match French slash command descriptions with decomposed accents (#48611)
+1ed3a19f7b	take	fix(server): a failed turn start no longer drops a large native Claude session (#48610)
+d605537915	take	fix(server): Claude installed globally with pnpm on Windows starts again (#48615)
+0e902cfacb	take	fix(mobile): report empty shared images as empty instead of oversized (#48617)
+ff0318ba16	take	fix(clients): match accented authors and labels with decomposed accents in pull request filters (#48613)
+c8b2203ae3	take	fix(server): a workflow sleep with an infinite duration no longer pauses its run with 'Invalid time value' (#48624)
+3c7d7f8e61	take	perf(server): a workflow agent step reads only its own run's reply (#48614)
+2bbac52fbb	take	fix(web): voice settings shows Not set until a transcription destination is chosen (#48632)
+542c47631f	take	fix(provider-acp): Onicode tools run as shell tool commands keep their Onicode identity (#48630)
+b338d3de25	take	feat(web): Workflows is one workspace where you decide in place (#48616) (adapted: preserved ~/icons, focus-visible:outline-ring-inset, WorkspacePageHeader without ~/env, aislopware/onicode guide URL, Onicode i18n hash 4d45463d3283286e across 11 locales; retired 5 dead right-panel workflow scenarios & replaced tier1-pr.json entry with workflow-run-title-keeps-whole-characters.e2e.ts)
+e95cb8114d	take	fix(server): a workflow signal with an infinite ttl no longer dies with 'Invalid time value' (#48629)
+d1d9364985	take	fix(web): dismissing pull request checkout toast releases draft immediately (#48625) (preserved typographic ellipsis in browser test)
+3693a811fe	take	fix(web): stop copying stray backticks next to unselected inline code (#48634)
+3b747f3260	take	fix(desktop): server failure logs keep characters split across output reads (#48639)
+ce4db6ab44	take	fix(web): open nested-project diff files when the repository folder ends in a space (#48637)
+d9d6a4d49e	take	fix(web): match accented project and environment names with decomposed accents in settings scope picker (#48636)
+5a84b93f39	take	fix(web): copying a link right after an exclamation mark no longer pastes back as an image (#48642)
+b6d875a929	take	fix(web): match accented environment names with decomposed accents in the Environments map (#48644)
+1d1c6f6afa	take	fix(web): clear stale link error when editing PR reference (#48650)
+c87ab1dbfb	take	fix(desktop): a streamed page that handles Command–Z keeps its text (#48640) (uses globalThis.__oniPreviewKeyDown)
+46a1884766	take	fix(desktop): retrying a partial Windows onicode install can remove the command again (#48638)
+064f6f520f	take	fix(desktop): an earlier Copy Image no longer replaces the image copied after it (#48651)
+a9278bdf0f	take	fix(web): a workflow answer keeps its run selected after switching to All runs (#48664)
+8d8762646e	take	fix(web): use singular result and file labels in project content search (#48658) (preserved .toLocaleString(locale); omitted duplicate 3f7cc599f76d9a2b across 11 locales)
+bc6fdf64d5	take	recorded status:pending in Onicode ignoredQualifiers; adapted scenario to ONICODE_HOME/onicode.ts with finally cleanup for fake gt shim and fixture clone
+4f96f11b38	take	clean port; verified onicode.json rebrand in ProjectService.test.ts
+758eb0bcf9	take	fix(client-runtime): keep spaced asterisks in live thought previews (#48673)
+ef9e09041b	take	fix(web): opening a workflow run keeps the question you picked (#48671)
+5e54dfcd97	take	omitted telemetry-only settledDiscovery and replaced DO_NOT_TRACK test assertion with HOMEBREW_PREFIX; kept fallback cache preservation
+06d91822a0	take	fix(server): preview_act refuses modifiers on actions that would drop them (#48672)
+c3bb661802	take	fix(client-runtime): name a Windows UNC share-root project after its share (#48649)
+aadf2c577c	take	adopted upstream isClaudeConversationNotFoundResult in onMessage over Onicode's narrower bufferWakeMessage lastTurn===null guard; unified continuationOffers array in test harness
+37cdb43641	take	resolved trivial import conflict in composerContextRecords.test.ts
+41b28aa4c8	take	kept both Onicode unresponsive-fork test and upstream head-fork tests in ThreadFork.execution.test.ts
+211e93f91d	take	fix(shared): strip a leading UTF-8 BOM in lenient JSON decoding (#48679)
+bdb17cac1b	take	resolved conflict omitting removed SettingsAuth modal test
+89ff6d4cf5	take	preserved OfficeArchive in epubPreview.ts and TestArchive in FilePreviewPanel.test.ts (zero JSZip)
+20e1f016ce	take	fix(desktop): long startup failure logs no longer begin with a garbled character (#48692)
+93f85f48fb	take	kept Onicode's already-hoisted alternateShortcuts and alternateShortcutLabel in ChatComposer.tsx; dropped redundant alternateSendShortcutLabel
+81d586b035	take	preserved windowsSystem32Path cwd and windowsEnvOutput helper in DesktopShellEnvironment
+e84fee0825	take	fix(web): empty images are no longer attached as broken previews (#48691)
+f8125c712f	take	adapted single-channel DesktopRemoteUpdates: took single-snapshot downloadedVersion freshness check, preserved preparedFileLost/forgetLostDownload recovery, omitted multi-channel channel/targetVersion fields and tests
+ea19959cb0	take	fix(web): compressed images with maximum-length names can be sent (#48694)
+8380c7121c	take	adapted single-channel DesktopUpdates: added minimumVersion guard + failDownload while preserving lost/announceLostDownload and single-channel electronUpdater.checkForUpdates; kept Onicode lost-download tests and added version-guarded recovery matrix with Onicode-*.zip names
+84767997f0	take	clean single-channel port of offersNotAppliedVersion check-before-refuse without allowDowngrade
+3e0f458c13	take	kept Onicode's anchorOpenHandlers in V2ItemInspector.tsx (already delegates Shift/Alt through useOpenLink->resolveLinkTarget); adapted chat-link-modifiers.e2e.ts for Electron desktopBridge.setClientSettings, shell.openExternal main-process capture, Alt-click preventDefault (011), and finally cleanup
+1023b480ae	take	clean port; verified ONICODE_SET/ONICODE_PATH and onicode copy preserved
+7ad756c5ca	take	preserved Onicode isCodexFinalAnswerItem, replaceAppNotes/additionalContext, rejectIfRetired, and withAppServerDeadline while integrating clientUserMessageId and pendingSteers tracking; updated capacity-keep-steered-notes replay fixture
+1e53e4255a	take	preserved watchStarting in ThreadPullRequestsPanel.tsx; verified aislopware/onicode fixture URL
+966d23455c	take	omitted stripped installRelayTelemetryEnabled import in window.test.ts
+5c9b36d97d	take	preserved Onicode withOwedDelegateHolds wrapper in derivePendingBackgroundWork fallback
+e9e7599c55	take	fix(client-runtime): match canonically equivalent machine names in composer mentions (#48718)
+0077a0db1e	take	fix(client-runtime): keep distinct PR label filters when repeated labels hit the cap (#48713)
+763e1b6b9a	take	preserved Onicode chained cd test line alongside upstream here-string case
+8b88237213	take	kept Onicode branding, RemoteDelegation import, Feedback stripped, and adjusted Onicode mcpToolListJsonBytes 68681->68649
+5fba3ea40a	take	fix(web): scrolling a selected cell behind a frozen spreadsheet pane no longer leaves a green selection bar on the divider (#48724)
+f76442825f	take	fix(web): terminal honors OS key remaps like Caps Lock as Escape (#48715)
+38bc7af6fc	take	fix(shared): match escaped whitespace in Markdown footnote back-links (#48726)
+17a92a4adf	take	kept ~/icons, @onicode/client-runtime/byteSize, onicode:host-pressure-dismissals, onicode/no-unreasoned-state-sync, and Onicode hostPressuresAtom wired to environmentServerConfigsAtom (while keeping presentationConfigAtom stripping hostPressure); extended ChatCanvasTimelineContext with previewKey to preserve mini-player gesture inset settling; kept issueSummaries/SIDEBAR_GROUP_STATUS_LINKS in issues.ts and issuePreviewsEnabled+serverBrowser in ChatMarkdown.tsx
+60c92b8206	take	swapped JSZip to fflate zipSync/strToU8 and Control+p to ControlOrMeta+p in document-save-keeps-filename-visible scenario; kept onicode/no-unreasoned-state-sync
+6984de4c6c	take	replaced telemetry-stripped DO_NOT_TRACK test assertion with PNPM_HOME; preserved ONICODE_FEATURE_FLAGS and Windows shell helpers
+4472a18e14	take	kept Onicode downloadThreadId/savingPaths/saveFile and async await using setup() in FilePreviewPanel
+343c22e041	take	preserved Onicode BOM scanLine, isDefined reference-label tracking, and listItems indentation while adding multiline code-span protection
+fe2261aeb7	take	clean port; allowed pingdotgg/t3code#48743 issue provenance metadata in evals/pr-content/run.ts
+9c493981a3	take	fix(web): give workflow questions distinct keyboard focus targets (#48755)
+9936c8eca0	take	fix(web): open HFS+ disk images with a bare DDM partition label (#48729)
+d8116008b7	take	fix(server): installed voice models work while another model downloads (#48728)
+a94e83678e	take	fix(client-runtime): failed cloud transcriptions offer Retry instead of Record again (#48767)
+7b462d56b1	take	clean port; verified ONICODE_TERMINAL_SHELL and ONICODE_HOME rebrand in terminal-keeps-long-paste-after-startup-answer scenario
+eddb1474e9	take	fix(server): a stalled terminal viewer no longer blocks query replies from another viewer (#48748)
+361b6873ab	take	kept OfficeArchive in epubPreview.ts and TestArchive in FilePreviewPanel.test.ts (zero JSZip)
+327605b580	take	preserved Onicode OpenComment, listItems, and BOM scanLine while adding openPre tracking
+38fa96ce30	take	preserved Onicode reachesShare, readDirectoryEntries/links, and existsWithin checks alongside upstream FIFO stat guard; added recursive mkdir and finally cleanup for sibling shared dir in scenario
+a2b1b80a1d	take	kept backgroundSubagentRunId import and HOSTED_LINK removed in threadAccess.ts; verified oni_thread_read in scenario
+1ea4d11ca0	take	fix(source-control-core): a PR merged into a branch before that branch's PR was linked is not stacked on it (#48758)
+af548589be	take	adapted ignored-file-search-reaches-large-inventory scenario to startSecondEnvironment, onicode.open('/'), and unpair remote environment in try/finally
+06bdfb4a03	take	kept Onicode narrowedCursorSpan (already Math.floor integer) in CursorUsageAccounts.ts; took Math.floor/Math.ceil date rounding in accountUsage.ts
+0f5bd3f542	take	fix(server): stop re-casing Codex model display names (#48794)
+98f91b82ba	take	clean port; verified onicode.ts rebrand in ignored-bracket-path-keeps-file-tree-status scenario
+5d9b0c0f76	take	fix(client-runtime): stop loading earlier history at a lone human steer (#48720)

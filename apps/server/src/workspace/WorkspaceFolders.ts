@@ -93,13 +93,11 @@ const CODE_WORKSPACE_EXTENSION = ".code-workspace";
 const decodeCodeWorkspace = Schema.decodeUnknownEffect(
   fromLenientJson(
     Schema.Struct({
-      folders: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            path: Schema.optional(Schema.String),
-            name: Schema.optional(Schema.String),
-          }),
-        ),
+      folders: Schema.Array(
+        Schema.Struct({
+          path: Schema.optional(Schema.String),
+          name: Schema.optional(Schema.String),
+        }),
       ),
     }),
   ),
@@ -268,13 +266,17 @@ const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFo
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const file = path.join(root, fileName);
-  if (yield* reachesShare(path, file, root)) return null;
-  const document = yield* fileSystem
-    .readFileString(file)
-    .pipe(Effect.flatMap(decodeCodeWorkspace), Effect.option);
+  const filePath = path.join(root, fileName);
+  if (yield* reachesShare(path, filePath, root)) return null;
+  // Only a regular file is read: a FIFO with no writer would block the scan.
+  const document = yield* fileSystem.stat(filePath).pipe(
+    Effect.filterOrFail((info) => info.type === "File"),
+    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+    Effect.flatMap(decodeCodeWorkspace),
+    Effect.option,
+  );
   if (Option.isNone(document)) return null;
-  return (document.value.folders ?? []).flatMap((folder) => {
+  return document.value.folders.flatMap((folder) => {
     const folderPath = folder.path;
     if (folderPath === undefined || folderPath === "") return [];
     const resolved = path.resolve(root, folderPath);
@@ -317,9 +319,16 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const links = new Set(
     entries.flatMap((entry) => (entry.type === "SymbolicLink" ? [entry.name] : [])),
   );
-  const codeWorkspaceFile = names.find((name) => name.endsWith(CODE_WORKSPACE_EXTENSION)) ?? null;
-  const listed =
-    codeWorkspaceFile === null ? null : yield* readCodeWorkspaceFolders(root, codeWorkspaceFile);
+  // The first workspace file that reads is used: a broken one must not hide a valid one after it.
+  let codeWorkspaceFile: string | null = null;
+  let listed: ReadonlyArray<{ readonly path: string; readonly name: string }> | null = null;
+  for (const name of names.filter((name) => name.endsWith(CODE_WORKSPACE_EXTENSION))) {
+    listed = yield* readCodeWorkspaceFolders(root, name);
+    if (listed !== null) {
+      codeWorkspaceFile = name;
+      break;
+    }
+  }
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`.
@@ -393,8 +402,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   return {
     workspaceRoot: root,
     isGitRepository: yield* existsWithin(path.join(root, ".git"), root),
-    codeWorkspaceFile:
-      listed === null || codeWorkspaceFile === null ? null : path.join(root, codeWorkspaceFile),
+    codeWorkspaceFile: codeWorkspaceFile === null ? null : path.join(root, codeWorkspaceFile),
     folders: folders.flat().slice(0, limit),
   };
 });

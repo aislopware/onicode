@@ -9,7 +9,7 @@ import { useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "~/icons";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentPresentations, hostPressuresAtom } from "../../state/presentation";
 import { hostPressureAgentUsage } from "./SidebarHostPressureWarning";
 
 /** Selects primitives and the server's own agent object, so only culprit rows re-render. */
@@ -17,11 +17,11 @@ function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: Threa
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const agent = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
-    hostPressureCulprit(configs.get(environmentId)?.hostPressure, threadId),
+  const agent = useAtomValue(hostPressuresAtom, (pressures) =>
+    hostPressureCulprit(pressures.get(environmentId), threadId),
   );
-  const rankedBy = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
-    const pressure = configs.get(environmentId)?.hostPressure;
+  const rankedBy = useAtomValue(hostPressuresAtom, (pressures) => {
+    const pressure = pressures.get(environmentId);
     return pressure === undefined ? "memory" : hostPressureRanking(pressure);
   });
   const connected = useAtomValue(

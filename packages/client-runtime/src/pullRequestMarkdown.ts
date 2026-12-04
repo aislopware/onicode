@@ -60,6 +60,8 @@ const VIDEO_TAG_MAX_LINES = 8;
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const BACKTICK_RUN_PATTERN = /`+/gu;
+const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
+const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -185,6 +187,57 @@ function codeSpanEnd(text: string, start: number): number {
     index = close;
   }
   return open;
+}
+
+/**
+ * How many lines a code span is followed back and ahead of a media line. Bounded like
+ * `VIDEO_TAG_MAX_LINES`, so a run of media lines never rescans the whole paragraph each.
+ */
+const CODE_SPAN_MAX_LINES = 16;
+// Only spaces and tabs make a Markdown blank line; a no-break space is paragraph text.
+const BLANK_LINE_PATTERN = /^[ \t]*\r?$/u;
+
+/**
+ * Whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after that line
+ * starts. `first` is the earliest line still pending as Markdown. Runs pair as Markdown pairs
+ * them, so a paragraph whose code spans all closed costs no parse and keeps its media.
+ */
+function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: number): boolean {
+  let start = index;
+  const earliest = Math.max(first, index - CODE_SPAN_MAX_LINES);
+  while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
+  const before = lines.slice(start, index).join("\n");
+  if (!before.includes("`")) return false;
+  let end = index + 1;
+  const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
+  while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;
+  const text = `${before}\n${lines.slice(index, end).join("\n")}`;
+  // Each backtick run as its start and the index just past it.
+  const runs: Array<readonly [start: number, end: number]> = [];
+  for (let at = text.indexOf("`"); at >= 0;) {
+    let runEnd = at + 1;
+    while (text[runEnd] === "`") runEnd += 1;
+    runs.push([at, runEnd]);
+    at = text.indexOf("`", runEnd);
+  }
+  // The run that closes each one: the next of its length, or one shorter when a backslash
+  // escapes its first backtick.
+  const closers: Array<number | undefined> = [];
+  const nearest = new Map<number, number>();
+  for (let run = runs.length - 1; run >= 0; run -= 1) {
+    const [at, runEnd] = runs[run]!;
+    let slashes = 0;
+    while (text[at - 1 - slashes] === "\\") slashes += 1;
+    closers[run] = nearest.get(runEnd - at - (slashes % 2));
+    nearest.set(runEnd - at, run);
+  }
+  for (let run = 0; run < runs.length && runs[run]![0] < before.length;) {
+    const closer = closers[run];
+    if (closer === undefined) run += 1;
+    else if (runs[closer]![0] > before.length) return true;
+    else run = closer + 1;
+  }
+  return false;
 }
 
 /** Whether the body defines a reference label, matched as CommonMark matches labels. */
@@ -491,6 +544,7 @@ function splitBodyAt(
   const listItems: number[] = [];
   // A comment opened mid-line is inline HTML, so it hides nothing past the end of its paragraph.
   let openComment: OpenComment | null = null;
+  let openPre = false;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -521,6 +575,11 @@ function splitBodyAt(
     const scanLine =
       index === 0 && baseOffset === 0 && line.startsWith("\uFEFF") ? line.slice(1) : line;
     if (markdown.length === 0) markdownStart = lineStart;
+    if (openPre) {
+      openPre = !HTML_PRE_END_PATTERN.test(scanLine);
+      markdown.push(line);
+      continue;
+    }
     if (openComment !== null) {
       openComment =
         openComment === "inline" && scanLine.trim().length === 0
@@ -535,11 +594,9 @@ function splitBodyAt(
     const fenceMatch = FENCE_PATTERN.exec(scanLine);
     // Only a list starting at 1 can interrupt a paragraph, so `2. ~~~` there is prose.
     const ordered = openFence === null ? /^\d+/u.exec(fenceMatch?.[1] ?? "")?.[0] : undefined;
-    if (
-      ordered &&
-      ordered !== "1" &&
-      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "paragraph"
-    ) {
+    const orderedKind =
+      ordered && ordered !== "1" ? (flowLine ??= markdownFlowLineLookup(body))(index + 1) : null;
+    if (orderedKind === "paragraph" || orderedKind === "inline-code") {
       markdown.push(line);
       continue;
     }
@@ -596,6 +653,11 @@ function splitBodyAt(
         continue;
       }
     }
+    if (HTML_PRE_START_PATTERN.test(scanLine)) {
+      openPre = !HTML_PRE_END_PATTERN.test(scanLine);
+      markdown.push(line);
+      continue;
+    }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(scanLine)) {
       const table = mediaTableAt(lines, index, lineStart, isDefined);
@@ -609,13 +671,24 @@ function splitBodyAt(
     }
 
     const bareAttachment = attachmentFromLine(scanLine, isDefined);
+    const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(scanLine);
+    // Media inside a code span that opened on an earlier line is part of the example. The parse
+    // settles it; past its budget the line is lifted as before.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      mayStartInCodeSpan(lines, index - markdown.length, index) &&
+      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
       continue;
     }
 
-    if (!STANDALONE_VIDEO_TAG_PATTERN.test(scanLine)) {
+    if (!isVideoTag) {
       markdown.push(line);
       continue;
     }

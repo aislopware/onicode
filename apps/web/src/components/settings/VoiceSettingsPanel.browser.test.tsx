@@ -668,6 +668,25 @@ it.each([
   },
 );
 
+it("tells an unchosen destination apart from a saved Off", async () => {
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => chooseAudioDestination(null));
+  window.localStorage.removeItem("onicode:voice-audio-grant:v1");
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+  await expect.element(destination).not.toHaveTextContent("Off");
+  await userEvent.click(destination);
+  await userEvent.click(screen.getByRole("option", { name: "Off" }));
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem("onicode:voice-audio-grant:v1")).toBe('"off"'),
+  );
+  await expect.element(destination).toHaveTextContent("Off");
+});
+
 it("keeps a missing destination selected without claiming it cannot transcribe", async () => {
   __setClientSettingsForTests(getClientSettings());
   using cleanup = new DisposableStack();

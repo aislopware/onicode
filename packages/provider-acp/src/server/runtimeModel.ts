@@ -1160,6 +1160,8 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 const ONICODE_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?(?:onicode|oni[-_ ]?code)[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
+const ONICODE_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
+
 const ONICODE_MCP_TITLE_SUFFIX_CALL =
   /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \((?:onicode|oni[-_ ]?code) MCP Server\)(?::|$)|[-_.](?:onicode|oni[-_ ]?code)$)/i;
 
@@ -1298,6 +1300,15 @@ export function extractMcpToolCallIdentity(
     if (deviceTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(deviceTool)) {
       const input = acpMcpFallbackInput(rawInput.content);
       return { server: "onicode", tool: deviceTool, ...(input === undefined ? {} : { input }) };
+    }
+  }
+  // Agents may expose MCP tools as shell commands named after the tool (`mcp__onicode_<tool> args`);
+  // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
+  const commandCall = ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
+    const commandTool = ONICODE_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    if (commandTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(commandTool)) {
+      return { server: "onicode", tool: commandTool };
     }
   }
   const candidates = [

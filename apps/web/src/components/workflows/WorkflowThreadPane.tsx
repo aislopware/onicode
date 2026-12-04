@@ -1,5 +1,4 @@
 import { scopedThreadKey } from "@onicode/client-runtime/environment";
-import { selectEnvironmentQueryData } from "@onicode/client-runtime/state/runtime";
 import { type EnvironmentId, type ScopedThreadRef } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -8,9 +7,8 @@ import { useEffect } from "react";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentQuerySelector } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
-import { threadFamilies, useEnvironmentThread } from "../../state/threads";
+import { useEnvironmentThread } from "../../state/threads";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
 import {
   buildThreadRouteParams,
@@ -25,7 +23,7 @@ import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
 /** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
-export function useOpenThreadPage(): (
+function useOpenThreadPage(): (
   threadRef: ScopedThreadRef,
   viaEnvironmentId?: EnvironmentId,
 ) => void {
@@ -37,22 +35,6 @@ export function useOpenThreadPage(): (
           to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
           params: linkedThreadRouteParams({ viaEnvironmentId, ...threadRef }),
         }));
-}
-
-/** What a transcript's tab is called: the step its agent did, or the thread's own title. */
-export function WorkflowThreadTabLabel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const gt = useGT();
-  const shell = useQuietThreadShell(threadRef);
-  // The shell list leaves an idle step's thread out; its family read, one per open tab, has it.
-  const family = useEnvironmentQuerySelector(
-    shell === null ? threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId) : null,
-    selectEnvironmentQueryData,
-  );
-  const row = shell ?? family?.threads.find((thread) => thread.id === threadRef.threadId);
-  const step = row?.workflowRun?.step;
-  return step === undefined
-    ? (row?.title ?? gt({ context: "fallback title of a coding agent's thread" })`Agent`)
-    : gt({ context: "tab: the agent thread of a workflow step" })`${{ step }} · transcript`;
 }
 
 /**

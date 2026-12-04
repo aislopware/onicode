@@ -180,6 +180,12 @@ const shortTitle = (value: string) =>
     .slice(0, 120)
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
 
+function navLabelText(node: XmlNode): string {
+  if (node.name === "img")
+    return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
+  return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+}
+
 // The bounded archive stores `.xml` entries decoded and every other entry as bytes.
 function readXmlText(archive: OfficeArchive, path: string) {
   const bytes = archive.get(path);
@@ -373,9 +379,11 @@ export async function openEpub(archive: OfficeArchive) {
     const source = resolveSpineSource(attrs.idref);
     if (!source) return [];
     const properties = attrs.properties?.split(/\s+/) ?? [];
+    const href = manifest.get(attrs.idref ?? "")?.href;
     return [
       {
         ...source,
+        spinePath: href ? localPath(archive, rootfile, href) : null,
         linear: attrs.linear !== "no",
         fixed:
           !properties.includes("rendition:layout-reflowable") &&
@@ -391,12 +399,17 @@ export async function openEpub(archive: OfficeArchive) {
   const coverPath = coverReference && localPath(archive, rootfile, coverReference.attrs.href ?? "");
 
   const chapterIndex = new Map<string, number>();
-  for (const [index, chapter] of chapters.entries())
-    if (!chapterIndex.has(chapter.path)) chapterIndex.set(chapter.path, index);
-  function resolve(base: string, href: string): EpubLocation | undefined {
+  for (const key of ["spinePath", "path"] as const)
+    for (const [index, chapter] of chapters.entries()) {
+      const path = chapter[key];
+      if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
+    }
+  function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
     const [path, fragment] = href.trim().split(/#(.*)/s);
-    const target = path && !path.startsWith("?") ? localPath(archive, base, path) : base;
-    const index = target ? chapterIndex.get(target) : undefined;
+    const samePage = !path || path.startsWith("?");
+    const target = samePage ? base : localPath(archive, base, path);
+    const index =
+      samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
     if (index === undefined) return;
     let anchor = fragment;
     if (anchor) {
@@ -413,8 +426,12 @@ export async function openEpub(archive: OfficeArchive) {
   const contents = new Map<string, EpubLocation & { title: string }>();
   function addContents(base: string, href: string | undefined, label: XmlNode | undefined) {
     const location = href && resolve(base, href);
-    const title = label && shortTitle(text(label));
-    if (!location || !title) return;
+    if (!location || !label) return;
+    const title =
+      label.name === "a"
+        ? (shortTitle(navLabelText(label)) ?? shortTitle(label.attrs.title ?? ""))
+        : shortTitle(text(label));
+    if (!title) return;
     const key = `${location.index}:${location.anchor ?? ""}`;
     if (contents.size < 4096 && !contents.has(key)) contents.set(key, { ...location, title });
     chapterTitles[location.index] ??= title;
@@ -860,7 +877,9 @@ export async function openEpub(archive: OfficeArchive) {
       if (tag === "a") {
         const href = node.attrs.href ?? node.attrs["xlink:href"];
         const target = href && linkBase && base === path ? parseUrl(href, linkBase)?.href : href;
-        const location = target ? resolve(base, target) : undefined;
+        const location = target
+          ? resolve(base, target, base === path ? index : undefined)
+          : undefined;
         const external = target && !location ? externalUrl(target) : undefined;
         if (location)
           props +=

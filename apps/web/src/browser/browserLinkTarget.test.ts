@@ -24,6 +24,22 @@ describe("canonicalLinkUrl", () => {
 });
 
 describe("resolveLinkTarget", () => {
+  it("leaves modified clicks to the browser", () => {
+    for (const event of [
+      { ...click, shiftKey: true },
+      { ...click, altKey: true },
+    ]) {
+      expect(
+        resolveLinkTarget({
+          url: "https://example.com/",
+          event,
+          preference: "app",
+          canOpenInApp: true,
+        }),
+      ).toBe("system");
+    }
+  });
+
   it("leaves non-web schemes to the shell", () => {
     for (const url of ["mailto:someone@example.com", "vscode://file/x", "not a url"]) {
       expect(resolveLinkTarget({ url, event: click, preference: "app", canOpenInApp: true })).toBe(

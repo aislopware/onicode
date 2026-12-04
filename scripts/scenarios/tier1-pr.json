@@ -52,7 +52,7 @@
       "scenarios/scheduled-task-runs-pauses-and-is-deleted.e2e.ts",
       "scenarios/sidebar-search-opens-a-thread.e2e.ts",
       "scenarios/voice-setup-keeps-connected-microphone.e2e.ts",
-      "scenarios/workflow-panel-toggle-keeps-selected-run.e2e.ts"
+      "scenarios/workflow-run-title-keeps-whole-characters.e2e.ts"
     ]
   }
 }

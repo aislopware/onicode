@@ -11,7 +11,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
-import { useChatCanvas } from "./ChatCanvasContext";
+import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { usePreviewMiniPlayerGestureActive } from "../preview/ThreadPreviewMiniPlayer";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
@@ -171,15 +171,6 @@ const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
 );
-// A floating preview over the lower half of a narrow chat covers the timeline's last rows,
-// so the end must scroll them above it as it does for the composer.
-function resolveTimelinePreviewInset(canvas: ReturnType<typeof useChatCanvas>): number {
-  const frame = canvas?.layout.overlapsChat ? canvas.layout.frame : null;
-  const height = canvas?.container.height ?? 0;
-  if (!frame || frame.y + frame.height / 2 < height / 2) return 0;
-  return Math.max(0, Math.ceil(height - frame.y));
-}
-
 function TimelineListFooter({
   composerInset,
   onGrow,
@@ -461,9 +452,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const gt = useGT();
-  const canvas = useChatCanvas();
+  const canvas = use(ChatCanvasTimelineContext);
   const previewGesturing = usePreviewMiniPlayerGestureActive(canvas?.previewKey ?? null);
-  const livePreviewInset = resolveTimelinePreviewInset(canvas);
+  const livePreviewInset = canvas?.previewEndInset ?? 0;
   const [settledPreviewInset, setSettledPreviewInset] = useState(livePreviewInset);
   if (!previewGesturing && settledPreviewInset !== livePreviewInset) {
     setSettledPreviewInset(livePreviewInset);

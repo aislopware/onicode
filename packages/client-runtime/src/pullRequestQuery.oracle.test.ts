@@ -48,7 +48,7 @@ type QueryAtom =
       readonly kind: "checks";
       readonly negated: boolean;
       readonly key: "checks" | "status";
-      readonly value: "passing" | "success" | "failing" | "failure" | "__proto__";
+      readonly value: "passing" | "success" | "failing" | "failure" | "pending" | "__proto__";
     }
   | {
       readonly kind: "ignored";
@@ -147,6 +147,7 @@ const atomArb: fc.Arbitrary<QueryAtom> = fc.oneof(
       "success" as const,
       "failing" as const,
       "failure" as const,
+      "pending" as const,
       "__proto__" as const,
     ),
   }),
@@ -247,6 +248,34 @@ const REF_CHECKS: Record<string, PullRequestListFilters["checks"]> = {
   failure: "failing",
 };
 
+function dedupeNames(names: ReadonlyArray<string>): Array<string> {
+  const seen = new Set<string>();
+  const out: Array<string> = [];
+  for (const raw of names) {
+    const clipped = clip200(raw);
+    if (!clipped) continue;
+    const key = clipped.trim().toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clipped);
+    }
+  }
+  return out.slice(0, 10);
+}
+
+function dedupeGroups(groups: ReadonlyArray<ReadonlyArray<string>>): Array<Array<string>> {
+  const seen = new Set<string>();
+  const out: Array<Array<string>> = [];
+  for (const group of groups) {
+    const key = JSON.stringify([...new Set(group.map((n) => n.trim().toLowerCase()))].sort());
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push([...group]);
+    }
+  }
+  return out.slice(0, 10);
+}
+
 function referenceParse(history: QueryHistory): {
   readonly query: string;
   readonly expected: ReturnType<typeof parsePullRequestQuery>;
@@ -291,27 +320,25 @@ function referenceParse(history: QueryHistory): {
         reached.add("label-parsed");
         break;
       case "label": {
-        const names = atom.values.slice(0, 10).map(clip200).filter(Boolean);
+        const names = dedupeNames(atom.values);
         if (atom.negated) excludedLabels.push(...names);
         else labels.push(names);
         reached.add("label-parsed");
         break;
       }
       case "gitlab-scoped": {
-        const names = atom.values
-          .slice(0, 10)
-          .map((v, idx) => clip200(idx === 0 || !v.includes(":") ? `${atom.ns}::${v}` : v))
-          .filter(Boolean);
+        const names = dedupeNames(
+          atom.values.map((v, idx) => (idx === 0 || !v.includes(":") ? `${atom.ns}::${v}` : v)),
+        );
         if (atom.negated) excludedLabels.push(...names);
         else labels.push(names);
         reached.add("gitlab-scoped-label");
         break;
       }
       case "colon-label": {
-        const names = atom.values
-          .slice(0, 10)
-          .map((v, idx) => clip200(idx === 0 || !v.includes(":") ? `${atom.ns}:${v}` : v))
-          .filter(Boolean);
+        const names = dedupeNames(
+          atom.values.map((v, idx) => (idx === 0 || !v.includes(":") ? `${atom.ns}:${v}` : v)),
+        );
         if (atom.negated) excludedLabels.push(...names);
         else labels.push(names);
         reached.add("label-parsed");
@@ -349,9 +376,11 @@ function referenceParse(history: QueryHistory): {
         }
         break;
       case "checks":
-        if (!Object.hasOwn(REF_CHECKS, atom.value)) {
+        if (atom.key === "status" && atom.value === "pending") {
+          addIgnored(token);
+        } else if (!Object.hasOwn(REF_CHECKS, atom.value)) {
           textParts.push(token);
-          reached.add("proto-key-safe");
+          if (atom.value === "__proto__") reached.add("proto-key-safe");
         } else if (atom.negated) {
           addIgnored(token);
         } else {
@@ -367,13 +396,16 @@ function referenceParse(history: QueryHistory): {
     }
   }
 
+  const dedupedLabels = dedupeGroups(labels);
+  const dedupedExcluded = dedupeNames(excludedLabels);
+
   return {
     query,
     expected: {
       text: clip200(textParts.join(" ")),
       filters: {
-        ...(labels.length === 0 ? {} : { labels: labels.slice(0, 10) }),
-        ...(excludedLabels.length === 0 ? {} : { excludedLabels: excludedLabels.slice(0, 10) }),
+        ...(dedupedLabels.length === 0 ? {} : { labels: dedupedLabels }),
+        ...(dedupedExcluded.length === 0 ? {} : { excludedLabels: dedupedExcluded }),
         ...(typeof author === "string" ? { author } : {}),
         ...(draft === undefined ? {} : { draft }),
         ...(review === undefined ? {} : { review }),
