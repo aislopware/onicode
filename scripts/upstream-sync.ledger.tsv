@@ -6504,3 +6504,4 @@ da240fa590	take	kept Onicode runningThreadTabs helper and updated it to use stat
 b1b4a01cf6	take	fix(server): device hub error diagnostics keep emoji whole at the 2,000-character limit (#48287)
 c08a0e97b6	take	fix(source-control): keep clipped repository error details valid Unicode (#48286)
 1b9b0eb951	take	preserved probedPathDirectory (directory) for cased paths and updated bare-drive test to expect listed casing C:\codex.cmd
+752355a548	take	fix(client-runtime): preserve negative zero in JSON tool output (#48234)
