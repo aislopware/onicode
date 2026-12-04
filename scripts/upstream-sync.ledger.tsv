@@ -6660,3 +6660,4 @@ ea19959cb0	take	fix(web): compressed images with maximum-length names can be sen
 e9e7599c55	take	fix(client-runtime): match canonically equivalent machine names in composer mentions (#48718)
 0077a0db1e	take	fix(client-runtime): keep distinct PR label filters when repeated labels hit the cap (#48713)
 763e1b6b9a	take	preserved Onicode chained cd test line alongside upstream here-string case
+8b88237213	take	kept Onicode branding, RemoteDelegation import, Feedback stripped, and adjusted Onicode mcpToolListJsonBytes 68681->68649
