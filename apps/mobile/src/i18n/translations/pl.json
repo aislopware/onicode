@@ -14436,5 +14436,12 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "adf5b34fa8c2558e": "Nie udało się zapisać filmu",
+  "803b8be95bc84f86": ["Zapisano w ", ["folder"]],
+  "bfea4e1c08096661": "Zapisywanie filmu…",
+  "aaa8d2ef5b9ce1ab": "Zapisz film",
+  "5138d0c99964f132": "Zdjęcia nie mogły zapisać tego filmu.",
+  "73155b553496a866": "Film nie jest już dostępny.",
+  "a4c85958aeddf08c": "Nie udało się zapisać filmu w Filmach."
 }

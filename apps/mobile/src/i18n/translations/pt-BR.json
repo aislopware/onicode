@@ -13294,5 +13294,12 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "adf5b34fa8c2558e": "Não foi possível salvar o vídeo",
+  "803b8be95bc84f86": ["Salvo em ", ["folder"]],
+  "bfea4e1c08096661": "Salvando vídeo…",
+  "aaa8d2ef5b9ce1ab": "Salvar vídeo",
+  "5138d0c99964f132": "O Fotos não conseguiu salvar este vídeo.",
+  "73155b553496a866": "O vídeo não está mais disponível.",
+  "a4c85958aeddf08c": "Não foi possível salvar o vídeo em Filmes."
 }

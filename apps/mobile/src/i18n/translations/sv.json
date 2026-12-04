@@ -13164,5 +13164,12 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "adf5b34fa8c2558e": "Kunde inte spara videon",
+  "803b8be95bc84f86": ["Sparad i ", ["folder"]],
+  "bfea4e1c08096661": "Sparar videon…",
+  "aaa8d2ef5b9ce1ab": "Spara video",
+  "5138d0c99964f132": "Bilder kunde inte spara den här videon.",
+  "73155b553496a866": "Videon är inte längre tillgänglig.",
+  "a4c85958aeddf08c": "Videon kunde inte sparas i Filmer."
 }
