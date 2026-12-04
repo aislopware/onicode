@@ -16448,6 +16448,317 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("closes a streaming reply as interrupted on steer without a promptSteerBoundary", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-steer-interrupted-reply");
+      const threadId = ThreadId.make("thread-acp-steer-interrupted-reply");
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      let sessionId = "mock-session-1";
+      const prompts: Array<ReadonlyArray<EffectAcpSchema.ContentBlock>> = [];
+      const steered = yield* Deferred.make<void>();
+      const releaseSteer = yield* Deferred.make<void>();
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdate = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  prompts.push(payload.prompt);
+                  if (promptOptions?.dispatched !== undefined) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  if (prompts.length > 1) {
+                    yield* Deferred.succeed(steered, undefined);
+                    yield* Deferred.await(releaseSteer);
+                    return { stopReason: "end_turn" as const };
+                  }
+                  yield* sessionUpdate!({
+                    sessionId,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "I'll render once the fetch finishes." },
+                    },
+                  });
+                  yield* Deferred.await(steered);
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-steer-interrupted-reply"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      sessionId = providerThread.nativeThreadRef?.nativeId ?? sessionId;
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+          while (true) {
+            const event = yield* Queue.take(events);
+            seen.push(event);
+            if (predicate(event)) return seen;
+          }
+        });
+
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        }),
+      );
+      const streaming = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.streaming,
+      );
+      const providerTurnId = streaming.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      const preSteerId = streaming.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+          ? [event.turnItem.id]
+          : [],
+      )[0]!;
+
+      yield* runtime.steerTurn({
+        threadId,
+        runId: RunId.make(`run:${threadId}:1`),
+        providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-acp-steer-interrupted"),
+          text: "Use the screenshot instead.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      assert.lengthOf(prompts, 2);
+
+      yield* sessionUpdate!({
+        sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Updated from screenshot." },
+        },
+      });
+      yield* Deferred.succeed(releaseSteer, undefined);
+      const run = [...streaming, ...(yield* until((event) => event.type === "turn.terminal"))];
+      const assistantUpdates = run.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+          ? [event.turnItem]
+          : [],
+      );
+      const cutOff = assistantUpdates.findLast((item) => item.id === preSteerId);
+      assert.equal(cutOff?.status, "interrupted");
+      assert.isFalse(cutOff?.streaming);
+      assert.equal(cutOff?.text, "I'll render once the fetch finishes.");
+      const reply = assistantUpdates.findLast((item) => item.id !== preSteerId);
+      assert.equal(reply?.status, "completed");
+      assert.isFalse(reply?.streaming);
+      assert.equal(reply?.text, "Updated from screenshot.");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "keeps an earlier reply as the answer when a non-boundary steer cuts off the last one",
+    () =>
+      Effect.gen(function* () {
+        const answer = "Here is the rewritten prompt: build a CLI that backs up photos nightly.";
+        const instanceId = ProviderInstanceId.make("acp-test-steer-keeps-earlier-answer");
+        const threadId = ThreadId.make("thread-acp-steer-keeps-earlier-answer");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let sessionId = "mock-session-1";
+        const prompts: Array<ReadonlyArray<EffectAcpSchema.ContentBlock>> = [];
+        const steered = yield* Deferred.make<void>();
+        const releaseSteer = yield* Deferred.make<void>();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    prompts.push(payload.prompt);
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (prompts.length > 1) {
+                      yield* Deferred.succeed(steered, undefined);
+                      yield* Deferred.await(releaseSteer);
+                      return { stopReason: "end_turn" as const };
+                    }
+                    yield* sessionUpdate!({
+                      sessionId,
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: answer },
+                      },
+                    });
+                    yield* sessionUpdate!({
+                      sessionId,
+                      update: {
+                        sessionUpdate: "agent_thought_chunk",
+                        content: { type: "text", text: "The Stop hook asks me to check X first." },
+                      },
+                    });
+                    yield* sessionUpdate!({
+                      sessionId,
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "I'll render once the fetch finishes." },
+                      },
+                    });
+                    yield* Deferred.await(steered);
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-acp-steer-keeps-earlier-answer",
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        sessionId = providerThread.nativeThreadRef?.nativeId ?? sessionId;
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+          Effect.gen(function* () {
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (predicate(event)) return seen;
+            }
+          });
+
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const streaming = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.streaming &&
+            event.turnItem.text !== answer,
+        );
+        const providerTurnId = streaming.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-acp-steer-no-reply"),
+            text: "Stop there.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.succeed(releaseSteer, undefined);
+        const run = [...streaming, ...(yield* until((event) => event.type === "turn.terminal"))];
+        const replies = new Map<
+          string,
+          { readonly text: string; readonly status: unknown; readonly phase: unknown }
+        >();
+        for (const event of run) {
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+            continue;
+          }
+          replies.set(event.turnItem.id, {
+            text: event.turnItem.text,
+            status: event.turnItem.status,
+            phase: event.turnItem.phase,
+          });
+        }
+        const [earlier, cutOff] = [...replies.values()];
+        assert.equal(replies.size, 2);
+        assert.equal(earlier?.text, answer);
+        assert.equal(earlier?.phase, "final_answer");
+        assert.equal(cutOff?.status, "interrupted");
+        assert.isUndefined(cutOff?.phase);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {
