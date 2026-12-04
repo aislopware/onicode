@@ -62,7 +62,11 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const cwd = await onicode.project("demo", { "startup.mjs": PROBE });
-    const thread = await onicode.thread({ project: cwd, title: "Startup paste", messages: ["hello"] });
+    const thread = await onicode.thread({
+      project: cwd,
+      title: "Startup paste",
+      messages: ["hello"],
+    });
     const withFs = <A, E>(use: (fs: FileSystem.FileSystem) => Effect.Effect<A, E>) =>
       runPromise(Effect.flatMap(FileSystem.FileSystem, use));
     const read = (name: string) =>

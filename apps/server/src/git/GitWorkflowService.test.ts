@@ -239,7 +239,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           ),
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-redirect-" })),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-redirect-" }),
+          ),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
