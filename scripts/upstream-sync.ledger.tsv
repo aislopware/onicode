@@ -6378,3 +6378,4 @@ bd08aef05f	take	fix(web): preserve dictation when moving a draft (#47883)
 bcf08fe20e	take	fix(mobile): dragging in the focused composer selects text instead of going back (#44048)
 33dde1dfd5	take	fix(preview): stalled remote browser links no longer get stuck in fast frame pipelining (#47912)
 b8fa4b2fbf	take	adapted: retargeted LruByteCache pinned-tile patch onto Onicode's react-native-pdf-jsi@6.2.1.patch and regenerated pnpm-lock.yaml
+0159d662db	take	fix(mobile): create worktrees from the exact base branch (#47918)
