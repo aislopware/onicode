@@ -91,7 +91,11 @@ test(
                   : event.type === "providerStatuses"
                     ? event.payload.providers
                     : [];
-              return providers.some((provider) => provider.instanceId === instanceId);
+              return providers.some(
+                (provider) =>
+                  provider.instanceId === instanceId &&
+                  provider.models.some((model) => model.slug === "showcase"),
+              );
             }),
             Stream.runHead,
           );
@@ -109,7 +113,7 @@ test(
           "--provider",
           instanceId,
           "--model",
-          "default",
+          "showcase",
           "--wait",
           "--json",
         ]),

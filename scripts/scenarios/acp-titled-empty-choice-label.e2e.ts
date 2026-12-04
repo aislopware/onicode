@@ -63,7 +63,7 @@ test(
     const original = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
-        const settings = yield* client["server.getSettings"]({});
+        const { settings } = yield* client["server.getConfig"]({});
         const instance = settings.providerInstances[instanceId];
         if (instance === undefined) throw new Error("Replay provider is missing");
         return instance;
@@ -111,9 +111,7 @@ test(
           commandArgs: [NodePath.join(project, "replay.ts")],
         },
       });
-      await waitForDevReplay(
-        (slugs) => slugs.includes("showcase") && !slugs.includes("multi-turn"),
-      );
+      await waitForDevReplay((slugs) => slugs.includes("showcase"));
       const thread = await onicode.thread({
         project,
         title: "Choose a value",

@@ -17,7 +17,7 @@ test(
     const originalPi = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(ONICODE_HOME, app.baseUrl ?? "");
-        const settings = yield* client["server.getSettings"]({});
+        const { settings } = yield* client["server.getConfig"]({});
         return settings.providerInstances[piInstanceId];
       }).pipe(Effect.scoped),
     );

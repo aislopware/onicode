@@ -15,7 +15,14 @@ test(
     const bytes = (() => {
       try {
         NodeFS.writeFileSync(NodePath.join(temp, "notes.txt"), "Backup notes\n");
-        return NodeChildProcess.execFileSync("tar", ["-czf", "-", "notes.txt"], { cwd: temp });
+        const archivePath = NodePath.join(temp, "backup.tar.gz");
+        // Write to a file with COPYFILE_DISABLE=1: macOS bsdtar pads `-f -` with trailing NUL blocks
+        // and emits `._notes.txt` AppleDouble entries otherwise.
+        NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "notes.txt"], {
+          cwd: temp,
+          env: { ...process.env, COPYFILE_DISABLE: "1" },
+        });
+        return NodeFS.readFileSync(archivePath);
       } finally {
         NodeFS.rmSync(temp, { recursive: true, force: true });
       }
