@@ -202,6 +202,47 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("keeps an offered update and retries when a poll fails", () => {
+    let online = true;
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        online
+          ? Effect.void
+          : Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: null,
+                cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+              }),
+            ),
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", {
+          version: "1.2.4",
+          releaseNotes: "## What's changed\n- fix: queued update",
+        });
+        yield* flushCallbacks;
+
+        online = false;
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 1);
+        const state = yield* updates.getState;
+        assert.equal(state.status, "available");
+        assert.equal(state.availableVersion, "1.2.4");
+        assert.isNull(state.message);
+        assert.lengthOf(state.releaseNotes, 1);
+
+        online = true;
+        yield* TestClock.adjust("16 minutes");
+        assert.equal(harness.checkCount(), 2);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("checks soon after the machine wakes or unlocks", () => {
     const harness = makeHarness();
 

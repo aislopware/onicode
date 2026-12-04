@@ -6392,3 +6392,4 @@ fda9e005ca	skip	Onicode uses react-native-enriched-markdown 1.2.0-oni.34 fork ta
 d9cdcf3bae	take	adapted: preserved Onicode HTML comment stripping alongside anchored tag check and HTML_BLOCK_PARENTS guard
 5d17fb686c	take	fix(forgejo): treat pull requests from deleted forks as cross-repository (#47947)
 79a096445c	take	fix: a waiting workflow question keeps focus and its typed reason when the run's steps load (#47995)
+ee2203a203	take	adapted: kept Onicode wall-clock 1h/15m desktop poller and PopoverHeader markup; took available-offer check-failure guard (skipping auto-download when check fails), card title/idle error detail/dialog appCheck/serversOnly, non-nightly tests, and 11 web i18n files
