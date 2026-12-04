@@ -6422,3 +6422,4 @@ b781223053	take	fix(mobile): strip carriage returns from HTML link and image URL
 5a3372de2e	take	fix(web): keep the Usage chart tooltip on the hovered bucket when the period changes (#48012)
 3fac5b2ad2	take	fix(shared): keep angle brackets literal in sent file mention labels (#47986)
 ad0e10d215	take	adapted: preserved Onicode translatableError in usePullRequestList.ts alongside sameAsSent and partial-page preservation
+0633351a65	take	adapted: extended Onicode isImeKeyDown with Process key and used it in dispatcher.ts; adapted ime-typing-keeps-the-current-thread.e2e.ts to Electron hash-router URL checks

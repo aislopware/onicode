@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { isImeKeyDown } from "../lib/imeKeyDown";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -69,6 +70,7 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+  if (isImeKeyDown(event)) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
