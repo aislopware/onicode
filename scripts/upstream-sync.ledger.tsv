@@ -6626,3 +6626,4 @@ d9d6a4d49e	take	fix(web): match accented project and environment names with deco
 b6d875a929	take	fix(web): match accented environment names with decomposed accents in the Environments map (#48644)
 1d1c6f6afa	take	fix(web): clear stale link error when editing PR reference (#48650)
 c87ab1dbfb	take	fix(desktop): a streamed page that handles Command–Z keeps its text (#48640) (uses globalThis.__oniPreviewKeyDown)
+46a1884766	take	fix(desktop): retrying a partial Windows onicode install can remove the command again (#48638)

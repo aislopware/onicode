@@ -423,6 +423,32 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("can remove the Windows PATH entry after retrying a partial install", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const baseDir = path.join(home, ".onicode");
+      const marker = path.join(baseDir, "userdata", "cli-command-path-entry");
+      const launcher = DesktopCliShim.launcherPath(
+        environmentFor(path, { home, baseDir, platform: "win32" }),
+      );
+      const originalPath = "C:\\Tools";
+      const { registry, spawner } = fakePowerShell(originalPath);
+      const command = yield* commandIn({ home, baseDir, platform: "win32" }, spawner);
+
+      yield* fs.makeDirectory(marker);
+      expect((yield* Effect.flip(command.install)).message).toContain("could not record it");
+      expect(registry.path).toBe(`${originalPath};${path.dirname(launcher)}`);
+      yield* fs.remove(marker);
+
+      const retried = yield* command.install;
+      expect(retried.installedPath).not.toBeNull();
+      yield* command.uninstall;
+      expect(registry.path).toBe(originalPath);
+    }),
+  );
+
   it.effect("does not claim or remove a Windows PATH entry the user added", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -440,6 +466,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* command.state).installedPath).toBeNull();
       yield* command.uninstall;
       expect(registry.path).toBe(userPath);
+      // Install leaves the user's entry theirs, so Remove keeps it.
+      expect((yield* command.install).installedPath).toBeNull();
+      yield* command.uninstall;
+      expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       // A fresh install beside a standalone onicode.cmd (from `onicode install`), even off PATH, leaves
       // PATH alone.
