@@ -477,6 +477,49 @@ O, then {\up0 level} again.}
     expect((await book.page(29)).html).toBe("<figcaption></figcaption>".repeat(30_000));
   });
 
+  it.each([
+    '<a href="a.xhtml#target"><img src="dot.svg" alt="Opening scene"/></a>',
+    '<a href="a.xhtml#target" title="Opening scene"><img src="dot.svg" alt=""/></a>',
+    '<a href="a.xhtml#target"><span><img src="dot.svg" alt=" " title="Opening"/></span> scene</a>',
+  ])("keeps image-labeled EPUB contents: %s", async (link) => {
+    const archive = new TestArchive()
+      .set(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .set(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+          <item id="dot" href="dot.svg" media-type="image/svg+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .set(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li>${link}</li>
+          <li><a href="b.xhtml" title="Not the label">Next scene</a></li>
+          <li><a href="a.xhtml#start"><img src="dot.svg" alt=""/></a></li>
+        </ol></nav></body></html>`,
+      )
+      .set(
+        "a.xhtml",
+        '<html><body><p id="start">Start.</p><p id="target">First.</p></body></html>',
+      )
+      .set("b.xhtml", "<html><body><p>Second.</p></body></html>")
+      .set(
+        "dot.svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>',
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, anchor: "target", title: "Opening scene" },
+      { index: 1, title: "Next scene" },
+    ]);
+  });
+
   it("links EPUB anchors with a query and no path to the current chapter", async () => {
     const archive = new TestArchive()
       .set(

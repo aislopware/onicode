@@ -6642,3 +6642,4 @@ aadf2c577c	take	adopted upstream isClaudeConversationNotFoundResult in onMessage
 41b28aa4c8	take	kept both Onicode unresponsive-fork test and upstream head-fork tests in ThreadFork.execution.test.ts
 211e93f91d	take	fix(shared): strip a leading UTF-8 BOM in lenient JSON decoding (#48679)
 bdb17cac1b	take	resolved conflict omitting removed SettingsAuth modal test
+89ff6d4cf5	take	preserved OfficeArchive in epubPreview.ts and TestArchive in FilePreviewPanel.test.ts (zero JSZip)
