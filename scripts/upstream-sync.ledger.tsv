@@ -6480,3 +6480,4 @@ a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel 
 43328e8f0a	skip	removed Telemetry / ToolFailures surface
 85b15b92e0	take	adapted: preserved Onicode focusWhenRemoved assertion alongside composer toHaveFocus wait
 97d385152c	take	adapted: kept fflate over JSZip, fixed ControlOrMeta+p, used page-scoped evaluate with finally cleanup in scenario
+e1b810e48f	take	adapted: preserved steerMissedRunId + queueStartsAwaitingCapture and fixed upstream cross-provider dispatchMessage handoff truncation via omitOlderCompletedRunsForProviderInstanceId with regression tests
