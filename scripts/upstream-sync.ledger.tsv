@@ -6663,3 +6663,4 @@ e9e7599c55	take	fix(client-runtime): match canonically equivalent machine names 
 8b88237213	take	kept Onicode branding, RemoteDelegation import, Feedback stripped, and adjusted Onicode mcpToolListJsonBytes 68681->68649
 5fba3ea40a	take	fix(web): scrolling a selected cell behind a frozen spreadsheet pane no longer leaves a green selection bar on the divider (#48724)
 f76442825f	take	fix(web): terminal honors OS key remaps like Caps Lock as Escape (#48715)
+38bc7af6fc	take	fix(shared): match escaped whitespace in Markdown footnote back-links (#48726)
