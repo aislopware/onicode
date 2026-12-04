@@ -633,6 +633,8 @@ export const fakeDriver = {
         reconnectRefusal = null;
         return yield* refusal;
       }
+      // Like the real driver, a connection is not up until its session is ready.
+      yield* session.ready;
       const lost = yield* Deferred.make<never, ConnectionAttemptError>();
       connectionLost = lost;
       markReconnected();
