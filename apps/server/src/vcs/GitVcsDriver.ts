@@ -2254,74 +2254,92 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
     )(function* (input) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const from = input.fromCheckpointRef;
-      // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
-      const resolved = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-common-dir",
-          "--show-toplevel",
-          "--show-prefix",
-          `${from}^{commit}`,
-          `${from}^{tree}`,
-          `${from}^1`,
-        ],
-        allowNonZeroExit: true,
-      });
-      // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
-      const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
-      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
-        lines;
-      // A capture keeps no index for an ignored folder; one left from before must not be read.
-      if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
-      const unchanged = yield* captureIndexes.unchanged({
-        location: captureIndexes.locate({
-          gitCommonDir,
-          checkpointRef: input.toCheckpointRef,
-          cwd: input.cwd,
-        }),
-        fingerprint: Effect.gen(function* () {
-          const config = yield* readCaptureConfig(input.cwd);
-          return yield* captureIndexes.fingerprint({
-            cwd: input.cwd,
-            config: `${config.exitCode}\0${config.stdout}`,
+      const collectUnchangedCommits = Effect.fnUntraced(function* (target: {
+        readonly cwd: string;
+        readonly fromCheckpointRef: typeof input.fromCheckpointRef;
+        readonly toCheckpointRef: typeof input.toCheckpointRef;
+        readonly excludePaths?: ReadonlyArray<string>;
+        readonly collected: Array<{ readonly cwd: string; readonly commit: string }>;
+      }): Effect.fn.Return<boolean, VcsError> {
+        const from = target.fromCheckpointRef;
+        // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
+        const resolved = yield* execute({
+          operation,
+          cwd: target.cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--show-prefix",
+            `${from}^{commit}`,
+            `${from}^{tree}`,
+            `${from}^1`,
+          ],
+          allowNonZeroExit: true,
+        });
+        // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
+        const lines = resolved.stdout.split("\n");
+        if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+        const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
+          lines;
+        // A capture keeps no index for an ignored folder; one left from before must not be read.
+        if (yield* isWorkspaceIgnored(target.cwd, prefix)) return false;
+        const unchanged = yield* captureIndexes.unchanged({
+          location: captureIndexes.locate({
             gitCommonDir,
-            topLevel,
-            prefix,
-            hostEnv: yield* HostProcess.Environment,
-          });
-        }),
-        topLevel,
-        prefix,
-        excludePaths: input.excludePaths ?? [],
-        head,
-        tree,
-        indexConfig,
-      });
-      if (!unchanged) return false;
-      // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
-      const hasSubmodules = yield* fileSystem
-        .exists(path.join(topLevel, ".gitmodules"))
-        .pipe(Effect.orElseSucceed(() => true));
-      if (hasSubmodules) {
-        for (const cwd of yield* listSubmodules(input.cwd)) {
-          const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
-            cwd,
-            fromCheckpointRef: from,
-            toCheckpointRef: input.toCheckpointRef,
-          });
-          if (!copied) return false;
+            checkpointRef: target.toCheckpointRef,
+            cwd: target.cwd,
+          }),
+          fingerprint: Effect.gen(function* () {
+            const config = yield* readCaptureConfig(target.cwd);
+            return yield* captureIndexes.fingerprint({
+              cwd: target.cwd,
+              config: `${config.exitCode}\0${config.stdout}`,
+              gitCommonDir,
+              topLevel,
+              prefix,
+              hostEnv: yield* HostProcess.Environment,
+            });
+          }),
+          topLevel,
+          prefix,
+          excludePaths: target.excludePaths ?? [],
+          head,
+          tree,
+          indexConfig,
+        });
+        if (!unchanged) return false;
+        // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
+        const hasSubmodules = yield* fileSystem
+          .exists(path.join(topLevel, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => true));
+        if (hasSubmodules) {
+          for (const cwd of yield* listSubmodules(target.cwd)) {
+            const submoduleUnchanged = yield* collectUnchangedCommits({
+              cwd,
+              fromCheckpointRef: from,
+              toCheckpointRef: target.toCheckpointRef,
+              collected: target.collected,
+            });
+            if (!submoduleUnchanged) return false;
+          }
         }
-      }
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+        target.collected.push({ cwd: target.cwd, commit });
+        return true;
       });
+
+      const collected: Array<{ readonly cwd: string; readonly commit: string }> = [];
+      const allUnchanged = yield* collectUnchangedCommits({ ...input, collected });
+      if (!allUnchanged) return false;
+      // Write refs only once root and every submodule verified unchanged, submodules before root.
+      for (const { cwd, commit } of collected) {
+        yield* execute({
+          operation,
+          cwd,
+          args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+        });
+      }
       return true;
     }),
 

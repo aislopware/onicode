@@ -16,6 +16,8 @@ const UPSTREAM = "upstream/main";
 const PROTECT =
   /[Tt]3[ _-]?[Cc]onnect|T3CONNECT|T3_CONNECT|[Tt]3[ _.-]?[Cc]hat|T3CHAT|T3_CHAT|pingdotgg\/t3code|-t3\.\d+|t3\.codes|T3 Tools Inc\.?/g;
 const unescaped = (source: string) => new RegExp(String.raw`(?<!(?<!\\)\\(?:\\\\)*)` + source, "g");
+const afterEscape = (source: string) =>
+  new RegExp(String.raw`(?<=(?<!\\)(?:\\\\)*\\[nrt])` + source, "g");
 const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<![\w.])com\.t3tools\.t3code/g, "dev.aislopware.onicode"],
   [/(?<![\w.])com\/t3tools\/t3code/g, "dev/aislopware/onicode"],
@@ -37,6 +39,11 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<=_)T3(?=[A-Z_])/g, "ONI"],
   [/(?<=_)t3(?=[A-Za-z_/-])/g, "oni"],
   [/(?<=_)t3\b/g, "onicode"],
+  // String escapes like `\nT3.workflow` put a lowercase escape letter right before `T3`.
+  [afterEscape(String.raw`T3_(?=[A-Z0-9])`), "ONICODE_"],
+  [afterEscape(String.raw`T3(?=[A-Z][a-z])`), "Oni"],
+  [afterEscape(String.raw`T3(?=[A-Z])`), "ONI"],
+  [afterEscape(String.raw`T3\b`), "Onicode"],
   [/(?<=[a-z])T3(?=[A-Z]|\b)/g, "Oni"],
   [/\bT3(?=[A-Z][a-z])/g, "Oni"],
   [/\bT3(?=[A-Z])/g, "ONI"],

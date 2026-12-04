@@ -323,23 +323,43 @@ export const AntigravityDriver: ProviderDriver<
     const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
       "AntigravityDriver.updateManagedRuntime",
     )(function* (onProgress) {
-      const started = yield* installation.start;
-      // Download progress repeats one state many times, so each phase reports once.
-      const finished = yield* installation.changes.pipe(
-        Stream.takeUntil(
-          (state) =>
-            state.operationId !== started.operationId || !INSTALLING_PHASES.has(state.phase),
-        ),
-        Stream.changesWith(
-          (previous, next) => previous.phase === next.phase && previous.message === next.message,
-        ),
-        Stream.tap((state) =>
-          state.message !== null && INSTALLING_PHASES.has(state.phase)
-            ? onProgress(state.message)
-            : Effect.void,
-        ),
-        Stream.runLast,
-        Effect.map(Option.getOrElse(() => started)),
+      const before = yield* installation.state;
+      const finished = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const started = yield* restore(installation.start);
+          const startedOperationId =
+            started.operationId !== null &&
+            INSTALLING_PHASES.has(started.phase) &&
+            (!INSTALLING_PHASES.has(before.phase) || before.operationId !== started.operationId)
+              ? started.operationId
+              : null;
+          // Download progress repeats one state many times, so each phase reports once.
+          return yield* restore(
+            installation.changes.pipe(
+              Stream.takeUntil(
+                (state) =>
+                  state.operationId !== started.operationId || !INSTALLING_PHASES.has(state.phase),
+              ),
+              Stream.changesWith(
+                (previous, next) =>
+                  previous.phase === next.phase && previous.message === next.message,
+              ),
+              Stream.tap((state) =>
+                state.message !== null && INSTALLING_PHASES.has(state.phase)
+                  ? onProgress(state.message)
+                  : Effect.void,
+              ),
+              Stream.runLast,
+              Effect.map(Option.getOrElse(() => started)),
+            ),
+          ).pipe(
+            Effect.onInterrupt(() =>
+              startedOperationId !== null
+                ? installation.cancel(startedOperationId).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
+        }),
       );
       if (finished.phase !== "succeeded") {
         return yield* new AntigravityInstallation.AntigravityInstallationError({

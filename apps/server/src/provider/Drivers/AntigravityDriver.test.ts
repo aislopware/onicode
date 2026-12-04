@@ -116,6 +116,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
+    /** Custom installation change stream when a test needs to hold an install open. */
+    readonly installChanges?: Stream.Stream<ProviderInstallState>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -212,14 +214,20 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const updateChecked = yield* Deferred.make<void>();
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
+  const cancelledOperations: Array<string> = [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
     state: SubscriptionRef.get(installState),
     changes:
-      installSteps.length > 0
+      options.installChanges ??
+      (installSteps.length > 0
         ? Stream.fromIterable(installSteps)
-        : SubscriptionRef.changes(installState),
-    start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
+        : SubscriptionRef.changes(installState)),
+    start: Effect.succeed(installSteps[0] ?? options.installState ?? noManagedRuntime),
+    cancel: (operationId) =>
+      Effect.sync(() => {
+        cancelledOperations.push(operationId);
+      }).pipe(Effect.andThen(SubscriptionRef.get(installState))),
     checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
@@ -355,6 +363,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     signedOut,
     controls,
     installState,
+    cancelledOperations,
     updateChecked,
     updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
@@ -893,6 +902,56 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "cancels an interrupted managed update it initiated, without cancelling a pre-existing install",
+    () =>
+      Effect.gen(function* () {
+        const ownedStep: ProviderInstallState = {
+          ...outdatedManagedRuntime,
+          operationId: "install-owned",
+          phase: "downloading",
+          message: "Downloading.",
+        };
+        const ownedStarted = yield* Deferred.make<void>();
+        const owned = yield* makeHarness({
+          installState: outdatedManagedRuntime,
+          installSteps: [ownedStep],
+          installChanges: Stream.make(ownedStep).pipe(Stream.concat(Stream.never)),
+        });
+        const ownedUpdate = (yield* owned.instance.snapshot.resolveMaintenance()).managedUpdate;
+        if (!ownedUpdate) return yield* Effect.die("The managed runtime has no update action.");
+        const ownedFiber = yield* ownedUpdate
+          .run(() => Deferred.succeed(ownedStarted, undefined).pipe(Effect.asVoid))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(ownedStarted);
+        yield* Fiber.interrupt(ownedFiber);
+        expect(owned.cancelledOperations).toEqual(["install-owned"]);
+
+        const preExistingStep: ProviderInstallState = {
+          ...outdatedManagedRuntime,
+          operationId: "install-preexisting",
+          phase: "downloading",
+          message: "Downloading.",
+        };
+        const preExistingStarted = yield* Deferred.make<void>();
+        const preExisting = yield* makeHarness({
+          installState: preExistingStep,
+          installSteps: [preExistingStep],
+          installChanges: Stream.make(preExistingStep).pipe(Stream.concat(Stream.never)),
+        });
+        const preExistingUpdate = (yield* preExisting.instance.snapshot.resolveMaintenance())
+          .managedUpdate;
+        if (!preExistingUpdate)
+          return yield* Effect.die("The managed runtime has no update action.");
+        const preExistingFiber = yield* preExistingUpdate
+          .run(() => Deferred.succeed(preExistingStarted, undefined).pipe(Effect.asVoid))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(preExistingStarted);
+        yield* Fiber.interrupt(preExistingFiber);
+        expect(preExisting.cancelledOperations).toEqual([]);
+      }),
+  );
 
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
     Effect.gen(function* () {

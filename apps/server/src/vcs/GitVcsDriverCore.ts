@@ -6956,14 +6956,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ]
           : [];
       // A refresh coalesces into a snapshot that still misses a branch created outside Onicode
-      // without a checkout, so a refreshed query reads its exact name from Git. Compare names
-      // case-insensitively so loose refs on macOS/Windows do not duplicate an existing branch.
+      // without a checkout, so a refreshed query reads its exact name from Git. Dedupe case-only
+      // matches only when Git treats refs case-insensitively (`core.ignorecase` or macOS/Windows),
+      // preserving distinct `feature` and `Feature` branches on case-sensitive filesystems.
       const queriedName = input.refresh === true ? input.query : undefined;
       const queriedLower = queriedName?.toLowerCase();
+      const queriedMatchesExact =
+        queriedName !== undefined &&
+        (currentBranch === queriedName ||
+          snapshot.localBranches.some((ref) => ref.name === queriedName));
+      const queriedMatchesFolded =
+        queriedName !== undefined &&
+        !queriedMatchesExact &&
+        (currentBranch?.toLowerCase() === queriedLower ||
+          snapshot.localBranches.some((ref) => ref.name.toLowerCase() === queriedLower));
+      const caseInsensitiveRefs = queriedMatchesFolded
+        ? yield* readConfigValue(input.cwd, "core.ignorecase").pipe(
+            Effect.map((value) => {
+              const normalized = value?.toLowerCase();
+              return (
+                normalized === "true" ||
+                (normalized !== "false" && (hostPlatform === "darwin" || hostPlatform === "win32"))
+              );
+            }),
+            Effect.orElseSucceed(() => hostPlatform === "darwin" || hostPlatform === "win32"),
+          )
+        : false;
       const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
         queriedName !== undefined &&
-        currentBranch?.toLowerCase() !== queriedLower &&
-        !snapshot.localBranches.some((ref) => ref.name.toLowerCase() === queriedLower) &&
+        !queriedMatchesExact &&
+        !(queriedMatchesFolded && caseInsensitiveRefs) &&
         (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
           ? [
               {

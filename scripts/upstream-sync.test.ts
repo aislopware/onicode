@@ -52,6 +52,16 @@ describe("upstream-sync translation", () => {
       "runInNewContext(`${source}\\noniMcpExtension(pi)`)",
     ],
     [
+      'import { x } from "./_helpers.ts";\\nT3.workflow("demo")',
+      'import { x } from "./_helpers.ts";\\nOnicode.workflow("demo")',
+    ],
+    [
+      'T3.workflow("demo") && \\tT3.workflow("two")',
+      'Onicode.workflow("demo") && \\tOnicode.workflow("two")',
+    ],
+    ['"\\\\\\nT3.workflow(\\"demo\\")"', '"\\\\\\nOnicode.workflow(\\"demo\\")"'],
+    ['"C:\\\\nT3" && fooT3Bar && fooT3', '"C:\\\\nOni" && fooOniBar && fooOni'],
+    [
       "PI_T3_MCP_EXTENSION_SOURCE ?? __T3_SETUP_DONE__",
       "PI_ONI_MCP_EXTENSION_SOURCE ?? __ONI_SETUP_DONE__",
     ],

@@ -386,7 +386,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       }),
   });
   const activeTargetKeyByInstanceRef = yield* Ref.make<
-    ReadonlyMap<ProviderInstanceId, { readonly targetKey: string }>
+    ReadonlyMap<ProviderInstanceId, ReadonlyArray<{ readonly targetKey: string }>>
   >(new Map());
   const bindActiveTargetKey = (
     instanceIds: ReadonlyArray<ProviderInstanceId>,
@@ -395,7 +395,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     Ref.update(activeTargetKeyByInstanceRef, (active) => {
       const next = new Map(active);
       for (const id of instanceIds) {
-        next.set(id, owner);
+        const existing = next.get(id);
+        if (existing === undefined) {
+          next.set(id, [owner]);
+        } else if (!existing.includes(owner)) {
+          next.set(id, [...existing, owner]);
+        }
       }
       return next;
     });
@@ -406,7 +411,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     Ref.update(activeTargetKeyByInstanceRef, (active) => {
       let changed = false;
       for (const id of instanceIds) {
-        if (active.get(id) === owner) {
+        if (active.get(id)?.includes(owner)) {
           changed = true;
           break;
         }
@@ -414,8 +419,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       if (!changed) return active;
       const next = new Map(active);
       for (const id of instanceIds) {
-        if (next.get(id) === owner) {
+        const existing = next.get(id);
+        if (existing === undefined || !existing.includes(owner)) continue;
+        const remaining = existing.filter((entry) => entry !== owner);
+        if (remaining.length === 0) {
           next.delete(id);
+        } else {
+          next.set(id, remaining);
         }
       }
       return next;
@@ -583,18 +593,49 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               const next = yield* siblingsOnInstallation(freshTargetKey);
               const removed = previous.filter((id) => !next.includes(id));
               const added = next.filter((id) => !previous.includes(id));
-              yield* providerRegistry.setProviderMaintenanceActionState({
-                instanceIds: removed,
-                action: "update",
-                state: null,
-              });
-              yield* Effect.uninterruptible(
-                Ref.set(stateRecipientsRef, next).pipe(
-                  Effect.andThen(unbindActiveTargetKey(removed, activeOwner)),
-                  Effect.andThen(bindActiveTargetKey(added, activeOwner)),
+              const { adopted, removedToClear } = yield* Effect.uninterruptible(
+                Ref.modify(activeTargetKeyByInstanceRef, (active) => {
+                  const updated = new Map(active);
+                  const clear: Array<ProviderInstanceId> = [];
+                  for (const id of removed) {
+                    const remaining = (updated.get(id) ?? []).filter(
+                      (entry) => entry !== activeOwner,
+                    );
+                    if (remaining.length === 0) {
+                      updated.delete(id);
+                      clear.push(id);
+                    } else {
+                      updated.set(id, remaining);
+                    }
+                  }
+                  // Do not mirror onto a sibling that already owns a queued or running update.
+                  const adoptedIds: Array<ProviderInstanceId> = [];
+                  for (const id of added) {
+                    const existing = updated.get(id);
+                    if (existing !== undefined && existing.length > 0) continue;
+                    adoptedIds.push(id);
+                    updated.set(id, [activeOwner]);
+                  }
+                  return [{ adopted: adoptedIds, removedToClear: clear }, updated] as const;
+                }).pipe(
+                  Effect.tap(({ adopted }) =>
+                    Ref.set(stateRecipientsRef, [
+                      ...previous.filter((id) => next.includes(id)),
+                      ...adopted,
+                    ]),
+                  ),
                 ),
               );
-              yield* setRunningMessage("Checking for the latest version");
+              if (removedToClear.length > 0) {
+                yield* providerRegistry.setProviderMaintenanceActionState({
+                  instanceIds: removedToClear,
+                  action: "update",
+                  state: null,
+                });
+              }
+              if (adopted.length > 0) {
+                yield* setRunningMessage("Checking for the latest version");
+              }
             }
 
             const manifest = yield* manifestService.current;
@@ -853,8 +894,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   )(function* ({ provider, instanceId }) {
     const resolvedId = instanceId ?? defaultInstanceIdForDriver(provider);
     const active = (yield* Ref.get(activeTargetKeyByInstanceRef)).get(resolvedId);
-    if (active !== undefined) {
-      yield* commandCoordinator.cancel(active.targetKey);
+    if (active !== undefined && active.length > 0) {
+      const targetKeys = [...new Set(active.map((entry) => entry.targetKey))];
+      yield* Effect.forEach(targetKeys, (targetKey) => commandCoordinator.cancel(targetKey), {
+        concurrency: "unbounded",
+      });
     }
     return { providers: yield* providerRegistry.getProviders };
   });
