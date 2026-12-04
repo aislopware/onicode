@@ -6761,3 +6761,4 @@ d76b2d7660	take	reused existing createdSession in claudeQueryLeftNoSession, adde
 39c7e3759e	take	adapted scenario to Onicode.workflow/Onicode.step, ONICODE_HOME, and English language restore in finally
 52fa2d8ab7	take	adapted test to onicode.json, oni-recover-submodules-, @onicode/shared/HostProcess, and layerThreadShell()
 ba9e26c7f4	take	hoisted stackTooltip and added aria-description while preserving ACTIONS[action].numbered(entry.number) and holdSendForWorkspaceDefault import
+0faba7560d	take	clean verbatim port
