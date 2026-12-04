@@ -6602,3 +6602,4 @@ e8e282c511	skip	kept Onicode's @onicode/client-runtime/byteSize (Intl.NumberForm
 f16b95e659	take	fix(server): reject viewport height units after abrupt or bang-closed HTML5 comments (#48602) (kept Onicode's shared @onicode/shared/htmlSyntax HTML_COMMENT/HTML_TAG_ATTRIBUTES; took regression tests)
 8cda315079	take	fix(server): unloading a Codex thread also unloads its native subagents (#48599) (delegated Onicode's unloadDetachedThreads to unloadUnattachedProviderThreads)
 4731fcbe87	take	fix(web): multi-file OpenCode apply_patch diffs name every file relative to the workspace (#48601)
+d1ca5ac3b1	take	fix(web): settings search finds Voice Cleanup by its French section title (#48607)
