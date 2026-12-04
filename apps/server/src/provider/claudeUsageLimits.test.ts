@@ -16,12 +16,10 @@ describe("claudeUsageResponseToLimits", () => {
             five_hour: { utilization: 54, resets_at: "2026-07-18T14:39:00Z" },
             seven_day: { utilization: 18.4, resets_at: "2026-07-24T08:59:00+00:00" },
             seven_day_opus: { utilization: 3, resets_at: null },
-            ...({
-              model_scoped: [
-                { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
-                { display_name: "Ghost", utilization: null, resets_at: null },
-              ],
-            } as object),
+            model_scoped: [
+              { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
+              { display_name: "Ghost", utilization: null, resets_at: null },
+            ],
             extra_usage: {
               is_enabled: false,
               monthly_limit: null,
@@ -72,12 +70,10 @@ describe("claudeUsageResponseToLimits", () => {
         response: {
           rate_limits_available: true,
           rate_limits: {
-            ...({
-              model_scoped: [
-                { display_name: "Ghost", utilization: null, resets_at: null },
-                { display_name: "Fable", utilization: 5, resets_at: null },
-              ],
-            } as object),
+            model_scoped: [
+              { display_name: "Ghost", utilization: null, resets_at: null },
+              { display_name: "Fable", utilization: 5, resets_at: null },
+            ],
           },
         },
       }).names,

@@ -1,17 +1,17 @@
 diff --git a/dist/device.js b/dist/device.js
-index 9b90379..82b1c03 100644
+index 5bc053b..1bc7121 100644
 --- a/dist/device.js
 +++ b/dist/device.js
-@@ -16,6 +16,8 @@ import { unsupported } from './support.js';
+@@ -18,6 +18,8 @@ import { unsupported } from './support.js';
   * the wanted state, so a cleanup hook shared with Android still passes.
   */
  const IOS_OFFLINE = "on iOS agent-device can only repaint a simulator's status bar, since the simulator shares the Mac's network, and cannot switch an iPhone's radios, so the app would stay online";
 +/** An install copies the whole build, which a loaded host takes far longer for than the action timeout a tap gets. */
 +const INSTALL_TIMEOUT_MS = 120_000;
- /** The raw driver session a surface is bound to: `device.unstable_raw`, and what `unstable_deviceSession()` hands a custom tool. */
- export function rawSession(surface) {
-     const { session, deviceId, deviceName } = surface.boundDevice;
-@@ -32,6 +34,10 @@ export function rawSession(surface) {
+ /**
+  * The coordinates `device.setLocation` was given, or `INVALID_ARGUMENT`
+  * naming the one out of range. agent-device refuses the same values, but as
+@@ -51,6 +53,10 @@ export function rawSession(surface) {
  }
  /** Builds the device fixture for one attempt. */
  export function createDeviceFixture(surface, context) {
@@ -22,7 +22,7 @@ index 9b90379..82b1c03 100644
      const device = {
          get unstable_raw() {
              return rawSession(surface);
-@@ -43,7 +49,7 @@ export function createDeviceFixture(surface, context) {
+@@ -62,7 +68,7 @@ export function createDeviceFixture(surface, context) {
                      throw unsupported(`device.setNetwork('offline') turns off an Android device's Wi-Fi; ${IOS_OFFLINE}`);
                  return;
              }
@@ -31,7 +31,7 @@ index 9b90379..82b1c03 100644
          },
          async setAirplaneMode(enabled) {
              if (surface.options.platform === 'ios') {
-@@ -51,67 +57,69 @@ export function createDeviceFixture(surface, context) {
+@@ -70,10 +76,10 @@ export function createDeviceFixture(surface, context) {
                      throw unsupported(`device.setAirplaneMode(true) cuts an Android device's radios; ${IOS_OFFLINE}`);
                  return;
              }
@@ -42,8 +42,9 @@ index 9b90379..82b1c03 100644
 -            await surface.setPermission(permission, state, context.signal);
 +            await surface.setPermission(permission, state, context.signal, budget('device.setPermission'));
          },
-         async setLocation({ latitude, longitude }) {
-             // Android reads a fix only while location services are on, and
+         async setLocation(coordinates) {
+             const { latitude, longitude } = requireCoordinates(coordinates);
+@@ -81,57 +87,59 @@ export function createDeviceFixture(surface, context) {
              // `clearLocation` switched them off for good on the emulator (the
              // setting outlives the app); iOS has no such switch.
              if (surface.options.platform === 'android') {
@@ -120,7 +121,7 @@ index 9b90379..82b1c03 100644
              if ('package' in state)
                  return { name: state.package, bundleId: state.package };
              return {
-@@ -120,34 +128,40 @@ export function createDeviceFixture(surface, context) {
+@@ -140,45 +148,53 @@ export function createDeviceFixture(surface, context) {
              };
          },
          async home() {
@@ -139,10 +140,26 @@ index 9b90379..82b1c03 100644
 +            const input = budget('device.pressRemote');
              await surface.screenCommand('device.pressRemote', (client) => input.send(() => pressRemote(client, key, surface.selection())), context.signal);
          },
+         async pressButton(button) {
+             requireHardwareButton(button);
+-            const input = surface.inputBudget('device.pressButton', { timeoutMs: context.timeouts.action, signal: context.signal });
++            const input = budget('device.pressButton');
+             await surface.screenCommand('device.pressButton', (client) => input.send((signal) => pressButton(client, button, surface.selection(), signal)), context.signal);
+         },
          async shake() {
 -            await surface.screenCommand('device.shake', (client) => client.command.shake(surface.selection()), context.signal);
 +            const input = budget('device.shake');
 +            await surface.screenCommand('device.shake', (client) => input.send(() => client.command.shake(surface.selection())), context.signal);
+         },
+         async lock() {
+-            await surface.screenCommand('device.lock', (client) => client.command.lockScreen({ ...surface.selection(), action: 'lock' }), context.signal);
++            const input = budget('device.lock');
++            await surface.screenCommand('device.lock', (client) => input.send(() => client.command.lockScreen({ ...surface.selection(), action: 'lock' })), context.signal);
+         },
+         async unlock() {
+-            await surface.screenCommand('device.unlock', (client) => client.command.lockScreen({ ...surface.selection(), action: 'unlock' }), context.signal);
++            const input = budget('device.unlock');
++            await surface.screenCommand('device.unlock', (client) => input.send(() => client.command.lockScreen({ ...surface.selection(), action: 'unlock' })), context.signal);
          },
          async alert(action) {
 -            await surface.screenCommand('device.alert', (client) => client.command.alert({ ...surface.selection(), action }), context.signal);
@@ -169,7 +186,7 @@ index 9b90379..82b1c03 100644
          },
      };
      const action = { kind: 'resource' };
-@@ -163,7 +177,7 @@ export function createDeviceFixture(surface, context) {
+@@ -194,7 +210,7 @@ export function createDeviceFixture(surface, context) {
          fold: { ...action, label: (pose) => pose },
          setBiometrics: action,
          enrollBiometrics: action,
@@ -179,7 +196,7 @@ index 9b90379..82b1c03 100644
          isAppInstalled: { ...action, label: (app) => appLabel(app ?? surface.pinnedApp ?? 'app') },
          openApp: { ...action, label: (app) => appLabel(app) },
 diff --git a/dist/support.js b/dist/support.js
-index e307753..a2b3eaf 100644
+index 4b9acaf..9a8faa9 100644
 --- a/dist/support.js
 +++ b/dist/support.js
 @@ -1,4 +1,5 @@
@@ -300,19 +317,19 @@ index e307753..a2b3eaf 100644
      remainingMs() {
          return this.endsAt - Date.now();
 diff --git a/dist/surface.js b/dist/surface.js
-index 449d286..a10688d 100644
+index 00fbbfe..5d5b45d 100644
 --- a/dist/surface.js
 +++ b/dist/surface.js
-@@ -28,7 +28,7 @@ import { deviceLabel, deviceSelection, pinnedApp } from './bindings.js';
+@@ -30,7 +30,7 @@ import { deviceLabel, deviceSelection, pinnedApp } from './bindings.js';
  import { assertAppId } from './links.js';
  import { bootRequest, DevicePool } from './pool.js';
  import { recordLease, travelledLease } from './provider.js';
--import { installedIdentity, invalidState, notActionable, logicalScreenSize, readPngSize, sanitizeFilename, screenLocation, swipeWithin, unsupported, InputBudget, } from './support.js';
-+import { installedIdentity, invalidState, notActionable, logicalScreenSize, readPngSize, sanitizeFilename, screenLocation, swipeWithin, unsupported, InputBudget, fillAnswerMs, } from './support.js';
+-import { installedIdentity, invalidState, notActionable, logicalScreenSize, sanitizeFilename, screenLocation, swipeWithin, unsupported, InputBudget, } from './support.js';
++import { installedIdentity, invalidState, notActionable, logicalScreenSize, sanitizeFilename, screenLocation, swipeWithin, unsupported, InputBudget, fillAnswerMs, } from './support.js';
  /** Why nothing is pinned with `appPath` alone: the install is the suite's. */
  const UNINSTALLED_BUILD = "the build the target's `app.appPath` names installed first with `device.installApp()`";
  /**
-@@ -389,11 +389,13 @@ export class AgentDeviceSurface {
+@@ -391,11 +391,13 @@ export class AgentDeviceSurface {
      /**
       * Runs one agent-device command under an operation budget and translates
       * its failure. Contributed-fixture methods route through here too, so the
@@ -329,7 +346,7 @@ index 449d286..a10688d 100644
      }
      /**
       * Runs a fixture command that changes the screen (a back, the home screen,
-@@ -403,9 +405,9 @@ export class AgentDeviceSurface {
+@@ -405,9 +407,9 @@ export class AgentDeviceSurface {
       * `device.back()` followed by a tap lands where the returning screen has
       * not yet arrived.
       */
@@ -341,7 +358,7 @@ index 449d286..a10688d 100644
          this.markAction(before);
          return result;
      }
-@@ -503,7 +505,7 @@ export class AgentDeviceSurface {
+@@ -505,7 +507,7 @@ export class AgentDeviceSurface {
          }
          else if (dangling !== undefined) {
              await this.settleInflight(context.signal).catch(() => undefined);
@@ -350,7 +367,7 @@ index 449d286..a10688d 100644
          }
      }
      // --- video ---
-@@ -540,7 +542,7 @@ export class AgentDeviceSurface {
+@@ -542,7 +544,7 @@ export class AgentDeviceSurface {
              quality: 'medium',
              recordingScope: 'device',
              ...(this.hideTouches ? { hideTouches: true } : {}),
@@ -359,7 +376,7 @@ index 449d286..a10688d 100644
          // The device confirmed: it is recording from about now.
          recording.startedAt = new Date().toISOString();
      }
-@@ -555,7 +557,7 @@ export class AgentDeviceSurface {
+@@ -557,7 +559,7 @@ export class AgentDeviceSurface {
          if (video.kind === 'lease') {
              return [await this.stopLeaseRecording(video, operation.signal)];
          }
@@ -368,7 +385,7 @@ index 449d286..a10688d 100644
          // The device may finalize the file under a path of its own choosing; the
          // artifact must live where the attempt directory expects it.
          const written = typeof result.outPath === 'string' ? result.outPath : video.absolute;
-@@ -571,10 +573,10 @@ export class AgentDeviceSurface {
+@@ -573,10 +575,10 @@ export class AgentDeviceSurface {
       * whatever the test opened in it since, so the session is then as
       * `closeApp` leaves it.
       */
@@ -381,7 +398,7 @@ index 449d286..a10688d 100644
                  if (this.recording === video)
                      this.recording = undefined;
                  if (result.recordOnlySession === true)
-@@ -666,7 +668,7 @@ export class AgentDeviceSurface {
+@@ -668,7 +670,7 @@ export class AgentDeviceSurface {
       * open it as a URL, and `openLink` is the path that carries the
       * navigation rule.
       */
@@ -390,7 +407,7 @@ index 449d286..a10688d 100644
          assertAppId(app);
          if (options.permissions !== undefined)
              assertPermissions('device.openApp({ permissions })', options.permissions, 'INVALID_ARGUMENT');
-@@ -678,18 +680,18 @@ export class AgentDeviceSurface {
+@@ -680,18 +682,18 @@ export class AgentDeviceSurface {
          const launchArguments = launchArgumentsForOpen(this.options.platform, options.launchArguments) ?? (configured ? (this.app.launchArgumentValues ?? this.app.launchArguments) : undefined);
          const permissions = options.permissions ?? (configured ? configuredPermissions(this.app) : undefined);
          if (permissions !== undefined)
@@ -413,7 +430,7 @@ index 449d286..a10688d 100644
          this.launched(result.appBundleId ?? result.appName ?? app);
      }
      /**
-@@ -699,27 +701,27 @@ export class AgentDeviceSurface {
+@@ -701,27 +703,27 @@ export class AgentDeviceSurface {
       * test on no screen. `'all'` is one agent-device `all` grant on either
       * platform; `LaunchPermissions` says what it grants on each.
       */
@@ -448,7 +465,7 @@ index 449d286..a10688d 100644
      }
      /**
       * Opens a link on the device, into `app` (the pinned app when none is
-@@ -779,9 +781,9 @@ export class AgentDeviceSurface {
+@@ -781,9 +783,9 @@ export class AgentDeviceSurface {
       * the pinned one; with neither known there is nothing to terminate and
       * only the session ends.
       */
@@ -460,16 +477,16 @@ index 449d286..a10688d 100644
          this.screenReplaced();
      }
      /**
-@@ -789,7 +791,7 @@ export class AgentDeviceSurface {
-      * named by `options.app` (else the pinned app) first, so the build starts
-      * with no data; a plain install replaces the binary and keeps its data.
+@@ -793,7 +795,7 @@ export class AgentDeviceSurface {
+      * A leased daemon can resolve an absolute path on its own filesystem.
+      * Other explicit paths must exist on the runner.
       */
 -    async installApp(appPath, options, signal) {
 +    async installApp(appPath, options, signal, input) {
          const build = appPath ?? this.app.appPath;
          if (build === undefined)
              throw invalidState("installApp needs a build: pass a path, or name one with the target's app.appPath");
-@@ -802,7 +804,7 @@ export class AgentDeviceSurface {
+@@ -812,7 +814,7 @@ export class AgentDeviceSurface {
          }
          const result = await this.command(`install ${resolved}`, (client) => options.reinstall === true && app !== undefined
              ? client.apps.reinstall({ ...selection, app, appPath: resolved })
@@ -478,7 +495,7 @@ index 449d286..a10688d 100644
          const installed = installedIdentity(result, app, resolved, "the target's `app.bundleId` or installApp's `app` option");
          // The engine's own build, installed: without `app`, this is what `app.open()` launches from here on.
          if (engineBuild)
-@@ -817,9 +819,9 @@ export class AgentDeviceSurface {
+@@ -827,9 +829,9 @@ export class AgentDeviceSurface {
       * removing the build `installApp` pinned without an `app.bundleId` unpins it, so
       * `app.open()` asks for an install instead of launching an app that is gone.
       */
@@ -490,7 +507,7 @@ index 449d286..a10688d 100644
          // agent-device resolves display names too: compare the id it removed, not only the string the caller passed.
          const removed = typeof result['appId'] === 'string' ? result['appId'] : target;
          // The identity may be a display name no id comparison matches, so it always goes: the next snapshot fills it again.
-@@ -835,9 +837,9 @@ export class AgentDeviceSurface {
+@@ -845,9 +847,9 @@ export class AgentDeviceSurface {
       * system apps included. `app` is a bundle id or package, or the exact
       * name agent-device lists the app under.
       */
@@ -502,7 +519,7 @@ index 449d286..a10688d 100644
          return apps.some((entry) => listsApp(entry, target));
      }
      /** The app a `device` method names, else the pinned one; neither is `INVALID_STATE`. */
-@@ -1361,10 +1363,10 @@ export class AgentDeviceSurface {
+@@ -1382,10 +1384,10 @@ export class AgentDeviceSurface {
                      return input.send(() => client.interactions.hover(this.actionTarget(target)));
                  case 'fill':
                      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
@@ -515,7 +532,7 @@ index 449d286..a10688d 100644
                  case 'check':
                  case 'uncheck': {
                      const wanted = action.kind === 'check';
-@@ -1477,7 +1479,7 @@ export class AgentDeviceSurface {
+@@ -1567,7 +1569,7 @@ export class AgentDeviceSurface {
              throw unsupported('agent-device cannot clear the focused field without a node; type into a listed field by id to replace its value');
          }
          const before = this.latestScreen;
@@ -524,7 +541,7 @@ index 449d286..a10688d 100644
          this.markAction(before);
      }
      /**
-@@ -1640,15 +1642,16 @@ export class AgentDeviceSurface {
+@@ -1730,15 +1732,16 @@ export class AgentDeviceSurface {
          const app = this.pinnedApp;
          if (app === undefined)
              throw unsupported(`launching the app needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
@@ -544,7 +561,7 @@ index 449d286..a10688d 100644
      }
      /**
       * Sends a foldable simulator's or emulator's hinge to a pose; agent-device
-@@ -1657,19 +1660,19 @@ export class AgentDeviceSurface {
+@@ -1747,19 +1750,19 @@ export class AgentDeviceSurface {
       * another panel, so it counts as an action like a rotation. A device
       * without a hinge comes back from agent-device as `UNSUPPORTED_OPERATION`.
       */

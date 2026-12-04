@@ -67,7 +67,7 @@ catalog:
   undici: 8.14.0
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plus: 1.9.0
-  ws: 8.23.0
+  ws: 8.23.1
   yaml: ^2.9.1
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
@@ -106,7 +106,7 @@ overrides:
   "@pierre/diffs": 1.7.2
   "@react-native-menu/menu": 2.3.6
   "@react-navigation/native-stack": 7.21.1
-  node-pty: 1.2.0-beta.18
+  node-pty: 1.2.0-beta.19
   "@vitest/browser": 5.1.2
   react-native-gesture-handler: 3.5.0
   react-native-reanimated: 4.8.0
@@ -233,7 +233,7 @@ patchedDependencies:
   "@pierre/diffs@1.7.2": patches/@pierre__diffs@1.7.2.patch
   "@react-native-menu/menu@2.3.6": patches/@react-native-menu__menu@2.3.6.patch
   "@react-navigation/native-stack@7.21.1": patches/@react-navigation%2Fnative-stack@7.21.1.patch
-  node-pty@1.2.0-beta.18: patches/node-pty@1.2.0-beta.18.patch
+  node-pty@1.2.0-beta.19: patches/node-pty@1.2.0-beta.19.patch
   react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
   # Screens v5 stack, split and tab screens leave at once, like legacy screens. Exiting animations
   # inside one otherwise hold its removal for a later mount, after its stack has moved on.
@@ -267,10 +267,10 @@ patchedDependencies:
   "@cursor/sdk@1.5.4": patches/@cursor__sdk@1.5.4.patch
   # A scenario screenshot no longer waits forever on the frame an Electron <webview> leaves in
   # its embedder: Playwright gets no script context for it, so its mask locator never resolves.
-  "@e2e-dev/web@0.17.0": patches/@e2e-dev__web@0.17.0.patch
+  "@e2e-dev/web@0.17.2": patches/@e2e-dev__web@0.17.2.patch
   # An iOS scenario action waits out a runner still draining a command past its watchdog
   # (RUNNER_BUSY, nothing sent) within the action's timeout instead of failing the test.
-  "@e2e-dev/mobile@0.12.9": patches/@e2e-dev__mobile@0.12.9.patch
+  "@e2e-dev/mobile@0.13.1": patches/@e2e-dev__mobile@0.13.1.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
@@ -316,88 +316,18 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@cloudflare/config@1.0.0-rc.5"
-  - "@cloudflare/workerd-darwin-64@1.20261127.1"
-  - "@cloudflare/workerd-darwin-arm64@1.20261127.1"
-  - "@cloudflare/workerd-linux-64@1.20261127.1"
-  - "@cloudflare/workerd-linux-arm64@1.20261127.1"
-  - "@cloudflare/workerd-windows-64@1.20261127.1"
-  - "@crowecawcaw/xa11y-darwin-arm64@0.16.2"
-  - "@crowecawcaw/xa11y-darwin-x64@0.16.2"
-  - "@crowecawcaw/xa11y-linux-arm64-gnu@0.16.2"
-  - "@crowecawcaw/xa11y-linux-x64-gnu@0.16.2"
-  - "@crowecawcaw/xa11y-win32-arm64-msvc@0.16.2"
-  - "@crowecawcaw/xa11y-win32-x64-msvc@0.16.2"
-  - "@crowecawcaw/xa11y@0.16.2"
-  - "@effect/atom-react@4.2.0"
-  - "@effect/graphql-generator@4.2.0"
-  - "@effect/openapi-generator@4.2.0"
-  - "@effect/platform-node-shared@4.2.0"
-  - "@effect/platform-node@4.2.0"
-  - "@effect/vitest@4.2.0"
-  - "@legendapp/list@3.9.2"
-  - "@tiptap/core@3.35.1"
-  - "@tiptap/extension-blockquote@3.35.1"
-  - "@tiptap/extension-bold@3.35.1"
-  - "@tiptap/extension-bubble-menu@3.35.1"
-  - "@tiptap/extension-bullet-list@3.35.1"
-  - "@tiptap/extension-code-block@3.35.1"
-  - "@tiptap/extension-code@3.35.1"
-  - "@tiptap/extension-document@3.35.1"
-  - "@tiptap/extension-dropcursor@3.35.1"
-  - "@tiptap/extension-floating-menu@3.35.1"
-  - "@tiptap/extension-gapcursor@3.35.1"
-  - "@tiptap/extension-hard-break@3.35.1"
-  - "@tiptap/extension-heading@3.35.1"
-  - "@tiptap/extension-horizontal-rule@3.35.1"
-  - "@tiptap/extension-italic@3.35.1"
-  - "@tiptap/extension-link@3.35.1"
-  - "@tiptap/extension-list-item@3.35.1"
-  - "@tiptap/extension-list-keymap@3.35.1"
-  - "@tiptap/extension-list@3.35.1"
-  - "@tiptap/extension-ordered-list@3.35.1"
-  - "@tiptap/extension-paragraph@3.35.1"
-  - "@tiptap/extension-strike@3.35.1"
-  - "@tiptap/extension-task-item@3.35.1"
-  - "@tiptap/extension-task-list@3.35.1"
-  - "@tiptap/extension-text@3.35.1"
-  - "@tiptap/extension-underline@3.35.1"
-  - "@tiptap/extensions@3.35.1"
-  - "@tiptap/pm@3.35.1"
-  - "@tiptap/react@3.35.1"
-  - "@tiptap/starter-kit@3.35.1"
-  - agent-device@0.21.44
-  - effect@4.2.0
-  - tldts-core@7.6.4
-  - tldts@7.6.4
-  - workerd@1.20261127.1
-  - "@transcribe-cpp/darwin-arm64-metal@0.5.2"
-  - "@transcribe-cpp/darwin-x64-cpu@0.5.2"
-  - "@transcribe-cpp/linux-arm64-cpu-vulkan@0.5.2"
-  - "@transcribe-cpp/linux-x64-cpu-vulkan@0.5.2"
-  - "@transcribe-cpp/win32-x64-cpu-vulkan@0.5.2"
-  - transcribe-cpp@0.5.2
+  - "@anthropic-ai/claude-agent-sdk@0.3.336"
+  - "@cloudflare/build-output-utils@1.0.0-rc.8"
+  - "@cloudflare/config@1.0.0-rc.7"
+  - "@cloudflare/runtime-types@0.1.38"
+  - "@cloudflare/vite-plugin@2.0.0-rc.9"
+  - "@cloudflare/workers-types@5.20261202.1"
   - "@cursor/sdk-darwin-arm64@1.5.4"
   - "@cursor/sdk-darwin-x64@1.5.4"
   - "@cursor/sdk-linux-arm64@1.5.4"
   - "@cursor/sdk-linux-x64@1.5.4"
   - "@cursor/sdk-win32-x64@1.5.4"
   - "@cursor/sdk@1.5.4"
-  - "@generaltranslation/api@0.7.0-samsara.4"
-  - "@generaltranslation/auth@0.1.0-samsara.3"
-  - "@generaltranslation/compiler@2.0.0-samsara.14"
-  - "@generaltranslation/format@1.0.0-samsara.13"
-  - "@generaltranslation/icu@1.0.0-samsara.11"
-  - "@generaltranslation/python-extractor@1.0.0-samsara.8"
-  - "@generaltranslation/react-core@12.0.0-samsara.15"
-  - "@generaltranslation/supported-locales@2.1.49-samsara.6"
-  - "@generaltranslation/svelte-extractor@1.0.0-samsara.15"
-  - "@generaltranslation/vue-extractor@1.0.0-samsara.7"
-  - generaltranslation@10.0.0-samsara.14
-  - gt-i18n@2.0.0-samsara.15
-  - gt-react-native@12.0.0-samsara.15
-  - gt-react@12.0.0-samsara.15
-  - gt@3.0.0-samsara.16
   - "@effect/tsgo-darwin-arm64@0.74.4"
   - "@effect/tsgo-darwin-x64@0.74.4"
   - "@effect/tsgo-linux-arm64@0.74.4"
@@ -406,3 +336,5 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo-win32-arm64@0.74.4"
   - "@effect/tsgo-win32-x64@0.74.4"
   - "@effect/tsgo@0.74.4"
+  - electron@45.6.1
+  - miniflare@5.20261201.0-beta

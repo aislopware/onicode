@@ -1,8 +1,8 @@
 diff --git a/dist/observe.js b/dist/observe.js
-index 430182c..56cf343 100644
+index 25649e3..837c904 100644
 --- a/dist/observe.js
 +++ b/dist/observe.js
-@@ -24,12 +24,44 @@ const MASK_COLOR = '#000000';
+@@ -25,12 +25,44 @@ const MASK_COLOR = '#000000';
   * it would wait for its navigation to commit.
   */
  export async function secureFieldMasks(page) {
