@@ -6574,3 +6574,4 @@ c69357b1d3	take	fix(web): ignore modifier keys on spreadsheet sheet tabs (#48530
 2ff5e5ec34	skip	guest share links removed in Onicode (apps/web/src/components/guest/ absent)
 68ae429f22	take	fix(desktop): keep asking pwsh when it times out at Windows startup (#48550) (kept Onicode System32 cwd, extractWindowsEnvironmentValues/windowsEnvOutput, and telemetry stripped)
 a86306b39d	take	fix(acp): Copilot background subagents keep their tool calls and replies after the parent turn ends (#48529) (kept Onicode updateSubagentWaits/settlePrompt and stoppedMidFinish carryover cleanup)
+365e82841a	take	fix(server): queue mid-turn skill mentions instead of steering them (#48547) (kept Onicode automatic-notice decline, sendSteerNow, and zip-plugin skill test)
