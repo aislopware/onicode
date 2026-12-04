@@ -6698,3 +6698,4 @@ b9815442ff	take	fix(web): preserve bold at the start of italic text in composer 
 888b4a4764	skip	mobile bottom HostPressurePill absent on Onicode (kept maintainer 2026-11-16 header pill + HostPressureBanner design; ledger 0319f32a2c/7fe33cc483/531c977e54)
 375827646e	take	guarded normalizeProjectPathForComparison fallback with isWindowsAbsolutePath in cli/project.ts and ProjectService.ts so POSIX trailing-space folders stay distinct; kept resolveProjectScripts
 7a336afa08	take	preserved projectId: project.id in ProjectSetupScriptRunner.ts; adapted manager.listMetadata -> manager.list in tests; verified oni-terminal-cancel- prefix
+3b1d9c1adf	take	fix(web): scrolled spreadsheet header dividers no longer bleed into the select-all corner (#48806)
