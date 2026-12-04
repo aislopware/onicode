@@ -1,7 +1,13 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Tests Windows path resolution on POSIX hosts.
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import { ClaudeExecutableFileCheck, resolveClaudeSdkExecutablePath } from "./ClaudeExecutable.ts";
 
@@ -95,13 +101,14 @@ describe("resolveClaudeSdkExecutablePath", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const pnpmHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pnpm-home-" });
-        const binDir = NodePath.join(pnpmHome, "bin");
-        const shim = NodePath.join(binDir, "claude.CMD");
+        const binDir = path.join(pnpmHome, "bin");
+        const shim = path.join(binDir, "claude.CMD");
         const target =
           "global\\v11\\7674-1a16f3bff9d-6efed413fb25d243\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
-        NodeFS.mkdirSync(binDir);
-        NodeFS.writeFileSync(
+        yield* fileSystem.makeDirectory(binDir);
+        yield* fileSystem.writeFileString(
           shim,
           [
             "@SETLOCAL",
