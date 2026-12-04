@@ -6653,3 +6653,4 @@ ea19959cb0	take	fix(web): compressed images with maximum-length names can be sen
 84767997f0	take	clean single-channel port of offersNotAppliedVersion check-before-refuse without allowDowngrade
 3e0f458c13	take	kept Onicode's anchorOpenHandlers in V2ItemInspector.tsx (already delegates Shift/Alt through useOpenLink->resolveLinkTarget); adapted chat-link-modifiers.e2e.ts for Electron desktopBridge.setClientSettings, shell.openExternal main-process capture, Alt-click preventDefault (011), and finally cleanup
 1023b480ae	take	clean port; verified ONICODE_SET/ONICODE_PATH and onicode copy preserved
+7ad756c5ca	take	preserved Onicode isCodexFinalAnswerItem, replaceAppNotes/additionalContext, rejectIfRetired, and withAppServerDeadline while integrating clientUserMessageId and pendingSteers tracking; updated capacity-keep-steered-notes replay fixture
