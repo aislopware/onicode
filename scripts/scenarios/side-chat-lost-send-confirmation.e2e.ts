@@ -5,8 +5,8 @@ import { test, WEB } from "./onicode.ts";
 
 declare global {
   interface Window {
-    sideChatSendReply?: Promise<string>;
-    sideChatReconnected?: Promise<void>;
+    sideChatSendReply: Promise<string>;
+    sideChatReconnected: Promise<void>;
     __cleanupSideChatReconnectScenario?: () => void;
   }
 }
@@ -48,9 +48,9 @@ test(
           if (window.WebSocket !== NativeWebSocket) {
             window.WebSocket = NativeWebSocket;
           }
-          delete window.sideChatSendReply;
-          delete window.sideChatReconnected;
-          delete window.__cleanupSideChatReconnectScenario;
+          Reflect.deleteProperty(window, "sideChatSendReply");
+          Reflect.deleteProperty(window, "sideChatReconnected");
+          Reflect.deleteProperty(window, "__cleanupSideChatReconnectScenario");
         };
         window.WebSocket = class extends NativeWebSocket {
           private sendRequestId: string | undefined;
@@ -111,7 +111,7 @@ test(
       const reply = await browser.evaluate(() => window.sideChatSendReply);
       if (reply !== "Success")
         throw new Error("The server did not accept the first side chat message");
-      await browser.evaluate(() => window.sideChatReconnected?.then(() => null) ?? null);
+      await browser.evaluate(() => window.sideChatReconnected.then(() => null));
 
       const restored = await browser.evaluate(async (prompt) => {
         const readOutcome = () => {
@@ -119,7 +119,11 @@ test(
             ...document.querySelectorAll('[data-testid="composer-editor"]'),
           ].find((editor) => !editor.closest("[data-side-chat-pane]"));
           const question = prompt.replace("/side ", "");
-          if (parentComposer?.textContent?.includes(question)) return true;
+          // In Onicode, `/side` intentionally keeps the question in the parent composer until the
+          // side chat starts; an error banner means the send gave up while leaving it unsent.
+          const failed =
+            document.querySelector('.chat-banner-lane [data-variant="error"]') !== null;
+          if (failed && parentComposer?.textContent?.includes(question)) return true;
           const sentQuestion = [
             ...document.querySelectorAll("[data-side-chat-pane] [data-user-message-bubble]"),
           ].some((bubble) => bubble.textContent?.includes(question));
