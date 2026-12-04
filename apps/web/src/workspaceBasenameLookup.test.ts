@@ -219,7 +219,7 @@ describe("agentWorkingDirectories", () => {
         "git status",
         `/bin/zsh -lc "cd '/work/my repo'; ls"`,
         "cd -P /work/repo-a # not this; cd /work/commented",
-        "cd /work/repo-c\npwd",
+        'cat <<< "text"; cd /work/repo-c\npwd',
         "cd /work/repo-d && cd packages/api/ && cd ../x",
       ),
     ).toEqual([
@@ -241,6 +241,7 @@ describe("agentWorkingDirectories", () => {
         "echo bash -c 'cd /work/j'; cd -",
         `sh "cd /work/l"`,
         "cat <<EOF > notes\ncd /work/k\nEOF",
+        "cat <<<text; cat <<-EOF\n\tcd /work/m\n\tEOF",
         "cd /work/e\\ f && cd `pwd`/x",
       ),
     ).toEqual(["/work/d"]);
