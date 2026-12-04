@@ -48,7 +48,10 @@ it("stays pending until the rows it found are mounted", async () => {
     <RegistryContext.Provider value={registry}>
       <Search />
     </RegistryContext.Provider>,
-    { router: false },
+    {
+      // Drives the hook directly against a test AtomRegistry without routing.
+      router: false,
+    },
   );
   await expect.element(screen.getByText("pending")).toBeVisible();
 
