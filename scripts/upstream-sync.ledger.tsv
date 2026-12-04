@@ -6803,3 +6803,4 @@ d443b1a18e	take	Used '# Written by Onicode: ...' script comment and kept APPIMAG
 a74c8e5612	take	Preserved onicode/no-unreasoned-state-sync directive, ~/icons, and @onicode/* imports in WorkflowInbox.tsx and WorkflowRunProgress.tsx; verified 20/20 WorkflowInbox.browser.test.tsx pass.
 eac703df30	take	Preserved title={threadTitleText(selectedThread.title, m)} in ThreadRouteScreen.tsx, useProjectIconFallbacksByKey in DraftHeroHeadline.tsx, guest-share removal in ChatHeader.tsx, and isPickableProjectMember/projectIconFallbacksByKey/memberIconFallbacks in projectGrouping.ts.
 70df22abc9	take	Added closedListFenceIndent in markdownChunks.ts (reset via resetFlow including Onicode's held rewind, and on !inFrontmatter margin/outdent); adapted desktop scenario to ./onicode.ts and onicode fixture.
+c91360fc96	take	fix(shared): saved notebook redraws keep a leading combining mark (#49040)
