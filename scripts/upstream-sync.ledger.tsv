@@ -6548,3 +6548,4 @@ fe6b58839f	take	wired mountedRef & isFocused guards into Onicode connect() keepi
 b2d430e7b1	take	kept fflate, ControlOrMeta+p, and per-pass Worker.postMessage layout hook with finally cleanup in docx bookmark scenario
 ccecc0ab89	take	clean take; verified Sidebar.browser.test.tsx
 7efcb353ca	take	bumped only @cursor/sdk 1.5.3->1.5.4 + patch swap + vp i; preserved claude-agent-sdk ^0.3.332 and SteerAckOutcome
+77480e69dc	take	added subscribeServerConfig devReplay waits after custom upsert and original restore in scenario
