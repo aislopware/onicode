@@ -6686,3 +6686,4 @@ af548589be	take	adapted ignored-file-search-reaches-large-inventory scenario to 
 0f5bd3f542	take	fix(server): stop re-casing Codex model display names (#48794)
 98f91b82ba	take	clean port; verified onicode.ts rebrand in ignored-bracket-path-keeps-file-tree-status scenario
 5d9b0c0f76	take	fix(client-runtime): stop loading earlier history at a lone human steer (#48720)
+22c0bc1799	take	preserved Onicode CODE_PAGES, ignoreBOM: true, and 2-arg streaming decode(input, options) in makeRtfDecoder

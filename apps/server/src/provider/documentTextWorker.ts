@@ -1682,13 +1682,24 @@ const CODE_PAGES = new Map([
   [949, "euc-kr"],
   [950, "big5"],
   [10000, "macintosh"],
+  [10007, "x-mac-cyrillic"],
   [54936, "gb18030"],
   [65001, "utf-8"],
 ]);
 const codePage = (value: number) =>
   value === 874 || (value >= 1250 && value <= 1258) ? `windows-${value}` : CODE_PAGES.get(value);
 
-const makeRtfDecoder = (label: string) => new TextDecoder(label, { ignoreBOM: true });
+type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
+
+function makeRtfDecoder(label: string): RtfDecoder {
+  const decoder = new TextDecoder(label, { ignoreBOM: true });
+  if (label !== "x-mac-cyrillic") return decoder;
+  // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
+  return {
+    decode: (input, options) =>
+      decoder.decode(input, options).replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤"),
+  };
+}
 
 const MAX_RTF_DEPTH = 128;
 
