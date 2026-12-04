@@ -6526,3 +6526,4 @@ e00ef1f0ee	take	converted all 7 footnote key sites in Onicode resumable markdown
 4ec5222ffd	take	added subscribeServerConfig wait and finally provider removal in acp-session-list-keeps-pagination-token scenario
 3c7d5356aa	take	added subscribeServerConfig wait and finally provider removal in acp-question-requires-enough-choices scenario
 efbd62a7a7	take	added finally cleanup removing fake glab from ONICODE_HOME/bin and temp remotes in fork-request scenario
+e1a0323a45	take	adapted scenario for Electron native context menu (desktop.chooseContextMenuItem), dual provider subscribeServerConfig wait, and RPC finally cleanup
