@@ -6770,3 +6770,4 @@ b77fb7ebac	take	renumbered migration 128->140 with COALESCE(restart/usageLimit/m
 266e191b8b	take	Imported only WorkflowRunProgress in WorkflowEngine.ts; kept Onicode's single UPDATE...RETURNING query in WorkflowStore.ts stepsCancelled wrapped with Effect.tap + Effect.uninterruptible.
 58ea299281	take	fix(work-log): highlight ruby -e scripts after encoding and feature options (#48953)
 d0799705f9	take	Preserved Onicode provider-acp/adapter.ts extensions; used oni-agy-batch-model- temp prefix and destructured { entries } in AntigravityChildWork.test.ts.
+c1a1ef5c01	take	Kept ProjectContentSearchDialog.tsx untouched (Onicode already uses ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); ported browser regression test and verified 6/6 pass.
