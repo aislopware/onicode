@@ -76,7 +76,12 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
-import { cancelledBeforeStart, stopChecksRestartContinuation } from "./RestartBackgroundNote.ts";
+import {
+  cancelledBeforeStart,
+  continuationOfRunId,
+  latestContinuation,
+  stopChecksRestartContinuation,
+} from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal, readFreshRunUserMessages } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -616,23 +621,6 @@ function latestRun(
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
-function latestContinuation(
-  runs: ReadonlyArray<OrchestrationV2Run>,
-  run: OrchestrationV2Run,
-): OrchestrationV2Run {
-  let current = run;
-  for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find(
-      (candidate) =>
-        (candidate.restartContinuationOfRunId ??
-          candidate.usageLimitContinuationOfRunId ??
-          candidate.manualContinuationOfRunId) === current.id,
-    );
-    if (next === undefined) break;
-    current = next;
-  }
-  return current;
-}
 export function latestActiveRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | undefined {
@@ -1122,9 +1110,7 @@ const make = Effect.gen(function* () {
     let wake = active;
     for (let hops = 0; run === undefined && wake !== undefined && hops < MAX_WAKE_HOPS; hops++) {
       const parentRunId =
-        wake.restartContinuationOfRunId ??
-        wake.usageLimitContinuationOfRunId ??
-        wake.manualContinuationOfRunId ??
+        continuationOfRunId(wake) ??
         (yield* orchestrator.getThreadRecords(input.threadId, ["messages"], {
           messageIds: [wake.userMessageId],
         })).messages[0]?.delegatedCompletion?.parentRunId;
@@ -1421,7 +1407,7 @@ const make = Effect.gen(function* () {
               stored.event.payload.id === selectedRun.id ||
               // The run that took a steered message is known only after its event passes here.
               isTerminalRunStatus(stored.event.payload.status) ||
-              stored.event.payload.restartContinuationOfRunId !== undefined,
+              continuationOfRunId(stored.event.payload) !== undefined,
           ),
         ),
         initial.pending

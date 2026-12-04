@@ -2,6 +2,7 @@ import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@onicode/c
 import { expect } from "e2e";
 
 import { test, WEB } from "./onicode.ts";
+import { ENVIRONMENT_LABEL } from "./start-app.ts";
 
 test(
   "Voice settings keeps progress below 100 percent while the final write is pending",
@@ -45,7 +46,10 @@ test(
 
     await onicode.open("/settings/voice");
     await screen.getByRole("combobox", "Transcribe with").tap();
-    await screen.getByRole("option").nth(1).tap();
+    await screen
+      .getByRole("group", "On an environment")
+      .getByRole("option", ENVIRONMENT_LABEL, { exact: true })
+      .tap();
     const progress = screen.getByText(/^\d+% downloaded$/);
     await progress.waitFor();
     await app.screenshot("final-write-pending");

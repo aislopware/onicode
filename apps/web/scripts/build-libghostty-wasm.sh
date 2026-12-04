@@ -96,22 +96,28 @@ ensure_ghostty_source() {
 ensure_zig
 ensure_ghostty_source
 
+# Upstream's build.zig keeps `const lib_version = "...";` on one line as its
+# contract for CMakeLists.txt and CI (including `-dev` between `vt-*` releases).
+GHOSTTY_LIB_VERSION="$(sed -nE '/^const lib_version = "([^"]+)";$/{ s//\1/p; q; }' "${GHOSTTY_SOURCE_DIR}/build.zig")"
+[[ -n "${GHOSTTY_LIB_VERSION}" ]] || \
+  die "failed to read lib_version from ${GHOSTTY_SOURCE_DIR}/build.zig"
+
 build_root="$(mktemp -d)"
 trap 'rm -rf "${build_root}"' EXIT
 
-log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
+log "building ${GHOSTTY_REVISION} (${GHOSTTY_LIB_VERSION}) for wasm32-freestanding"
 (
   cd "${GHOSTTY_SOURCE_DIR}"
-  # The pinned revision rides along as semver build metadata so the artifact
-  # identifies its own provenance through ghostty_build_info(); mobile's
-  # VERSION file stays the single source of truth for the pin.
+  # The pinned full revision rides along as semver build metadata so the
+  # artifact identifies its own provenance through ghostty_build_info()
+  # (asserted by runtimeAbi.test.ts); VERSION stays the source of truth.
   "${GHOSTTY_ZIG}" build \
     -Demit-lib-vt \
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
     -Dstrip=true \
     -Dvt-features="${GHOSTTY_VT_FEATURES}" \
-    -Dlib-version-string="0.1.0-dev+${GHOSTTY_REVISION}" \
+    -Dlib-version-string="${GHOSTTY_LIB_VERSION}+${GHOSTTY_REVISION}" \
     -p "${build_root}"
 )
 

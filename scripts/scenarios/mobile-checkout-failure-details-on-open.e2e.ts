@@ -15,9 +15,13 @@ test(
     await app.clearState().catch(() => {});
     // Load the app before the checkout fails: the server keeps a failed setup for 30 seconds.
     await onicode.open();
-    await screen.getByText("failed-checkout", { exact: false }).first().waitFor({
-      timeout: 240_000,
-    });
+    // On an empty server HomeScreen shows "No threads yet" once the shell snapshot includes the
+    // project; project filter pills only mount once at least one thread exists.
+    await screen
+      .getByText("No threads yet", { exact: false })
+      .or(screen.getByText("failed-checkout", { exact: false }))
+      .first()
+      .waitFor({ timeout: 240_000 });
     const primary = makeState(MOBILE_ONI_HOME, { ONICODE_PORT: String(MOBILE.serverPort) });
     await runPromise(
       primary.cli(
@@ -38,8 +42,15 @@ test(
         [1],
       ),
     );
-    await screen.getByText("Review the demo", { exact: false }).first().tap({ timeout: 10_000 });
-    await screen.getByRole("button", "Retry workspace preparation").waitFor({ timeout: 30_000 });
+    const thread = screen.getByText("Review the demo", { exact: false }).first();
+    const retry = screen.getByRole("button", "Retry workspace preparation");
+    await thread.tap({ timeout: 10_000 });
+    await retry.waitFor({ timeout: 10_000 }).catch(async () => {
+      if (!(await screen.getByTestId("BackButton").isVisible())) {
+        await thread.tap({ timeout: 5_000 }).catch(() => {});
+      }
+      await retry.waitFor({ timeout: 20_000 });
+    });
     await app.screenshot("checkout-failure-on-open");
     await expect(screen.getByText("Worktree setup failed", { exact: false }).first()).toBeVisible();
   },

@@ -1,43 +1,43 @@
 {
   "cua-driver": {
-    "version": "0.69.0",
+    "version": "0.73.0",
     "assets": {
       "darwin-universal": {
-        "bytes": 44408552,
-        "sha256": "ae7d6f911c543afd727bc5c4d8d2c6a8fe188cc6cd73073bd5661e6129abde19"
+        "bytes": 44984011,
+        "sha256": "0997559cdde4679cfa2df7cca1f2aff5f4c8927e25d488d9447a027cc7232a81"
       },
       "linux-x86_64": {
-        "bytes": 30537299,
-        "sha256": "83103437af93b2b88ed191e4b06babb730ec5183f54da53430e61c5e7257dfee"
+        "bytes": 30928880,
+        "sha256": "9822c6744b1f1dc7f48702c6b06dfc08dd116b1772e97fcf5369f6e1dedcac00"
       },
       "linux-arm64": {
-        "bytes": 28416692,
-        "sha256": "5c12fcbc68c249e831fac6f1073afee173ea83990fb7f01a89d72bf848a34dc4"
+        "bytes": 28807007,
+        "sha256": "ba4a77b75989ded2fd88aecdd67edcc76f3adbae3aa385b7624dc2b1f69a083b"
       },
       "windows-x86_64": {
-        "bytes": 32782123,
-        "sha256": "5c15c75b7c9e3d675dd68a4bb3b619ce4c64afee55cfd1d4c537b9dce9299088"
+        "bytes": 33120362,
+        "sha256": "39302a75c925a7ac842d9b9941f23415d50b8a3151d6d8f69997300902d41b37"
       },
       "windows-arm64": {
-        "bytes": 30514069,
-        "sha256": "7b4beda8c3dcfe10aaa1c2c455bbf4e1dc1b100af39fb5d49021fab8d0be9623"
+        "bytes": 30913034,
+        "sha256": "42adb4c6538de72ad2fdde7110f1a7cf7d15736783912908e51b823b862d373b"
       }
     }
   },
   "obu": {
-    "version": "4.13.0",
+    "version": "4.14.0",
     "assets": {
       "darwin-arm64": {
-        "bytes": 7986416,
-        "sha256": "8fa54417e9e640f76a48563c1f37e29156a98cf9b854cc54fa1bbfde008178c7"
+        "bytes": 7986480,
+        "sha256": "fffc74819634bc15bd8b33062755b5fd5f0e1e33cb20511852d478203d14f6cc"
       },
       "linux-x64": {
-        "bytes": 9429616,
-        "sha256": "4cd03f0b8da20e9f1d2ea578dbe83055ab69b48a7117f8001ab555f0d43f1b05"
+        "bytes": 9443368,
+        "sha256": "c4acc1a864d8a58af684b8d5ebebc9a5e76dfeca1c58c378fedd34d0b9b17b0c"
       },
       "windows-x64": {
-        "bytes": 11258368,
-        "sha256": "cdb8552e96ad1c13c6c6c5322c96d880c842bc3dce56db7090a368b5814b25d9"
+        "bytes": 11248128,
+        "sha256": "59f8744eb8f72913afa0f86e24ea19d8a55ec2588b007570952c2f5231044cf2"
       }
     }
   }

@@ -58,6 +58,8 @@ export const evaluateInMain = async <A>(inspectPort: number, expression: string)
   }
 };
 
+export const DEFAULT_DESKTOP_CONTENT_SIZE = { width: 1280, height: 800 } as const;
+
 // A native menu or dialog blocks until someone clicks it, and no test can. The stack swaps
 // these for queues once: a menu is still the one the app built, with its real click handlers,
 // a message box answers with its first button, and a folder picker with the path a test queued.
@@ -69,7 +71,9 @@ export const CAPTURE_NATIVE_UI = `(() => {
   globalThis.__e2eFolders = [];
   // Captures should not depend on the size the last developer left the dev window at.
   const { BrowserWindow } = process.mainModule.require("electron");
-  for (const window of BrowserWindow.getAllWindows()) window.setContentSize(1280, 800);
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.setContentSize(${DEFAULT_DESKTOP_CONTENT_SIZE.width}, ${DEFAULT_DESKTOP_CONTENT_SIZE.height});
+  }
   Menu.prototype.popup = function (options) {
     globalThis.__e2eMenus.push({ menu: this, options: options ?? {} });
   };
@@ -87,20 +91,34 @@ export const CAPTURE_NATIVE_UI = `(() => {
 })()`;
 
 // e2e's own browsers give every attempt a fresh context. The dev window is one profile for the
-// whole run, so each attempt starts by emptying what the last one stored and undoing its zoom.
-// The page is unloaded first: a page still open would write its state back. Default client
-// settings go through the app first: the shell keeps their language in memory for its menus.
+// whole run, so each attempt empties stored state, native UI queues, theme, zoom, and geometry.
+// The page is unloaded first: a page still open would write its state back. Client settings and
+// theme go through the app first so the shell resets its in-memory language and ElectronTheme.
 export const RESET_WINDOW = `(async () => {
-  const { BrowserWindow } = process.mainModule.require("electron");
+  const { BrowserWindow, nativeTheme } = process.mainModule.require("electron");
+  if (Array.isArray(globalThis.__e2eMenus)) globalThis.__e2eMenus.length = 0;
+  if (Array.isArray(globalThis.__e2eMessageBoxes)) globalThis.__e2eMessageBoxes.length = 0;
+  if (Array.isArray(globalThis.__e2eFolders)) globalThis.__e2eFolders.length = 0;
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue;
     await window.webContents
-      .executeJavaScript("window.desktopBridge?.setClientSettings({})")
+      .executeJavaScript(
+        "Promise.allSettled([window.desktopBridge?.setClientSettings({}), window.desktopBridge?.setTheme?.('system')])",
+      )
       .catch(() => undefined);
     window.webContents.setZoomFactor(1);
+    if (window.isFullScreen()) window.setFullScreen(false);
+    const [width, height] = window.getContentSize();
+    if (
+      width !== ${DEFAULT_DESKTOP_CONTENT_SIZE.width} ||
+      height !== ${DEFAULT_DESKTOP_CONTENT_SIZE.height}
+    ) {
+      window.setContentSize(${DEFAULT_DESKTOP_CONTENT_SIZE.width}, ${DEFAULT_DESKTOP_CONTENT_SIZE.height});
+    }
     await window.loadURL("about:blank");
     await window.webContents.session.clearStorageData({ storages: ["localstorage", "indexdb"] });
   }
+  nativeTheme.themeSource = "system";
   return true;
 })()`;
 

@@ -1297,6 +1297,11 @@ export function PullRequestsPage() {
     (!querySettled || (showingCarried && listQuery.isPending));
   const listBody = (
     <>
+      {capabilityKnown && pullRequestsSupported && typedParsed.ignoredQualifiers.length > 0 ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {gt`Ignored in search: ${{ qualifiers: typedParsed.ignoredQualifiers.join(", ") }}. Use ${{ example: "label:name" }} for matching labels.`}
+        </p>
+      ) : null}
       {!capabilityKnown ? (
         <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
       ) : !pullRequestsSupported ? (

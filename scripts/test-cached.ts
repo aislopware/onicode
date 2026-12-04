@@ -16,6 +16,7 @@ const { values, positionals } = NodeUtil.parseArgs({
     "group-size": { type: "string", default: "1" },
     concurrency: { type: "string", default: "1" },
     shard: { type: "string" },
+    weights: { type: "string" },
     "verify-hits": { type: "string", default: "0" },
     "no-cache": { type: "boolean", default: false },
     uncached: { type: "string", multiple: true, default: [] },
@@ -24,7 +25,7 @@ const { values, positionals } = NodeUtil.parseArgs({
 });
 if (values.help) {
   console.log(
-    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--uncached file] [--no-cache] [test files or directories]",
+    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--weights file] [--uncached file] [--no-cache] [test files or directories]",
   );
   process.exit(0);
 }
@@ -68,6 +69,26 @@ console.log(
   `Cached tests: ${files.length} files, ${groupSize} per task, concurrency ${concurrency}`,
 );
 const run = NodeCrypto.randomBytes(16).toString("hex");
+let weights: Record<string, number> | undefined;
+if (values.weights) {
+  const rawWeights: unknown = JSON.parse(
+    NodeFS.readFileSync(NodePath.resolve(values.weights), "utf8"),
+  );
+  if (typeof rawWeights !== "object" || rawWeights === null || Array.isArray(rawWeights)) {
+    throw new Error("Weights file must be a JSON object mapping test paths to seconds");
+  }
+  const baseDir = positionals.length === 1 ? NodePath.resolve(positionals[0]!) : root;
+  const selected = new Set(files.map((file) => file.replaceAll("\\", "/")));
+  weights = {};
+  for (const [key, seconds] of Object.entries(rawWeights)) {
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) continue;
+    const normalized = NodePath.relative(root, NodePath.resolve(baseDir, key)).replaceAll(
+      "\\",
+      "/",
+    );
+    if (selected.has(normalized)) weights[normalized] = seconds;
+  }
+}
 const env = {
   ...process.env,
   ONICODE_CACHED_TESTS: JSON.stringify({
@@ -75,6 +96,7 @@ const env = {
     files,
     groupSize,
     uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
+    ...(weights ? { weights } : {}),
   }),
 };
 const started = performance.now();

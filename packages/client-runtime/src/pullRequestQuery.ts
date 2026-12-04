@@ -66,10 +66,25 @@ function boundedNames(names: ReadonlyArray<string>): string[] {
 export function parsePullRequestQuery(raw: string): {
   readonly text: string;
   readonly filters: PullRequestListFilters;
+  readonly ignoredQualifiers: ReadonlyArray<string>;
 } {
   const text: string[] = [];
   const labels: string[][] = [];
   const excludedLabels: string[] = [];
+  const ignoredQualifiers: string[] = [];
+  const seenIgnored = new Set<string>();
+  const recordIgnored = (token: string) => {
+    const bounded = boundedText(token, MAX_QUALIFIER_LENGTH);
+    const key = bounded.toLowerCase();
+    if (
+      bounded.length > 0 &&
+      !seenIgnored.has(key) &&
+      ignoredQualifiers.length < MAX_QUALIFIER_VALUES
+    ) {
+      seenIgnored.add(key);
+      ignoredQualifiers.push(bounded);
+    }
+  };
   // `null` once two different logins are named: GitHub ORs them, the contract carries one.
   let author: string | null | undefined;
   let draft: PullRequestListFilters["draft"];
@@ -77,19 +92,40 @@ export function parsePullRequestQuery(raw: string): {
   let checks: PullRequestListFilters["checks"];
   for (const [token] of raw.matchAll(QUERY_TOKEN)) {
     const qualifier = /^(-?)([A-Za-z][A-Za-z0-9_-]*):(.*)$/.exec(token);
-    const value = qualifier === null ? "" : qualifierValue(qualifier[3] ?? "");
+    const rawValue = qualifier?.[3] ?? "";
+    const value = qualifier === null ? "" : qualifierValue(rawValue);
     const negated = qualifier?.[1] === "-";
+    // GitLab scoped labels (`team::frontend`, `state::doing`) always use `::`, which no GitHub
+    // search qualifier uses; parse them as labels before built-in or ignored qualifier checks.
+    if (qualifier !== null && rawValue.startsWith(":")) {
+      const namespace = `${qualifier[2]}::`;
+      const names = boundedNames(
+        splitQualifierList(`${namespace}${rawValue.slice(1)}`)
+          .map((name, index) => (index === 0 || name.includes(":") ? name : `${namespace}${name}`))
+          .filter((name, index) => index > 0 || name !== namespace),
+      );
+      if (names.length > 0) {
+        if (negated) excludedLabels.push(...names);
+        else labels.push(names);
+        continue;
+      }
+      text.push(token);
+      continue;
+    }
     const qualifierKey = value.length === 0 ? "" : (qualifier?.[2]?.toLowerCase() ?? "");
     switch (qualifierKey) {
       case "label": {
-        const names = boundedNames(splitQualifierList(qualifier?.[3] ?? ""));
+        const names = boundedNames(splitQualifierList(rawValue));
         if (names.length === 0) break;
         if (negated) excludedLabels.push(...names);
         else labels.push(names);
         continue;
       }
       case "author": {
-        if (negated) continue;
+        if (negated) {
+          recordIgnored(token);
+          continue;
+        }
         const login = boundedText(value, MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
@@ -103,30 +139,38 @@ export function parsePullRequestQuery(raw: string): {
         const key = value.toLowerCase();
         if (!Object.hasOwn(REVIEW_VALUES, key)) break;
         // The list has no "not" for a scalar filter, so a negated one is dropped, not searched.
-        if (!negated) review = REVIEW_VALUES[key];
+        if (negated) recordIgnored(token);
+        else review = REVIEW_VALUES[key];
         continue;
       }
       case "status":
       case "checks": {
         const key = value.toLowerCase();
         if (!Object.hasOwn(CHECKS_VALUES, key)) break;
-        if (!negated) checks = CHECKS_VALUES[key];
+        if (negated) recordIgnored(token);
+        else checks = CHECKS_VALUES[key];
         continue;
       }
-      // GitHub's own scope qualifier; only is:draft maps to a filter.
-      case "is":
-        if (value.toLowerCase() === "draft") draft = negated ? "hide" : "only";
+      // GitHub's own scope qualifier; only is:draft maps to a filter and is:pr is always true here.
+      case "is": {
+        const lower = value.toLowerCase();
+        if (lower === "draft") draft = negated ? "hide" : "only";
+        else if (negated || lower !== "pr") recordIgnored(token);
         continue;
+      }
       case "":
         break;
       default:
-        if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
+        if (IGNORED_QUALIFIERS.has(qualifierKey)) {
+          recordIgnored(token);
+          continue;
+        }
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
         if (!value.startsWith("/")) {
           const namespace = `${qualifier?.[2] ?? ""}:`;
           const names = boundedNames(
-            splitQualifierList(`${namespace}${qualifier?.[3] ?? ""}`)
+            splitQualifierList(`${namespace}${rawValue}`)
               .map((name, index) =>
                 index === 0 || name.includes(":") ? name : `${namespace}${name}`,
               )
@@ -152,6 +196,7 @@ export function parsePullRequestQuery(raw: string): {
       ...(review === undefined ? {} : { review }),
       ...(checks === undefined ? {} : { checks }),
     },
+    ignoredQualifiers,
   };
 }
 

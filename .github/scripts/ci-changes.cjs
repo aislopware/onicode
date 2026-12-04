@@ -7,6 +7,8 @@ const root = path.resolve(__dirname, "../..");
 
 const INERT = [
   /^docs\//,
+  /^assets\/readme\//,
+  /^assets\/README\.md$/,
   /^\.(agents|cursor|vscode|devcontainer|repos)\//,
   /^[^/]+\.md$/,
   /^LICENSE$/,
@@ -35,6 +37,11 @@ const EXTRA_OWNERS = [
   [/^native\/browser-secret\//, ["@onicode/desktop"]],
   [/^native\/kde-snap-shot\//, ["@onicode/desktop"]],
   [/^native\/libghostty-vt\//, ["@onicode/web"]],
+  // Brand icons and tiles consumed via scripts/lib/brand-assets.ts by desktop, mobile, web, and scripts.
+  [
+    /^assets\/(?:dev|prod)\//,
+    ["@onicode/desktop", "@onicode/mobile", "@onicode/web", "@onicode/scripts"],
+  ],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 

@@ -699,7 +699,10 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    head: Schema.optional(TrimmedNonEmptyString),
+    head: Schema.optional(TrimmedNonEmptyString).annotate({
+      description:
+        "Pass it when you work outside this thread's checkout: the default ignores your shell's directory.",
+    }),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),

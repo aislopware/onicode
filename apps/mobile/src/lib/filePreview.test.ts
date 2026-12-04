@@ -1426,6 +1426,7 @@ describe("inline file previews", () => {
   it.each([
     [{ name: "sound.MP3" }, "audio"],
     [{ name: "sound", mimeType: "audio/wav" }, "audio"],
+    [{ name: "speech.aiff", mimeType: "audio/aiff" }, "audio"],
     [{ name: "report.PDF", mimeType: "text/plain" }, null],
     [{ name: "report.csv" }, null],
     [{ name: "report.tsv" }, null],
@@ -1440,7 +1441,23 @@ describe("inline file previews", () => {
     [{ name: "download", mimeType: "application/pdf" }, null],
     [{ name: "sound.mp3", mimeType: "application/pdf" }, null],
   ])("classifies %j as %s", (file, expected) => {
-    expect(inlineFilePreviewKind(file)).toBe(expected);
+    expect(inlineFilePreviewKind(file, "ios")).toBe(expected);
+  });
+
+  it("disables inline AIFF previews on Android while keeping other audio playable", () => {
+    expect(
+      inlineFilePreviewKind({ name: "speech.aiff", mimeType: "audio/aiff" }, "android"),
+    ).toBeNull();
+    expect(
+      inlineFilePreviewKind({ name: "speech.aif", mimeType: "audio/x-aiff" }, "android"),
+    ).toBeNull();
+    expect(
+      inlineFilePreviewKind({ name: "speech.aifc", mimeType: "audio/x-aifc" }, "android"),
+    ).toBeNull();
+    expect(inlineFilePreviewKind({ name: "speech#1.aiff" }, "android")).toBeNull();
+    expect(inlineFilePreviewKind({ name: "sound.mp3", mimeType: "audio/mpeg" }, "android")).toBe(
+      "audio",
+    );
   });
 });
 
