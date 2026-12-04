@@ -6373,3 +6373,4 @@ bb7885f76d	take	fix(acp): Antigravity threads keep the user's HTTP MCP servers (
 445255964a	take	fix(shared): link bare prose absolute file paths that end with #L line anchors (#47900)
 08acacd321	take	adapted: kept Onicode unified libghostty-vt 1.0.3 (PR #793) and rejected all 93 native/vendor/license files; cherry-picked only ThreadTerminalRouteScreen !isKeyboardVisible fix
 0acb0dfca5	take	fix(web): show no date for a ZIP member whose date was never set (#47908)
+bd08aef05f	take	fix(web): preserve dictation when moving a draft (#47883)
