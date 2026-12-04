@@ -47,6 +47,7 @@ describe("scenario-changes", () => {
       ["scripts/scenarios/onicode.ts"],
       ["scripts/scenarios/start-app.ts"],
       ["scripts/e2e.config.ts"],
+      ["scripts/lib/scenario-shards.ts"],
       ["scripts/dev-runner.ts"],
       [".github/workflows/scenarios.yml"],
       ["scripts/scenarios/deleted-scenario.e2e.ts"],

@@ -96,6 +96,7 @@ import { previewBridge } from "./preview/previewBridge";
 import {
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useId,
   useReducer,
   useRef,
@@ -492,13 +493,28 @@ function OpenCommandPaletteDialog(props: {
   const linkedEnvironmentId = linkedThreadSearch?.linkedThreads?.environmentId ?? null;
   const hidingAnywhere = useAnyEnvironmentHiding();
   const linkedThreadRefs = useEnvironmentThreadRefs(linkedEnvironmentId);
-  const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
+  const [searchState, dispatchSearchRaw] = useReducer(reduceCommandPaletteSearchState, null, () => {
     const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
     return view
       ? { query: "", views: [{ view, parentQuery: "" }] }
       : createCommandPaletteSearchState(initialSearch.query);
   });
   const { query, views: viewStack } = searchState;
+  const latestSearchStateRef = useRef(searchState);
+  const pendingEnterRef = useRef<{
+    readonly query: string;
+    readonly viewGeneration: number;
+  } | null>(null);
+  const dispatchSearch = useStableCallback(
+    (action: Parameters<typeof reduceCommandPaletteSearchState>[1]) => {
+      pendingEnterRef.current = null;
+      latestSearchStateRef.current = reduceCommandPaletteSearchState(
+        latestSearchStateRef.current,
+        action,
+      );
+      dispatchSearchRaw(action);
+    },
+  );
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const deferredQuery = useDeferredValue(query);
@@ -3104,6 +3120,9 @@ function OpenCommandPaletteDialog(props: {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (event.key !== "Enter") {
+      pendingEnterRef.current = null;
+    }
     if (event.key === "Enter" && isImeKeyDown(event.nativeEvent)) {
       // Confirming an IME candidate must not submit a path or select a row.
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
@@ -3273,6 +3292,27 @@ function OpenCommandPaletteDialog(props: {
 
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !isImeKeyDown(event.nativeEvent)) {
+      const latestSearch = latestSearchStateRef.current;
+      const usesDeferredFilter =
+        autoHighlightsFirstRow &&
+        workspaceFolder === null &&
+        !(searchesFoldersInView && folderSearchAvailable);
+      if (
+        usesDeferredFilter &&
+        (deferredQuery !== latestSearch.query || latestSearch.views.length !== viewStack.length)
+      ) {
+        // Wait for useDeferredValue to commit filtered results for the live query so a fast
+        // type-then-Enter never runs the stale top row from an earlier query.
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        pendingEnterRef.current = {
+          query: latestSearch.query,
+          viewGeneration: viewGeneration.current,
+        };
+        return;
+      }
+      pendingEnterRef.current = null;
       const highlightedItem = findHighlightedCommandPaletteItem(
         displayedGroups,
         highlightedItemValue ?? firstItemValue ?? null,
@@ -3287,6 +3327,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
+    pendingEnterRef.current = null;
     if (item.disabled) {
       return;
     }
@@ -3310,6 +3351,37 @@ function OpenCommandPaletteDialog(props: {
       );
     });
   }
+
+  const flushPendingEnter = useEffectEvent(() => {
+    const pending = pendingEnterRef.current;
+    if (pending === null) return;
+    const usesDeferredFilter =
+      autoHighlightsFirstRow &&
+      workspaceFolder === null &&
+      !(searchesFoldersInView && folderSearchAvailable);
+    if (
+      !usesDeferredFilter ||
+      pending.query !== query ||
+      pending.viewGeneration !== viewGeneration.current
+    ) {
+      pendingEnterRef.current = null;
+      return;
+    }
+    pendingEnterRef.current = null;
+    const highlightedItem = findHighlightedCommandPaletteItem(
+      displayedGroups,
+      highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+    );
+    if (highlightedItem) {
+      executeItem(highlightedItem);
+    }
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- flushes a deferred Enter press once useDeferredValue commits results matching the live query
+  useEffect(() => {
+    if (deferredQuery === query) {
+      flushPendingEnter();
+    }
+  }, [deferredQuery, query]);
 
   const handleOpenProjectFromFileManager = async () => {
     if (!canOpenProjectFromFileManager || isPickingProjectFolder) {

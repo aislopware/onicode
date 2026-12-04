@@ -11,8 +11,6 @@ const DESKTOP_ONLY_EXACT = new Set([
   "scripts/scenarios/desktop.ts",
   "scripts/scenarios/shard-weights.json",
   "scripts/scenario-shard.ts",
-  "scripts/lib/scenario-shards.ts",
-  "scripts/lib/scenario-shards.test.ts",
   "apps/desktop/scripts/dev-electron.mjs",
   "apps/desktop/src/app/DesktopEnvironment.ts",
 ]);

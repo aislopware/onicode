@@ -109,6 +109,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # PR merge commit + base parent so changed scenarios run first in their shard.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
@@ -172,11 +174,22 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # e2e's own --shard cuts the sorted list into equal counts, and one slice then held most
-      # of the slow scenarios. This one balances by the run times in shard-weights.json.
+      # of the slow scenarios. This one balances by the run times in shard-weights.json, and on
+      # PR runs prioritizes scenarios added or modified by the PR to run first via --changed-since.
       - name: Run the desktop scenarios
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          read -ra files < <(node scripts/scenario-shard.ts ${{ matrix.shard }}/${{ strategy.job-total }})
-          xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" vp run scenarios --target desktop "${files[@]}"
+          changed_args=()
+          priority_args=()
+          if [[ "$EVENT_NAME" == pull_request ]] && git rev-parse --verify --quiet HEAD^1 >/dev/null && git merge-base HEAD^1 HEAD >/dev/null 2>&1; then
+            if git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"; then
+              priority_args=(--priority-files "$RUNNER_TEMP/changed-paths")
+              changed_args=(--changed-since HEAD^1)
+            fi
+          fi
+          read -ra files < <(node scripts/scenario-shard.ts ${{ matrix.shard }}/${{ strategy.job-total }} "${priority_args[@]}")
+          xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" vp run scenarios --target desktop "${changed_args[@]}" "${files[@]}"
 
       - name: Print the summary
         if: ${{ !cancelled() }}
@@ -212,6 +225,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # PR merge commit + base parent so changed iOS scenarios run first.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
@@ -299,7 +314,14 @@ jobs:
           restore-keys: metro-ios-
 
       - name: Run the iOS scenarios
-        run: vp run scenarios --target ios
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          changed_args=()
+          if [[ "$EVENT_NAME" == pull_request ]] && git rev-parse --verify --quiet HEAD^1 >/dev/null && git merge-base HEAD^1 HEAD >/dev/null 2>&1; then
+            changed_args=(--changed-since HEAD^1)
+          fi
+          vp run scenarios --target ios "${changed_args[@]}"
 
       - name: Save Metro's cache
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && steps.metro_cache.outputs.cache-hit != 'true' }}
