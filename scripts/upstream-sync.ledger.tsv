@@ -6491,3 +6491,4 @@ a227ce2a62	take	adapted: preserved languageName fallback in extendedDocumentPrev
 bf0694e4c4	take	kept Onicode's Intl.Segmenter String.ts (already keeps all 6 Unicode 17 conjuncts whole); took String.test.ts and thread-title-keeps-khmer-conjunct.e2e.ts
 7c34669e94	take	kept Onicode's expo-sharing@58.0.24; retargeted SharingReactActivityLifecycleListener.kt addOnNewIntentListener hunk onto patches/expo-sharing@58.0.24.patch and updated pnpm-lock.yaml
 6a4651b206	take	adapted: adopted Android Coroutine/Dispatchers.IO + MediaStore.Video + iOS .video + ToastAndroid while preserving coded native errors (CodedException/promise.reject + saveErrorMessage + 3 translated video error keys across 11 mobile locales) and gallery savingImage/beginSaveImage coordination
+52b9df3730	take	fix(web): say that resource telemetry samples once per second in French (#48312)
