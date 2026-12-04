@@ -6389,3 +6389,4 @@ fda9e005ca	skip	Onicode uses react-native-enriched-markdown 1.2.0-oni.34 fork ta
 70b8353377	take	adapted: wired AsarSafeFileSystem in server.ts without reintroducing removed layerRelayClient
 30d67b1c95	take	fix(mobile): dragging the conversation dismisses the keyboard on iOS (#47170)
 52682d10f9	skip	Onicode manages mobile app version independently via appVersion
+d9cdcf3bae	take	adapted: preserved Onicode HTML comment stripping alongside anchored tag check and HTML_BLOCK_PARENTS guard
