@@ -6429,3 +6429,4 @@ fa80b9240e	take	fix(shared): keep short diff-like PR heading links in the summar
 18be0923e2	take	adapted: converted location.pathname assertion in sidebar-drag-escape-keeps-pull-requests-open.e2e.ts to Electron hash-router check
 7cd10cb55b	take	adapted: preserved Onicode stored/stale fileMetadata cache invalidation and updated all cache keys to normalizeFileMetadataPath
 649abd1852	take	fix(web): Shift+Tab from a newly saved citation returns to its comment button (#48035)
+edd5440235	take	fix(server): omit hidden labels from standalone EPUB maps (#48025)
