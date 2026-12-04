@@ -6531,3 +6531,4 @@ e2702a5e5e	take	kept Onicode Intl.Segmenter String.ts (passes Old Hangul nativel
 170b5f7419	take	applied 1-line openedStandaloneBlock fix in Onicode resumable markdownChunks.ts
 3bcbfb0eea	take	fix(acp-registry): preserve literal edge whitespace in ACP session directory paths (#48340)
 51c35570b2	take	fix(web): a diff file that appears after another was expanded stays folded (#48360)
+21920009e0	take	added subscribeServerConfig wait and finally provider removal in acp-short-answer-stays-visible scenario
