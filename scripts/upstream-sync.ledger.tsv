@@ -6585,3 +6585,4 @@ f83e156de3	take	fix(web): round the compact voice recording pill (#41557) (adapt
 77b5d096b1	take	fix(web): keep escaped-bracket footnotes across Markdown file chunks (#48228)
 9d7da29c4e	take	fix(server): streaming replies no longer open an empty transaction per text snapshot (#48545)
 28a4a03a51	take	fix(web): keep flags intact in Diagnostics process names (#48563)
+8472581f89	take	fix(web): a commit link in a side chat opens that commit in the parent's Diff tab (#48573)
