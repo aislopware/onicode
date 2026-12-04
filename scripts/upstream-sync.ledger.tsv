@@ -6411,3 +6411,4 @@ cb0c1aa13d	take	fix(mobile): show the generic file icon for filenames ending in 
 b19a84307b	skip	only-removed T3 Connect ManagedEndpointRuntime and 06_t3-connect.md absent in Onicode
 ff4d267910	take	fix(mobile): let escaped backticks stay literal when finding chat fold boundaries (#47977)
 6b3d37e80b	take	adopted upstream over Onicode's trim() check in normalizeRawTables: HTML ASCII whitespace regex + single pass from first tr
+644f450b3e	take	fix(usage): stop model aliases from corrupting bucket source paths (#47992)
