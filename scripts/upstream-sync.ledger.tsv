@@ -6559,3 +6559,4 @@ fcaf77c5de	take	kept HOSTED_LINK removed; adapted test and Electron HashHistory 
 dd458e8549	take	swapped JSZip->fflate, ControlOrMeta+p, and finally Worker.postMessage restore in xlsx-sheet-timeout scenario
 4597c8577c	take	added subscribeServerConfig wait and finally cleanup to acp-session-list-keeps-empty-cursor scenario
 68921db9e0	take	resolved cli.ts import conflict omitting absent brand-assets
+cc050e021a	take	integrated CONTAINER_MARKERS/readContainedFootnotes into Onicode resumable scanMarkdown
