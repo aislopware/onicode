@@ -544,7 +544,6 @@ it("replaces the focused pull request card with the hovered action tooltip", asy
           number={1}
           status={null}
           project={repositoryProject}
-          label="Test PR"
           onOpen={vi.fn()}
         />
       </SharedTooltipProvider>
