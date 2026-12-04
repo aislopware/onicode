@@ -6731,3 +6731,4 @@ a4a4332704	take	adapted docx-contents-link-stays-cancelled-after-returning.e2e.t
 4b6e4b425a	take	adapted for Onicode openSibling/IMPLIED_END in wordsHast.ts
 51dfab952c	take	adapted listedFootnote for Onicode scanMarkdown without lineStarts
 824808751c	take	adapted for Onicode paragraphMark/textBoxEnd and ControlOrMeta+p
+763f4004f4	take	adapted contained links for Onicode MarkdownSplitResume sharedIdentifiers, held rewind, definitionsLength, and inFrontmatter
