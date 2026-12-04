@@ -6578,3 +6578,4 @@ a86306b39d	take	fix(acp): Copilot background subagents keep their tool calls and
 25caf625e5	skip	kept Onicode ThreadForkService handoff handling: already strips handoff on fork, tests failed+departed states, and additionally refuses forks during pending/departing moves
 27149b5a9a	take	fix(web): office page jumps before the first resize land on the right page (#48580)
 cda0e151ae	take	fix(web): align settings reset and stack icons (#40234) (preserved Onicode text-ui typography classes)
+c5ba8711d7	take	feat(voice): add a manual speech model unload action (#41501) (placed Unload now note in Onicode Advanced paragraph of docs/user/voice-input.md)
