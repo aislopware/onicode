@@ -26,6 +26,8 @@ describe("projectIconOptions", () => {
       ["T", true],
       ["OC", true],
       ["E\u0301E\u0301", true],
+      ["\u1A20\u1A60\u1A20A", true],
+      ["\u1A20\u1A60\u1A20AB", false],
       ["ABC", false],
     ] as const) {
       expect(isValidProjectMonogram(text), text).toBe(valid);
