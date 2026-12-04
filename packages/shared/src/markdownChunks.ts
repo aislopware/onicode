@@ -483,6 +483,11 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
+// Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
+function footnoteLabelKey(label: string): string {
+  return label.toLowerCase().toUpperCase();
+}
+
 const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
 const TABLE_EMAIL_AUTOLINK =
   /<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>/y;
@@ -928,7 +933,7 @@ function extractFootnoteRefs(
         const isDefAtLineStart = !tableCell && text[j + 1] === ":" && isAtLineStart(i);
         if (!isDefAtLineStart) {
           const label = text.slice(i + 2, j);
-          if (definedKeys === null || definedKeys.has(label.toLowerCase())) refs.push(label);
+          if (definedKeys === null || definedKeys.has(footnoteLabelKey(label))) refs.push(label);
         }
         i = j;
       }
@@ -1174,7 +1179,7 @@ function scanMarkdown(
   // A cut line ends any footnote definition and indented code, so a resumed scan is outside both.
   const sharedFootnotes = from.footnoteMode === "shared";
   const capturedFootnotes = from.capturedFootnotes?.slice(0, from.footnoteDefinitions) ?? [];
-  const seenFootnoteKeys = new Set(capturedFootnotes.map(({ label }) => label.toLowerCase()));
+  const seenFootnoteKeys = new Set(capturedFootnotes.map(({ label }) => footnoteLabelKey(label)));
   let { footnoteChars, footnoteCapExceeded, inFootnoteList } = from;
   let inIndentedCode = false;
   let inFootnoteDef = false;
@@ -1384,7 +1389,7 @@ function scanMarkdown(
         bodyLines !== null && line.includes("[^") ? FOOTNOTE_DEFINITION_START.exec(line) : null;
       if (footnoteStart) {
         const label = footnoteStart[1]!;
-        const key = label.toLowerCase();
+        const key = footnoteLabelKey(label);
         inFootnoteDef = true;
         activeFootnote = null;
         if (!seenFootnoteKeys.has(key)) {
@@ -1708,7 +1713,7 @@ function scanMarkdown(
       ({ footnoteChars, footnoteCapExceeded, inFootnoteList } = held.resume);
       capturedFootnotes.length = held.resume.footnoteDefinitions;
       seenFootnoteKeys.clear();
-      for (const { label } of capturedFootnotes) seenFootnoteKeys.add(label.toLowerCase());
+      for (const { label } of capturedFootnotes) seenFootnoteKeys.add(footnoteLabelKey(label));
       inIndentedCode = false;
       inFootnoteDef = false;
       activeFootnote = null;
@@ -1792,9 +1797,9 @@ function collectFootnotes(
   capExceeded: boolean,
 ): MarkdownFootnotes | undefined {
   if (capExceeded || chunks.length < 2 || captured.length === 0) return undefined;
-  const keys = new Set(captured.map(({ label }) => label.toLowerCase()));
+  const keys = new Set(captured.map(({ label }) => footnoteLabelKey(label)));
   const chunkRefs = chunks.map(
-    (chunk) => chunk.footnoteRefs?.filter((label) => keys.has(label.toLowerCase())) ?? [],
+    (chunk) => chunk.footnoteRefs?.filter((label) => keys.has(footnoteLabelKey(label))) ?? [],
   );
   if (chunkRefs.every((refs) => refs.length === 0)) return undefined;
   return {
@@ -2088,7 +2093,7 @@ export function findFootnoteRefChunkIndex(
     const refs = footnotes.chunkRefs[chunkIndex];
     if (!refs) continue;
     for (const label of refs) {
-      const key = label.toLowerCase();
+      const key = footnoteLabelKey(label);
       let num = numberByKey.get(key);
       if (num === undefined) {
         num = nextNumber++;
