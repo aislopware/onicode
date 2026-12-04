@@ -6546,3 +6546,4 @@ c091fe4735	take	fix(mobile): give shared images a sendable name when resolved me
 96b686ddcd	take	fix(azure-devops): load PR templates from default refs ending in a nonbreaking space (#48414)
 fe6b58839f	take	wired mountedRef & isFocused guards into Onicode connect() keeping ScrollViewInstance/TextInputInstance imports and onicode/no-unreasoned-state-sync
 b2d430e7b1	take	kept fflate, ControlOrMeta+p, and per-pass Worker.postMessage layout hook with finally cleanup in docx bookmark scenario
+ccecc0ab89	take	clean take; verified Sidebar.browser.test.tsx
