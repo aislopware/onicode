@@ -6715,3 +6715,4 @@ ffa7fb97a9	take	clean port; verified oni-repro in markdownLinks.test.ts
 878b04562b	take	test(server): wait for the delegated row to settle after Stop (#48835)
 5233536822	take	fix(server): closing a terminal no longer waits behind other terminals' history writes (#48829)
 90fa253d73	take	swapped new JSZip() -> new TestArchive() in FilePreviewPanel.test.ts (zero JSZip)
+fc171536e4	take	clean port; verified ~/icons, onicode/no-unreasoned-state-sync, URL-based held/arrived dedupe, and withProjectChangeRequestHost preserved
