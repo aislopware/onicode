@@ -382,7 +382,7 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     env: NodeJS.ProcessEnv,
     budget: ProbeBudget,
   ): Effect.fn.Return<
-    { readonly environment: EnvironmentPatch; readonly fromFallback: boolean },
+    { readonly environment: Partial<Record<string, string>>; readonly fromFallback: boolean },
     never,
     ChildProcessSpawner.ChildProcessSpawner
   > {
