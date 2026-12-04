@@ -6669,3 +6669,4 @@ f76442825f	take	fix(web): terminal honors OS key remaps like Caps Lock as Escape
 6984de4c6c	take	replaced telemetry-stripped DO_NOT_TRACK test assertion with PNPM_HOME; preserved ONICODE_FEATURE_FLAGS and Windows shell helpers
 4472a18e14	take	kept Onicode downloadThreadId/savingPaths/saveFile and async await using setup() in FilePreviewPanel
 343c22e041	take	preserved Onicode BOM scanLine, isDefined reference-label tracking, and listItems indentation while adding multiline code-span protection
+fe2261aeb7	take	clean port; allowed pingdotgg/t3code#48743 issue provenance metadata in evals/pr-content/run.ts
