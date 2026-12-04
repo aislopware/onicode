@@ -6785,3 +6785,4 @@ d43a072f1b	take	perf(server): one busy terminal no longer fills the trace histor
 6d5aac6960	take	fix(web): simple theme editor rejects invalid colors instead of silently saving defaults (#48977)
 f722e447f7	take	Used @onicode/client-runtime/state/runtime and cleanly merged mobile i18n key 758c8f730c4e347f across all 11 locale files while preserving Onicode keys 28598098a1a7c011/c048560a139bef97.
 369a4474c5	take	fix(web): clicking Next slide near the end of a PowerPoint preview no longer skips a slide (#48984)
+a9fa6b1e5e	take	fix(server): count named workflow steps in run progress (#48989)
