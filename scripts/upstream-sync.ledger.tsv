@@ -6591,3 +6591,4 @@ da1d9c45b3	take	fix(web): ArrowUp in project content search clears the sticky fi
 3becc7f6f1	take	fix(web): file links in a message no longer render three times per metadata check (#48555)
 a439f70b60	take	fix(web): diff panel file headers no longer render again on every panel update (#48554)
 22f4ae056a	take	fix(web): a navigation no longer renders the chat view two extra times (#48553) (adapted: applied test to assistantCitationNavigation.browser.test.ts; restored client settings in AppSidebarLayout.browser.test.tsx)
+dfa94efccf	take	perf(client-runtime): mobile resume replaces a dead socket without waiting for its probe to time out (#48468) (adapted: Relay-free Replacement/connectReplacement + Effect.onError + preserved probeUnanswered/closed + SSH_ENTRY in supervisor.test.ts)
