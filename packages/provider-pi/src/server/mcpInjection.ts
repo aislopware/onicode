@@ -1,3 +1,4 @@
+import { trimUnescapedCliArgEdges } from "@onicode/contracts";
 import { tokenizeCliArgs } from "@onicode/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -105,19 +106,11 @@ function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): Readonl
   });
 }
 
-// The tokenizer splits on ASCII whitespace only, so pasted padding such as U+00A0 would
-// become a token. A trailing backslash-escaped space stays part of the last argument.
-function trimUnescapedEdges(launchArgs: string): string {
-  const start = launchArgs.trimStart();
-  const trimmed = start.trimEnd();
-  return trimmed.length < start.length && trimmed.endsWith("\\")
-    ? start.slice(0, trimmed.length + 1)
-    : trimmed;
-}
-
 export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution {
   // Pi treats equals-form tokens as extension flags; split only known built-ins.
-  const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(trimUnescapedEdges(launchArgs)));
+  const args = normalizePiBuiltInEqualsArguments(
+    tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs)),
+  );
   let hasProvider = false;
   let hasModel = false;
   for (let index = 0; index < args.length; index += 1) {
