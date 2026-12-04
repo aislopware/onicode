@@ -1544,7 +1544,7 @@ function scanMarkdown(
         openedStandaloneBlock =
           Boolean(listCloser) ||
           (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
-          (line.startsWith("<") && SPANNING_BLOCKS.some(([open]) => open.test(line)));
+          SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(line));
         closes = closer ?? null;
         closedBlock = closer === null;
         if (
