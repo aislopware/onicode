@@ -6469,3 +6469,4 @@ cc6e771595	take	adapted: preserved windows param on tokenizeShellCommand alongsi
 e3cfabeaf9	take	kept Onicode's ProcessLauncher.ts (no patch/lockfile edit); implemented abandon/retire directly in ProcessLauncher.ts and adapted ClaudeAgentSdkQueryRunner.test.ts
 a75e74eb48	take	adapted: kept HOSTED_LINK removed and adapted threadLinks.test.ts fixtures to oni-thread://v2/
 7ca670595c	take	adapted: kept Onicode's fflate over JSZip, fixed ControlOrMeta+p, added finally Worker.prototype.postMessage restore
+5ac8f4aaae	take	adapted: preserved RTF inCell/textBox/shptxt/intbl arg!==0 and paragraphMark in extendedDocumentPreview.ts; fixed ControlOrMeta+p in scenario
