@@ -6670,3 +6670,4 @@ f76442825f	take	fix(web): terminal honors OS key remaps like Caps Lock as Escape
 4472a18e14	take	kept Onicode downloadThreadId/savingPaths/saveFile and async await using setup() in FilePreviewPanel
 343c22e041	take	preserved Onicode BOM scanLine, isDefined reference-label tracking, and listItems indentation while adding multiline code-span protection
 fe2261aeb7	take	clean port; allowed pingdotgg/t3code#48743 issue provenance metadata in evals/pr-content/run.ts
+9c493981a3	take	fix(web): give workflow questions distinct keyboard focus targets (#48755)
