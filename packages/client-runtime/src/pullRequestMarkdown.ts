@@ -214,7 +214,7 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   const text = `${before}\n${lines.slice(index, end).join("\n")}`;
   // Each backtick run as its start and the index just past it.
   const runs: Array<readonly [start: number, end: number]> = [];
-  for (let at = text.indexOf("`"); at >= 0; ) {
+  for (let at = text.indexOf("`"); at >= 0;) {
     let runEnd = at + 1;
     while (text[runEnd] === "`") runEnd += 1;
     runs.push([at, runEnd]);
@@ -231,7 +231,7 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
     closers[run] = nearest.get(runEnd - at - (slashes % 2));
     nearest.set(runEnd - at, run);
   }
-  for (let run = 0; run < runs.length && runs[run]![0] < before.length; ) {
+  for (let run = 0; run < runs.length && runs[run]![0] < before.length;) {
     const closer = closers[run];
     if (closer === undefined) run += 1;
     else if (runs[closer]![0] > before.length) return true;

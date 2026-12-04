@@ -13,7 +13,11 @@ test(
       "[id]/page.tsx": "export const ignored = true;\n",
       "[id]/ignored.txt": "also ignored\n",
     });
-    const thread = await onicode.thread({ project, title: "Routes", messages: ["Inspect the routes"] });
+    const thread = await onicode.thread({
+      project,
+      title: "Routes",
+      messages: ["Inspect the routes"],
+    });
     await onicode.open(thread);
     await screen.getByRole("button", "Toggle right panel").tap();
     await screen.getByText("Files", { exact: true }).tap();
