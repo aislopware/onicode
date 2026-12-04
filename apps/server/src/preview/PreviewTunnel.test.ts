@@ -204,7 +204,7 @@ it.effect.each([
   }),
 );
 
-it.effect("answers a port nothing listens on with 403, marked as about the port", () =>
+it.effect("answers a port nothing listens on with 404, marked as about the port", () =>
   Effect.gen(function* () {
     const closed = yield* Effect.promise(
       () =>
@@ -218,12 +218,13 @@ it.effect("answers a port nothing listens on with 403, marked as about the port"
     );
     const tunnel = yield* serveTunnel();
     const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?port=${closed}`);
-    expect(yield* refusal(client)).toEqual({ status: 403, portRefused: true });
+    const response = yield* refusal(client);
+    expect(response).toEqual({ status: 404, portRefused: true });
   }),
 );
 
 it.effect.each([
-  { case: "an IPv6 loopback address", host: "::1", status: 403 },
+  { case: "an IPv6 loopback address", host: "::1", status: 404 },
   { case: "a non-loopback address", host: "192.168.1.20", status: 400 },
 ] as const)(
   "never dials 127.0.0.1 for $case, even when a server listens there",
