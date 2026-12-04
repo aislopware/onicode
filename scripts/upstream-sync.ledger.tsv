@@ -6565,3 +6565,4 @@ b361513bf7	take	fix(web): a successful autosave clears the file's earlier save e
 0ba1418323	take	fix(server): a large footnote no longer erases a DOCX attachment's body text (#48479)
 6035509917	take	fix(desktop): browser annotations work on pages that require Trusted Types (#47731) (kept Onicode adoptedStyleSheets in RecordingCursor.ts and both PickPreload tests)
 6ba504aad1	take	fix(web): drop the second header row for documents in the files panel (#48520) (preserved formatAttachmentSize(sizeBytes, locale, messages) arg order, ~/icons, and text-muted-foreground)
+87c31eaa27	take	fix(server): EPUB text skips hidden map groups that also set a transform (#48478)
