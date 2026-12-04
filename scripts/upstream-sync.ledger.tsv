@@ -6493,3 +6493,4 @@ bf0694e4c4	take	kept Onicode's Intl.Segmenter String.ts (already keeps all 6 Uni
 6a4651b206	take	adapted: adopted Android Coroutine/Dispatchers.IO + MediaStore.Video + iOS .video + ToastAndroid while preserving coded native errors (CodedException/promise.reject + saveErrorMessage + 3 translated video error keys across 11 mobile locales) and gallery savingImage/beginSaveImage coordination
 52b9df3730	take	fix(web): say that resource telemetry samples once per second in French (#48312)
 2f38dc4db8	take	adapted: kept Onicode's fflate over JSZip in AttachmentFilePreview.browser.test.tsx and centered empty-state classes in OfficeViewer.tsx
+420a68070b	take	adapted: applied Simplified Chinese zh.json label updates strictly to keys present in Onicode catalogs
