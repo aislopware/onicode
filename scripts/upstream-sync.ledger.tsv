@@ -6614,3 +6614,4 @@ ff0318ba16	take	fix(clients): match accented authors and labels with decomposed 
 c8b2203ae3	take	fix(server): a workflow sleep with an infinite duration no longer pauses its run with 'Invalid time value' (#48624)
 3c7d7f8e61	take	perf(server): a workflow agent step reads only its own run's reply (#48614)
 2bbac52fbb	take	fix(web): voice settings shows Not set until a transcription destination is chosen (#48632)
+542c47631f	take	fix(provider-acp): Onicode tools run as shell tool commands keep their Onicode identity (#48630)
