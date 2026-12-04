@@ -545,6 +545,14 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
   return found;
 }
 
+/** Bullet markers whose content starts at `column`, nesting items past five columns. */
+function listItemPrefix(column: number): string {
+  let prefix = "";
+  let remaining = column;
+  for (; remaining > 5; remaining -= 2) prefix += "- ";
+  return `${prefix}-${" ".repeat(remaining - 1)}`;
+}
+
 const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
 const TABLE_EMAIL_AUTOLINK =
   /<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>/y;
@@ -1452,7 +1460,18 @@ function scanMarkdown(
       const mayStartFootnote = bodyLines !== null && line.includes("[^");
       const containerMarkers = mayStartFootnote ? CONTAINER_MARKERS.exec(line)?.[0] : undefined;
       let footnoteStart = mayStartFootnote ? FOOTNOTE_DEFINITION_START.exec(line) : null;
-      if (containerMarkers && FOOTNOTE_DEFINITION_START.test(line.slice(containerMarkers.length))) {
+      // A definition indented past three spaces can still open at a wide list item's content column.
+      const listedFootnote =
+        mayStartFootnote &&
+        !footnoteStart &&
+        !containerMarkers &&
+        !dedented &&
+        !whitespace.includes("\t") &&
+        FOOTNOTE_DEFINITION_START.test(line.slice(whitespace.length));
+      const containedStart =
+        containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
+      let footnoteLine = line;
+      if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
         if (index > containedFootnotesParsedThrough) {
           // Parse this container's lines once; past the cap its definitions stay local.
           let end = index + 1;
@@ -1482,13 +1501,26 @@ function scanMarkdown(
           // The container may continue lines above it, but a long paragraph above cannot be inside it.
           let start = flowStart;
           let totalChars = spanChars;
-          for (let i = flowStart; i < index; i++) totalChars += textLines[i]!.length + 1;
-          if (totalChars > SHARED_FOOTNOTES_MAX_CHARS) {
+          if (listedFootnote) {
+            // The flow restarts after blank lines, so walk back to the item's own lines.
             start = index;
-            totalChars = spanChars;
-            while (start > flowStart && CONTAINER_MARKERS.test(textLines[start - 1]!)) {
+            while (
+              start > 0 &&
+              /^(?:[ \t]|\r?$)|^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(textLines[start - 1]!) &&
+              totalChars + textLines[start - 1]!.length + 1 <= SHARED_FOOTNOTES_MAX_CHARS
+            ) {
               start--;
               totalChars += textLines[start]!.length + 1;
+            }
+          } else {
+            for (let i = flowStart; i < index; i++) totalChars += textLines[i]!.length + 1;
+            if (totalChars > SHARED_FOOTNOTES_MAX_CHARS) {
+              start = index;
+              totalChars = spanChars;
+              while (start > flowStart && CONTAINER_MARKERS.test(textLines[start - 1]!)) {
+                start--;
+                totalChars += textLines[start]!.length + 1;
+              }
             }
           }
           containedFootnotesSkipped = totalChars > SHARED_FOOTNOTES_MAX_CHARS;
@@ -1499,8 +1531,10 @@ function scanMarkdown(
         }
         const containedEnd = containedFootnotes.get(index);
         if (containedEnd !== undefined) {
-          footnoteStart = FOOTNOTE_DEFINITION_START.exec(line.slice(containerMarkers.length));
+          footnoteStart = FOOTNOTE_DEFINITION_START.exec(line.slice(containedStart));
           containedFootnoteEnd = containedEnd;
+          // Rebuild the item around the definition so its later lines keep their meaning.
+          if (listedFootnote) footnoteLine = listItemPrefix(indent) + line.slice(indent);
         }
         skippedContainedFootnote = containedFootnotesSkipped;
       }
@@ -1511,7 +1545,7 @@ function scanMarkdown(
         activeFootnote = null;
         if (!seenFootnoteKeys.has(key)) {
           seenFootnoteKeys.add(key);
-          activeFootnote = { label, offset, lines: [line] };
+          activeFootnote = { label, offset, lines: [footnoteLine] };
         }
         pendingFootnoteBlanks = [];
         if (dedented) {
