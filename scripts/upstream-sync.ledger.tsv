@@ -6648,3 +6648,4 @@ bdb17cac1b	take	resolved conflict omitting removed SettingsAuth modal test
 81d586b035	take	preserved windowsSystem32Path cwd and windowsEnvOutput helper in DesktopShellEnvironment
 e84fee0825	take	fix(web): empty images are no longer attached as broken previews (#48691)
 f8125c712f	take	adapted single-channel DesktopRemoteUpdates: took single-snapshot downloadedVersion freshness check, preserved preparedFileLost/forgetLostDownload recovery, omitted multi-channel channel/targetVersion fields and tests
+ea19959cb0	take	fix(web): compressed images with maximum-length names can be sent (#48694)
