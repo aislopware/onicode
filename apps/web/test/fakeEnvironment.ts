@@ -114,6 +114,7 @@ const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
   issueSummaries = supportsIssues,
+  settings: Record<string, unknown> = {},
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -137,7 +138,7 @@ const makeServerConfig = (
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
     },
-    settings: {},
+    settings,
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
     shellResumeCompletionMarker: true,
@@ -444,6 +445,10 @@ let pendingDispatches: Array<{
 }> = [];
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
+let configGate: Deferred.Deferred<void> | null = null;
+const awaitConfig = Effect.suspend(() =>
+  configGate === null ? Effect.void : Deferred.await(configGate),
+);
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 // The client keeps one connection across a file's tests, so a test's config must reach it live.
 const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
@@ -453,11 +458,18 @@ const serverConfigSnapshot = (): ServerConfigStreamEvent => ({
   config: serverConfig(),
 });
 const subscribeServerConfig = () =>
-  subscribe([serverConfigSnapshot()], (queue) => {
-    serverConfigSubscribers.add(queue);
-    return () => serverConfigSubscribers.delete(queue);
-  });
+  Stream.unwrap(
+    awaitConfig.pipe(
+      Effect.map(() =>
+        subscribe([serverConfigSnapshot()], (queue) => {
+          serverConfigSubscribers.add(queue);
+          return () => serverConfigSubscribers.delete(queue);
+        }),
+      ),
+    ),
+  );
 const publishServerConfig = () => {
+  if (configGate !== null) return;
   for (const queue of serverConfigSubscribers) Queue.offerUnsafe(queue, serverConfigSnapshot());
 };
 
@@ -596,9 +608,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(serverConfig),
+  initialConfig: awaitConfig.pipe(Effect.map(serverConfig)),
   subscribeServerConfig: () => subscribeServerConfig(),
-  ready: Effect.void,
+  ready: awaitConfig,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   requestUnanswered: () => Effect.never,
@@ -676,15 +688,19 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     /** False for a server from before `issues.summary`. */
     readonly issueSummaries?: boolean;
+    readonly settings?: Record<string, unknown>;
+    readonly holdConfig?: boolean;
   },
 ): Disposable {
   unanswered = Deferred.makeUnsafe<never>();
   threads = fixtures;
+  configGate = options?.holdConfig === true ? Deferred.makeUnsafe<void>() : null;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.issueSummaries,
+      options?.settings,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
@@ -722,6 +738,7 @@ export function installFakeEnvironment(
     // Stays done until the next install, so a call made in between ends at once too.
     Deferred.doneUnsafe(unanswered, Effect.die("The test that made this call ended"));
     threads = [];
+    configGate = null;
     baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
     publishServerConfig();
     dispatched = [];
@@ -750,6 +767,14 @@ export async function dropConnection(input: {
   });
   await Effect.runPromise(Deferred.fail(live, input.lost));
   return { reconnected };
+}
+
+export async function releaseConfig(): Promise<void> {
+  const gate = configGate;
+  if (gate === null) throw new Error("No held config");
+  configGate = null;
+  await Effect.runPromise(Deferred.succeed(gate, undefined));
+  publishServerConfig();
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */

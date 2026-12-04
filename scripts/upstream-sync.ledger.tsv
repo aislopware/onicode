@@ -6384,3 +6384,4 @@ b8fa4b2fbf	take	adapted: retargeted LruByteCache pinned-tile patch onto Onicode'
 67359b98b5	take	fix(web): keep PR footnote numbering after a BOM-prefixed code fence (#47919)
 52f8d53c55	take	fix(server): read the full shared-string index in XLSX attachments (#47937)
 63dc9d4237	take	fix(mobile): render inline SVG data URLs with uppercase scheme or MIME type (#47832)
+1fd398ce6c	take	adapted: preserved Onicode fakeEnvironment.ts extensions alongside holdConfig/settings and mocked primary/target in WorkflowsPage.browser.test.tsx
