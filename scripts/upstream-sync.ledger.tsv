@@ -6813,3 +6813,4 @@ e389f8cbcc	take	Gate closeTextStreams(context, interrupted) on trackSteer && con
 1f5a5506b7	take	fix(web): Word previews show JPEGs with large metadata headers (#49063)
 3a7a0a2f07	take	fix(web): notebook previews show JPEG outputs with large metadata headers (#49062)
 cf0d9386b3	take	Preserve prefix oni-recreate-stop- in ProviderTurnStartService.test.ts; adapt scenario branding and clean up writeFakeCli git-stub.mjs/git-env.json sidecars in finally
+193196e071	take	Omit removed thread.guest-share-updated case in ProjectionStore.ts; clean apply on ThreadSettlementService.ts and tests
