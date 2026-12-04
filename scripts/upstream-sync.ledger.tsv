@@ -6594,3 +6594,4 @@ a439f70b60	take	fix(web): diff panel file headers no longer render again on ever
 dfa94efccf	take	perf(client-runtime): mobile resume replaces a dead socket without waiting for its probe to time out (#48468) (adapted: Relay-free Replacement/connectReplacement + Effect.onError + preserved probeUnanswered/closed + SSH_ENTRY in supervisor.test.ts)
 8bc91366b4	take	fix(web): open HFS+ .dmg images whose partition label contains GPT, Driver, MBR, or Patches (#48588)
 7d43fb8119	take	fix(web): GitHub star prompt dismissal now persists across servers and reinstalls (#47320) (preserved aislopware/onicode, onicode:github-star-prompt:* keys, ~/icons; dropped removed sessionMethod in test; wire-safe additive setting)
+6ac963b680	take	fix(web): keep uppercase mailto links clickable in Markdown (#48082) (adopted upstream normalizeHrefScheme over Onicode's hardcoded mailto regex)
