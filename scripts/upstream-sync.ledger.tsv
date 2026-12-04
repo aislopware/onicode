@@ -6694,3 +6694,4 @@ b4b7a178f0	take	preserved probedPathDirectory and resolverPathDirectoryReads; ve
 d1bcb92d39	take	clean port on top of #997/#998; verified ONICODE_TERMINAL_SHELL and ONICODE_HOME in terminal-keeps-enter-after-startup-paste.e2e.ts
 b9815442ff	take	fix(web): preserve bold at the start of italic text in composer (#48805)
 30364bc82b	take	kept Onicode 32-entry LRU flow cache extended to flowLineMarkers (htmlStarts + definitionStarts)
+2c8953dafd	take	kept HOSTED_LINK removed and definitions extraction; verified oni-thread:// in threadLinks.test.ts
