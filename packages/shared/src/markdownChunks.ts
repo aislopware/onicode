@@ -488,11 +488,9 @@ function interruptsFootnoteDefinition(line: string): boolean {
   );
 }
 
-const FOOTNOTE_INDENT_AFTER_QUOTE = /^[ \t]? {0,3}$/;
-
 /** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
 function linkDestinationEnd(text: string, start: number): number {
-  // Every scan stops at the next `(` or `<`, so the scans of one paragraph do not overlap.
+  // Every scan stops at the next `(`, so the scans of one paragraph do not overlap.
   let j = start;
   if (text[j] === "<") {
     for (j++; j < text.length && text[j] !== ">"; j++) {
@@ -504,7 +502,8 @@ function linkDestinationEnd(text: string, start: number): number {
   for (; j < text.length; j++) {
     const c = text[j]!;
     if (c === ")") return j;
-    if (c === "(" || c === "<" || /\s/.test(c)) return -1;
+    // Parsing turns NUL into U+FFFD, which a destination may contain.
+    if (c === "(" || /[\x01-\x20\x7f]/.test(c)) return -1;
     if (c === "\\") j++;
   }
   return -1;
@@ -875,21 +874,6 @@ function extractFootnoteRefs(
   let commentUnclosed = false;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
-  // The current line's leading `>` markers and indentation, tracked forward.
-  let scanned = 0;
-  let prefixEnd = 0;
-  let quoteEnd = 0;
-  const isAtLineStart = (i: number) => {
-    for (; scanned < i; scanned++) {
-      const c = text[scanned];
-      if (c === "\n") prefixEnd = quoteEnd = scanned + 1;
-      else if (prefixEnd === scanned && (c === " " || c === "\t" || c === ">")) {
-        prefixEnd++;
-        if (c === ">") quoteEnd = prefixEnd;
-      }
-    }
-    return prefixEnd === i && FOOTNOTE_INDENT_AFTER_QUOTE.test(text.slice(quoteEnd, i));
-  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
@@ -994,11 +978,8 @@ function extractFootnoteRefs(
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
-        const isDefAtLineStart = !tableCell && text[j + 1] === ":" && isAtLineStart(i);
-        if (!isDefAtLineStart) {
-          const label = text.slice(i + 2, j);
-          if (definedKeys === null || definedKeys.has(footnoteLabelKey(label))) refs.push(label);
-        }
+        const label = text.slice(i + 2, j);
+        if (definedKeys === null || definedKeys.has(footnoteLabelKey(label))) refs.push(label);
         i = j;
       }
     }
@@ -1217,7 +1198,6 @@ function scanMarkdown(
   // The outermost list item's content column; a line indented less is outside every item.
   let listContentIndent = Infinity;
   const nestedListIndents: number[] = [];
-  let listMarker = "";
   let emptyListItem = false;
   let paragraphOpen = false;
   let inTable = false;
@@ -1254,6 +1234,7 @@ function scanMarkdown(
   let containedFootnoteEnd = -1;
   let containedFootnotes = new Map<number, number>();
   let containedFootnotesParsedThrough = -1;
+  let containedFootnotesSkipped = false;
   let pendingFootnoteBlanks: string[] = [];
   // 0 not prose, 1 paragraph text, 2 heading or break, 3 list item or quote opener, 4 table row.
   const bodyLines = sharedFootnotes ? new Uint8Array(textLines.length) : null;
@@ -1358,6 +1339,7 @@ function scanMarkdown(
     const blockBefore = closes;
     const dedented = indent < listContentIndent;
     let handledAsFootnote = false;
+    let skippedContainedFootnote = false;
     let interruptedFootnote = false;
     let closedBlock = false;
     let plainProse = false;
@@ -1509,10 +1491,10 @@ function scanMarkdown(
               totalChars += textLines[start]!.length + 1;
             }
           }
-          containedFootnotes =
-            totalChars <= SHARED_FOOTNOTES_MAX_CHARS
-              ? readContainedFootnotes(textLines.slice(start, end), start)
-              : new Map();
+          containedFootnotesSkipped = totalChars > SHARED_FOOTNOTES_MAX_CHARS;
+          containedFootnotes = containedFootnotesSkipped
+            ? new Map()
+            : readContainedFootnotes(textLines.slice(start, end), start);
           containedFootnotesParsedThrough = end - 1;
         }
         const containedEnd = containedFootnotes.get(index);
@@ -1520,6 +1502,7 @@ function scanMarkdown(
           footnoteStart = FOOTNOTE_DEFINITION_START.exec(line.slice(containerMarkers.length));
           containedFootnoteEnd = containedEnd;
         }
+        skippedContainedFootnote = containedFootnotesSkipped;
       }
       if (footnoteStart) {
         const label = footnoteStart[1]!;
@@ -1536,6 +1519,7 @@ function scanMarkdown(
           nestedListIndents.length = 0;
         }
         paragraphOpen = false;
+        afterQuote = false;
         openedStandaloneBlock = false;
         handledAsFootnote = true;
       } else {
@@ -1578,16 +1562,12 @@ function scanMarkdown(
         const marker = item?.[1];
         let itemContent = item ? content.slice(item[0].length) : "";
         const itemIsEmpty = BLANK_LINE.test(itemContent);
-        const markerKind = marker?.at(-1);
-        const continuesList =
-          dedented && listContentIndent !== Infinity && markerKind === listMarker;
         const opensItem: boolean =
           item !== null &&
           (!paragraphOpen ||
-            continuesList ||
-            (itemIsEmpty &&
-              ((dedented && listContentIndent !== Infinity) ||
-                survivingItems < nestedListIndents.length)) ||
+            (dedented && listContentIndent !== Infinity) ||
+            survivingItems < nestedListIndents.length ||
+            (afterQuote && !BLOCK_QUOTE.test(line)) ||
             (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
         if (
           survivingItems < nestedListIndents.length &&
@@ -1609,7 +1589,6 @@ function scanMarkdown(
           const itemIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : paddedColumn;
           if (dedented) {
             listContentIndent = itemIndent;
-            listMarker = markerKind!;
           } else {
             nestedListIndents.push(itemIndent);
           }
@@ -1784,12 +1763,19 @@ function scanMarkdown(
         inTable = continuesTable && paragraphOpen && !item;
         // Later `>` lines continue the quote's paragraph; only the first one interrupts.
         const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
-        afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
+        afterQuote =
+          BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen && !(item && opensItem));
+        const containedFootnote =
+          listContentIndent !== Infinity &&
+          indent >= listContentIndent &&
+          FOOTNOTE_DEFINITION_START.test(continued.slice(listContentIndent));
         if (
           bodyLines !== null &&
           closes === null &&
           !inIndentedCode &&
           !startsDefinition &&
+          !containedFootnote &&
+          !skippedContainedFootnote &&
           !blank &&
           !isSpanningBlockOpen(line)
         ) {
@@ -1861,6 +1847,7 @@ function scanMarkdown(
       containedFootnoteEnd = -1;
       containedFootnotes = new Map();
       containedFootnotesParsedThrough = -1;
+      containedFootnotesSkipped = false;
       pendingFootnoteBlanks = [];
       ambiguousHtml = false;
       resetFlow(held.index);
@@ -1879,7 +1866,6 @@ function scanMarkdown(
       openedStandaloneBlock = false;
       listContentIndent = Infinity;
       nestedListIndents.length = 0;
-      listMarker = "";
       emptyListItem = false;
       paragraphOpen = false;
       inTable = false;
