@@ -6543,3 +6543,4 @@ a94df7ee91	take	fix(web): settings search finds Version Control by its Japanese 
 98fd43f78b	take	fix(web): clicking the color picker saturation/brightness plane keeps focus for arrow-key fine-tuning (#48372)
 5874179a1a	take	adapted ThreadLaunchService.test.ts to sessions.findOwners + added subscribeServerConfig wait and finally provider removal in scenario
 c091fe4735	take	fix(mobile): give shared images a sendable name when resolved metadata is blank (#48384)
+96b686ddcd	take	fix(azure-devops): load PR templates from default refs ending in a nonbreaking space (#48414)
