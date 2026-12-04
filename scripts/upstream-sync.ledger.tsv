@@ -6473,3 +6473,4 @@ a75e74eb48	take	adapted: kept HOSTED_LINK removed and adapted threadLinks.test.t
 4b8199987c	take	adapted: scoped WS addInitScript to project cwd with finally cleanup and fixed ControlOrMeta+p
 6be435d617	take	adapted: preserved merged-stream notebookText(group.text) cap and fixed ControlOrMeta+p in scenario
 b020481e35	skip	removed Agent Feedback surface
+b4b9059c0f	take	adapted: preserved CAPACITY_REASON, ANTIGRAVITY_CAPACITY_MAX_RETRIES, and REJECTED_TOOL_DECLARATION
