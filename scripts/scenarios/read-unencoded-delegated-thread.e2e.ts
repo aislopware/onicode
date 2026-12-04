@@ -17,7 +17,8 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
     "session",
     "issue",
     "--subject",
-    "mcp-client",
+    // Onicode's MCP endpoint admits linked environments and the thread CLI, no outside client.
+    "thread-cli",
     "--scope",
     "orchestration:read",
     "--token-only",
