@@ -6651,3 +6651,4 @@ f8125c712f	take	adapted single-channel DesktopRemoteUpdates: took single-snapsho
 ea19959cb0	take	fix(web): compressed images with maximum-length names can be sent (#48694)
 8380c7121c	take	adapted single-channel DesktopUpdates: added minimumVersion guard + failDownload while preserving lost/announceLostDownload and single-channel electronUpdater.checkForUpdates; kept Onicode lost-download tests and added version-guarded recovery matrix with Onicode-*.zip names
 84767997f0	take	clean single-channel port of offersNotAppliedVersion check-before-refuse without allowDowngrade
+3e0f458c13	take	kept Onicode's anchorOpenHandlers in V2ItemInspector.tsx (already delegates Shift/Alt through useOpenLink->resolveLinkTarget); adapted chat-link-modifiers.e2e.ts for Electron desktopBridge.setClientSettings, shell.openExternal main-process capture, Alt-click preventDefault (011), and finally cleanup
