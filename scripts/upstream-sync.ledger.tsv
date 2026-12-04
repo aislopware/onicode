@@ -6640,3 +6640,4 @@ c3bb661802	take	fix(client-runtime): name a Windows UNC share-root project after
 aadf2c577c	take	adopted upstream isClaudeConversationNotFoundResult in onMessage over Onicode's narrower bufferWakeMessage lastTurn===null guard; unified continuationOffers array in test harness
 37cdb43641	take	resolved trivial import conflict in composerContextRecords.test.ts
 41b28aa4c8	take	kept both Onicode unresponsive-fork test and upstream head-fork tests in ThreadFork.execution.test.ts
+211e93f91d	take	fix(shared): strip a leading UTF-8 BOM in lenient JSON decoding (#48679)
