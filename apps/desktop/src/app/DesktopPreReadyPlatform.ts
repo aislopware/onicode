@@ -15,6 +15,8 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
+  appImageUrlHandlerPath,
+  renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   versionFreeAppImageMigration,
 } from "./DesktopLinuxUrlHandler.ts";
@@ -151,15 +153,35 @@ export const make = Effect.gen(function* () {
             }
           }
         }
+        let execTarget =
+          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && appImagePath !== undefined) {
+          const handlerPath = appImageUrlHandlerPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          // Only the instance holding the single-instance lock records itself, after startup.
+          if (!NodeFS.existsSync(handlerPath)) {
+            NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
+            NodeFS.writeFileSync(
+              handlerPath,
+              renderAppImageUrlHandler({
+                appImagePath,
+                executablePath: process.execPath,
+                pid: process.pid,
+              }),
+              { encoding: "utf8", mode: 0o755 },
+            );
+          }
+          execTarget = handlerPath;
+        }
         NodeFS.writeFileSync(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
             displayName: resolveDesktopAppBranding({ isDevelopment: linux.isDevelopment })
               .displayName,
-            execTarget:
-              Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ??
-              appImagePath ??
-              process.execPath,
+            execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),
