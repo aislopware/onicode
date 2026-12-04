@@ -6735,3 +6735,4 @@ a4a4332704	take	adapted docx-contents-link-stays-cancelled-after-returning.e2e.t
 bebd041103	take	adapted scenario branding and localStorage snapshot cleanup
 45e875bef5	take	adapted scenario with scoped reversible WS hook and try/finally worktree cleanup
 18be99b377	take	adapted scenario to second-environment.ts, reversible IDB hook, and unpair in finally
+8dede5448b	take	adapted scenario with try/finally release-scroll-to-end, viewport 1280x800, and reducedMotion restore
