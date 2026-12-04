@@ -60,6 +60,8 @@ const VIDEO_TAG_MAX_LINES = 8;
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const BACKTICK_RUN_PATTERN = /`+/gu;
+const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
+const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -542,6 +544,7 @@ function splitBodyAt(
   const listItems: number[] = [];
   // A comment opened mid-line is inline HTML, so it hides nothing past the end of its paragraph.
   let openComment: OpenComment | null = null;
+  let openPre = false;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -572,6 +575,11 @@ function splitBodyAt(
     const scanLine =
       index === 0 && baseOffset === 0 && line.startsWith("\uFEFF") ? line.slice(1) : line;
     if (markdown.length === 0) markdownStart = lineStart;
+    if (openPre) {
+      openPre = !HTML_PRE_END_PATTERN.test(scanLine);
+      markdown.push(line);
+      continue;
+    }
     if (openComment !== null) {
       openComment =
         openComment === "inline" && scanLine.trim().length === 0
@@ -644,6 +652,11 @@ function splitBodyAt(
         markdown.push(line);
         continue;
       }
+    }
+    if (HTML_PRE_START_PATTERN.test(scanLine)) {
+      openPre = !HTML_PRE_END_PATTERN.test(scanLine);
+      markdown.push(line);
+      continue;
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(scanLine)) {

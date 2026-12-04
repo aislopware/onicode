@@ -6677,3 +6677,4 @@ a94e83678e	take	fix(client-runtime): failed cloud transcriptions offer Retry ins
 7b462d56b1	take	clean port; verified ONICODE_TERMINAL_SHELL and ONICODE_HOME rebrand in terminal-keeps-long-paste-after-startup-answer scenario
 eddb1474e9	take	fix(server): a stalled terminal viewer no longer blocks query replies from another viewer (#48748)
 361b6873ab	take	kept OfficeArchive in epubPreview.ts and TestArchive in FilePreviewPanel.test.ts (zero JSZip)
+327605b580	take	preserved Onicode OpenComment, listItems, and BOM scanLine while adding openPre tracking
