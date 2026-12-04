@@ -7,17 +7,18 @@ import { test as base } from "@e2e-dev/web";
 import {
   CommandId,
   EnvironmentHttpApi,
-  MessageId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadSendResult,
   type OrchestrationV2RunStatus,
   type ProjectMutation,
   ProjectId,
-  ProviderInstanceId,
-  type ThreadId,
-  TrimmedNonEmptyString,
+  RunId,
+  ThreadId,
   WsRpcGroup,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { discardResponseBody, responsePayloads } from "@onicode/shared/mcpResponsePayloads";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -87,16 +88,179 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
   "rolled_back",
 ]);
 
+const MCP_PROTOCOL_VERSION = "2025-06-18";
+
+const decodeLaunchedCli = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
+);
+
+const decodeAgentToken = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ token: Schema.String })),
+);
+
 const decodeRuntimeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ origin: Schema.String, startedAt: Schema.String })),
 );
+
+const McpToolResult = Schema.Struct({
+  isError: Schema.optional(Schema.Boolean),
+  structuredContent: Schema.optional(Schema.Unknown),
+  content: Schema.optional(
+    Schema.Array(Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) })),
+  ),
+});
+const decodeMcpToolResult = Schema.decodeUnknownEffect(McpToolResult);
+const decodeMcpFailureText = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestratorMcpFailure),
+);
+
+const ThreadLaunchResult = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  runId: Schema.NullOr(RunId),
+});
+
+interface McpClient {
+  readonly call: <S extends Schema.Decoder<unknown>>(
+    tool: string,
+    args: Readonly<Record<string, unknown>>,
+    schema: S,
+  ) => Effect.Effect<S["Type"], ScenarioError>;
+}
 
 type ServerApi = {
   readonly client: HttpApiClient.ForApi<typeof EnvironmentHttpApi>;
   readonly headers: { readonly authorization: string };
   readonly origin: string;
   readonly token: string;
+  readonly mcp: McpClient | undefined;
 };
+
+/** One persistent HTTP MCP session for `origin`, avoiding per-turn `bin.ts` subprocess boots. */
+const makeMcpClient = Effect.fn("scenario.makeMcpClient")(function* (
+  origin: string,
+  authorization: string,
+) {
+  const endpoint = `${origin}/mcp`;
+  let sessionId: string | null = null;
+  let protocolVersion: string | null = null;
+  let nextId = 0;
+
+  const requestHeaders = () => ({
+    accept: "application/json, text/event-stream",
+    authorization,
+    ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
+    ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
+  });
+
+  const post = Effect.fn("scenario.mcp.post")(function* (message: unknown) {
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        // @effect-diagnostics-next-line globalFetchInEffect:off - loopback MCP endpoint for scenario seeding
+        fetch(endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...requestHeaders() },
+          // @effect-diagnostics-next-line globalJsonInEffect:off - JSON-RPC wire payload
+          body: JSON.stringify(message),
+          signal,
+        }),
+      catch: (cause) => new ScenarioError({ message: `MCP request failed: ${cause}` }),
+    });
+    sessionId = response.headers.get("mcp-session-id") ?? sessionId;
+    if (!response.ok) {
+      yield* discardResponseBody(response);
+      return yield* new ScenarioError({ message: `MCP HTTP ${response.status}` });
+    }
+    const payloads: Array<unknown> = [];
+    yield* Stream.runForEach(
+      responsePayloads(
+        response,
+        (cause) => new ScenarioError({ message: `MCP response failed: ${cause}` }),
+      ),
+      (payload) =>
+        Effect.sync(() => {
+          const record =
+            typeof payload === "object" && payload !== null
+              ? (payload as { readonly result?: { readonly protocolVersion?: unknown } })
+              : null;
+          if (typeof record?.result?.protocolVersion === "string") {
+            protocolVersion = record.result.protocolVersion;
+          }
+          payloads.push(payload);
+        }),
+    );
+    return payloads;
+  });
+
+  const rpc = Effect.fn("scenario.mcp.rpc")(function* (method: string, params: unknown) {
+    const id = `scenario-${nextId++}`;
+    const responses = yield* post({ jsonrpc: "2.0", id, method, params });
+    const envelope = responses.find(
+      (
+        entry,
+      ): entry is { readonly id: string; readonly result?: unknown; readonly error?: unknown } =>
+        typeof entry === "object" &&
+        entry !== null &&
+        (entry as { readonly id?: unknown }).id === id,
+    );
+    if (envelope === undefined || envelope.error !== undefined) {
+      const detail =
+        typeof envelope?.error === "object" &&
+        envelope.error !== null &&
+        typeof (envelope.error as { readonly message?: unknown }).message === "string"
+          ? (envelope.error as { readonly message: string }).message
+          : "MCP call failed";
+      return yield* new ScenarioError({ message: detail });
+    }
+    return envelope.result;
+  });
+
+  const initialize = Effect.gen(function* () {
+    sessionId = null;
+    protocolVersion = null;
+    yield* rpc("initialize", {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "oni-scenario", version: "0.0.0" },
+    });
+    yield* post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  });
+
+  yield* initialize;
+
+  const invokeTool = Effect.fn("scenario.mcp.call")(function* <S extends Schema.Decoder<unknown>>(
+    tool: string,
+    args: Readonly<Record<string, unknown>>,
+    schema: S,
+  ): Effect.fn.Return<S["Type"], ScenarioError> {
+    const raw = yield* rpc("tools/call", { name: tool, arguments: args }).pipe(
+      Effect.catchIf(
+        (error) => error.message === "MCP HTTP 404",
+        () => initialize.pipe(Effect.andThen(rpc("tools/call", { name: tool, arguments: args }))),
+      ),
+    );
+    const result = yield* decodeMcpToolResult(raw).pipe(
+      Effect.mapError(
+        (cause) => new ScenarioError({ message: `Unexpected ${tool} result: ${cause}` }),
+      ),
+    );
+    if (result.isError === true) {
+      const text = result.content?.find((part) => part.text !== undefined)?.text ?? "";
+      const detail = Option.match(decodeMcpFailureText(text), {
+        onNone: () => text || `${tool} failed.`,
+        onSome: (failure) => failure.message,
+      });
+      return yield* new ScenarioError({ message: detail });
+    }
+    return yield* Schema.decodeUnknownEffect(schema)(result.structuredContent).pipe(
+      Effect.mapError(
+        (cause) => new ScenarioError({ message: `Invalid ${tool} payload: ${cause}` }),
+      ),
+    );
+  });
+
+  return { call: invokeTool } satisfies McpClient;
+});
 
 /** Opens a scoped typed RPC client for `origin` using an already-issued Bearer token. */
 const connectRpc = Effect.fn("scenario.connectRpc")(function* (origin: string, token: string) {
@@ -184,7 +348,22 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     const issued = yield* cli(["auth", "session", "issue", "--token-only", "--label", "scenario"]);
     const token = issued.stdout.trim();
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-    return { client, headers: { authorization: `Bearer ${token}` }, origin, token };
+    // Older commits under `scenarios:prove` may predate `auth agent token`; fall back to CLI seeding there.
+    const mcp = yield* cli([
+      "auth",
+      "agent",
+      "token",
+      "--label",
+      "scenario",
+      "--access",
+      "full-access",
+      "--json",
+    ]).pipe(
+      Effect.flatMap((output) => decodeAgentToken(output.stdout)),
+      Effect.flatMap(({ token: mcpToken }) => makeMcpClient(origin, `Bearer ${mcpToken}`)),
+      Effect.orElseSucceed((): McpClient | undefined => undefined),
+    );
+    return { client, headers: { authorization: `Bearer ${token}` }, origin, token, mcp };
   }, Effect.provide(FetchHttpClient.layer));
   const api = Effect.gen(function* () {
     const { origin, startedAt } = yield* runtimeState;
@@ -272,12 +451,11 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     });
   });
 
-  const waitForMessageRun = Effect.fn("scenario.waitForMessageRun")(function* (
+  const waitForRun = Effect.fn("scenario.waitForRun")(function* (
     rpc: RpcClient.FromGroup<typeof WsRpcGroup, RpcClientError.RpcClientError>,
     threadId: ThreadId,
-    messageId: MessageId,
+    runId: RunId,
   ) {
-    let trackedRunId: string | undefined;
     type WaitOutcome =
       | { readonly kind: "ended"; readonly status: OrchestrationV2RunStatus }
       | { readonly kind: "needs_input" };
@@ -285,16 +463,9 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     const outcome = yield* rpc["orchestration.subscribeThread"]({ threadId }).pipe(
       Stream.map((item): WaitOutcome | undefined => {
         if (item.kind === "snapshot") {
-          const run = item.projection.runs.find(
-            (candidate) =>
-              candidate.userMessageId === messageId ||
-              (trackedRunId !== undefined && candidate.id === trackedRunId),
-          );
-          if (run !== undefined) {
-            trackedRunId = run.id;
-            if (TERMINAL_RUN_STATUSES.has(run.status)) {
-              return { kind: "ended", status: run.status };
-            }
+          const run = item.projection.runs.find((candidate) => candidate.id === runId);
+          if (run !== undefined && TERMINAL_RUN_STATUSES.has(run.status)) {
+            return { kind: "ended", status: run.status };
           }
           if (item.projection.runtimeRequests.some((request) => request.status === "pending")) {
             return { kind: "needs_input" };
@@ -303,21 +474,14 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
         }
         if (item.kind !== "event") return undefined;
         const event = item.event;
-        if (event.type === "run.created" && event.payload.userMessageId === messageId) {
-          trackedRunId = event.payload.id;
-          if (TERMINAL_RUN_STATUSES.has(event.payload.status)) {
-            return { kind: "ended", status: event.payload.status };
-          }
-        } else if (
-          event.type === "run.updated" &&
-          (event.payload.userMessageId === messageId ||
-            (trackedRunId !== undefined && event.payload.id === trackedRunId))
+        if (
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.payload.id === runId &&
+          TERMINAL_RUN_STATUSES.has(event.payload.status)
         ) {
-          trackedRunId = event.payload.id;
-          if (TERMINAL_RUN_STATUSES.has(event.payload.status)) {
-            return { kind: "ended", status: event.payload.status };
-          }
-        } else if (event.type === "runtime-request.updated" && event.payload.status === "pending") {
+          return { kind: "ended", status: event.payload.status };
+        }
+        if (event.type === "runtime-request.updated" && event.payload.status === "pending") {
           return { kind: "needs_input" };
         }
         return undefined;
@@ -347,109 +511,97 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
   }) {
     const [first = "Start", ...rest] = input.messages;
     const model = input.model ?? "multi-turn";
-    // Seeding goes through the server's WS RPC with the cached Bearer token instead of spawning a
-    // cold `bin.ts` CLI process per turn, matching the CLI's model check and waiting semantics.
+    // Seeding goes through a cached HTTP MCP session (`oni_thread_launch` / `oni_thread_send`)
+    // for exact CLI parity (`createdBy: "agent"`, model validation, runtime mode) plus WS
+    // `subscribeThread` for instant run/approval settlement without per-turn CLI spawns.
     yield* serving;
-    const { origin, token } = yield* api;
+    const { origin, token, mcp } = yield* api;
+    if (mcp === undefined) {
+      const turn = (args: ReadonlyArray<string>) =>
+        cli(["thread", ...args, "--wait", "--json"], [0, 2]);
+      const replay = ["--provider", "devReplay", "--model", model];
+      const started = yield* turn([
+        "start",
+        input.project,
+        first,
+        "--title",
+        input.title,
+        ...replay,
+      ]);
+      const { threadId } = yield* decodeLaunchedCli(started.stdout);
+      for (const message of rest) yield* turn(["send", threadId, message]);
+      return { threadId } satisfies OniThread;
+    }
     const projectId = yield* resolveProjectId(input.project);
     const threadId = yield* Effect.scoped(
       Effect.gen(function* () {
         const rpc = yield* connectRpc(origin, token).pipe(
           Effect.mapError((cause) => new ScenarioError({ message: `rpc connect: ${cause}` })),
         );
-        const config = yield* rpc["server.getConfig"]({}).pipe(
-          Effect.mapError((cause) => new ScenarioError({ message: `server.getConfig: ${cause}` })),
-        );
-        let devReplayModels: ReadonlyArray<{ readonly slug: string }> | undefined =
-          config.providers.find((provider) => provider.instanceId === "devReplay")?.models;
-        if (devReplayModels !== undefined && devReplayModels.length === 0 && model === "default") {
-          const discovered = yield* rpc.subscribeServerConfig({ omitKeybindings: true }).pipe(
-            Stream.map((event): ReadonlyArray<{ readonly slug: string }> | undefined => {
-              if (event.type === "snapshot") {
-                return event.config.providers.find(
-                  (provider) => provider.instanceId === "devReplay",
-                )?.models;
-              }
-              if (event.type === "providerStatuses") {
-                return event.payload.providers.find(
-                  (provider) => provider.instanceId === "devReplay",
-                )?.models;
-              }
-              if (event.type === "providerStatusDeltas") {
-                const entry = event.payload.providers.find(
-                  (provider) => provider.instanceId === "devReplay",
-                );
-                return entry !== undefined && "models" in entry ? entry.models : undefined;
-              }
-              return undefined;
-            }),
-            Stream.filter(
-              (models): models is ReadonlyArray<{ readonly slug: string }> =>
-                models !== undefined && models.length > 0,
-            ),
-            Stream.runHead,
-            Effect.timeoutOption("5 seconds"),
+        // On a cold server, wait for `devReplay` discovery before testing `model: "default"`, so
+        // `oni_thread_launch` rejects it with the advertised-models error instead of starting it.
+        if (model === "default") {
+          const config = yield* rpc["server.getConfig"]({}).pipe(
             Effect.mapError(
-              (cause) => new ScenarioError({ message: `subscribeServerConfig: ${cause}` }),
+              (cause) => new ScenarioError({ message: `server.getConfig: ${cause}` }),
             ),
           );
-          if (Option.isSome(discovered) && Option.isSome(discovered.value)) {
-            devReplayModels = discovered.value.value;
+          const devReplay = config.providers.find(
+            (provider) => provider.instanceId === "devReplay",
+          );
+          if (devReplay !== undefined && devReplay.models.length === 0) {
+            yield* rpc.subscribeServerConfig({ omitKeybindings: true }).pipe(
+              Stream.map((event): ReadonlyArray<{ readonly slug: string }> | undefined => {
+                if (event.type === "snapshot") {
+                  return event.config.providers.find(
+                    (provider) => provider.instanceId === "devReplay",
+                  )?.models;
+                }
+                if (event.type === "providerStatuses") {
+                  return event.payload.providers.find(
+                    (provider) => provider.instanceId === "devReplay",
+                  )?.models;
+                }
+                if (event.type === "providerStatusDeltas") {
+                  const entry = event.payload.providers.find(
+                    (provider) => provider.instanceId === "devReplay",
+                  );
+                  return entry !== undefined && "models" in entry ? entry.models : undefined;
+                }
+                return undefined;
+              }),
+              Stream.filter(
+                (models): models is ReadonlyArray<{ readonly slug: string }> =>
+                  models !== undefined && models.length > 0,
+              ),
+              Stream.runHead,
+              Effect.timeoutOption("5 seconds"),
+              Effect.mapError(
+                (cause) => new ScenarioError({ message: `subscribeServerConfig: ${cause}` }),
+              ),
+            );
           }
         }
-        // Match OrchestratorMcpService.requireAdvertisedModel: an unprobed provider (`models: []`)
-        // does not reject a requested model while background discovery is still running.
-        if (
-          devReplayModels !== undefined &&
-          devReplayModels.length > 0 &&
-          !devReplayModels.some((entry) => entry.slug === model)
-        ) {
-          return yield* new ScenarioError({
-            message: `Model ${model} is not advertised by provider devReplay.`,
-          });
-        }
-        const firstMessageId = MessageId.make(yield* uuid);
-        const title = TrimmedNonEmptyString.make(input.title.trim() || "Start");
-        const launched = yield* rpc["orchestration.launchThread"]({
-          commandId: CommandId.make(yield* uuid),
-          creationSource: "mcp",
-          projectId,
-          title,
-          generateTitle: false,
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("devReplay"),
-            model,
+        const launched = yield* mcp.call(
+          "oni_thread_launch",
+          {
+            projectId,
+            title: input.title.trim() || "Start",
+            message: first,
+            modelSelection: { instanceId: "devReplay", model },
           },
-          runtimeMode: config.settings.defaultRuntimeMode,
-          interactionMode: "default",
-          workspaceStrategy: { type: "root" },
-          initialMessage: {
-            messageId: firstMessageId,
-            text: first,
-            attachments: [],
-          },
-        }).pipe(
-          Effect.mapError((cause) => new ScenarioError({ message: `launchThread: ${cause}` })),
+          ThreadLaunchResult,
         );
-        yield* waitForMessageRun(rpc, launched.threadId, firstMessageId);
+        if (launched.runId !== null) {
+          yield* waitForRun(rpc, launched.threadId, launched.runId);
+        }
         for (const message of rest) {
-          const messageId = MessageId.make(yield* uuid);
-          yield* rpc["orchestration.dispatchCommand"]({
-            type: "message.dispatch",
-            createdBy: "agent",
-            creationSource: "mcp",
-            commandId: CommandId.make(yield* uuid),
-            threadId: launched.threadId,
-            messageId,
-            text: message,
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          }).pipe(
-            Effect.mapError(
-              (cause) => new ScenarioError({ message: `message.dispatch: ${cause}` }),
-            ),
+          const sent = yield* mcp.call(
+            "oni_thread_send",
+            { threadId: launched.threadId, message, mode: "queue" },
+            OrchestratorMcpThreadSendResult,
           );
-          yield* waitForMessageRun(rpc, launched.threadId, messageId);
+          yield* waitForRun(rpc, launched.threadId, sent.runId);
         }
         return launched.threadId;
       }),
