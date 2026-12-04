@@ -15,11 +15,21 @@ export type OrchestrationThreadSearchSource = typeof OrchestrationThreadSearchSo
 /** Longer queries are cut to this before they are sent. */
 export const THREAD_SEARCH_QUERY_MAX_LENGTH = 200;
 
+// `make` and encode see untrimmed values; `Schema.isMinLength(2)` accepts `" a"` which encodes to `"a"` and fails decode.
+const isMinTrimmedSearchQueryLength = Schema.makeFilter(
+  (value: string) => value.trim().length >= 2,
+  {
+    expected: "a value with a trimmed length of at least 2",
+    toJsonSchema: () => [{ minLength: 2 }, true],
+    arbitraryConstraint: { minLength: 2 },
+  },
+);
+
 // The server's SQLite client is synchronous and single-connection. Bound both
 // scan input and response size so a search cannot monopolize that connection.
 export const OrchestrationSearchThreadsInput = Schema.Struct({
   query: TrimmedString.check(
-    Schema.isMinLength(2),
+    isMinTrimmedSearchQueryLength,
     Schema.isMaxLength(THREAD_SEARCH_QUERY_MAX_LENGTH),
   ),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),

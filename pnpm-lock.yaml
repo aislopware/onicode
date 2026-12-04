@@ -210,6 +210,9 @@ catalogs:
     '@sentry/react':
       specifier: 11.16.0
       version: 11.16.0
+    '@tanstack/oracles':
+      specifier: 0.0.1
+      version: 0.0.1
     '@types/react':
       specifier: ~19.3.3
       version: 19.3.3
@@ -219,6 +222,9 @@ catalogs:
     electron-webauthn:
       specifier: 1.4.0
       version: 1.4.0
+    fast-check:
+      specifier: 4.11.0
+      version: 4.11.0
     mdast-util-directive:
       specifier: 3.2.1
       version: 3.2.1
@@ -323,6 +329,7 @@ overrides:
   '@effect/platform-node-shared': 4.2.0
   '@effect/vitest': 4.2.0
   '@effect/vitest>vitest': '-'
+  '@tanstack/oracles>vitest': '-'
   '@expo/dom-webview': 58.0.2
   '@expo/metro-config': 58.0.25
   expo-constants: 58.0.16
@@ -356,9 +363,11 @@ overrides:
   ws@^8: 8.23.1
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plus: 1.9.0
+  typescript: 7.0.2
+  '@tanstack/oracles>typescript-for-tanstack-oracles': npm:typescript@5.9.3
   yaml: ^2.9.1
 
-packageExtensionsChecksum: sha256-/aTpW48kFr3+BpwP90JCGT6W9cSLEJW36slUpshdY/Y=
+packageExtensionsChecksum: sha256-LoBDqcYphXSv2HbPwdqNMBdfaTvvpuLYp79tV/a0Dzc=
 
 pnpmfileChecksum: sha256-V4l4scZuq2tJGzv9CIPYF0cGBGNRBI8wBVBZg42BsCM=
 
@@ -378,6 +387,7 @@ patchedDependencies:
   '@react-native-menu/menu@2.4.0': 367e70993b48e98d8212f1ab08e6537de3f49672d61ac4b7c5baa96323af1e3e
   '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.1': 9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae
+  '@tanstack/oracles@0.0.1': b619163193c648389d77be9781c675d3aa20874a7b488ccf0895cc93016b26c3
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.1': cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36
   app-builder-lib@26.18.1: 2e7af0288d4464739a084c8f0c43ab4dcf158f465391a348f0c1f2739d402c79
@@ -1003,6 +1013,9 @@ importers:
       '@opencode-ai/sdk':
         specifier: 1.19.6
         version: 1.19.6(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)
+      '@tanstack/oracles':
+        specifier: 'catalog:'
+        version: 0.0.1(patch_hash=b619163193c648389d77be9781c675d3aa20874a7b488ccf0895cc93016b26c3)(fast-check@4.11.0)(vite-plus@1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -1018,6 +1031,9 @@ importers:
       effect-codex-app-server:
         specifier: workspace:*
         version: link:../../packages/effect-codex-app-server
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       graphql:
         specifier: 17.1.0
         version: 17.1.0
@@ -1485,6 +1501,9 @@ importers:
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      '@tanstack/oracles':
+        specifier: 'catalog:'
+        version: 0.0.1(patch_hash=b619163193c648389d77be9781c675d3aa20874a7b488ccf0895cc93016b26c3)(fast-check@4.11.0)(vite-plus@1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
@@ -1494,6 +1513,9 @@ importers:
       '@types/three':
         specifier: 0.187.0
         version: 0.187.0
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       remark-gfm:
         specifier: 'catalog:'
         version: 4.0.1(supports-color@8.1.1)
@@ -1516,6 +1538,12 @@ importers:
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      '@tanstack/oracles':
+        specifier: 'catalog:'
+        version: 0.0.1(patch_hash=b619163193c648389d77be9781c675d3aa20874a7b488ccf0895cc93016b26c3)(fast-check@4.11.0)(vite-plus@1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       vite-plus:
         specifier: 1.9.0
         version: 1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
@@ -2146,6 +2174,9 @@ importers:
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+      '@tanstack/oracles':
+        specifier: 'catalog:'
+        version: 0.0.1(patch_hash=b619163193c648389d77be9781c675d3aa20874a7b488ccf0895cc93016b26c3)(fast-check@4.11.0)(vite-plus@1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))
       '@types/hast':
         specifier: ^3.0.5
         version: 3.0.5
@@ -2155,6 +2186,9 @@ importers:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       hast-util-to-html:
         specifier: ^9.0.7
         version: 9.0.7
@@ -2622,7 +2656,7 @@ packages:
     resolution: {integrity: sha512-+uViadKOS/wwR4pFu5g8TPn3QHpKqoX19JHCnp8k/3cLpImdcXozwvZA6Q/5PeW3AcU8neL8faaMidBcv7o8CA==}
     hasBin: true
     peerDependencies:
-      typescript: '>=5.8.0'
+      typescript: 7.0.2
     peerDependenciesMeta:
       typescript:
         optional: true
@@ -3697,7 +3731,7 @@ packages:
   '@expo/require-utils@55.0.8':
     resolution: {integrity: sha512-DDS5R67iz2SJwncbpcUMHtnsq31dSfllhaEncKxGlK0/ewgc2CaXUCkDA2AumfT7ubnSXiPkU9Gn8v2xCrvj+A==}
     peerDependencies:
-      typescript: ^5.0.0 || ^5.0.0-0
+      typescript: 7.0.2
     peerDependenciesMeta:
       typescript:
         optional: true
@@ -3705,7 +3739,7 @@ packages:
   '@expo/require-utils@58.0.6':
     resolution: {integrity: sha512-k9Ce7indjY3+nRBNT6wKw7NghN7pP6WhFnYNjuDiAypwjtVgaZHpD9fo0/g3/emDUpM6ebl8Ekz/teyUGfD9og==}
     peerDependencies:
-      typescript: ^5.0.0 || ^5.0.0-0 || ^6.0.0 || ^7.0.0
+      typescript: 7.0.2
     peerDependenciesMeta:
       typescript:
         optional: true
@@ -6780,6 +6814,14 @@ packages:
     resolution: {integrity: sha512-w1+YvwmTkwt5n8yUqEH3IWZ9DsmorCZW/EQ3KYHnqEgIkOZpH54NvW6/Epq3Dzb8H0ifIeYX8PExvrNLIH5FIA==}
     engines: {node: '>=20.19'}
 
+  '@tanstack/oracles@0.0.1':
+    resolution: {integrity: sha512-oXfwt6sh9jbdlacoOJQ0lEyvwuIGXparZ9YBwwvIjsAIu9eNpBImGb4TI/kO7MwEJaFrqwHgHuKiPtqRCNFXCw==}
+    engines: {node: '>=20'}
+    hasBin: true
+    peerDependencies:
+      fast-check: ^4.0.0
+      vite-plus: 1.9.0
+
   '@tanstack/pacer@0.23.1':
     resolution: {integrity: sha512-ROZj19aPPGYebeRPhFZNRlqNaR2e4vkcLbgiXfbi5uJu8WiW/etsYmkcAcoSQRGOwGZbbioWRX7xssewDRVRhw==}
     engines: {node: '>=20'}
@@ -7461,7 +7503,7 @@ packages:
       terser: ^5.16.0
       tsrs: '*'
       tsx: ^4.8.1
-      typescript: ^5.0.0 || ^6.0.0 || ^7.0.0 || ~7.1.0-0
+      typescript: 7.0.2
       unplugin-unused: '>=0.5.0'
       unrun: '*'
       vue-tsc: ~3.2.0 || ~3.3.0
@@ -8990,6 +9032,10 @@ packages:
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
 
+  fast-check@4.11.0:
+    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
+    engines: {node: '>=12.17.0'}
+
   fast-copy@4.3.3:
     resolution: {integrity: sha512-U3A5d4cBrc7fpZ2Sbz46FbFl+VdnCBAwRQaIR7IFWsyvndISF5CGjTbhiawGoMv7Ob8slBY1nT8XT3bWRFErzA==}
 
@@ -9277,7 +9323,7 @@ packages:
     resolution: {integrity: sha512-rWEy7gDmFaXKvq7HWT7pLozf/jk9lsc1pK+0uCBwUiNP07sdZg1ypqyFcXhueodlPaTpCDdgX2x1ITcxVFO3MQ==}
     hasBin: true
     peerDependencies:
-      typescript: '>=5.0.0'
+      typescript: 7.0.2
     peerDependenciesMeta:
       typescript:
         optional: true
@@ -10815,6 +10861,9 @@ packages:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
 
+  pure-rand@8.4.2:
+    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
+
   pvtsutils@1.3.6:
     resolution: {integrity: sha512-PLgQXQ6H2FWCaeRak8vvk1GW462lMxB5s3Jm673N82zI4vqtVUPuZdffdZbPDFRoU8kAhItWFtPCWiPpp4/EDg==}
 
@@ -11745,6 +11794,11 @@ packages:
     resolution: {integrity: sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==}
     engines: {node: '>= 18'}
 
+  typescript@5.9.3:
+    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
@@ -11917,7 +11971,7 @@ packages:
   valibot@1.5.0:
     resolution: {integrity: sha512-nil6AkP2TChWL43Z5uJ6GTxX01CUA+g8LWUM+N/rB9NBbkUMaUsi9PUNzlUPgoKASgmx9f7eGOYpJ04/fSa6FQ==}
     peerDependencies:
-      typescript: '>=5'
+      typescript: 7.0.2
     peerDependenciesMeta:
       typescript:
         optional: true
@@ -16034,6 +16088,12 @@ snapshots:
 
   '@tanstack/history@1.162.5': {}
 
+  '@tanstack/oracles@0.0.1(patch_hash=b619163193c648389d77be9781c675d3aa20874a7b488ccf0895cc93016b26c3)(fast-check@4.11.0)(vite-plus@1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))':
+    dependencies:
+      fast-check: 4.11.0
+      typescript-for-tanstack-oracles: typescript@5.9.3
+      vite-plus: 1.9.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.4.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
+
   '@tanstack/pacer@0.23.1':
     dependencies:
       '@tanstack/devtools-event-client': 0.5.1
@@ -18282,6 +18342,10 @@ snapshots:
   exsolve@1.2.0: {}
 
   extend@3.0.2: {}
+
+  fast-check@4.11.0:
+    dependencies:
+      pure-rand: 8.4.2
 
   fast-copy@4.3.3: {}
 
@@ -21009,6 +21073,8 @@ snapshots:
 
   punycode@2.3.1: {}
 
+  pure-rand@8.4.2: {}
+
   pvtsutils@1.3.6:
     dependencies:
       tslib: 2.9.1
@@ -22115,6 +22181,8 @@ snapshots:
       content-type: 2.1.0
       media-typer: 1.1.1
       mime-types: 3.0.2
+
+  typescript@5.9.3: {}
 
   typescript@7.0.2:
     optionalDependencies:

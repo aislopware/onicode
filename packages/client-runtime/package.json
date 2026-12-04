@@ -791,9 +791,11 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@tanstack/oracles": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/node": "catalog:",
     "@types/three": "0.187.0",
+    "fast-check": "catalog:",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:",
