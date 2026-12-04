@@ -6776,3 +6776,4 @@ c1a1ef5c01	take	Kept ProjectContentSearchDialog.tsx untouched (Onicode already u
 75ba1e99ba	take	Appended needsOwnTurn after Onicode's extra nextTurnSelectionHarness parameters and preserved capabilitiesGate/selectionGate in SteeringCompletion.integration.test.ts.
 6793c68d0c	take	Preserved graphemeCeil from @onicode/shared/String in packages/provider-core/src/server/handoffBudget.ts limitCommandOutput; kept OrchestrationV2ThreadProjection and dropped unused graphemeCeil/OrchestrationV2TurnItem in GitManager.ts.
 0013eda869	take	Used Onicode copy ('Update Onicode on it.') reusing existing 11-locale i18n key 9ee400bac0aad170; imported only ProviderInstanceConfig in ProviderSettingsPanel.logic.ts.
+6d88799a29	take	fix(web): one Arrow Up loads at most one earlier page of composer history (#48962)
