@@ -6476,3 +6476,4 @@ b020481e35	skip	removed Agent Feedback surface
 b4b9059c0f	take	adapted: preserved CAPACITY_REASON, ANTIGRAVITY_CAPACITY_MAX_RETRIES, and REJECTED_TOOL_DECLARATION
 d54e1ebfdb	take	adapted: preserved translatableError(msg('Preview closed.')) alongside clearTimeout(prefixTimer)
 02fab0a687	take	fix(shell): escape backslashes in fish login-shell PATH capture commands (#48171)
+a53d155cd3	take	adapted: fixed ControlOrMeta+p and restored file explorer panel in scenario finally
