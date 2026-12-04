@@ -16,6 +16,7 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type GitManagerServiceError,
+  type VcsError,
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
@@ -215,6 +216,9 @@ function nonRepositoryListRefs(): VcsListRefsResult {
   };
 }
 
+const detectionDetail = (cause: VcsError, fallback: string) =>
+  cause._tag === "VcsRepositoryDetectionError" ? cause.detail : fallback;
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
@@ -319,7 +323,10 @@ export const make = Effect.gen(function* () {
           new GitManagerError({
             operation,
             cwd,
-            detail: "Failed to resolve the VCS driver for this Git workflow.",
+            detail: detectionDetail(
+              cause,
+              "Failed to resolve the VCS driver for this Git workflow.",
+            ),
             cause,
           }),
       ),
@@ -338,7 +345,10 @@ export const make = Effect.gen(function* () {
             operation,
             command: "vcs-route",
             cwd,
-            detail: "Failed to resolve the VCS driver for this Git command.",
+            detail: detectionDetail(
+              cause,
+              "Failed to resolve the VCS driver for this Git command.",
+            ),
             cause,
           }),
       ),
