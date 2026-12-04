@@ -6532,3 +6532,4 @@ e2702a5e5e	take	kept Onicode Intl.Segmenter String.ts (passes Old Hangul nativel
 3bcbfb0eea	take	fix(acp-registry): preserve literal edge whitespace in ACP session directory paths (#48340)
 51c35570b2	take	fix(web): a diff file that appears after another was expanded stays folded (#48360)
 21920009e0	take	added subscribeServerConfig wait and finally provider removal in acp-short-answer-stays-visible scenario
+8b9558986e	take	resolved ChatView.browser.test.tsx imports and dropped absent stylesheet injection (index.css already loaded)
