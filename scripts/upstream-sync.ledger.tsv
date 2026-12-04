@@ -6587,3 +6587,4 @@ f83e156de3	take	fix(web): round the compact voice recording pill (#41557) (adapt
 28a4a03a51	take	fix(web): keep flags intact in Diagnostics process names (#48563)
 8472581f89	take	fix(web): a commit link in a side chat opens that commit in the parent's Diff tab (#48573)
 4a26c79d81	take	fix(client-runtime): pasted negated GitHub PR qualifiers no longer empty PR search (#48578)
+da1d9c45b3	take	fix(web): ArrowUp in project content search clears the sticky file header (#48581)
