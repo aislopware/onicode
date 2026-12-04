@@ -22,6 +22,7 @@ on:
       - apps/desktop/src/app/DesktopEnvironment.ts
       - apps/server/src/environment/ServerEnvironmentLabel.ts
       - .github/workflows/scenarios.yml
+      - .github/scripts/scenario-changes.cjs
       - .github/scripts/*-ios-scenario*.sh
   pull_request:
     paths:
@@ -37,6 +38,7 @@ on:
       - apps/desktop/src/app/DesktopEnvironment.ts
       - apps/server/src/environment/ServerEnvironmentLabel.ts
       - .github/workflows/scenarios.yml
+      - .github/scripts/scenario-changes.cjs
       - .github/scripts/*-ios-scenario*.sh
 
 permissions:
@@ -49,10 +51,50 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether a pull request touches desktop scenarios, iOS scenarios, or shared harness
+  # files (failing open to both on main pushes, dispatches, shared files, or errors). This keeps
+  # desktop-only scenario PRs from queueing the single-slot Mac Studio iOS runner.
+  changes:
+    name: Scenario changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.detect.outputs.desktop }}
+      ios: ${{ steps.detect.outputs.ios }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            .github/scripts/scenario-changes.cjs
+            scripts/scenarios/
+          sparse-checkout-cone-mode: false
+
+      - name: Classify changed scenario paths
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            node .github/scripts/scenario-changes.cjs --full | tee -a "$GITHUB_OUTPUT"
+            exit "${PIPESTATUS[0]}"
+          fi
+          if git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"; then
+            node .github/scripts/scenario-changes.cjs --paths "$RUNNER_TEMP/changed-paths" | tee -a "$GITHUB_OUTPUT"
+            exit "${PIPESTATUS[0]}"
+          fi
+          echo "Could not diff against HEAD^1. Running both scenario suites."
+          node .github/scripts/scenario-changes.cjs --full | tee -a "$GITHUB_OUTPUT"
+
   # One stack serves a run's scenarios one after another, so the suite is split across runners
-  # instead: each shard starts its own app.
+  # instead: each shard starts its own app. Six shards keep full CI (13) + Scenarios (6) <= 19
+  # hosted jobs while preventing 30m timeouts as the scenario suite grows past 350 tests.
   desktop:
     name: Desktop scenarios ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -62,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,9 +145,25 @@ jobs:
           path: native/resource-monitor/target/release/oni-resource-monitor
           key: resource-monitor-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resource-monitor/Cargo.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
 
-      # e2e records each scenario's video with Playwright's ffmpeg. It attaches to the app's own
-      # window, so it needs no browser.
+      # Desktop CI defaults to video=off (traces and failure screenshots remain) to avoid software
+      # ffmpeg CPU starvation under xvfb. When video is explicitly opted in, cache Playwright's
+      # ffmpeg binary across shards.
+      - name: Resolve Playwright video encoder version
+        id: ffmpeg_version
+        if: env.ONICODE_SCENARIO_VIDEO == '1'
+        working-directory: scripts
+        run: echo "version=$(node -p 'require(require("node:path").join(require("node:fs").realpathSync("node_modules/@e2e-dev/web"), "../../playwright-core/package.json")).version')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright video encoder
+        id: ffmpeg_cache
+        if: env.ONICODE_SCENARIO_VIDEO == '1'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ steps.ffmpeg_version.outputs.version }}
+
       - name: Install the video encoder
+        if: env.ONICODE_SCENARIO_VIDEO == '1' && steps.ffmpeg_cache.outputs.cache-hit != 'true'
         working-directory: scripts
         run: node "$(realpath node_modules/@e2e-dev/web)/../../playwright-core/cli.js" install ffmpeg
 
@@ -142,6 +200,8 @@ jobs:
   # the runner's job-started hook refuses it too.
   ios:
     name: iOS scenarios
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ios != 'false' }}
     runs-on: ${{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
     timeout-minutes: 90
     env:

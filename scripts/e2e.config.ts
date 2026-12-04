@@ -26,6 +26,10 @@ const resolved = await Effect.gen(function* () {
     startApp: path.join(scripts, "scenarios/start-app.ts"),
     // Writing a scenario: the launcher URL of a desktop stack left running, which skips startup.
     runningApp: env.ONICODE_SCENARIO_APP_URL,
+    // Software WebM recording under xvfb competes with Chromium on hosted CI runners and is
+    // unused on passing runs (traces and failure screenshots remain). Opt in with
+    // ONICODE_SCENARIO_VIDEO=1 when a CI video is specifically needed.
+    desktopVideo: env.CI && env.ONICODE_SCENARIO_VIDEO !== "1" ? ("off" as const) : ("on" as const),
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
     inheritEnv: (env.ONICODE_SCENARIO_INHERIT_ENV ?? "")
@@ -121,6 +125,7 @@ const config: E2EConfig = {
       name: "desktop",
       // Platform "web": the renderer is a web page, which is what `WEB` scenarios select.
       engine: web({ browser: devWindow, viewport: null }),
+      video: resolved.desktopVideo,
       app:
         resolved.runningApp === undefined
           ? {

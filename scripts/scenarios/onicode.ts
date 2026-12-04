@@ -7,9 +7,14 @@ import { test as base } from "@e2e-dev/web";
 import {
   CommandId,
   EnvironmentHttpApi,
+  MessageId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type OrchestrationV2RunStatus,
   type ProjectMutation,
   ProjectId,
+  ProviderInstanceId,
+  type ThreadId,
+  TrimmedNonEmptyString,
   WsRpcGroup,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -18,10 +23,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import {
   FetchHttpClient,
   HttpClient,
@@ -72,9 +79,13 @@ export interface Onicode extends OniState {
 export const runPromise = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
 
-const decodeLaunched = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
-);
+const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
 
 const decodeRuntimeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ origin: Schema.String, startedAt: Schema.String })),
@@ -83,7 +94,35 @@ const decodeRuntimeState = Schema.decodeUnknownEffect(
 type ServerApi = {
   readonly client: HttpApiClient.ForApi<typeof EnvironmentHttpApi>;
   readonly headers: { readonly authorization: string };
+  readonly origin: string;
+  readonly token: string;
 };
+
+/** Opens a scoped typed RPC client for `origin` using an already-issued Bearer token. */
+const connectRpc = Effect.fn("scenario.connectRpc")(function* (origin: string, token: string) {
+  const { ticket } = yield* HttpClient.execute(
+    HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`).pipe(
+      HttpClientRequest.bearerToken(token),
+    ),
+  ).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
+    Effect.provide(FetchHttpClient.layer),
+  );
+  // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
+  const protocol = yield* Layer.build(
+    RpcClient.layerProtocolSocket().pipe(
+      Layer.provide(
+        Socket.layerWebSocket(
+          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
+        ),
+      ),
+      Layer.provide(RpcSerialization.layerJson),
+      Layer.provide(NodeWS.layerWebSocketConstructor),
+    ),
+  );
+  return yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+});
 
 /**
  * One API client per running server, signed in once. Each CLI call starts a process that takes
@@ -143,8 +182,9 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
   );
   const connect = Effect.fn("scenario.connect")(function* (origin: string) {
     const issued = yield* cli(["auth", "session", "issue", "--token-only", "--label", "scenario"]);
+    const token = issued.stdout.trim();
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-    return { client, headers: { authorization: `Bearer ${issued.stdout.trim()}` } };
+    return { client, headers: { authorization: `Bearer ${token}` }, origin, token };
   }, Effect.provide(FetchHttpClient.layer));
   const api = Effect.gen(function* () {
     const { origin, startedAt } = yield* runtimeState;
@@ -171,6 +211,7 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
       );
   });
   const projects: Array<ProjectId> = [];
+  const projectIdsByRoot = new Map<string, ProjectId>();
 
   const project = Effect.fn("scenario.project")(function* (
     title: string,
@@ -206,7 +247,96 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
       workspaceRoot: workspace,
     });
     projects.push(created.id);
+    projectIdsByRoot.set(workspace, created.id);
     return workspace;
+  });
+
+  const resolveProjectId = Effect.fn("scenario.resolveProjectId")(function* (identifier: string) {
+    const known = projectIdsByRoot.get(identifier);
+    if (known !== undefined) return known;
+    const { client, headers } = yield* api;
+    const { projects: live } = yield* client.projects
+      .snapshot({ headers })
+      .pipe(Effect.mapError((cause) => new ScenarioError({ message: `projects: ${cause}` })));
+    const active = live.filter((entry) => entry.deletedAt === null);
+    const exact = active.find(
+      (entry) => entry.id === identifier || entry.workspaceRoot === identifier,
+    );
+    if (exact !== undefined) return exact.id;
+    const containing = active
+      .filter((entry) => identifier.startsWith(`${entry.workspaceRoot}/`))
+      .toSorted((left, right) => right.workspaceRoot.length - left.workspaceRoot.length)[0];
+    if (containing !== undefined) return containing.id;
+    return yield* new ScenarioError({
+      message: `No Onicode project matches '${identifier}'.`,
+    });
+  });
+
+  const waitForMessageRun = Effect.fn("scenario.waitForMessageRun")(function* (
+    rpc: RpcClient.FromGroup<typeof WsRpcGroup, RpcClientError.RpcClientError>,
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) {
+    let trackedRunId: string | undefined;
+    type WaitOutcome =
+      | { readonly kind: "ended"; readonly status: OrchestrationV2RunStatus }
+      | { readonly kind: "needs_input" };
+
+    const outcome = yield* rpc["orchestration.subscribeThread"]({ threadId }).pipe(
+      Stream.map((item): WaitOutcome | undefined => {
+        if (item.kind === "snapshot") {
+          const run = item.projection.runs.find(
+            (candidate) =>
+              candidate.userMessageId === messageId ||
+              (trackedRunId !== undefined && candidate.id === trackedRunId),
+          );
+          if (run !== undefined) {
+            trackedRunId = run.id;
+            if (TERMINAL_RUN_STATUSES.has(run.status)) {
+              return { kind: "ended", status: run.status };
+            }
+          }
+          if (item.projection.runtimeRequests.some((request) => request.status === "pending")) {
+            return { kind: "needs_input" };
+          }
+          return undefined;
+        }
+        if (item.kind !== "event") return undefined;
+        const event = item.event;
+        if (event.type === "run.created" && event.payload.userMessageId === messageId) {
+          trackedRunId = event.payload.id;
+          if (TERMINAL_RUN_STATUSES.has(event.payload.status)) {
+            return { kind: "ended", status: event.payload.status };
+          }
+        } else if (
+          event.type === "run.updated" &&
+          (event.payload.userMessageId === messageId ||
+            (trackedRunId !== undefined && event.payload.id === trackedRunId))
+        ) {
+          trackedRunId = event.payload.id;
+          if (TERMINAL_RUN_STATUSES.has(event.payload.status)) {
+            return { kind: "ended", status: event.payload.status };
+          }
+        } else if (event.type === "runtime-request.updated" && event.payload.status === "pending") {
+          return { kind: "needs_input" };
+        }
+        return undefined;
+      }),
+      Stream.filter((value): value is WaitOutcome => value !== undefined),
+      Stream.runHead,
+      Effect.mapError((cause) => new ScenarioError({ message: `subscribeThread: ${cause}` })),
+    );
+
+    if (Option.isNone(outcome)) {
+      return yield* new ScenarioError({
+        message: `Thread ${threadId} stream closed before run settled.`,
+      });
+    }
+    if (outcome.value.kind === "ended" && outcome.value.status !== "completed") {
+      return yield* new ScenarioError({
+        message: `Thread ${threadId} stopped with status ${outcome.value.status}.`,
+      });
+    }
   });
 
   const thread = Effect.fn("scenario.thread")(function* (input: {
@@ -215,16 +345,73 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     readonly messages: ReadonlyArray<string>;
     readonly model?: string;
   }) {
-    // Exit code 2 means the turn waits for an answer, which a scenario may want to start from.
-    const turn = (args: ReadonlyArray<string>) =>
-      cli(["thread", ...args, "--wait", "--json"], [0, 2]);
     const [first = "Start", ...rest] = input.messages;
-    const replay = ["--provider", "devReplay", "--model", input.model ?? "multi-turn"];
-    // The CLI does not retry a start it could not deliver, since one it did deliver would repeat.
+    const model = input.model ?? "multi-turn";
+    // Seeding goes through the server's WS RPC with the cached Bearer token instead of spawning a
+    // cold `bin.ts` CLI process per turn, matching the CLI's model check and waiting semantics.
     yield* serving;
-    const started = yield* turn(["start", input.project, first, "--title", input.title, ...replay]);
-    const { threadId } = yield* decodeLaunched(started.stdout);
-    for (const message of rest) yield* turn(["send", threadId, message]);
+    const { origin, token } = yield* api;
+    const projectId = yield* resolveProjectId(input.project);
+    const threadId = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const rpc = yield* connectRpc(origin, token).pipe(
+          Effect.mapError((cause) => new ScenarioError({ message: `rpc connect: ${cause}` })),
+        );
+        const config = yield* rpc["server.getConfig"]({}).pipe(
+          Effect.mapError((cause) => new ScenarioError({ message: `server.getConfig: ${cause}` })),
+        );
+        const devReplay = config.providers.find((provider) => provider.instanceId === "devReplay");
+        if (devReplay !== undefined && !devReplay.models.some((entry) => entry.slug === model)) {
+          return yield* new ScenarioError({
+            message: `Model ${model} is not advertised by provider devReplay.`,
+          });
+        }
+        const firstMessageId = MessageId.make(yield* uuid);
+        const title = TrimmedNonEmptyString.make(input.title.trim() || "Start");
+        const launched = yield* rpc["orchestration.launchThread"]({
+          commandId: CommandId.make(yield* uuid),
+          creationSource: "mcp",
+          projectId,
+          title,
+          generateTitle: false,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("devReplay"),
+            model,
+          },
+          runtimeMode: config.settings.defaultRuntimeMode,
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: {
+            messageId: firstMessageId,
+            text: first,
+            attachments: [],
+          },
+        }).pipe(
+          Effect.mapError((cause) => new ScenarioError({ message: `launchThread: ${cause}` })),
+        );
+        yield* waitForMessageRun(rpc, launched.threadId, firstMessageId);
+        for (const message of rest) {
+          const messageId = MessageId.make(yield* uuid);
+          yield* rpc["orchestration.dispatchCommand"]({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(yield* uuid),
+            threadId: launched.threadId,
+            messageId,
+            text: message,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+          }).pipe(
+            Effect.mapError(
+              (cause) => new ScenarioError({ message: `message.dispatch: ${cause}` }),
+            ),
+          );
+          yield* waitForMessageRun(rpc, launched.threadId, messageId);
+        }
+        return launched.threadId;
+      }),
+    );
     return { threadId } satisfies OniThread;
   });
 
@@ -292,28 +479,7 @@ export const rpcClient: (
   Scope.Scope | NodeServices.NodeServices
 > = Effect.fn("scenario.rpcClient")(function* (home: string, origin: string) {
   const issued = yield* makeState(home).cli(["auth", "session", "issue", "--token-only"]);
-  const { ticket } = yield* HttpClient.execute(
-    HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`).pipe(
-      HttpClientRequest.bearerToken(issued.stdout.trim()),
-    ),
-  ).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
-    Effect.provide(FetchHttpClient.layer),
-  );
-  // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
-  const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
-        ),
-      ),
-      Layer.provide(RpcSerialization.layerJson),
-      Layer.provide(NodeWS.layerWebSocketConstructor),
-    ),
-  );
-  return yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+  return yield* connectRpc(origin, issued.stdout.trim());
 });
 
 export const test = base.extend<{ onicode: Onicode }>({
