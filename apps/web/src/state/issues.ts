@@ -97,7 +97,10 @@ export function useSidebarLinkedIssue(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const capabilities = useServerConfig(environmentId, (config) => config?.environment.capabilities);
+  const capabilities = useServerConfig(
+    links?.length ? environmentId : null,
+    (config) => config?.environment.capabilities,
+  );
   // Without summaries a group would read every issue's full detail just to pick an icon.
   const readable =
     capabilities?.issues === true && (capabilities.issueSummaries === true || links?.length === 1);
