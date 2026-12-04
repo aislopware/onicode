@@ -2845,6 +2845,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const eventSink = yield* EventSink.EventSinkV2;
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
           const now = yield* DateTime.now;
           const parentThreadId = ThreadId.make(`thread:${name}-parent`);
           const projectId = ProjectId.make(`project:${name}`);
@@ -2957,6 +2958,13 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             parent.subagents.find((row) => row.id === released.delegatedTaskId)?.prompt,
             ends === "edited into a command" ? "/context" : "held",
           );
+          // Cancel unsettled turn starts so later tests calling worker.drain() do not
+          // fail these fake-workspace runs with oni_workspace_missing and wake their parents.
+          yield* outbox.cancelUnsettled({
+            threadId: child.childThreadId,
+            effectTypes: ["provider-turn.start"],
+            reason: "Test finished without running the provider turn.",
+          });
         }),
     );
 
@@ -2964,6 +2972,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
         const now = yield* DateTime.now;
         const parentThreadId = ThreadId.make("thread:held-followup-parent");
         const projectId = ProjectId.make("project:held-followup");
@@ -3102,6 +3111,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const waiting = yield* orchestrator.getThreadProjection(parentThreadId);
         assert.equal(waiting.subagents.find((row) => row.id === task.id)?.status, "waiting");
         assert.equal(waiting.nodes.find((row) => row.id === task.id)?.status, "waiting");
+        yield* outbox.cancelUnsettled({
+          threadId: child.childThreadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "Test finished without running the provider turn.",
+        });
       }),
     );
 

@@ -682,6 +682,12 @@ function makeManager(input?: {
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
   gitCommands?: string[];
+  interceptGitExecute?: (
+    input: GitVcsDriver.ExecuteGitInput,
+    run: (
+      input: GitVcsDriver.ExecuteGitInput,
+    ) => Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError>,
+  ) => Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError>;
   gitSpawnGate?: {
     readonly matches: (args: ReadonlyArray<string>) => boolean;
     readonly reached: Deferred.Deferred<void>;
@@ -736,23 +742,36 @@ function makeManager(input?: {
         }),
       ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)))
     : Layer.empty;
-  const gitVcsDriver = input?.gitConfigReads
-    ? Layer.effect(
-        GitVcsDriver.GitVcsDriver,
-        GitVcsDriver.make.pipe(
-          Effect.map((service) =>
-            GitVcsDriver.GitVcsDriver.of({
-              ...service,
-              readConfigValue: (cwd, key) =>
-                Effect.sync(() => input.gitConfigReads?.push(key)).pipe(
-                  Effect.andThen(service.readConfigValue(cwd, key)),
-                ),
-            }),
+  const gitVcsDriver =
+    input?.gitConfigReads || input?.interceptGitExecute
+      ? Layer.effect(
+          GitVcsDriver.GitVcsDriver,
+          GitVcsDriver.make.pipe(
+            Effect.map((service) =>
+              GitVcsDriver.GitVcsDriver.of({
+                ...service,
+                ...(input.gitConfigReads
+                  ? {
+                      readConfigValue: (cwd, key) =>
+                        Effect.sync(() => input.gitConfigReads?.push(key)).pipe(
+                          Effect.andThen(service.readConfigValue(cwd, key)),
+                        ),
+                    }
+                  : {}),
+                ...(input.interceptGitExecute
+                  ? {
+                      execute: (execInput) =>
+                        input.interceptGitExecute!(execInput, service.execute),
+                    }
+                  : {}),
+              }),
+            ),
           ),
-        ),
-      )
-    : GitVcsDriver.layer;
-  const layerVcsDriver = (watchesGitSpawns ? Layer.fresh(gitVcsDriver) : gitVcsDriver).pipe(
+        )
+      : GitVcsDriver.layer;
+  const layerVcsDriver = (
+    watchesGitSpawns || input?.interceptGitExecute ? Layer.fresh(gitVcsDriver) : gitVcsDriver
+  ).pipe(
     Layer.provide(layerGitDriverSpawner),
     Layer.provideMerge(VcsProcess.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -6381,6 +6400,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const unapproved = yield* repo.refused({ approvedDigest: null });
         expect(unapproved).toMatchObject({
           _tag: "GitPushHooksUnapprovedError",
+          cwd: repo.repoDir,
           branch: "feature/hooked",
           commands: [],
         });
@@ -6576,6 +6596,203 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(created(refused.providerCalls)).toEqual([]);
         expect(yield* remoteHead("feature/idle")).toBe("");
         expect(yield* remoteHead("feature/thread")).toBe("");
+      }),
+  );
+
+  it.effect(
+    "createPullRequest handles own-checkout common-dir failure, Git < 2.24 worktreepath fallback, and non-git task folders",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("onicode-git-manager-t25-a-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const siblingDir = NodePath.join(yield* makeTempDir("onicode-git-manager-t25-wt-"), "wt");
+        yield* runGit(repoDir, ["worktree", "add", "-b", "feature/sibling", siblingDir]);
+        NodeFS.writeFileSync(NodePath.join(siblingDir, "first.txt"), "first\n");
+        yield* runGit(siblingDir, ["add", "first.txt"]);
+        yield* runGit(siblingDir, ["commit", "-m", "First commit"]);
+        yield* runGit(repoDir, ["branch", "feature/idle", "feature/sibling"]);
+
+        // 1. Failing rev-parse --git-common-dir on the thread's own checkout must not blame the sibling.
+        const ownFails = yield* makeManager({
+          interceptGitExecute: (execInput, run) =>
+            execInput.cwd === repoDir &&
+            execInput.args[0] === "rev-parse" &&
+            execInput.args[1] === "--git-common-dir"
+              ? Effect.fail(
+                  new GitCommandError({
+                    operation: execInput.operation,
+                    command: "git rev-parse --git-common-dir",
+                    cwd: execInput.cwd,
+                    detail: "fatal: simulated common-dir failure",
+                  }),
+                )
+              : run(execInput),
+        });
+        const ownError = yield* ownFails.manager
+          .createPullRequest({
+            cwd: repoDir,
+            headBranch: "feature/sibling",
+            projectId: ProjectId.make("project-1"),
+            title: "Feature",
+            body: "Body",
+          })
+          .pipe(Effect.flip);
+        expect(ownError.message).toContain(`Could not verify the repository at ${repoDir}`);
+        expect(ownError.message).not.toContain("is not a worktree of this repository now");
+
+        // 2. Git < 2.24 rejects %(worktreepath); fall back to for-each-ref + worktree list --porcelain,
+        //    and run both stderr-classified plumbing commands under the C locale.
+        const seenLocaleEnvs: Array<{
+          readonly arg0: string;
+          readonly env: Readonly<Record<string, string | undefined>> | undefined;
+        }> = [];
+        const oldGit = yield* makeManager({
+          providerScenario: { prListSequence: [[], []] },
+          interceptGitExecute: (execInput, run) => {
+            if (
+              execInput.operation === "GitManager.worktreeOfBranch.commonDir" ||
+              execInput.operation === "GitManager.worktreeOfBranch"
+            ) {
+              seenLocaleEnvs.push({ arg0: execInput.args[0] ?? "", env: execInput.env });
+            }
+            return execInput.args[0] === "for-each-ref" &&
+              execInput.args.some((arg) => arg.includes("%(worktreepath)"))
+              ? execInput.allowNonZeroExit
+                ? Effect.succeed({
+                    exitCode: ChildProcessSpawner.ExitCode(128),
+                    stdout: "",
+                    stderr: "fatal: unknown field name: worktreepath\n",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  })
+                : Effect.fail(
+                    new GitCommandError({
+                      operation: execInput.operation,
+                      command: "git for-each-ref",
+                      cwd: execInput.cwd,
+                      detail: "Git command failed.",
+                      exitCode: 128,
+                    }),
+                  )
+              : run(execInput);
+          },
+        });
+        expect(
+          (yield* oldGit.manager
+            .createPullRequest({
+              cwd: repoDir,
+              headBranch: "feature/idle",
+              projectId: ProjectId.make("project-1"),
+              title: "Idle",
+              body: "Body",
+            })
+            .pipe(Effect.flip)).message,
+        ).toContain("feature/idle is not checked out in any worktree");
+        expect(
+          (yield* oldGit.manager
+            .createPullRequest({
+              cwd: repoDir,
+              headBranch: "feature/missing",
+              projectId: ProjectId.make("project-1"),
+              title: "Missing",
+              body: "Body",
+            })
+            .pipe(Effect.flip)).message,
+        ).toContain("no local branch feature/missing.");
+        yield* oldGit.manager.createPullRequest({
+          cwd: repoDir,
+          headBranch: "feature/sibling",
+          projectId: ProjectId.make("project-1"),
+          title: "Old Git Feature",
+          body: "Body",
+        });
+        expect(created(oldGit.providerCalls)).toMatchObject([{ headSelector: "feature/sibling" }]);
+        expect(seenLocaleEnvs.length).toBeGreaterThanOrEqual(2);
+        expect(seenLocaleEnvs.map((entry) => entry.arg0)).toEqual(
+          expect.arrayContaining(["rev-parse", "for-each-ref"]),
+        );
+        for (const entry of seenLocaleEnvs) {
+          expect(entry.env).toMatchObject({ LC_ALL: "C", LANGUAGE: "C" });
+        }
+
+        // 3. A non-git task-folder root resolves `headBranch` through the project's trackedFolders.
+        const taskRoot = yield* makeTempDir("onicode-git-manager-task-root-");
+        const secondRepoDir = yield* makeTempDir("onicode-git-manager-t25-b-");
+        yield* initRepo(secondRepoDir);
+        const secondRemoteDir = yield* createBareRemote();
+        yield* runGit(secondRepoDir, ["remote", "add", "origin", secondRemoteDir]);
+        yield* runGit(secondRepoDir, ["push", "-u", "origin", "main"]);
+        const secondSiblingDir = NodePath.join(
+          yield* makeTempDir("onicode-git-manager-t25-wt2-"),
+          "wt2",
+        );
+        yield* runGit(secondRepoDir, ["worktree", "add", "-b", "feature/only-b", secondSiblingDir]);
+        NodeFS.writeFileSync(NodePath.join(secondSiblingDir, "b.txt"), "b\n");
+        yield* runGit(secondSiblingDir, ["add", "b.txt"]);
+        yield* runGit(secondSiblingDir, ["commit", "-m", "Commit B"]);
+        const projectId = ProjectId.make("project-task-folder");
+        const createdAt = DateTime.formatIso(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"));
+        const taskManager = yield* makeManager({
+          providerScenario: { prListSequence: [[], []] },
+          seed: Effect.gen(function* () {
+            yield* (yield* ProjectStore.ProjectStoreV2).apply({
+              sequence: 1,
+              eventId: EventId.make("event:task-folder:project"),
+              aggregateKind: "project",
+              aggregateId: projectId,
+              occurredAt: createdAt,
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId,
+                title: "Task Folder Project",
+                workspaceRoot: taskRoot,
+                defaultModelSelection: null,
+                scripts: [],
+                trackedFolders: [
+                  { name: "repo-a", path: repoDir },
+                  { name: "repo-b", path: secondRepoDir },
+                ],
+                createdAt,
+                updatedAt: createdAt,
+              },
+            });
+          }),
+        });
+        yield* taskManager.manager.createPullRequest({
+          cwd: taskRoot,
+          headBranch: "feature/only-b",
+          projectId,
+          title: "Repo B Feature",
+          body: "Body",
+        });
+        expect(created(taskManager.providerCalls)).toMatchObject([
+          { headSelector: "feature/only-b" },
+        ]);
+
+        // If two tracked repos both have the same branch checked out, refuse cleanly instead of guessing.
+        const sharedA = NodePath.join(yield* makeTempDir("onicode-git-manager-t25-sh-a-"), "wt");
+        const sharedB = NodePath.join(yield* makeTempDir("onicode-git-manager-t25-sh-b-"), "wt");
+        yield* runGit(repoDir, ["worktree", "add", "-b", "feature/shared", sharedA]);
+        yield* runGit(secondRepoDir, ["worktree", "add", "-b", "feature/shared", sharedB]);
+        const ambiguousError = yield* taskManager.manager
+          .createPullRequest({
+            cwd: taskRoot,
+            headBranch: "feature/shared",
+            projectId,
+            title: "Ambiguous",
+            body: "Body",
+          })
+          .pipe(Effect.flip);
+        expect(ambiguousError.message).toContain(
+          "Multiple repositories in this project have feature/shared checked out",
+        );
       }),
   );
 

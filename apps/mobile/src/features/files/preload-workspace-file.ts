@@ -7,6 +7,8 @@ import {
   isWorkspaceImagePreviewPath,
 } from "@onicode/shared/filePreview";
 
+import { Platform } from "react-native";
+
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { needsWorkspaceFileContents } from "./filePath";
@@ -39,6 +41,7 @@ export function preloadWorkspaceFileContents(input: {
       relativePath: input.relativePath,
       metadataKind: "file",
       activeMode: "source",
+      platform: Platform.OS,
     })
   ) {
     return;

@@ -6,7 +6,7 @@ import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   cutSourceLines,
@@ -141,6 +141,7 @@ export function FileMarkdownPreview(props: {
       workspaceRoot: markdownDirectory,
       captured: props.captured,
       imageEmbed: true,
+      platform: Platform.OS,
     });
     const fileLink = resolveMarkdownLinkPresentation(image.href);
     if (
@@ -228,6 +229,7 @@ export function FileMarkdownPreview(props: {
       workspaceRoot: markdownDirectory,
       captured: props.captured,
       imageEmbed,
+      platform: Platform.OS,
     });
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
@@ -271,6 +273,7 @@ export function FileMarkdownPreview(props: {
             threadId: props.threadId ?? undefined,
             workspaceRoot: markdownDirectory,
             captured: props.captured,
+            platform: Platform.OS,
           },
           false,
         )

@@ -873,7 +873,7 @@ function MessageAttachmentFile(props: {
           mimeType: attachment.mimeType,
           sizeBytes: String(attachment.sizeBytes),
         });
-  const inlineKind = inlineFilePreviewKind(attachment);
+  const inlineKind = inlineFilePreviewKind(attachment, Platform.OS);
   if (inlineKind) {
     return (
       <PresentationSource identifier={sourceIdentifier}>
@@ -3619,6 +3619,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed,
+      platform: Platform.OS,
     });
     if (media && media.kind !== "file") {
       void Haptics.selectionAsync();
@@ -3704,6 +3705,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           environmentId: props.environmentId,
           threadId: props.threadId,
           workspaceRoot: props.workspaceRoot,
+          platform: Platform.OS,
         },
         standalone,
       ),
@@ -3833,6 +3835,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed: true,
+      platform: Platform.OS,
     });
     if (media?.kind === "video") {
       return (

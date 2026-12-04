@@ -14,10 +14,12 @@ import {
 import {
   effectiveShortcutsForCommand,
   formatShortcutLabel,
+  formatShortcutModifierLabel,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
+  matchesCommandModifierState,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   shouldShowThreadJumpHintsForModifiers,
@@ -1172,6 +1174,96 @@ describe("Usage shortcuts", () => {
     assert.isNull(
       resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "Linux",
+      }),
+    );
+  });
+
+  it("matches modifier state and formats modifier labels from effective composer.sendAlternate bindings", () => {
+    const context = { composerFocus: true, turnRunning: true };
+    const mods = (
+      overrides: Partial<{
+        metaKey: boolean;
+        ctrlKey: boolean;
+        shiftKey: boolean;
+        altKey: boolean;
+      }> = {},
+    ) => ({
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      ...overrides,
+    });
+
+    // Default mod+enter on macOS vs mod+shift+enter when composerRequiresModifier is true.
+    assert.isTrue(
+      matchesCommandModifierState(
+        mods({ metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        "composer.sendAlternate",
+        { platform: "MacIntel", context },
+      ),
+    );
+    assert.isFalse(
+      matchesCommandModifierState(
+        mods({ metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        "composer.sendAlternate",
+        { platform: "MacIntel", context: { ...context, composerRequiresModifier: true } },
+      ),
+    );
+    assert.isTrue(
+      matchesCommandModifierState(
+        mods({ metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        "composer.sendAlternate",
+        { platform: "MacIntel", context: { ...context, composerRequiresModifier: true } },
+      ),
+    );
+    assert.strictEqual(
+      formatShortcutModifierLabel(modShortcut("enter", { shiftKey: true }), "MacIntel"),
+      "\u21e7\u2318",
+    );
+    assert.strictEqual(
+      formatShortcutModifierLabel(modShortcut("enter", { shiftKey: true }), "Linux"),
+      "Ctrl+Shift",
+    );
+
+    // Rebound to alt+enter: Alt matches, Meta does not.
+    const rebound = compileResolvedKeybindingsConfig([
+      { key: "alt+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
+    ]);
+    assert.isTrue(
+      matchesCommandModifierState(mods({ altKey: true }), rebound, "composer.sendAlternate", {
+        platform: "MacIntel",
+        context,
+      }),
+    );
+    assert.isFalse(
+      matchesCommandModifierState(mods({ metaKey: true }), rebound, "composer.sendAlternate", {
+        platform: "MacIntel",
+        context,
+      }),
+    );
+
+    // Modifier-less binding or unbound command must never match empty modifiers.
+    const noMod = compileResolvedKeybindingsConfig([
+      { key: "f5", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
+    ]);
+    assert.isFalse(
+      matchesCommandModifierState(mods(), noMod, "composer.sendAlternate", {
+        platform: "MacIntel",
+        context,
+      }),
+    );
+    assert.isNull(formatShortcutModifierLabel(noMod[0]!.shortcut, "MacIntel"));
+    const unbound = compileResolvedKeybindingsConfig([
+      { key: "mod+enter", command: "composer.sendAlternate", when: "false" },
+    ]);
+    assert.isFalse(
+      matchesCommandModifierState(mods({ metaKey: true }), unbound, "composer.sendAlternate", {
+        platform: "MacIntel",
+        context,
       }),
     );
   });

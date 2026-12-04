@@ -6354,7 +6354,7 @@ ed910cc588	take	Cleanly ported
 afbb61924f	take	Acquire seedLock before writing SEEDED_DEV_DATABASE_MARKER
 c764f20bf0	take	Preserve Windows capture imports and Wave 5 ONICODE_PREPEND_PATH precedence in DesktopShellEnvironment.ts
 505b494b09	take	fix(web): keep spaces next to copied chat links (#47843)
-a45309f77f	skip	--note Already fixed on Onicode (0 [aria-invalid] selectors in apps/web/src/components/ui/)
+a45309f77f	skip	Already fixed on Onicode (0 [aria-invalid] selectors in apps/web/src/components/ui/)
 9b85186ca9	take	fix(pi): preserve literal whitespace in session directory overrides (#47855)
 e2f72ba19a	take	Expose isCurrent on Onicode's captureProjectView so submitBrowseFolder shares the same snapshot
 4fec70c4ba	take	Fix Control+k to ControlOrMeta+k and close palette in finally in scenario

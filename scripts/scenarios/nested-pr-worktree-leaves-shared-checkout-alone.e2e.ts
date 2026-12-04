@@ -73,12 +73,18 @@ test(
       onicode.trackProject(nestedProjectId);
 
       // Repository grouping folds the nested project into the monorepo's picker row.
-      await browser.addInitScript(() => {
-        localStorage.setItem(
-          "onicode:client-settings:v1",
-          JSON.stringify({ sidebarProjectGroupingMode: "separate" }),
-        );
-      });
+      // Desktop persists client settings in userdata/client-settings.json rather than localStorage.
+      const clientSettingsJson = `${JSON.stringify({ sidebarProjectGroupingMode: "separate" })}\n`;
+      await runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(`${ONICODE_HOME}/userdata`, { recursive: true });
+          yield* fs.writeFileString(
+            `${ONICODE_HOME}/userdata/client-settings.json`,
+            clientSettingsJson,
+          );
+        }),
+      );
       await onicode.open("/");
       const projectPicker = browser.locator("[data-draft-project-trigger]");
       await projectPicker.tap();
@@ -106,6 +112,7 @@ test(
       await runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+          yield* fs.remove(`${ONICODE_HOME}/userdata/client-settings.json`, { force: true });
           for (const file of ["glab", "glab-stub.mjs", "glab-env.json"]) {
             yield* fs.remove(`${ONICODE_HOME}/bin/${file}`, { force: true });
           }

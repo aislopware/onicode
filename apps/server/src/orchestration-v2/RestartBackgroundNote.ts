@@ -11,6 +11,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type RunId,
 } from "@onicode/contracts";
 import { subagentHoldsCompletion } from "@onicode/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
@@ -487,13 +488,30 @@ export function continuationStartRetryDelayMs(
   return CONTINUATION_START_RETRY_DELAYS_MS[failedStarts - 1];
 }
 
-export function latestRestartContinuation(
+export function continuationOfRunId(
+  run: Pick<
+    OrchestrationV2Run,
+    "restartContinuationOfRunId" | "usageLimitContinuationOfRunId" | "manualContinuationOfRunId"
+  >,
+): RunId | undefined {
+  return (
+    run.restartContinuationOfRunId ??
+    run.usageLimitContinuationOfRunId ??
+    run.manualContinuationOfRunId
+  );
+}
+
+export function latestContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    let next: OrchestrationV2Run | undefined;
+    for (const candidate of runs) {
+      if (continuationOfRunId(candidate) !== current.id) continue;
+      if (next === undefined || candidate.ordinal > next.ordinal) next = candidate;
+    }
     if (next === undefined) break;
     current = next;
   }
