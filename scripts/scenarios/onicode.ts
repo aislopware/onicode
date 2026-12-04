@@ -360,8 +360,50 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
         const config = yield* rpc["server.getConfig"]({}).pipe(
           Effect.mapError((cause) => new ScenarioError({ message: `server.getConfig: ${cause}` })),
         );
-        const devReplay = config.providers.find((provider) => provider.instanceId === "devReplay");
-        if (devReplay !== undefined && !devReplay.models.some((entry) => entry.slug === model)) {
+        let devReplayModels: ReadonlyArray<{ readonly slug: string }> | undefined =
+          config.providers.find((provider) => provider.instanceId === "devReplay")?.models;
+        if (devReplayModels !== undefined && devReplayModels.length === 0 && model === "default") {
+          const discovered = yield* rpc.subscribeServerConfig({ omitKeybindings: true }).pipe(
+            Stream.map((event): ReadonlyArray<{ readonly slug: string }> | undefined => {
+              if (event.type === "snapshot") {
+                return event.config.providers.find(
+                  (provider) => provider.instanceId === "devReplay",
+                )?.models;
+              }
+              if (event.type === "providerStatuses") {
+                return event.payload.providers.find(
+                  (provider) => provider.instanceId === "devReplay",
+                )?.models;
+              }
+              if (event.type === "providerStatusDeltas") {
+                const entry = event.payload.providers.find(
+                  (provider) => provider.instanceId === "devReplay",
+                );
+                return entry !== undefined && "models" in entry ? entry.models : undefined;
+              }
+              return undefined;
+            }),
+            Stream.filter(
+              (models): models is ReadonlyArray<{ readonly slug: string }> =>
+                models !== undefined && models.length > 0,
+            ),
+            Stream.runHead,
+            Effect.timeoutOption("5 seconds"),
+            Effect.mapError(
+              (cause) => new ScenarioError({ message: `subscribeServerConfig: ${cause}` }),
+            ),
+          );
+          if (Option.isSome(discovered) && Option.isSome(discovered.value)) {
+            devReplayModels = discovered.value.value;
+          }
+        }
+        // Match OrchestratorMcpService.requireAdvertisedModel: an unprobed provider (`models: []`)
+        // does not reject a requested model while background discovery is still running.
+        if (
+          devReplayModels !== undefined &&
+          devReplayModels.length > 0 &&
+          !devReplayModels.some((entry) => entry.slug === model)
+        ) {
           return yield* new ScenarioError({
             message: `Model ${model} is not advertised by provider devReplay.`,
           });
