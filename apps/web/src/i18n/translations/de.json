@@ -5731,7 +5731,7 @@
   "26916b8f5cd2d44b": "E-Mail-Vorlage",
   "06b52c7c27f85367": "Slack-Vorlage",
   "d3fb0919525e849b": "Diese Datei enthält Binärdaten und kann nicht als Text angezeigt werden.",
-  "1739c231b22644c5": "Diese Datei ist kein UTF-8-Text. Öffne sie in einer anderen App, um ihren Inhalt zu sehen.",
+  "1739c231b22644c5": "Diese Datei ist kein UTF-8-Text. Öffne sie in einer anderen App, um ihren Inhalt anzuzeigen.",
   "dd12e4956281f080": "Pull Request verknüpfen",
   "ed7f90b692b42cde": "Pull Requests verknüpfen",
   "766eecc1c2a407e8": "Verknüpfung eines Pull Requests aufheben",
@@ -7911,6 +7911,22 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "06bdcfa05cbfd906": "Thread wählen",
   "aa73a39f87aabbe1": "Threads oder Projekte durchsuchen…",
+  "06a8cac168bb5f7d": [
+    "Keine aktiven Threads auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads in anderen Umgebungen lassen sich hier nicht verknüpfen."
+  ],
+  "250b26e22ab65d29": [
+    "Keine passenden aktiven Threads auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads in anderen Umgebungen lassen sich hier nicht verknüpfen."
+  ],
   "2f664754d005d9a7": "Keine aktiven Threads gefunden.",
   "6095e59daf8ac2d6": "Verknüpft",
   "957f597e50409e51": "Thread abgeschlossen",
@@ -12121,7 +12137,6 @@
   "c721b2d1d3a71b6e": "Datenbankvorschauen sind auf 100 Tabellen begrenzt.",
   "1dee3d6aebe912dd": "Textvorschauen unterstützen Dateien bis 256 MB.",
   "b32ba29fde7513d2": "Diese Datei enthält Binärdaten.",
-  "1739c231b22644c5": "Diese Datei ist kein UTF-8-Text. Öffne sie in einer anderen App, um ihren Inhalt anzuzeigen.",
   "6899ece6b5c96d88": "Eine Zeile oder ein Datensatz überschreitet das Vorschaulimit von 1 MB.",
   "01747e7d54d77bcd": "Textvorschauen unterstützen bis zu 5 Millionen Zeilen.",
   "ff20cd8ef9ef937b": "Der Dateidownload war unvollständig. Schließe die Datei und versuche es erneut.",

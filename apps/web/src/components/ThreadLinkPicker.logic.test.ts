@@ -31,14 +31,37 @@ describe("threadLinkCandidates", () => {
       thread("unmatched", {}),
     ];
     const labels = new Map([["unmatched", "Release notes"]]);
+    const matches = threadLinkMatcher(" FIX ");
     expect(
-      threadLinkCandidates(
-        threads,
-        here,
-        " FIX ",
-        (candidate) => labels.get(candidate.id) ?? `Fix ${candidate.id}`,
-      ).map((candidate) => candidate.id),
+      threadLinkCandidates(threads, here, (candidate) =>
+        matches(labels.get(candidate.id) ?? `Fix ${candidate.id}`),
+      ).candidates.map((candidate) => candidate.id),
     ).toEqual(["newer", "older"]);
+  });
+
+  it("tells when the only matching active threads are on other environments", () => {
+    const local = EnvironmentId.make("environment-here");
+    const remote = EnvironmentId.make("environment-remote");
+    const item = (environmentId: EnvironmentId, title: string, archivedAt: string | null) => ({
+      environmentId,
+      title,
+      archivedAt,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    });
+    const threads = [
+      item(local, "Release notes", null),
+      item(local, "Deploy fix", "2026-12-01T00:00:00.000Z"),
+      item(remote, "Deploy fix", null),
+      item(remote, "Old plan", "2026-12-01T00:00:00.000Z"),
+    ];
+    const search = (query: string) => {
+      const matches = threadLinkMatcher(query);
+      return threadLinkCandidates(threads, local, (candidate) => matches(candidate.title));
+    };
+
+    expect(search("deploy")).toEqual({ candidates: [], matchesElsewhere: true });
+    expect(search("old plan")).toEqual({ candidates: [], matchesElsewhere: false });
+    expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
   });
 });
 
