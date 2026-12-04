@@ -49,10 +49,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Keep Vendor/**/*.a checked out: mobile-native-client hashes them into the fingerprint,
+          # so excluding them makes lookup miss the build job's cache key on every push.
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+

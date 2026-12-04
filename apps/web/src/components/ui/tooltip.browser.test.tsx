@@ -136,8 +136,6 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
 
   // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.
   const viewport = trigger.element().closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-  viewport.scrollTop = 4;
-  expect(viewport.scrollTop).toBe(4);
   let fadingSamples = 0;
   let movement = 0;
   const sample = () => {
@@ -146,9 +144,12 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
       movement = Math.max(movement, Math.abs(popup.getBoundingClientRect().top - opened));
     }
   };
+  // Observe before scrolling so the first data-ending-style microtask is never missed under load.
   const observer = new MutationObserver(sample);
   observer.observe(popup, { attributes: true, attributeFilter: ["data-ending-style"] });
   using _observer = { [Symbol.dispose]: () => observer.disconnect() };
+  viewport.scrollTop = 4;
+  expect(viewport.scrollTop).toBe(4);
   await vi.waitFor(
     () => {
       sample();

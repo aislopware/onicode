@@ -18,6 +18,7 @@ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { FrozenBrowserWatchdog } from "./test/frozenBrowserWatchdog";
+import { WeightedShardSequencer } from "./test/weightedShardSequencer";
 import { bootSplashMarkPlugin } from "./vite/bootSplashMark";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
@@ -300,6 +301,9 @@ export default defineConfig(() => {
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
+      sequence: {
+        sequencer: WeightedShardSequencer,
+      },
       reporters: [...configDefaults.reporters, new FrozenBrowserWatchdog()],
     },
   };
