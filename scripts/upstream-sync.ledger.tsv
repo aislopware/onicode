@@ -6403,3 +6403,4 @@ df32222807	take	fix(web): reset reopened empty drafts to the project model (#479
 3fa429150c	skip	Onicode browserSetup.ts already clears IndexedDB (with onblocked/onerror safety), caches, and CDP state
 81251bad76	take	adapted: added session.ready wait inside fakeDriver.connect while preserving Onicode fakeEnvironment.ts helpers
 e59f9db983	skip	depends on upstream npmReleaseAtom and multi-channel tracks absent in single-channel GitHub-Releases Onicode; #715 bridge.checkForUpdate refreshes localUpdateVersion
+faef9d96b1	take	adapted: preserved IMAGE_SIGNATURE_BYTES import in AntigravityAcpSupport.test.ts and prose style in docs/user/providers-antigravity.md

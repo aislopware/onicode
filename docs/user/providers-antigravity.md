@@ -114,9 +114,10 @@ Antigravity does not expand `~`, so `~/.agents/skills` points inside the config
 file's own folder.
 
 Global MCP servers in `~/.gemini/config/mcp_config.json` are available in
-Antigravity threads. A slow server can miss the first turn of a new session.
-While that file lists servers, Antigravity does not write titles or commit
-messages, so Onicode uses another provider for them when one is ready.
+Antigravity threads. A new session waits up to 5 seconds for them to start
+before the first turn, so a broken server delays it. While that file lists
+servers, Antigravity does not write titles or commit messages, so Onicode uses
+another provider for them when one is ready.
 
 Antigravity receives images directly, and reads PDFs and text files as
 documents. Other attachments, including audio and videos, are passed as a saved
