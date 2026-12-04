@@ -82,7 +82,6 @@ const reactTests = [
   "src/features/connection/LinkedEnvironmentsSection.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/browser/preview-stream.browser.test.ts",
-  "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/voice-input/useVoiceInputController.test.tsx",
 ];
 

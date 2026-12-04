@@ -23,7 +23,7 @@ allowBuilds:
   objc-js: false
   # Its postinstall only prints a banner.
   react-native-pdf-jsi: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.34-d354495e.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.35-d0520eb5.tgz": true
   sharp: true
   # Verifies the workerd binary for the push gateway's local dev server.
   workerd: true
@@ -100,26 +100,25 @@ overrides:
   expo-paste-input: 0.2.2
   "@cursor/sdk": 1.5.4
   expo-sharing: 58.0.24
-  expo-widgets: 58.0.30
+  expo-widgets: 58.0.31
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.2
   "@pierre/diffs": 1.7.2
-  "@react-native-menu/menu": 2.3.6
+  "@react-native-menu/menu": 2.4.0
   "@react-navigation/native-stack": 7.21.1
   node-pty: 1.2.0-beta.19
   "@vitest/browser": 5.1.2
-  react-native-gesture-handler: 3.5.0
+  react-native-gesture-handler: 3.5.1
   react-native-reanimated: 4.8.0
-  react-native-worklets: 0.14.0
-  react-native-keyboard-controller: 1.24.0
+  react-native-worklets: 0.14.1
+  react-native-keyboard-controller: 1.25.0
   react-native-webview: 14.0.1
-  react-native-svg: 15.16.1
+  react-native-svg: 15.16.2
   react-native-pdf-jsi: 6.2.1
   app-builder-lib: 26.18.1
   electron-updater: 6.8.12
   "@opencode-ai/sdk": 1.19.6
-  expo-modules-core: 58.2.0
-  expo-file-system: 58.0.15
+  expo-modules-core: 58.2.1
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "catalog:"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
@@ -141,7 +140,7 @@ overrides:
   "@effect/vitest": "catalog:"
   "@effect/vitest>vitest": "-"
   "@expo/dom-webview": 58.0.2
-  "@expo/metro-config": 58.0.24
+  "@expo/metro-config": 58.0.25
   expo-constants: 58.0.16
   "expo-sharing>@expo/config-plugins": 58.0.13
   "expo-sharing>@expo/config-types": 58.0.3
@@ -168,12 +167,12 @@ overrides:
   "@opencode/schema>effect": "catalog:"
   node-abi: 4.43.0
   # @expo/metro pins one exact Metro; React Native's ^ ranges would add a newer second copy.
-  metro: 0.87.1
-  metro-config: 0.87.1
-  metro-core: 0.87.1
-  metro-runtime: 0.87.1
-  metro-source-map: 0.87.1
-  metro-symbolicate: 0.87.1
+  metro: 0.88.1
+  metro-config: 0.88.1
+  metro-core: 0.88.1
+  metro-runtime: 0.88.1
+  metro-source-map: 0.88.1
+  metro-symbolicate: 0.88.1
   # react-native-worklets peers on any version, so a fresh resolve takes the newest
   # one; React Native's CLI plugin wants exactly its own. Move with react-native.
   "@react-native/metro-config": 0.88.1
@@ -220,35 +219,33 @@ patchedDependencies:
   # iOS: announces an image read before its files exist, so a send can wait for it.
   expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
-  "@expo/metro-config@58.0.24": patches/@expo__metro-config@58.0.24.patch
+  "@expo/metro-config@58.0.25": patches/@expo__metro-config@58.0.25.patch
   expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
-  expo-widgets@58.0.30: patches/expo-widgets@58.0.30.patch
+  expo-widgets@58.0.31: patches/expo-widgets@58.0.31.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
-  "@expo/ui@58.0.30": patches/@expo__ui@58.0.30.patch
+  "@expo/ui@58.1.0": patches/@expo__ui@58.1.0.patch
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
   # and keeps drag selections intact across virtualized scroll renders.
   "@pierre/diffs@1.7.2": patches/@pierre__diffs@1.7.2.patch
-  "@react-native-menu/menu@2.3.6": patches/@react-native-menu__menu@2.3.6.patch
+  "@react-native-menu/menu@2.4.0": patches/@react-native-menu__menu@2.4.0.patch
   "@react-navigation/native-stack@7.21.1": patches/@react-navigation%2Fnative-stack@7.21.1.patch
   node-pty@1.2.0-beta.19: patches/node-pty@1.2.0-beta.19.patch
-  react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
+  react-native-gesture-handler@3.5.1: patches/react-native-gesture-handler@3.5.1.patch
   # Screens v5 stack, split and tab screens leave at once, like legacy screens. Exiting animations
   # inside one otherwise hold its removal for a later mount, after its stack has moved on.
   react-native-reanimated@4.8.0: patches/react-native-reanimated@4.8.0.patch
   # iOS: the frame queue's display link stays running through a few idle frames, so mappers fed by
   # scroll events no longer toggle it every vsync and halve ProMotion scrolling to 30 Hz.
-  react-native-worklets@0.14.0: patches/react-native-worklets@0.14.0.patch
-  react-native-keyboard-controller@1.24.0: patches/react-native-keyboard-controller@1.24.0.patch
+  react-native-worklets@0.14.1: patches/react-native-worklets@0.14.1.patch
+  react-native-keyboard-controller@1.25.0: patches/react-native-keyboard-controller@1.25.0.patch
   # Android: a nested WebView hands a vertical drag to its scrolling parent at the page's edge.
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
-  expo-modules-core@58.2.0: patches/expo-modules-core@58.2.0.patch
-  # iOS: an upload creates the background session off the main actor and trips Swift's isolation check (expo/expo#54360).
-  expo-file-system@58.0.15: patches/expo-file-system@58.0.15.patch
+  expo-modules-core@58.2.1: patches/expo-modules-core@58.2.1.patch
   app-builder-lib@26.18.1: patches/app-builder-lib@26.18.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
@@ -259,7 +256,7 @@ patchedDependencies:
   # stalled update download hangs forever.
   electron-updater@6.8.12: patches/electron-updater@6.8.12.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
-  react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
+  react-native-svg@15.16.2: patches/react-native-svg@15.16.2.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.2.1: patches/react-native-pdf-jsi@6.2.1.patch
   # Local agents report startup progress, offer background shells to the host,
@@ -338,3 +335,6 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo@0.74.4"
   - electron@45.6.1
   - miniflare@5.20261201.0-beta
+  - "@sentry/expo-upload-sourcemaps@8.38.0"
+  - "@sentry/react-native@8.38.0"
+  - react-native-keyboard-controller@1.25.0
