@@ -1,7 +1,13 @@
 import type { McpServerConfig } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+import {
+  configOf,
+  draftOf,
+  draftProblem,
+  keepsSavedClientSecret,
+  keepsSavedValue,
+} from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
   enabled: false,
@@ -60,6 +66,49 @@ describe("MCP server form", () => {
     expect(
       configOf({ ...cleared, oauth: { ...cleared.oauth, manual: false } }).transport,
     ).not.toHaveProperty("oauth");
+  });
+
+  it("lets saved secrets go once the address they were saved for changes", () => {
+    const withSecrets: McpServerConfig = {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://tracker.example/mcp",
+        headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
+        oauth: {
+          clientId: "onicode",
+          issuer: "https://accounts.example",
+          clientSecret: { value: "", sensitive: true, valueRedacted: true },
+        },
+      },
+    };
+    const draft = draftOf("tracker", withSecrets.transport);
+    // Another spelling of the same addresses keeps both.
+    const respelled = {
+      ...draft,
+      url: "https://TRACKER.example/mcp/",
+      oauth: { ...draft.oauth, issuer: "https://accounts.example/" },
+    };
+    expect(keepsSavedValue(respelled, respelled.variables[0]!)).toBe(true);
+    expect(keepsSavedClientSecret(respelled)).toBe(true);
+    expect(draftProblem(respelled, new Set())).toBeUndefined();
+
+    // Moved, the server would drop them: nothing shows as saved, and the header needs a value.
+    const moved = { ...draft, url: "https://elsewhere.example/mcp" };
+    expect(keepsSavedValue(moved, moved.variables[0]!)).toBe(false);
+    expect(keepsSavedClientSecret(moved)).toBe(false);
+    expect(draftProblem(moved, new Set())).toMatchObject({ field: "variable", reason: "value" });
+    expect(configOf(moved).transport).not.toHaveProperty("oauth.clientSecret");
+
+    // A new issuer or token endpoint takes the client secret only.
+    for (const oauth of [
+      { ...draft.oauth, issuer: "https://login.example" },
+      { ...draft.oauth, tokenEndpoint: "https://accounts.example/token" },
+    ]) {
+      const repinned = { ...draft, oauth };
+      expect(keepsSavedValue(repinned, repinned.variables[0]!)).toBe(true);
+      expect(keepsSavedClientSecret(repinned)).toBe(false);
+    }
   });
 
   it("asks for a value an import left behind", () => {

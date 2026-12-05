@@ -215,6 +215,10 @@
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"
     },
+    "./secretDestination": {
+      "types": "./src/secretDestination.ts",
+      "import": "./src/secretDestination.ts"
+    },
     "./backgroundActivitySettings": {
       "types": "./src/backgroundActivitySettings.ts",
       "import": "./src/backgroundActivitySettings.ts"

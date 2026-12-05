@@ -11,8 +11,7 @@ import type {
   ProjectSettingsOverrides,
   ServerSettings,
 } from "@onicode/contracts";
-
-import { destination } from "./settingsSecrets.ts";
+import { secretDestination } from "@onicode/shared/secretDestination";
 
 /** Where a server lives: the environment, or one project's overrides. */
 type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };
@@ -234,7 +233,7 @@ const sameAddresses = (
   right: ReadonlyArray<string | undefined>,
 ) =>
   left.length === right.length &&
-  left.every((address, index) => destination(address) === destination(right[index]));
+  left.every((address, index) => secretDestination(address) === secretDestination(right[index]));
 
 export type McpSecretChange =
   | { readonly kind: "write"; readonly secretName: string; readonly value: string }

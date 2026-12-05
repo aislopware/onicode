@@ -7,6 +7,7 @@ import {
   type SecretRef,
   type ServerSettings,
 } from "@onicode/contracts";
+import { secretDestination } from "@onicode/shared/secretDestination";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -17,7 +18,6 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
-import { destination } from "../../../settingsSecrets.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts";
@@ -170,7 +170,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const moved =
     transport?.type === "http" &&
     server.url !== undefined &&
-    destination(transport.url) !== destination(server.url);
+    secretDestination(transport.url) !== secretDestination(server.url);
   const stored = new Set(
     (!sameTransport ? [] : transport.type === "stdio" ? transport.env : transport.headers).flatMap(
       (variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : []),

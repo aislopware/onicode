@@ -23,6 +23,7 @@ import { kiroClient } from "@onicode/provider-kiro/client";
 import { museClient } from "@onicode/provider-muse/client";
 import { openCodeClient } from "@onicode/provider-opencode/client";
 import { piClient } from "@onicode/provider-pi/client";
+import { secretDestination } from "@onicode/shared/secretDestination";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -296,14 +297,6 @@ export function withoutRemovedSecretProviderReferences(
   };
 }
 
-/** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
-export const destination = (url: unknown) => {
-  if (typeof url !== "string" || !URL.canParse(url)) return url;
-  const parsed = new URL(url);
-  parsed.pathname = parsed.pathname.replace(/\/+$/, "");
-  return parsed.href;
-};
-
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
@@ -332,7 +325,7 @@ export function withoutRedirectedSecrets(
     if (previous === null || previous === undefined) return entry;
     const fields = entry as Readonly<Record<string, unknown>>;
     const saved = previous as Readonly<Record<string, unknown>>;
-    return destination(saved[url]) !== destination(fields[url]) &&
+    return secretDestination(saved[url]) !== secretDestination(fields[url]) &&
       kept(fields[secret], saved[secret])
       ? { ...entry, [secret]: "" }
       : entry;

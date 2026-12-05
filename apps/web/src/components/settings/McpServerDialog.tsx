@@ -26,6 +26,7 @@ import {
   configOf,
   draftOf,
   draftProblem,
+  keepsSavedClientSecret,
   keepsSavedValue,
   newVariableDraft,
   type McpServerDraft,
@@ -271,6 +272,7 @@ function McpServerForm({
               <VariableRow
                 key={variable.id}
                 variable={variable}
+                saved={keepsSavedValue(draft, variable)}
                 http={http}
                 problem={
                   problem?.field === "variable" && problem.id === variable.id ? problem : undefined
@@ -348,7 +350,7 @@ function McpServerForm({
                       autoComplete="off"
                       spellCheck={false}
                       placeholder={
-                        draft.oauth.secretSaved
+                        keepsSavedClientSecret(draft)
                           ? gt`Saved. Type to replace it.`
                           : gt`Only if the client has one`
                       }
@@ -476,19 +478,21 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
 
 function VariableRow({
   variable,
+  saved,
   http,
   problem,
   onChange,
   onRemove,
 }: {
   readonly variable: McpVariableDraft;
+  /** Its saved secret stays when the value is left empty. */
+  readonly saved: boolean;
   readonly http: boolean;
   readonly problem: McpServerDraftProblem | undefined;
   readonly onChange: (patch: Partial<McpVariableDraft>) => void;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
-  const saved = keepsSavedValue(variable);
   return (
     <div className="grid gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
