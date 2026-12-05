@@ -11,6 +11,7 @@ import { m } from "../../i18n/messages";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
+import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
@@ -169,6 +170,8 @@ function NativeVideoPreview(props: {
 export function VideoPreviewModal(props: {
   readonly source: VideoPreviewSource | null;
   readonly onRequestClose: () => void;
+  /** Android only: iOS plays in AVKit, which has no app actions. */
+  readonly onAttachFile?: AttachPreviewFile | undefined;
 }) {
   usePreviewPresentation(
     props.source === null ? null : videoPreviewKey(props.source),

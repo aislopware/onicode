@@ -1,7 +1,7 @@
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
-import type { MediaActionsSource } from "../lib/mediaActionsSource";
+import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -34,6 +34,8 @@ import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
 
+type MediaMenuActionId = MediaActionId | "add-to-chat";
+
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
 }
@@ -49,9 +51,10 @@ export function useMediaActions(
   onOpenFile?: () => void,
   // A gallery owns image saves so they outlive its per-page headers and stay pending when revisited.
   options?: {
-    readonly getSaveImageSignal: () => AbortSignal;
-    readonly savingImage: boolean;
-    readonly beginSaveImage: () => () => void;
+    readonly getSaveImageSignal?: () => AbortSignal;
+    readonly savingImage?: boolean;
+    readonly beginSaveImage?: () => () => void;
+    readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
   const navigation = useNavigation();
@@ -74,12 +77,12 @@ export function useMediaActions(
   );
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState<"share" | "save-to-library" | null>(null);
+  const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
   useEffect(() => () => controller.current?.abort(), []);
 
   const run = (
-    kind: "share" | "save-to-library",
+    kind: NonNullable<typeof busy>,
     task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
@@ -88,17 +91,23 @@ export function useMediaActions(
     controller.current = request;
     setBusy(kind);
     const signal =
-      kind === "save-to-library" && options ? options.getSaveImageSignal() : request.signal;
-    const endGallerySave = kind === "save-to-library" ? options?.beginSaveImage() : undefined;
+      kind === "save-to-library" && options?.getSaveImageSignal
+        ? options.getSaveImageSignal()
+        : request.signal;
+    const endGallerySave = kind === "save-to-library" ? options?.beginSaveImage?.() : undefined;
     return task(source, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
             kind === "share"
               ? m(msg("Could not share file"))
-              : libraryKind === "video"
-                ? m(msg("Could not save video"))
-                : m(msg("Could not save image")),
+              : kind === "attach-file"
+                ? /^(image|video)\//.test(source?.mimeType ?? "")
+                  ? m(msg("Could not attach photo or video"))
+                  : m(msg("Could not attach file"))
+                : libraryKind === "video"
+                  ? m(msg("Could not save video"))
+                  : m(msg("Could not save image")),
             errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           );
         }
@@ -142,7 +151,11 @@ export function useMediaActions(
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
 
-  const localMediaFile = async (source: MediaActionsSource, signal: AbortSignal) => {
+  const localMediaFile = async (
+    source: MediaActionsSource,
+    signal: AbortSignal,
+    allowInlineImage = false,
+  ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
     if (uri === null) return null;
@@ -151,6 +164,7 @@ export function useMediaActions(
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
       signal,
+      allowInlineImage,
     });
   };
 
@@ -174,11 +188,28 @@ export function useMediaActions(
 
   const savingToLibrary = busy === "save-to-library" || options?.savingImage === true;
   const reference = source?.reference;
+  const onAttachFile = options?.onAttachFile;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
   const threadId = source && "threadId" in source ? source.threadId : undefined;
-  const actions: { id: MediaActionId; title: string; run: () => void; disabled?: boolean }[] =
+  const actions: { id: MediaMenuActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [
+          ...(onAttachFile
+            ? [
+                {
+                  id: "add-to-chat" as const,
+                  title: gt`Add to chat`,
+                  disabled: busy !== null || !canReadMedia,
+                  run: () =>
+                    run("attach-file", (source) =>
+                      onAttachFile(async (signal) => {
+                        const file = await localMediaFile(source, signal, true);
+                        return file && { ...file, name: source.name, mimeType: source.mimeType };
+                      }),
+                    ),
+                },
+              ]
+            : []),
           ...(reference?.kind === "file"
             ? [
                 {

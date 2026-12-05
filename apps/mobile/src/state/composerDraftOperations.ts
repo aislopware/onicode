@@ -1,6 +1,10 @@
 const operationsByDraftKey = new Map<string, Set<AbortController>>();
 const abortGenerations = new Map<string, number>();
 
+export function hasComposerDraftOperations(draftKey: string): boolean {
+  return operationsByDraftKey.has(draftKey);
+}
+
 /**
  * Async work that writes into one draft (a context import, a picker) starts
  * here. Whoever discards that draft or moves the composer off it aborts the
