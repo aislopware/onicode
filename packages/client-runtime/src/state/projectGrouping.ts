@@ -601,8 +601,9 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       }),
     );
     // New threads and settings start in the representative, so an open copy beats the preferred machine.
-    const open = members.filter((member) => isPickableProjectMember(member.project));
-    const candidates = (open.length > 0 ? open : members).map((member) => member.project);
+    const projects = entries.map((entry) => entry.winner);
+    const pickableProjects = projects.filter(isPickableProjectMember);
+    const candidates = pickableProjects.length > 0 ? pickableProjects : projects;
     const representative =
       (preferredEnvironmentId
         ? selectGroupDefaultProject(
@@ -625,7 +626,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
-      archived: !members.some(({ project }) => isPickableProjectMember(project)),
+      archived: pickableProjects.length === 0,
     };
   });
 }

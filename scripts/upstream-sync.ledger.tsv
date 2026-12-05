@@ -6953,3 +6953,4 @@ fdd3f0afff	take	Clean port of preview screenshot flattening onto white.
 3f6371bcea	take	Rebranded new Tier 2 desktop scenario copied-multiline-heading-stays-one-heading.e2e.ts to ./onicode.ts and onicode fixture.
 432ee27580	take	Clean port of newTaskListEnvironmentId for mobile Compose host filter.
 db0b873661	take	Clean port preserving isImeKeyDown guard in ChatHeader.
+7aeddd9a77	take	Resolved redundant pickableProjects filter in projectGrouping.ts while keeping Onicode comment and adding upstream regression test.
