@@ -15,6 +15,7 @@ import * as CodeModeWorkers from "./CodeModeWorkers.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 import * as OniAttachments from "./OniAttachments.ts";
 import * as OniFs from "./OniFs.ts";
+import * as UpstreamMcpAdapter from "./upstream/UpstreamMcpAdapter.ts";
 
 const layerLeaves = Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer);
 
@@ -25,12 +26,19 @@ export const layerOniAttachments = OniAttachments.layer.pipe(
   Layer.provide(PendingUploadOwners.layer),
 );
 
+/** Reaches the pool, input cards and sign-in notices through `serviceOption`, below the routes. */
+const layerUpstream = UpstreamMcpAdapter.layer.pipe(
+  Layer.provide(Layer.merge(layerPolicy, layerLeaves)),
+);
+
 const layerInterpreter = CodeModeInterpreter.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       CodeModeRegistry.layer.pipe(
         Layer.provide(
-          Layer.mergeAll(OniFs.layer, layerOniAttachments).pipe(Layer.provide(layerPolicy)),
+          Layer.mergeAll(OniFs.layer, layerOniAttachments, layerUpstream).pipe(
+            Layer.provide(layerPolicy),
+          ),
         ),
       ),
       layerPolicy,

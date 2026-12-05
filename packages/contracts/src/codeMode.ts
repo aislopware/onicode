@@ -61,6 +61,10 @@ export const OniErrorReason = Schema.Literals([
   "cpu_limit",
   "memory_limit",
   "deadlock",
+  "sign_in_required",
+  "upstream_timeout",
+  "upstream_unreachable",
+  "background_full",
   // result_too_large
   "spilled",
   "image_too_large",
@@ -68,6 +72,8 @@ export const OniErrorReason = Schema.Literals([
   "call_cap",
   "breaker_identical",
   "breaker_write_failures",
+  // upstream_error
+  "unsupported_input_request",
   // internal
   "manifest_mismatch",
   "worker_crashed",

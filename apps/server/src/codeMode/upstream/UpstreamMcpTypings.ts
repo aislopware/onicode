@@ -13,8 +13,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { toSafeThreadAttachmentSegment } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import { codeModeThreadDirs } from "../codeModePaths.ts";
 import { docComment, emitType, inputIsOptional, propertyKey, quote } from "./jsonSchemaEmitter.ts";
 
 const MCP_DOCS_DIR = "code-mode-mcp-docs";
@@ -31,12 +31,6 @@ export interface TypingsFile {
   readonly text: string;
 }
 
-/** Lower-cased segments can collide, so a short hash of the id keeps each thread's dir its own. */
-const mcpDocsThreadSegment = (threadId: string): string => {
-  const hash = NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 10);
-  return `${toSafeThreadAttachmentSegment(threadId) ?? "thread"}-${hash}`;
-};
-
 /** Server names are `[a-z0-9_-]`; anything else an older environment kept is hex-escaped. */
 export const serverFileName = (server: string): string =>
   `mcp-${server.replace(/[^a-z0-9_-]/g, (char) => `%${char.codePointAt(0)!.toString(16)}`)}.d.ts`;
@@ -44,7 +38,7 @@ export const serverFileName = (server: string): string =>
 const RESOURCE_LIST_TYPE =
   "Promise<Array<{ uri: string; name: string; title?: string; description?: string; mimeType?: string } & { [key: string]: any }>>";
 const RESOURCE_READ_TYPE =
-  "Promise<Array<{ uri: string; mimeType?: string; text?: string; blob?: string } & { [key: string]: any }>>";
+  "Promise<Array<{ uri: string; mimeType?: string; text?: string; blob?: string; image?: ImageRef } & { [key: string]: any }>>";
 
 /**
  * One server's file. `open`: outputs as their schemas say, open to more keys (model-facing).
@@ -87,7 +81,7 @@ export const serverTypings = (
       "    readonly $resources: {",
       "      /** The server's resources. */",
       `      list(): ${returns === "any" ? "Promise<any>" : RESOURCE_LIST_TYPE};`,
-      "      /** The contents of one resource; binary contents arrive base64 in `blob`. */",
+      "      /** The contents of one resource: binary as base64 `blob`, an image as `image` for image(). */",
       `      read(uri: string): ${returns === "any" ? "Promise<any>" : RESOURCE_READ_TYPE};`,
       "    };",
     );
@@ -158,8 +152,7 @@ const make = Effect.gen(function* () {
   const lock = yield* KeyedLock.make<ThreadId>();
   const threads = new Map<ThreadId, ThreadState>();
 
-  const dir = (threadId: ThreadId) =>
-    path.join(config.stateDir, MCP_DOCS_DIR, mcpDocsThreadSegment(threadId));
+  const dir = (threadId: ThreadId) => codeModeThreadDirs(config.stateDir, threadId).mcpDocs;
 
   const stateOf = (threadId: ThreadId) => {
     const known = threads.get(threadId);

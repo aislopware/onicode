@@ -28,6 +28,7 @@ import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import * as HubPolicy from "./HubPolicy.ts";
+import { parseUpstreamOp } from "./upstream/UpstreamMcpAdapter.ts";
 
 const CALL_CAP = 1_000;
 const EXEC_JOURNAL_MAX_ROWS = 100;
@@ -154,6 +155,7 @@ const make = Effect.gen(function* () {
     );
 
   const enabledInThread = (ctx: ExecContext, op: CodeModeRegistry.OpSpec) => {
+    if (op.server === "upstream") return Effect.succeed(true);
     const annotations = CODE_MODE_BUILT_IN_TOOLS[op.tool]?.annotations;
     const enabledWhen =
       annotations === undefined
@@ -222,6 +224,19 @@ const make = Effect.gen(function* () {
     }
     const op = registry.op(call.op, ctx.threadId);
     if (op === undefined) {
+      const upstream = parseUpstreamOp(call.op);
+      // The server left the thread, or a re-list dropped the tool, after the script was admitted.
+      if (upstream !== undefined) {
+        return yield* oniError(
+          "unavailable",
+          `${call.op} is no longer offered by ${upstream.server}.`,
+          {
+            reason: "upstream_unreachable",
+            tool: call.op,
+            data: upstream,
+          },
+        );
+      }
       return yield* oniError("internal", `${call.op} has no implementation.`, { tool: call.op });
     }
     if (!(yield* enabledInThread(ctx, op)) || isOpWithheld(ctx.scope.capabilities, op)) {

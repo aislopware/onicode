@@ -290,6 +290,28 @@ const tree = (node) => {
 const fixed = (key, value) => defineProperty(g, key, { value, writable: false, configurable: false, enumerable: false });
 const roots = ${JSON.stringify(trees)};
 for (const root of Object.keys(roots)) fixed(root, tree(roots[root]));
+// mcp.<server>.<tool>: the user's servers differ per thread, so names resolve on access and the gate
+// admits only the manifest's. "then" stays undefined so awaiting a namespace never calls a tool.
+const ProxyC = Proxy;
+const lazyNamespace = (make) => {
+  const made = new MapC();
+  return new ProxyC(freeze({}), {
+    get: (_target, key) => {
+      if (typeof key !== "string" || key === "then") return undefined;
+      let value = made.get(key);
+      if (value === undefined) { value = make(key); made.set(key, value); }
+      return value;
+    },
+  });
+};
+const mcpServer = (server) => {
+  const base = "mcp." + server + ".";
+  const read = (uri) => call(base + "$resources.read", { uri });
+  defineProperty(read, "name", { value: "read" });
+  const resources = freeze({ list: leaf(base + "$resources.list"), read: freeze(read) });
+  return lazyNamespace((tool) => (tool === "$resources" ? resources : leaf(base + tool)));
+};
+fixed("mcp", lazyNamespace(mcpServer));
 fixed("image", image);
 fixed("OniError", OniError);
 fixed("console", consoleObject);

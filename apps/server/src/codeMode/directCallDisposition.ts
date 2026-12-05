@@ -117,6 +117,28 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return askOrDeny;
     }
   }
+  // Row 7 (step 4): a tool of the user's own MCP server gets what its direct call would get.
+  if (code && op.server === "upstream") {
+    const readOnly = isReadOnlySandbox(policy.sandboxPolicy) || policy.interactionMode === "plan";
+    const allowed = rules.some(
+      (rule) =>
+        rule.behavior === "allow" &&
+        // A session rule is lost on a CLI restart and revocable only inside another answer.
+        rule.source !== "session" &&
+        claudeRuleMatches(rule, ruleNameOf(op)),
+    );
+    if (provider === "claude") {
+      if (op.access === "write" && readOnly) return askOrDeny;
+      if (input.liveMode === "bypassPermissions" || allowed) return "allow";
+      return input.liveMode === "dontAsk" || never ? "deny" : "ask";
+    }
+    // agy: plan and a read-only sandbox ask even for reads (canon 26); `rules` is the server allows.
+    if (readOnly) return askOrDeny;
+    const base = input.acpBase ?? "ask";
+    if (base === "deny") return "deny";
+    if (allowed) return "allow";
+    return policy.runtimeMode === "auto" ? "ask" : base;
+  }
   // Row 6
   if (code && op.access === "write" && policy.interactionMode === "plan") return askOrDeny;
   // Row 7a: a stand-in for the provider's own file edit takes the provider's own answer.

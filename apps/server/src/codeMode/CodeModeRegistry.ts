@@ -12,9 +12,10 @@ import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as MediaOps from "./mediaOps.ts";
 import * as OniAttachmentOps from "./oniAttachmentOps.ts";
 import * as OniFsOps from "./oniFsOps.ts";
+import { UpstreamMcpAdapter } from "./upstream/UpstreamMcpAdapter.ts";
 
-/** Step 4 adds "upstream". */
-export type OpServer = "onicode" | "browser" | "computer";
+/** `upstream`: a tool of the user's own MCP server, resolved per thread from the pool's list. */
+export type OpServer = "onicode" | "browser" | "computer" | "upstream";
 
 export interface OpSpec {
   /** Code path, e.g. "oni.threads.read". */
@@ -66,7 +67,7 @@ const joinOpRuns = (
 export class CodeModeRegistry extends Context.Service<
   CodeModeRegistry,
   {
-    /** `threadId` is unused until step 4 resolves `mcp.` names per thread. */
+    /** `mcp.` names resolve per thread, from the thread's last upstream tool lists. */
     readonly op: (name: string, threadId: ThreadId) => OpSpec | undefined;
     readonly ops: () => ReadonlyArray<OpSpec>;
   }
@@ -80,8 +81,14 @@ export const make = Effect.fn("CodeModeRegistry.make")(function* <R>(
   // A mismatch is a programming error: it dies at layer build, so a test that builds the layer fails.
   const ops = yield* Effect.sync(() => joinOpRuns(catalogue, built));
   const byName = new Map(ops.map((op) => [op.op, op]));
+  const upstream = yield* Effect.serviceOption(UpstreamMcpAdapter);
   return CodeModeRegistry.of({
-    op: (name) => byName.get(name),
+    op: (name, threadId) =>
+      name.startsWith("mcp.")
+        ? upstream._tag === "Some"
+          ? upstream.value.op(threadId, name)
+          : undefined
+        : byName.get(name),
     ops: () => ops,
   });
 });
