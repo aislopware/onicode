@@ -6916,3 +6916,4 @@ be12c40832	take	adapted: added jsonc-parser/smol-toml keeping tldts@7.6.4 + vp i
 81feb25cbe	take	adapted: added \f\v control whitespace while preserving Onicode PARAGRAPH_END and ESCAPE in markdownLinks.ts
 cd001a3d1e	take	adapted: used await using _settings = setup() for Onicode AsyncDisposable setup in FilePreviewPanel.browser.test.tsx
 49eaf3928f	take	fix(server): content search count shows "+" when a file has over 100 matches (#49231)
+7ef24f9fc3	take	fix(web): reject usage price entries that silently round to free (#49236)
