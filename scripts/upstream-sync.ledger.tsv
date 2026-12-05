@@ -6971,3 +6971,4 @@ b030642511	skip	apps/mobile-nitro/ not present in Onicode
 32fd940de5	take	resolved 4 conflicts keeping PickTarget imports, Onicode wording in tools.md, and merged cloneUrl tests
 3ab00e2eb3	take	adapted AddEnvironmentDialog (tailscale + expectedEnvironmentId), Relay-free EnvironmentsMap/Details, translatableError in AttachmentFilePreview, and LinkEnvironmentDialog query mock
 47704d14dc	take	kept Onicode graphemeCeil with upstream contiguous suffix break
+ba27fdc71a	take	fix(server): connecting after the remote-target cache expires gets the refreshed Open-in targets (#49295)
