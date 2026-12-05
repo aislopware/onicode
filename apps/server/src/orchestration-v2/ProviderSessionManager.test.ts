@@ -54,6 +54,7 @@ import * as ComputerService from "../computer/ComputerService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -3643,9 +3644,23 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 issues code-mode with Labs on and adapter support, through flaky reads",
+  "ProviderSessionManagerV2 issues code-mode with Labs on and adapter support, through flaky reads, and routes the user's servers through its hub",
   () =>
     Effect.gen(function* () {
+      const docs = {
+        enabled: true,
+        transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+      } as const;
+      const notes = {
+        enabled: true,
+        transport: { type: "http", url: "https://notes.example/mcp", headers: [] },
+      } as const;
+      interface Primed {
+        readonly threadId: ThreadId;
+        readonly servers: ReadonlyArray<string>;
+        readonly cwd: string;
+        readonly current: Effect.Effect<ReadonlyArray<{ readonly name: string }>> | undefined;
+      }
       const scenario = (options: {
         readonly supportsCodeMode: boolean;
         readonly steps: (helpers: {
@@ -3653,18 +3668,34 @@ it.effect(
             readonly providerSessionId: ProviderSessionId;
             readonly credential: string;
             readonly codeMode: boolean;
+            /** The user's servers the provider was given. */
+            readonly servers: ReadonlyArray<string>;
           }>;
           readonly readFails: Ref.Ref<boolean>;
           readonly settings: ServerSettings.ServerSettingsService["Service"];
+          readonly primed: Ref.Ref<ReadonlyArray<Primed>>;
+          readonly forgotten: Ref.Ref<ReadonlyArray<ThreadId>>;
         }) => Effect.Effect<void>;
       }) =>
         Effect.gen(function* () {
           const state = yield* Ref.make(emptyState);
           const readFails = yield* Ref.make(false);
+          const primed = yield* Ref.make<ReadonlyArray<Primed>>([]);
+          const forgotten = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
           const settingsLayer = ServerSettings.layerTest({
             enableAgentBrowserAccess: true,
             codeMode: true,
+            mcpServers: { docs },
           }).pipe(Layer.orDie);
+          const poolLayer = Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+            prime: (threadId, servers, cwd, current) =>
+              Ref.update(primed, (all) => [
+                ...all,
+                { threadId, servers: servers.map((server) => server.name), cwd, current },
+              ]),
+            forgetThread: (threadId) => Ref.update(forgotten, (all) => [...all, threadId]),
+            listed: () => new Map(),
+          });
           const effect = Effect.gen(function* () {
             const eventSink = yield* EventSink.EventSinkV2;
             const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3700,9 +3731,10 @@ it.effect(
                   providerSessionId,
                   credential: config.providerSessionId,
                   codeMode: scope?.capabilities.has("code-mode") === true,
+                  servers: (config.tools?.servers ?? []).map((server) => server.name),
                 };
               }).pipe(Effect.orDie);
-            yield* options.steps({ open, readFails, settings });
+            yield* options.steps({ open, readFails, settings, primed, forgotten });
           });
           yield* effect.pipe(
             Effect.provide(
@@ -3719,7 +3751,7 @@ it.effect(
                     },
                   },
                   serverSettingsLayer: settingsLayer,
-                }),
+                }).pipe(Layer.provide(poolLayer)),
                 settingsLayer,
               ),
             ),
@@ -3728,46 +3760,72 @@ it.effect(
 
       yield* scenario({
         supportsCodeMode: true,
-        steps: ({ open, readFails, settings }) =>
+        steps: ({ open, readFails, settings, primed, forgotten }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
             const first = yield* open(threadId);
             assert.isTrue(first.codeMode);
+            // One route per server: the hub gets the user's servers, the provider none.
+            assert.deepEqual(first.servers, []);
+            const [hub] = yield* Ref.get(primed);
+            assert.deepEqual(
+              { threadId: hub?.threadId, servers: hub?.servers, cwd: hub?.cwd },
+              { threadId, servers: ["docs"], cwd: runtimePolicy.cwd },
+            );
+            // A settings change re-reads the thread's servers the same way.
+            yield* settings.updateSettings({ mcpServers: { docs: null, notes } });
+            assert.deepEqual(
+              (yield* hub!.current!).map((server) => server.name),
+              ["notes"],
+            );
             // A failed read cannot tell that the live credential is wrong: no re-issue.
             yield* Ref.set(readFails, true);
             const reused = yield* open(threadId);
             assert.equal(reused.credential, first.credential);
+            assert.deepEqual(reused.servers, []);
+            assert.deepEqual((yield* Ref.get(primed)).at(-1)?.servers, ["notes"]);
             // A re-issue for another reason carries code-mode from the credential it replaces.
             yield* settings.updateSettings({ enableAgentBrowserAccess: false });
             const carried = yield* open(threadId);
             assert.notEqual(carried.credential, first.credential);
             assert.isTrue(carried.codeMode);
-            // A new thread whose read fails gets none.
-            const fresh = yield* open(
-              ThreadId.make("thread-provider-session-manager-code-mode-new"),
-            );
+            assert.deepEqual(carried.servers, []);
+            // A new thread whose read fails gets none, and its servers directly.
+            const freshThreadId = ThreadId.make("thread-provider-session-manager-code-mode-new");
+            const fresh = yield* open(freshThreadId);
             assert.isFalse(fresh.codeMode);
-            // Labs off re-issues without it: the way out.
+            assert.deepEqual(fresh.servers, ["notes"]);
+            // Labs off re-issues without it: the way out, servers back with the provider.
             yield* Ref.set(readFails, false);
             yield* settings.updateSettings({ codeMode: false });
             const off = yield* open(threadId);
             assert.notEqual(off.credential, carried.credential);
             assert.isFalse(off.codeMode);
+            assert.deepEqual(off.servers, ["notes"]);
+            assert.deepEqual(yield* Ref.get(forgotten), [threadId]);
             // And on again is the way back.
             yield* settings.updateSettings({ codeMode: true });
-            assert.isTrue((yield* open(threadId)).codeMode);
+            const on = yield* open(threadId);
+            assert.isTrue(on.codeMode);
+            assert.deepEqual(on.servers, []);
+            const hubs = yield* Ref.get(primed);
+            assert.deepEqual(hubs.at(-1)?.servers, ["notes"]);
+            assert.isFalse(hubs.some((entry) => entry.threadId === freshThreadId));
           }).pipe(Effect.orDie),
       });
 
       // Labs on, but an adapter that does not declare code mode.
       yield* scenario({
         supportsCodeMode: false,
-        steps: ({ open }) =>
+        steps: ({ open, primed, forgotten }) =>
           Effect.gen(function* () {
             const opened = yield* open(
               ThreadId.make("thread-provider-session-manager-no-code-mode"),
             );
             assert.isFalse(opened.codeMode);
+            assert.deepEqual(opened.servers, ["docs"]);
+            assert.deepEqual(yield* Ref.get(primed), []);
+            assert.deepEqual(yield* Ref.get(forgotten), []);
           }),
       });
     }),

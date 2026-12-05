@@ -259,15 +259,25 @@ const absoluteRulePath = (path: string) => {
   return `/${posix.replace(/\/+$/, "")}`;
 };
 
+type ClaudeCodeModeDirs = Pick<CodeModeThreadDirs, "docs" | "spills" | "media" | "mcpDocs">;
+
+/** The thread's code-mode directories Claude's own tools read: `additionalDirectories`. */
+export const claudeCodeModeDirectories = (dirs: ClaudeCodeModeDirs) => [
+  dirs.docs,
+  dirs.spills,
+  dirs.media,
+  dirs.mcpDocs,
+];
+
 /**
  * The thread's code-mode directories: readable by Claude's own tools, never written by them, on
  * both the logical and the real path, so a symlinked state dir cannot route around the rule.
  */
 export const claudeCodeModeDirectoryRules = (
-  dirs: Pick<CodeModeThreadDirs, "docs" | "spills" | "media">,
+  dirs: ClaudeCodeModeDirs,
   realPaths: ReadonlyArray<string>,
 ) => {
-  const directories = [dirs.docs, dirs.spills, dirs.media];
+  const directories = claudeCodeModeDirectories(dirs);
   const paths = [...new Set([...directories, ...realPaths].map(absoluteRulePath))];
   return {
     directories,
@@ -279,12 +289,12 @@ export const claudeCodeModeDirectoryRules = (
   };
 };
 
-const restatedPaths = (dirs: Pick<CodeModeThreadDirs, "docs" | "spills" | "media">) =>
-  `Code mode keeps its typings in ${dirs.docs}, spilled results in ${dirs.spills} and images in ${dirs.media}. Read them with oni.fs.read in a script or with the Read tool.`;
+const restatedPaths = (dirs: ClaudeCodeModeDirs) =>
+  `Code mode keeps its typings in ${dirs.docs}, the typings of the user's MCP servers (mcp.*) in ${dirs.mcpDocs}, spilled results in ${dirs.spills} and images in ${dirs.media}. Read them with oni.fs.read in a script or with the Read tool.`;
 
 /** Restated after a compaction, since the summary may drop the paths the model was told. */
 export const claudeCodeModeCompactionHooks = (
-  dirs: Pick<CodeModeThreadDirs, "docs" | "spills" | "media">,
+  dirs: ClaudeCodeModeDirs,
 ): Readonly<Record<"PreCompact" | "SessionStart", ReadonlyArray<HookCallbackMatcher>>> => ({
   PreCompact: [{ hooks: [async () => ({ systemMessage: restatedPaths(dirs) })] }],
   SessionStart: [

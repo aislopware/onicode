@@ -64,6 +64,7 @@ import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
@@ -835,6 +836,33 @@ export const layerWithOptions = (
           });
         },
       );
+      // Provided below the runtime with the gateway; graphs without it give every thread its servers.
+      const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
+      /** Threads whose last prepare gave the user's servers to code mode's hub. */
+      const hubRoutedThreads = new Set<ThreadId>();
+      /** One route per server: a code-mode thread's scripts reach them all, its provider none. */
+      const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
+        codeModeThread && Option.isSome(upstreamPool)
+          ? { direct: agentTools([], tools.disabledSkills, tools.leftOut), hub: tools.servers }
+          : { direct: tools, hub: undefined };
+      /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
+      const routeToHub = Effect.fn("ProviderSessionManagerV2.routeToHub")(function* (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+        cwd: string,
+        hub: McpProviderSessionTools["servers"] | undefined,
+      ) {
+        if (Option.isNone(upstreamPool)) return;
+        if (hub === undefined) {
+          if (hubRoutedThreads.delete(threadId)) yield* upstreamPool.value.forgetThread(threadId);
+          return;
+        }
+        hubRoutedThreads.add(threadId);
+        const current = agentAccessSettings(threadId, providerInstanceId).pipe(
+          Effect.map(({ tools }) => splitUserServers(true, tools).hub ?? []),
+        );
+        yield* upstreamPool.value.prime(threadId, hub, cwd, current);
+      });
       const gatewaySignInRequiredFor = (threadId: ThreadId) =>
         Option.isNone(mcpGateway)
           ? {}
@@ -880,6 +908,8 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        /** The session's working directory, where a code-mode thread's stdio servers start. */
+        cwd: string,
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
           ? mcpSessions
@@ -995,12 +1025,17 @@ export const layerWithOptions = (
                         browserMcpServer: _browser,
                         ...kept
                       } = existing;
+                      const { direct, hub } = splitUserServers(
+                        resolved.capabilities.has("code-mode"),
+                        tools,
+                      );
                       const routedTools = yield* routeThroughGateway(
                         threadId,
                         providerInstanceId,
                         existing,
-                        tools,
+                        direct,
                       );
+                      yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                       yield* mcpSessions.set({
                         ...kept,
                         ...(computerMcpServer ? { computerMcpServer } : {}),
@@ -1045,17 +1080,20 @@ export const layerWithOptions = (
                 );
                 const browserMcpServer =
                   issuedScope === undefined ? undefined : yield* browserMcpServerFor(issuedScope);
+                const { direct, hub } = splitUserServers(capabilities.has("code-mode"), tools);
+                const routedTools = yield* routeThroughGateway(
+                  threadId,
+                  providerInstanceId,
+                  credential.config,
+                  direct,
+                );
+                yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                 yield* mcpSessions.set({
                   ...credential.config,
                   ...(computerMcpServer ? { computerMcpServer } : {}),
                   ...(browserMcpServer ? { browserMcpServer } : {}),
                   ...gatewaySignInRequiredFor(threadId),
-                  tools: yield* routeThroughGateway(
-                    threadId,
-                    providerInstanceId,
-                    credential.config,
-                    tools,
-                  ),
+                  tools: routedTools,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
@@ -2413,7 +2451,11 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                attached.providerSession.cwd,
+              );
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -4200,6 +4242,8 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                // Adapters start the provider here when the policy names no folder.
+                cwd ?? process.cwd(),
               );
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;

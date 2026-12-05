@@ -2212,7 +2212,7 @@ const make = Effect.gen(function* () {
     const roots = codeModeRoots(config.stateDir);
     const threads = new Set<string>();
     const total = { files: 0, bytes: 0 };
-    for (const root of [roots.spills, roots.media]) {
+    for (const root of [roots.spills, roots.media, roots.mcpDocs]) {
       if (!(yield* fs.exists(root))) continue;
       for (const name of yield* fs.readDirectory(root)) {
         if (live.has(name)) continue;

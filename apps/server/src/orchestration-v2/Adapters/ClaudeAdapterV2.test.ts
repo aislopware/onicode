@@ -7240,6 +7240,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 docs: `${root}/docs`,
                 spills: `${root}/spills`,
                 media: `${root}/media`,
+                mcpDocs: `${root}/mcp-docs`,
                 index: "",
               }),
             cleanupThread: () => Effect.void,

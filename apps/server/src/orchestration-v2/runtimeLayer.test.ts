@@ -708,12 +708,14 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         const execs = yield* HubExecControl.HubExecControl;
         const grants = yield* CodeModeGrants.CodeModeGrants;
         const fileSystem = yield* FileSystem.FileSystem;
-        const { spills } = codeModeThreadDirs(
+        const { spills, mcpDocs } = codeModeThreadDirs(
           (yield* ServerConfig.ServerConfig).stateDir,
           threadId,
         );
         yield* fileSystem.makeDirectory(spills, { recursive: true });
         yield* fileSystem.writeFileString(`${spills}/result.json`, "{}");
+        yield* fileSystem.makeDirectory(mcpDocs, { recursive: true });
+        yield* fileSystem.writeFileString(`${mcpDocs}/index.d.ts`, "");
         const hooks = { threadId, cwd: "/work/device-cleanup", digest: "hooks" };
         yield* grants.putPushHooks(hooks);
         const script = yield* execs.launch(
@@ -742,6 +744,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.isTrue((yield* devices.state).devices[0]?.booted);
         assert.equal((yield* Effect.flip(script)).reason, "stopped");
         assert.isFalse(yield* fileSystem.exists(spills));
+        assert.isFalse(yield* fileSystem.exists(mcpDocs));
         assert.isFalse(yield* grants.consumePushHooks(hooks));
       }),
   );

@@ -601,7 +601,13 @@ describe("AntigravityAdapterV2 run_code", () => {
         codeModeThread: () =>
           Effect.sync(() => {
             events.push("dirs");
-            return { docs: "/state/docs", spills: "/state/spills", media: "/state/media", index };
+            return {
+              docs: "/state/docs",
+              spills: "/state/spills",
+              media: "/state/media",
+              mcpDocs: "/state/mcp-docs",
+              index,
+            };
           }),
       });
       const start = (capabilities: ReadonlyArray<string>) =>

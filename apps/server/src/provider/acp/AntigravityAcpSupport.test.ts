@@ -283,6 +283,13 @@ describe("Antigravity Auto", () => {
             scope,
           ),
         ).toBe("deny");
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([], path.join(other.mcpDocs, "mcp-linear.d.ts")),
+            scope,
+          ),
+        ).toBe("deny");
         // Thread dirs are named by a hashed segment; the bare id is no thread's own.
         expect(
           antigravityPermissionDisposition(
@@ -294,7 +301,7 @@ describe("Antigravity Auto", () => {
         expect(
           antigravityPermissionDisposition(
             policy,
-            read([path.join(own.spills, "result.jsonl")]),
+            read([path.join(own.spills, "result.jsonl"), path.join(own.mcpDocs, "index.d.ts")]),
             scope,
           ),
         ).toBe("ask");

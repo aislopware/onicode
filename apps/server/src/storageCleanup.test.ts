@@ -982,20 +982,22 @@ describe("checkpoint ref cleanup", () => {
           });
         const deletedSpills = yield* write(roots.spills, "deleted", "1234");
         const deletedMedia = yield* write(roots.media, "deleted", "12");
+        const deletedMcpDocs = yield* write(roots.mcpDocs, "deleted", "123");
         const unknownSpills = yield* write(roots.spills, "never-existed", "123456");
         const kept = [
           yield* write(roots.spills, "active", "x"),
           yield* write(roots.media, "archived", "x"),
+          yield* write(roots.mcpDocs, "active", "x"),
         ];
 
         const report = yield* service.runNow;
 
-        for (const dir of [deletedSpills, deletedMedia, unknownSpills]) {
+        for (const dir of [deletedSpills, deletedMedia, deletedMcpDocs, unknownSpills]) {
           expect(yield* fs.exists(dir)).toBe(false);
         }
         for (const dir of kept) expect(yield* fs.exists(dir)).toBe(true);
-        expect(report.codeModeSpills).toEqual({ bytes: 12, threads: 2, files: 3 });
-        expect(report.bytesFreed).toBe(12);
+        expect(report.codeModeSpills).toEqual({ bytes: 15, threads: 2, files: 4 });
+        expect(report.bytesFreed).toBe(15);
         expect((yield* service.runNow).codeModeSpills).toBeUndefined();
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),

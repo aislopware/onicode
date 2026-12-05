@@ -456,7 +456,10 @@ describe.skipIf(CLI === undefined)("directCallDisposition against the real Claud
         const spill = yield* runCli(cli, ({ extra }) => {
           const spills = NodePath.join(extra, "spills");
           NodeFS.mkdirSync(spills);
-          ({ deny } = claudeCodeModeDirectoryRules({ docs: spills, spills, media: spills }, []));
+          ({ deny } = claudeCodeModeDirectoryRules(
+            { docs: spills, spills, media: spills, mcpDocs: spills },
+            [],
+          ));
           return {
             mode: "bypassPermissions",
             settings: { permissions: { deny } },

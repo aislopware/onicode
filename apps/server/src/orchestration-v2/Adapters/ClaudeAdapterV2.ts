@@ -211,6 +211,7 @@ import {
   type ClaudeCodeMode,
   type ClaudeRunCodeCall,
   claudeCodeModeCompactionHooks,
+  claudeCodeModeDirectories,
   claudeCodeModeDirectoryRules,
   claudeRunCodeAnswer,
   claudeRunCodeCanUseTool,
@@ -15636,7 +15637,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           const realPaths = Option.isNone(dirs)
             ? []
-            : yield* Effect.forEach([dirs.value.docs, dirs.value.spills, dirs.value.media], (dir) =>
+            : yield* Effect.forEach(claudeCodeModeDirectories(dirs.value), (dir) =>
                 fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
               );
           const preToolUse: HookCallback = (hookInput, toolUseID) =>

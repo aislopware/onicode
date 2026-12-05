@@ -334,10 +334,12 @@ export function makeAntigravityAcpAdapterFlavor(
       options.host.paths.attachmentsDir,
       // agy reads the schemas of the tools it listed lazily from here.
       ...(profileDirectory === undefined ? [] : [lazySchemasDir(options.path, profileDirectory)]),
-      // Code mode's docs, and this thread's spills and images, which run_code results name.
+      // Code mode's docs, this thread's spills and images, which run_code results name, and the
+      // typings of the user's MCP servers its scripts call.
       codeModeRoots(options.host.paths.stateDir).docs,
       threadDirs.spills,
       threadDirs.media,
+      threadDirs.mcpDocs,
     ];
   };
   // Only a credential that carries code mode gets the index; otherwise the text stays as it was.
