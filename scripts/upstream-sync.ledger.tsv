@@ -6895,3 +6895,4 @@ dd0bf5244c	take	adapted: preserved withoutReferences in liveThoughtLine, added s
 d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in Onicode
 11ca700528	skip	All 13 files are under apps/marketing/, which does not exist in Onicode
 2181403607	take	adapted: preserved Command Code CLI binary description and 0b2d3252aa29b5ad across all 11 web locales while removing retired Grok CLI 402ea76cc48ce536
+7a1afd031f	take	clean take: kept existing caption test table alongside new mediaFragment test table
