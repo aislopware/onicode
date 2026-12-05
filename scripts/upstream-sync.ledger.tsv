@@ -6959,3 +6959,4 @@ ca8fd208f1	take	Omitted absent apps/mobile-nitro/src/features/settings/Scheduled
 3aaa4098f6	take	Preserved .onicode/ssh-launch/test-target/run-onicode.sh and ONICODE_* placeholders in tunnel.ts/launcherTestHarness.ts, and kept both Onicode and upstream launcher tests in tunnel.test.ts.
 4f94f6b3cd	take	Clean port of baseline checkpoint capture on pre-start interruption and rollback guard.
 deec193ddb	take	Clean port of OpenCode 1.x acceptForSession -> once reply mapping.
+2ba59aa6b6	take	Clean port of ACP v1 schema-v1.35.0 bindings with surgical decoded.type === session narrowing in AntigravityProtocol.ts.
