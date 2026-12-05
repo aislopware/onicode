@@ -737,6 +737,17 @@ describe("orchestrator MCP toolkit", () => {
           afterParentlessRead.subagents.find((task) => task.id === queuedFollowup.taskId)
             ?.completionDelivery?.state,
         ).toBe("claimed");
+        const peek = yield* invoke("oni_thread_read", {
+          threadId: delegated.childThreadId,
+          limit: 100,
+          acknowledge: false,
+        });
+        expect(peek.isError).not.toBe(true);
+        const afterPeek = yield* orchestrator.getThreadProjection(parentThreadId);
+        expect(
+          afterPeek.subagents.find((task) => task.id === queuedFollowup.taskId)?.completionDelivery
+            ?.state,
+        ).toBe("claimed");
 
         const read = yield* invoke("oni_thread_read", {
           threadId: delegated.childThreadId,

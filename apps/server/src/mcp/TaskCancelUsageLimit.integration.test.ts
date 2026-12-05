@@ -692,7 +692,7 @@ it.effect("task_status takes the id oni_thread_list shows for a running delegate
   withListedDelegate(({ service, parentThreadId, listedTaskId, scopeOf }) =>
     Effect.gen(function* () {
       const status = yield* service
-        .taskStatus(scopeOf(parentThreadId), NodeId.make(listedTaskId))
+        .taskStatus(scopeOf(parentThreadId), { taskId: NodeId.make(listedTaskId) })
         .pipe(Effect.result);
       assert.isTrue(
         Result.isSuccess(status),
@@ -706,7 +706,9 @@ it.effect("task_status takes the id oni_thread_list shows for a running delegate
 it.effect("task_status from another thread names the thread that owns the task", () =>
   withListedDelegate(({ service, parentThreadId, otherThreadId, taskId, scopeOf }) =>
     Effect.gen(function* () {
-      const failure = yield* service.taskStatus(scopeOf(otherThreadId), taskId).pipe(Effect.flip);
+      const failure = yield* service
+        .taskStatus(scopeOf(otherThreadId), { taskId })
+        .pipe(Effect.flip);
       assert.equal(failure.code, "task_not_found");
       assert.include(failure.message, parentThreadId);
     }),
