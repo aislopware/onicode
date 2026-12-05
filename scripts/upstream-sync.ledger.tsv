@@ -6915,3 +6915,4 @@ fcad47a7ae	take	adapted: preserved USAGE_SCAN_CACHE_VERSION=19 (makeScanCacheWri
 be12c40832	take	adapted: added jsonc-parser/smol-toml keeping tldts@7.6.4 + vp i, mapped oni* tool files replacing duplicate mcp-servers-* keys, applied threadActivity.ts hunk, preserved getLiveThreadRecords/owner:onicode/~/icons/createIcon/public-access, rebranded & re-hashed 17 Onicode web i18n keys across all 11 locales
 81feb25cbe	take	adapted: added \f\v control whitespace while preserving Onicode PARAGRAPH_END and ESCAPE in markdownLinks.ts
 cd001a3d1e	take	adapted: used await using _settings = setup() for Onicode AsyncDisposable setup in FilePreviewPanel.browser.test.tsx
+49eaf3928f	take	fix(server): content search count shows "+" when a file has over 100 matches (#49231)
