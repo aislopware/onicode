@@ -24,9 +24,15 @@ const DRIVEN_PAGE_TOOLS: ReadonlySet<string> = new Set([
   "preview_wait_for",
 ]);
 
-/** Two ways to read and act on one page make an agent mix their element refs. */
-export const isWithheld = (capabilities: ReadonlySet<string>, tool: string) =>
+/** Two ways to read and act on one page make an agent mix their element refs. Varies by thread. */
+const isWithheldForThread = (capabilities: ReadonlySet<string>, tool: string) =>
   capabilities.has("preview-driver") && DRIVEN_PAGE_TOOLS.has(tool);
+
+/** Direct tools a code-mode thread reaches through `run_code` instead. None yet. */
+export const isWithheldForCodeMode = (_capabilities: ReadonlySet<string>, _tool: string) => false;
+
+export const isWithheld = (capabilities: ReadonlySet<string>, tool: string) =>
+  isWithheldForThread(capabilities, tool) || isWithheldForCodeMode(capabilities, tool);
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.

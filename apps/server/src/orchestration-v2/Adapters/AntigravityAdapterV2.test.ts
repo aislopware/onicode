@@ -60,6 +60,7 @@ import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
@@ -591,6 +592,142 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
       assert.isTrue(yield* Deferred.isDone(dispatched));
       assert.deepEqual(calls, ["cancel"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("AntigravityAdapterV2 plugin route", () => {
+  const threadId = ThreadId.make("thread-antigravity-plugin");
+  const startPluginRuntime = Effect.fnUntraced(function* (
+    profileDirectory: string,
+    command: string,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const readiness = yield* McpBridgeReadiness.McpBridgeReadiness;
+    type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+    const spawned: Array<NodeJS.ProcessEnv | undefined> = [];
+    const prompts: Array<string> = [];
+    const inner = {
+      prompt: () =>
+        Effect.sync(() => prompts.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+      cancel: Effect.void,
+    } as unknown as RuntimeService;
+    const flavor = makeAntigravityAcpAdapterFlavor({
+      instanceId: ProviderInstanceId.make("antigravity-plugin-test"),
+      random: undefined as never,
+      fileSystem,
+      path,
+      host: undefined as never,
+      selfInvocation: { command, entrypoint: "/opt/onicode/bin.mjs" },
+      makeRuntime: (input) =>
+        Effect.sync(() => spawned.push(input.processEnvironment)).pipe(Effect.as(inner)),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      profileDirectory,
+      bridgeReadiness: readiness,
+    });
+    const runtime = yield* flavor.makeRuntime({
+      cwd: profileDirectory,
+      mcpServers: [],
+      threadId,
+      onicodeDelivery: "plugin",
+      processEnvironment: { ONICODE_THREAD_ID: threadId },
+    } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+    return { runtime, spawned, prompts, readiness };
+  });
+
+  it.effect("writes Onicode's plugin only when it changes and marks the process it spawns", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const config = path.join(profileDirectory, "config", "plugins", "onicode", "mcp_config.json");
+      const inode = fileSystem.stat(config).pipe(Effect.map((info) => Option.getOrThrow(info.ino)));
+
+      const first = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.deepEqual(
+        JSON.parse(
+          yield* fileSystem.readFileString(
+            path.join(profileDirectory, "config", "plugins", "onicode", "plugin.json"),
+          ),
+        ),
+        { name: "onicode" },
+      );
+      assert.deepEqual(JSON.parse(yield* fileSystem.readFileString(config)), {
+        mcpServers: {
+          onicode: {
+            command: "/opt/onicode/node",
+            args: ["/opt/onicode/bin.mjs", "acp-mcp-bridge"],
+            env: { ELECTRON_RUN_AS_NODE: "1", ONICODE_ACP_MCP_ROUTE: "plugin" },
+            timeoutSeconds: 3900,
+          },
+        },
+      });
+      const environment = first.spawned[0]!;
+      assert.equal(environment.ONICODE_THREAD_ID, threadId);
+      assert.equal(environment.ONICODE_ACP_MCP_PLUGIN, "1");
+      assert.match(environment.ONICODE_ACP_MCP_GENERATION!, /^[0-9a-f-]{36}$/u);
+      const written = yield* inode;
+
+      const second = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.equal(yield* inode, written);
+      assert.notEqual(
+        second.spawned[0]!.ONICODE_ACP_MCP_GENERATION,
+        environment.ONICODE_ACP_MCP_GENERATION,
+      );
+
+      // An app update moves the executable.
+      yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
+      assert.notEqual(yield* inode, written);
+      assert.include(yield* fileSystem.readFileString(config), "/Applications/Onicode.app/node");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
+      ),
+    ),
+  );
+
+  it.effect(
+    "prompts once agy has listed Onicode's tools and fails the turn after 20 s without",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const { runtime, spawned, prompts, readiness } = yield* startPluginRuntime(
+          profileDirectory,
+          "/opt/onicode/node",
+        );
+        const generation = spawned[0]!.ONICODE_ACP_MCP_GENERATION!;
+
+        const waiting = yield* Effect.forkChild(runtime.prompt({ prompt: [] } as never), {
+          startImmediately: true,
+        });
+        yield* TestClock.adjust("19 seconds");
+        // A replaced process's listing does not count.
+        yield* readiness.markListed(threadId, "generation-of-another-process");
+        yield* TestClock.adjust("1 second");
+        const failure = yield* Fiber.join(waiting).pipe(Effect.flip);
+        assert.deepInclude(failure, {
+          _tag: "AcpTransportError",
+          detail: "Antigravity did not load Onicode's tools within 20 s.",
+        });
+        assert.deepEqual(prompts, []);
+
+        yield* readiness.markListed(threadId, generation);
+        assert.deepEqual(yield* runtime.prompt({ prompt: [] } as never), {
+          stopReason: "end_turn",
+        });
+        assert.deepEqual(yield* runtime.prompt({ prompt: [] } as never), {
+          stopReason: "end_turn",
+        });
+        assert.deepEqual(prompts, ["prompt", "prompt"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
+        ),
+      ),
   );
 });
 

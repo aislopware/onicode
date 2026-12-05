@@ -33,6 +33,7 @@ import {
   type AcpRuntimePolicy,
 } from "@onicode/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
+import { ONICODE_PLUGIN_SERVER_NAME } from "@onicode/provider-core/server/mcpSession";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
 import {
   ONICODE_MCP_TOOL_NAMES,
@@ -41,6 +42,7 @@ import {
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -97,6 +99,12 @@ export const antigravityAcceptsUnadvertisedHttpMcp = (
 ) => {
   const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
   return parsed !== undefined && compareVersions(parsed, UNADVERTISED_HTTP_MCP_RELEASE) >= 0;
+};
+
+/** Whether this release serves Onicode's tools from a profile plugin; an unknown version does not. */
+export const antigravityServesPluginMcp = (version: string | null) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, PLUGIN_MCP_RELEASE) >= 0;
 };
 
 /** Whether a runtime that reported its version serves Onicode, not only allowlisted editors. */
@@ -220,7 +228,10 @@ export function antigravitySessionMode(
 const ANTIGRAVITY_ONI_MCP_TITLE = /^Run mcp_onicode_(?:onicode_)?(?<tool>[A-Za-z0-9_]+)\??$/;
 
 /** Onicode's server as agy names it: the session route's entry, or the plugin's `<plugin>_<server>`. */
-const ONICODE_AGY_SERVER_NAMES: ReadonlySet<string> = new Set(["onicode", "onicode_onicode"]);
+const ONICODE_AGY_SERVER_NAMES: ReadonlySet<string> = new Set([
+  "onicode",
+  ONICODE_PLUGIN_SERVER_NAME,
+]);
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.

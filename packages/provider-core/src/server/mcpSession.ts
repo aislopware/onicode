@@ -14,6 +14,13 @@ import type * as Effect from "effect/Effect";
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "oni-tool-exposure";
 
+/** Sent by agy's plugin bridge, whose process spawned as one generation lists the stable tool list. */
+export const MCP_BRIDGE_HEADER = "oni-mcp-bridge";
+export const MCP_BRIDGE_GENERATION_HEADER = "oni-mcp-bridge-generation";
+export const AGY_PLUGIN_BRIDGE = "agy-plugin";
+/** agy names a plugin's server `<plugin>_<server>`; Onicode's plugin and server are both `onicode`. */
+export const ONICODE_PLUGIN_SERVER_NAME = "onicode_onicode";
+
 /** A stdio MCP server the provider launches itself, beside Onicode's HTTP one. */
 export interface McpStdioServer {
   readonly command: string;

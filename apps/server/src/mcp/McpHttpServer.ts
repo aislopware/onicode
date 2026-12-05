@@ -60,6 +60,9 @@ import {
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import {
+  AGY_PLUGIN_BRIDGE,
+  MCP_BRIDGE_GENERATION_HEADER,
+  MCP_BRIDGE_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@onicode/provider-core/server/mcpSession";
@@ -79,6 +82,7 @@ import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
+import * as McpBridgeReadiness from "./McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
@@ -231,6 +235,23 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
 
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 
+const isSuccessStatus = (status: number) => status >= 200 && status < 300;
+
+/** A `tools/list` request from agy's plugin bridge, whose answer means that process has the tools. */
+const bridgeListing = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  scope: McpInvocationContext.McpInvocationScope,
+) {
+  const generation = request.headers[MCP_BRIDGE_GENERATION_HEADER];
+  if (scope.toolList !== "stable" || scope.thread === undefined || !generation) return undefined;
+  const message = yield* Effect.orElseSucceed(request.json, () => undefined);
+  return Predicate.isReadonlyObject(message) &&
+    message.method === "tools/list" &&
+    Predicate.hasProperty(message, "id")
+    ? { threadId: scope.thread.threadId, generation }
+    : undefined;
+});
+
 const decodeModeLimit = Schema.decodeUnknownOption(
   Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
 );
@@ -321,6 +342,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const readiness = yield* Effect.serviceOption(McpBridgeReadiness.McpBridgeReadiness);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -427,6 +449,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined ? undefined : yield* forgeOf(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const stableList =
+      limited.thread !== undefined && request.headers[MCP_BRIDGE_HEADER] === AGY_PLUGIN_BRIDGE;
     return {
       ...limited,
       linkedEnvironments,
@@ -435,6 +459,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(publicRequest ? { publicRequest } : {}),
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
+      ...(stableList ? { toolList: "stable" as const } : {}),
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
@@ -446,7 +471,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
-    return yield* httpEffect.pipe(
+    const listing = yield* bridgeListing(request, admitted);
+    const response = yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
@@ -460,6 +486,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             ),
       ),
     );
+    // Here, not in McpServer middleware, which runs once per tool on a list request.
+    if (listing !== undefined && Option.isSome(readiness) && isSuccessStatus(response.status)) {
+      yield* readiness.value.markListed(listing.threadId, listing.generation);
+    }
+    return response;
   }) satisfies McpAuthMiddleware;
 }).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));
 
@@ -1601,10 +1632,9 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 });
 
 /**
- * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
- * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
- * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
- * No session lists a tool `McpToolExposure.isWithheld` from it.
+ * A session sending `MCP_TOOL_EXPOSURE_HEADER` lists only its core set (plus tools loaded in
+ * `deferred` mode); others list all but `tool_search`/`tool_call`. A tool `isWithheld` from a
+ * session is not listed, except on a stable list, where `layerScopeGate` refuses it at call.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
@@ -1613,8 +1643,11 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      if (Option.isSome(scope) && McpToolExposure.isWithheld(scope.value.capabilities, target)) {
-        return false;
+      const stable = Option.isSome(scope) && scope.value.toolList === "stable";
+      const withheld = stable ? McpToolExposure.isWithheldForCodeMode : McpToolExposure.isWithheld;
+      if (Option.isSome(scope) && withheld(scope.value.capabilities, target)) return false;
+      if (stable) {
+        return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
@@ -1627,11 +1660,60 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
+const notAvailableHere = (tool: string) =>
+  new McpSchema.InvalidParams({ message: `${tool} is not available in this thread.` });
+
+/**
+ * Refuses a call the thread may not make, whatever it listed: a withheld tool can still be named,
+ * and a stable list shows every thread the tools only some threads may call.
+ */
+const layerScopeGate = McpServer.middleware(
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    // Toolkits register after this layer is built, so the index follows the registered count.
+    let annotationsByTool = new Map<string, Context.Context<never>>();
+    let indexed = 0;
+    const annotationsOf = (tool: string) => {
+      if (indexed !== server.tools.length) {
+        annotationsByTool = new Map(
+          server.tools.map(({ tool: registered, annotations }) => [registered.name, annotations]),
+        );
+        indexed = server.tools.length;
+      }
+      return annotationsByTool.get(tool);
+    };
+    // Untraced: the tool call's own span covers it.
+    return Effect.fnUntraced(function* (
+      effect: Effect.Effect<McpServer.MiddlewareSuccess, McpSchema.McpErrorBase>,
+      { method, target }: McpServer.MiddlewareOptions,
+    ) {
+      if (method !== "tools/call") return yield* effect;
+      const scope = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      );
+      if (scope === undefined) return yield* effect;
+      if (McpToolExposure.isWithheld(scope.capabilities, target)) {
+        return yield* notAvailableHere(target);
+      }
+      const annotations = scope.toolList === "stable" ? annotationsOf(target) : undefined;
+      if (annotations !== undefined) {
+        const enabled = yield* Effect.sync(() => isToolRegistrationEnabled(annotations)).pipe(
+          Effect.provideService(McpInvocationContext.ScopeGateStrict, true),
+        );
+        if (!enabled) return yield* notAvailableHere(target);
+      }
+      return yield* effect;
+    });
+  }),
+  { global: true },
+);
+
 /** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
 export const layerToolSearch = Layer.mergeAll(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,
+  layerScopeGate,
 ).pipe(Layer.provide(layerToolExposure));
 
 /**

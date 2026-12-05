@@ -1940,6 +1940,11 @@ describe("extractMcpToolCallIdentity", () => {
       "Running delegate_task",
       "Run mcp_onicode_delegate_task",
       "Run mcp_onicode_delegate_task?",
+      // agy names the server from Onicode's profile plugin `onicode_onicode`.
+      "Run mcp_onicode_onicode_delegate_task?",
+      "mcp__onicode_onicode__delegate_task",
+      "delegate_task_onicode_onicode",
+      "delegate_task (onicode_onicode MCP Server)",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -2191,6 +2196,19 @@ describe("extractMcpToolCallIdentity", () => {
       server: "onicode",
       tool: "oni_thread_send",
     });
+    // Onicode's profile plugin server, not a foreign one.
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "plugin-meta-1",
+          kind: "other",
+          title: "unrelated display title",
+          status: "pending",
+          _meta: { toolName: "mcp__onicode_onicode__delegate_task", serverId: "onicode_onicode" },
+        }),
+      ),
+    ).toEqual({ server: "onicode", tool: "delegate_task" });
   });
 
   it.each([
@@ -2315,6 +2333,22 @@ describe("extractMcpToolCallIdentity", () => {
       tool: "html_render",
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-mcp-proxy-2",
+          kind: "execute",
+          title: "MCP Tool tool_call",
+          status: "completed",
+          rawInput: {
+            ServerName: "onicode_onicode",
+            ToolName: "tool_call",
+            Arguments: { name: "oni_thread_read", arguments: { threadId: "thread-1" } },
+          },
+        }),
+      ),
+    ).toEqual({ server: "onicode", tool: "oni_thread_read", input: { threadId: "thread-1" } });
   });
 });
 

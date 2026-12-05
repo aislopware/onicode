@@ -47,6 +47,8 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
@@ -65,6 +67,7 @@ import {
 import {
   antigravityModelOptions,
   antigravityServesOnicode,
+  antigravityServesPluginMcp,
   antigravitySessionMode,
   antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
@@ -72,6 +75,7 @@ import {
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
+import type { AcpOnicodeDelivery } from "@onicode/provider-acp/server/adapter";
 import { readNativeProcessTable } from "@onicode/provider-core/server/processDescendants";
 import type { ServerProviderDraft } from "@onicode/provider-core/server/snapshotProbe";
 import {
@@ -184,7 +188,9 @@ export type AntigravityDriverEnv =
   | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
   | IdAllocator.IdAllocatorV2
+  | McpBridgeReadiness.McpBridgeReadiness
   | McpProviderSessions.McpProviderSessions
+  | McpSessionRegistry.McpSessionRegistry
   | ModelCatalog.ModelCatalog
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers
@@ -229,6 +235,9 @@ export const AntigravityDriver: ProviderDriver<
     const pushTarget = yield* PullRequestPushTarget.PullRequestPushTarget;
     const gitCore = yield* GitVcsDriver.GitVcsDriver;
     const codeModeGrants = yield* CodeModeGrants.CodeModeGrants;
+    const bridgeReadiness = yield* McpBridgeReadiness.McpBridgeReadiness;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -982,6 +991,17 @@ export const AntigravityDriver: ProviderDriver<
     onProfilePrepared = ensureTokenWatch();
     yield* ensureTokenWatch();
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    // A launcher with no version of its own keeps the session route. Resolving takes the managed
+    // runtime's lock, so a spawn and the reads around it share one answer.
+    const onicodeDelivery = yield* installation
+      .resolve(settings.binaryPath, processEnvironment)
+      .pipe(
+        Effect.map((executable): AcpOnicodeDelivery =>
+          antigravityServesPluginMcp(executable.version) ? "plugin" : "session",
+        ),
+        Effect.orElseSucceed((): AcpOnicodeDelivery => "session"),
+        Effect.cachedWithTTL("30 seconds"),
+      );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -998,6 +1018,10 @@ export const AntigravityDriver: ProviderDriver<
       pushTarget,
       gitCore,
       codeModeGrants,
+      onicodeDelivery,
+      bridgeReadiness,
+      mcpSessions,
+      revokeProviderSession: mcpSessionRegistry.revokeProviderSession,
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

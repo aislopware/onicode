@@ -5,6 +5,8 @@ import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -44,6 +46,12 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(CodeModeGrants.layer),
+  Layer.provideMerge(McpBridgeReadiness.layer),
+  Layer.provideMerge(
+    Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+      revokeProviderSession: () => Effect.void,
+    }),
+  ),
   Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
   Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
 );

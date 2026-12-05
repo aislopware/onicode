@@ -627,6 +627,10 @@
       "types": "./src/mcpResponsePayloads.ts",
       "import": "./src/mcpResponsePayloads.ts"
     },
+    "./mcpSse": {
+      "types": "./src/mcpSse.ts",
+      "import": "./src/mcpSse.ts"
+    },
     "./PtyAdapter": {
       "types": "./src/PtyAdapter.ts",
       "import": "./src/PtyAdapter.ts"

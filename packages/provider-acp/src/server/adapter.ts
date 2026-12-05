@@ -275,7 +275,11 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
   "compaction_summary_chunk",
 ]);
 
+/** How Onicode's own MCP server reaches the agent: in the session's server list, or a profile plugin. */
+export type AcpOnicodeDelivery = "session" | "plugin";
+
 export interface AcpAdapterV2RuntimeInput {
+  readonly threadId: ThreadId;
   readonly cwd: string;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly extraRoots?: ReadonlyArray<string>;
@@ -283,6 +287,10 @@ export interface AcpAdapterV2RuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  /** The MCP credential `processEnvironment` carries, and what it may reach. */
+  readonly mcpProviderSessionId?: string;
+  readonly mcpCapabilities?: ReadonlySet<string>;
+  readonly onicodeDelivery?: AcpOnicodeDelivery;
   readonly resumeSessionId?: string;
   readonly onSessionResume?: Effect.Effect<void>;
   readonly interruptPromptOnCancel?: boolean;
@@ -582,6 +590,11 @@ export interface AcpAdapterV2Flavor {
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
    */
   readonly deferMcpTools?: boolean | "proxy";
+  /**
+   * Read once per runtime spawn. `"plugin"`: the agent loads Onicode's server from its own profile,
+   * so the session lists no `onicode` and `deferMcpTools` does not apply.
+   */
+  readonly onicodeDelivery?: Effect.Effect<AcpOnicodeDelivery>;
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
@@ -1317,6 +1330,9 @@ interface AcpMcpContext {
   readonly authorization?: string;
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
+  readonly onicodeDelivery: AcpOnicodeDelivery;
+  readonly mcpProviderSessionId?: string;
+  readonly mcpCapabilities?: ReadonlySet<string>;
 }
 
 function mcpToolExposureMode(
@@ -1396,9 +1412,10 @@ export function acpMcpContext(
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
+  onicodeDelivery: AcpOnicodeDelivery = "session",
 ): AcpMcpContext {
   if (session === undefined) {
-    return { servers: [], acpServers: [], httpServers: [] };
+    return { servers: [], acpServers: [], httpServers: [], onicodeDelivery };
   }
   // The agent uses one of the three lists whole, so the stdio servers go in each.
   const stdioServers: ReadonlyArray<EffectAcpSchema.McpServer> = McpProviderSession.stdioMcpServers(
@@ -1409,7 +1426,9 @@ export function acpMcpContext(
     args: [...server.args],
     env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
   }));
-  const exposure = mcpToolExposureMode(deferMcpTools);
+  const plugin = onicodeDelivery === "plugin";
+  // The plugin route lists every tool to every thread and enforces scope at call time.
+  const exposure = plugin ? undefined : mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   // Both lists carry them: an agent that takes Onicode's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
@@ -1443,47 +1462,49 @@ export function acpMcpContext(
     })),
   ];
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
+  // On the plugin route the agent starts Onicode's server from its profile, never from the session.
+  const onicodeStdio: ReadonlyArray<EffectAcpSchema.McpServer> = plugin
+    ? []
+    : [
+        {
+          name: "onicode",
+          command: self.command,
+          args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+          env: [
+            { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+            { name: "ONICODE_ACP_MCP_ENDPOINT", value: session.endpoint },
+            { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+            ...(bridgeToolExposure === undefined
+              ? []
+              : [{ name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
+          ],
+        },
+      ];
+  const onicodeAcp: ReadonlyArray<EffectAcpSchema.McpServer> = plugin
+    ? []
+    : [{ type: "acp", name: "onicode", serverId: "onicode" }];
+  const onicodeHttp: ReadonlyArray<EffectAcpSchema.McpServer> = plugin
+    ? []
+    : [
+        {
+          type: "http",
+          name: "onicode",
+          url: session.endpoint,
+          headers: [
+            { name: "Authorization", value: session.authorizationHeader },
+            ...(exposure === undefined
+              ? []
+              : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
+          ],
+        },
+      ];
   return {
-    servers: [
-      {
-        name: "onicode",
-        command: self.command,
-        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
-        env: [
-          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-          { name: "ONICODE_ACP_MCP_ENDPOINT", value: session.endpoint },
-          { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-          ...(bridgeToolExposure === undefined
-            ? []
-            : [{ name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
-        ],
-      },
-      ...bridgedUserServers,
-      ...stdioServers,
-    ],
-    acpServers: [
-      { type: "acp", name: "onicode", serverId: "onicode" },
-      ...bridgedUserServers,
-      ...stdioServers,
-    ],
-    httpServers:
-      mcpOverHttp === true
-        ? [
-            {
-              type: "http",
-              name: "onicode",
-              url: session.endpoint,
-              headers: [
-                { name: "Authorization", value: session.authorizationHeader },
-                ...(exposure === undefined
-                  ? []
-                  : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
-              ],
-            },
-            ...userServers,
-            ...stdioServers,
-          ]
-        : [],
+    servers: [...onicodeStdio, ...bridgedUserServers, ...stdioServers],
+    acpServers: [...onicodeAcp, ...bridgedUserServers, ...stdioServers],
+    httpServers: mcpOverHttp === true ? [...onicodeHttp, ...userServers, ...stdioServers] : [],
+    onicodeDelivery,
+    mcpProviderSessionId: session.providerSessionId,
+    ...(session.capabilities === undefined ? {} : { mcpCapabilities: session.capabilities }),
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
@@ -2935,8 +2956,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     yield* Effect.serviceOption(CodeModeGrants.CodeModeGrants),
   );
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
+  // agy's profile plugin server is Onicode's own too, never a user server.
   const ownMcpServerNames = (threadId: ThreadId) =>
-    Effect.map(mcpSessions.read(threadId), McpProviderSession.ownMcpServerNames);
+    Effect.map(mcpSessions.read(threadId), (session) => [
+      ...McpProviderSession.ownMcpServerNames(session),
+      McpProviderSession.ONICODE_PLUGIN_SERVER_NAME,
+    ]);
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -2970,6 +2995,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
         )
       : Effect.gen(function* () {
+          const onicodeDelivery =
+            flavor.onicodeDelivery === undefined ? "session" : yield* flavor.onicodeDelivery;
           yield* mcpSessions.captureToolResults(threadId);
           const read = yield* mcpSessions.read(threadId);
           const session =
@@ -2985,6 +3012,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,
+            onicodeDelivery,
           );
         });
   const driver = flavor.driver;
@@ -3241,6 +3269,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return created;
         };
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
+        // What the live runtime was spawned with; prompts follow it, not a later read.
+        let runtimeOnicodeDelivery: AcpOnicodeDelivery = "session";
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
@@ -4164,7 +4194,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
+          runtimeOnicodeDelivery = mcpContext.onicodeDelivery;
           return {
+            threadId: input.threadId,
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
             ...(input.runtimePolicy.workspace === undefined
@@ -4176,6 +4208,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
+            ...(mcpContext.mcpProviderSessionId === undefined
+              ? {}
+              : { mcpProviderSessionId: mcpContext.mcpProviderSessionId }),
+            ...(mcpContext.mcpCapabilities === undefined
+              ? {}
+              : { mcpCapabilities: mcpContext.mcpCapabilities }),
+            onicodeDelivery: mcpContext.onicodeDelivery,
             ...(resumeSessionId === undefined
               ? {}
               : {
@@ -11865,7 +11904,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
+          const toolExposure =
+            runtimeOnicodeDelivery === "plugin"
+              ? undefined
+              : mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,

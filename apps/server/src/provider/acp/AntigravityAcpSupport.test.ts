@@ -23,6 +23,7 @@ import {
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
   antigravityServesOnicode,
+  antigravityServesPluginMcp,
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
@@ -77,6 +78,20 @@ describe("antigravityServesOnicode", () => {
     ["custom", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesOnicode(version)).toBe(serves);
+  });
+});
+
+describe("antigravityServesPluginMcp", () => {
+  // An external launcher reports no version and keeps the session route.
+  it.each([
+    [null, false],
+    ["custom", false],
+    ["1.5.24", false],
+    ["1.5.25", true],
+    ["agy_acp_server_1.5.25", true],
+    ["1.6.0", true],
+  ] as const)("%s → %s", (version, serves) => {
+    expect(antigravityServesPluginMcp(version)).toBe(serves);
   });
 });
 

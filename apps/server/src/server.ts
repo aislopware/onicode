@@ -107,6 +107,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as McpBridgeReadiness from "./mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
@@ -866,6 +867,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
       CodeModeGrants.layer,
+      // Drivers wait on it and the /mcp auth middleware above hydration marks it.
+      McpBridgeReadiness.layer,
       // Drivers read push targets and hooks below hydration; GitManager is built above it.
       PullRequestPushTarget.layer.pipe(
         Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),

@@ -65,6 +65,10 @@ if (
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
+  } else if (process.argv[2] === "acp-mcp-bridge") {
+    // ACP agents keep one per session for hours; the CLI graph would multiply its memory.
+    const { runAcpMcpBridgeCli } = await import("./mcp/acpMcpBridgeFast.ts");
+    await runAcpMcpBridgeCli();
   } else if (process.argv[2] === "__process-launcher") {
     // Single executables host the launcher here; other builds start process-launcher.mjs directly.
     const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
