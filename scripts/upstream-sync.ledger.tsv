@@ -6858,3 +6858,4 @@ c16c547bfa	take	clean take
 5851765add	take	preserve reviewDraftStorage, recordEntries guard, and Onicode store tests
 8182e5301c	take	adapt diagonal-hover-keeps-popups.e2e.ts for Electron desktop (keep hover card glide + try/finally pointer reset; omit browser-only fallback submenu covered by contextMenuFallback.keyboard.browser.test.ts)
 a6a6e3ce70	take	use viewedImagePreviewPath in ClaudeAdapterV2 and provider-acp preserving Antigravity toolCall.data.imagePath at both read and default branches
+15bea890fe	take	rewrite refs/onicode/test/ordinal/{1,2} in CheckpointDiffQuery.test.ts
