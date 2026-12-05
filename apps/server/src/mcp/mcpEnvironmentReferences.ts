@@ -9,7 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { readLoginShellVariables } from "../os-jank.ts";
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
-const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+export const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
   server.transport.type === "stdio"
@@ -27,7 +27,7 @@ const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
       ];
 
 /** The environment variables the servers name, each once. */
-function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
+export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
   const names = new Set<string>();
   for (const server of servers) {
     for (const value of serverValues(server)) {
@@ -41,7 +41,7 @@ function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
  * The servers with each reference replaced by its variable's value. A server naming a variable
  * that isn't set, with no default, is left out: it would start without its credential.
  */
-function expandEnvironmentReferences(
+export function expandEnvironmentReferences(
   servers: ReadonlyArray<ResolvedMcpServer>,
   lookup: (name: string) => string | undefined,
 ): {

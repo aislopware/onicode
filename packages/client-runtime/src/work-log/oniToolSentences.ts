@@ -797,20 +797,6 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
-    "List\nListing\nListed\nMCP servers",
-    {
-      detail: ({ status }: { status: string }) =>
-        msg`${select({ status }, { inProgress: "Listing MCP servers", completed: "Listed MCP servers", failed: "Failed to list MCP servers", declined: "Declined to list MCP servers", stopped: "Stopped listing MCP servers", other: "Listing MCP servers" })}`,
-    },
-  ],
-  [
-    "Update\nUpdating\nUpdated\nan MCP server",
-    {
-      detail: ({ status }: { status: string }) =>
-        msg`${select({ status }, { inProgress: "Updating an MCP server", completed: "Updated an MCP server", failed: "Failed to update an MCP server", declined: "Declined to update an MCP server", stopped: "Stopped updating an MCP server", other: "Updating an MCP server" })}`,
-    },
-  ],
-  [
     "Read\nReading\nRead\nthemes",
     {
       detail: ({ status }: { status: string }) =>
@@ -836,6 +822,57 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     {
       detail: ({ status }: { status: string }) =>
         msg`${select({ status }, { inProgress: "Importing a thread from another environment", completed: "Imported a thread from another environment", failed: "Failed to import a thread from another environment", declined: "Declined to import a thread from another environment", stopped: "Stopped importing a thread from another environment", other: "Importing a thread from another environment" })}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\nMCP servers",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing MCP servers",
+            completed: "Listed MCP servers",
+            failed: "Failed to list MCP servers",
+            declined: "Declined to list MCP servers",
+            stopped: "Stopped listing MCP servers",
+            other: "Listing MCP servers",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Set up\nSetting up\nSet up\nan MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Setting up an MCP server",
+            completed: "Set up an MCP server",
+            failed: "Failed to set up an MCP server",
+            declined: "Declined to set up an MCP server",
+            stopped: "Stopped setting up an MCP server",
+            other: "Setting up an MCP server",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Remove\nRemoving\nRemoved\nan MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing an MCP server",
+            completed: "Removed an MCP server",
+            failed: "Failed to remove an MCP server",
+            declined: "Declined to remove an MCP server",
+            stopped: "Stopped removing an MCP server",
+            other: "Removing an MCP server",
+          },
+        )}`,
     },
   ],
   [
