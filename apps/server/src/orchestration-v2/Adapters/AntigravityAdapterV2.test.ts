@@ -60,6 +60,7 @@ import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
@@ -591,6 +592,204 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
       assert.isTrue(yield* Deferred.isDone(dispatched));
       assert.deepEqual(calls, ["cancel"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("AntigravityAdapterV2 plugin route", () => {
+  const threadId = ThreadId.make("thread-antigravity-plugin");
+  const startPluginRuntime = Effect.fnUntraced(function* (
+    profileDirectory: string,
+    command: string,
+    credential?: {
+      readonly mcpProviderSessionId: string;
+      readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
+      readonly revoked: Array<string>;
+    },
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const readiness = yield* McpBridgeReadiness.McpBridgeReadiness;
+    type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+    const spawned: Array<NodeJS.ProcessEnv | undefined> = [];
+    const prompts: Array<string> = [];
+    const inner = {
+      prompt: () =>
+        Effect.sync(() => prompts.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+      cancel: Effect.void,
+    } as unknown as RuntimeService;
+    const flavor = makeAntigravityAcpAdapterFlavor({
+      instanceId: ProviderInstanceId.make("antigravity-plugin-test"),
+      random: undefined as never,
+      fileSystem,
+      path,
+      host: undefined as never,
+      selfInvocation: { command, entrypoint: "/opt/onicode/bin.mjs" },
+      makeRuntime: (input) =>
+        Effect.sync(() => spawned.push(input.processEnvironment)).pipe(Effect.as(inner)),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      profileDirectory,
+      bridgeReadiness: readiness,
+      ...(credential === undefined
+        ? {}
+        : {
+            mcpSessions: credential.mcpSessions,
+            revokeProviderSession: (id: string) =>
+              Effect.sync(() => void credential.revoked.push(id)),
+          }),
+    });
+    const runtime = yield* flavor.makeRuntime({
+      cwd: profileDirectory,
+      mcpServers: [],
+      threadId,
+      onicodeDelivery: "plugin",
+      processEnvironment: { ONICODE_THREAD_ID: threadId },
+      ...(credential === undefined
+        ? {}
+        : { mcpProviderSessionId: credential.mcpProviderSessionId }),
+    } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+    return { runtime, spawned, prompts, readiness };
+  });
+
+  it.effect("writes Onicode's plugin only when it changes and marks the process it spawns", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const config = path.join(profileDirectory, "config", "plugins", "onicode", "mcp_config.json");
+      const inode = fileSystem.stat(config).pipe(Effect.map((info) => Option.getOrThrow(info.ino)));
+
+      const first = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.deepEqual(
+        JSON.parse(
+          yield* fileSystem.readFileString(
+            path.join(profileDirectory, "config", "plugins", "onicode", "plugin.json"),
+          ),
+        ),
+        { name: "onicode" },
+      );
+      assert.deepEqual(JSON.parse(yield* fileSystem.readFileString(config)), {
+        mcpServers: {
+          onicode: {
+            command: "/opt/onicode/node",
+            args: ["/opt/onicode/bin.mjs", "acp-mcp-bridge"],
+            env: { ELECTRON_RUN_AS_NODE: "1", ONICODE_ACP_MCP_ROUTE: "plugin" },
+            timeoutSeconds: 3900,
+          },
+        },
+      });
+      const environment = first.spawned[0]!;
+      assert.equal(environment.ONICODE_THREAD_ID, threadId);
+      assert.equal(environment.ONICODE_ACP_MCP_PLUGIN, "1");
+      assert.match(environment.ONICODE_ACP_MCP_GENERATION!, /^[0-9a-f-]{36}$/u);
+      const written = yield* inode;
+
+      const second = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.equal(yield* inode, written);
+      assert.notEqual(
+        second.spawned[0]!.ONICODE_ACP_MCP_GENERATION,
+        environment.ONICODE_ACP_MCP_GENERATION,
+      );
+
+      // An app update moves the executable.
+      yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
+      assert.notEqual(yield* inode, written);
+      assert.include(yield* fileSystem.readFileString(config), "/Applications/Onicode.app/node");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
+      ),
+    ),
+  );
+
+  it.effect(
+    "prompts once agy has listed Onicode's tools and fails the turn after 20 s without",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const { runtime, spawned, prompts, readiness } = yield* startPluginRuntime(
+          profileDirectory,
+          "/opt/onicode/node",
+        );
+        const generation = spawned[0]!.ONICODE_ACP_MCP_GENERATION!;
+
+        const waiting = yield* Effect.forkChild(runtime.prompt({ prompt: [] } as never), {
+          startImmediately: true,
+        });
+        yield* TestClock.adjust("19 seconds");
+        // A replaced process's listing does not count.
+        yield* readiness.markListed(threadId, "generation-of-another-process");
+        yield* TestClock.adjust("1 second");
+        const failure = yield* Fiber.join(waiting).pipe(Effect.flip);
+        assert.deepInclude(failure, {
+          _tag: "AcpTransportError",
+          detail: "Antigravity did not load Onicode's tools within 20 s.",
+        });
+        assert.deepEqual(prompts, []);
+
+        yield* readiness.markListed(threadId, generation);
+        assert.deepEqual(yield* runtime.prompt({ prompt: [] } as never), {
+          stopReason: "end_turn",
+        });
+        assert.deepEqual(yield* runtime.prompt({ prompt: [] } as never), {
+          stopReason: "end_turn",
+        });
+        assert.deepEqual(prompts, ["prompt", "prompt"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
+        ),
+      ),
+  );
+  it.effect("revokes a replaced credential once the restarted process lists its tools", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const revoked: Array<string> = [];
+      const start = (mcpProviderSessionId: string) =>
+        startPluginRuntime(profileDirectory, "/opt/onicode/node", {
+          mcpProviderSessionId,
+          mcpSessions,
+          revoked,
+        });
+      const listedPrompt = Effect.fnUntraced(function* (
+        started: Effect.Success<ReturnType<typeof start>>,
+      ) {
+        yield* started.readiness.markListed(
+          threadId,
+          started.spawned[0]!.ONICODE_ACP_MCP_GENERATION!,
+        );
+        yield* started.runtime.prompt({ prompt: [] } as never);
+      });
+
+      yield* listedPrompt(yield* start("credential-a"));
+      assert.equal(yield* mcpSessions.pinnedCredential(threadId), "credential-a");
+      assert.deepEqual(revoked, []);
+
+      // A re-issue leaves credential-a to the live process until the next one lists.
+      yield* mcpSessions.deferRevocation(threadId, "credential-a", Number.MAX_SAFE_INTEGER);
+      const restarted = yield* start("credential-b");
+      assert.equal(yield* mcpSessions.pinnedCredential(threadId), "credential-b");
+      assert.deepEqual(revoked, []);
+      assert.equal(yield* mcpSessions.rotationState(threadId), "rotate");
+      yield* listedPrompt(restarted);
+      assert.deepEqual(revoked, ["credential-a"]);
+      assert.equal(yield* mcpSessions.rotationState(threadId), "none");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          McpBridgeReadiness.layer,
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
   );
 });
 
@@ -2023,6 +2222,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     /** The first prompt waits here after its initial updates, before its last reply. */
     readonly afterInitialToolCalls?: Effect.Effect<void>;
     readonly isRuntimeOutdated?: AntigravityAdapterV2Options["isRuntimeOutdated"];
+    readonly credentialRotation?: Parameters<
+      typeof makeAcpAdapterV2
+    >[0]["flavor"]["credentialRotation"];
     readonly promptCapabilities?: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
     /** The host offers no continuation runs, so post-settle wakes are off. */
     readonly withoutContinuation?: boolean;
@@ -2243,6 +2445,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           instanceId,
           flavor: {
             ...baseFlavor,
+            ...(options?.credentialRotation === undefined
+              ? {}
+              : { credentialRotation: options.credentialRotation }),
             ...(options?.hasPendingReply === undefined
               ? {}
               : { hasPendingReply: () => options.hasPendingReply!() }),
@@ -2338,7 +2543,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     runtimePolicy,
   });
   const now = yield* DateTime.now;
-  const startTurn = (ordinal: number, continuation: boolean) =>
+  /** `"server"` is a wake Onicode sends, such as a delegated task's report. */
+  const startTurn = (ordinal: number, continuation: boolean | "server") =>
     session.startTurn({
       appThread: {
         createdBy: "user",
@@ -2371,9 +2577,11 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       rootNodeId: NodeId.make(`node-antigravity-wake-${ordinal}`),
       providerThread,
       message: {
-        ...(continuation
-          ? { createdBy: "agent" as const, creationSource: "provider" as const }
-          : { createdBy: "user" as const, creationSource: "web" as const }),
+        ...(continuation === "server"
+          ? { createdBy: "agent" as const, creationSource: "server" as const }
+          : continuation
+            ? { createdBy: "agent" as const, creationSource: "provider" as const }
+            : { createdBy: "user" as const, creationSource: "web" as const }),
         messageId: MessageId.make(`message-antigravity-wake-${ordinal}`),
         text: "chart the throughput",
         attachments: [],
@@ -6109,6 +6317,82 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "moves to a re-issued credential on an idle runtime, a wake turn included, and at once when expired",
+    () =>
+      Effect.gen(function* () {
+        const rotation = yield* Ref.make<McpProviderSessions.CredentialRotationState>("none");
+        const busy = yield* Ref.make(false);
+        const { startTurn, throughTerminal, spawnedRuntimes, releaseSteer } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            initialToolCalls: [],
+            credentialRotation: { state: () => Ref.get(rotation), busy: () => Ref.get(busy) },
+          });
+        yield* releaseSteer;
+        yield* startTurn(1, false);
+        yield* throughTerminal;
+
+        yield* Ref.set(rotation, "rotate");
+        yield* Ref.set(busy, true);
+        yield* startTurn(2, false);
+        yield* throughTerminal;
+        assert.lengthOf(spawnedRuntimes, 1);
+
+        yield* Ref.set(busy, false);
+        yield* startTurn(3, false);
+        yield* throughTerminal;
+        assert.lengthOf(spawnedRuntimes, 2);
+        assert.equal(spawnedRuntimes[1]?.resumeSessionId, "mock-session-1");
+
+        yield* startTurn(4, "server");
+        yield* throughTerminal;
+        assert.lengthOf(spawnedRuntimes, 3);
+
+        yield* Ref.set(rotation, "expired");
+        yield* Ref.set(busy, true);
+        yield* startTurn(5, false);
+        yield* throughTerminal;
+        assert.lengthOf(spawnedRuntimes, 4);
+
+        yield* Ref.set(rotation, "none");
+        yield* startTurn(6, false);
+        yield* throughTerminal;
+        assert.lengthOf(spawnedRuntimes, 4);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("leaves a runtime whose released command still runs alone, until expired", () =>
+    Effect.gen(function* () {
+      const rotation = yield* Ref.make<McpProviderSessions.CredentialRotationState>("none");
+      const { session, providerThread, startTurn, spawnedRuntimes, releaseSteer, ...run } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 }, undefined, undefined, {
+          credentialRotation: { state: () => Ref.get(rotation), busy: () => Effect.succeed(false) },
+        });
+      yield* releaseSteer;
+      yield* startTurn(1, false);
+      yield* run.throughPromptSettled;
+      yield* session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["mock-session-1/task-2"],
+        awaited: false,
+      });
+      yield* TestClock.adjust("5 seconds");
+      yield* run.throughTerminal;
+
+      // A restart would end the command the agent let run, so the rotation waits.
+      yield* Ref.set(rotation, "rotate");
+      yield* startTurn(2, false);
+      yield* run.throughTerminal;
+      assert.lengthOf(spawnedRuntimes, 1);
+
+      // The old credential is already revoked, so the command could not reach Onicode anyway.
+      yield* Ref.set(rotation, "expired");
+      yield* startTurn(3, false);
+      yield* run.throughTerminal;
+      assert.lengthOf(spawnedRuntimes, 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("completes a settled run when its agent exits before the run finalizes", () =>
     Effect.gen(function* () {
       const opened = yield* openSessionWithRunningCommand(
@@ -6644,7 +6928,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         "default",
       ]);
       assert.deepEqual(
-        yield* modesSetFor("auto_edit", {
+        yield* modesSetFor("accept-edits", {
           runtimeMode: "approval-required",
           maxRuntimeMode: "auto-accept-edits",
         }),
@@ -6652,7 +6936,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       );
       // A narrower mode is still the user's to pick.
       assert.deepEqual(yield* modesSetFor("default", { runtimeMode: "auto-accept-edits" }), [
-        "auto_edit",
+        "accept-edits",
         "default",
       ]);
     }),

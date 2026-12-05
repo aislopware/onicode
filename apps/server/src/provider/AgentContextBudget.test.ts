@@ -152,12 +152,39 @@ it.effect(
       const alwaysLoad = mcp.tools
         .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
         .map(({ tool }) => [tool.name, tool._meta]);
+      const both = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
       expect(alwaysLoad).toEqual([
-        ["oni_background_wait", { "anthropic/alwaysLoad": true }],
-        ["request_secret", { "anthropic/alwaysLoad": true }],
-        ["send_to_user", { "anthropic/alwaysLoad": true }],
+        ["oni_background_wait", both],
+        ["request_secret", both],
+        ["send_to_user", both],
       ]);
     }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+// agy loads these from Onicode's plugin server up front; the rest wait behind its lazy schemas.
+it.effect("agy's eager tools are the delegation and messaging core, under 10 KB of schema", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const eager = mcp.tools.filter(
+      ({ tool }) => tool._meta?.["antigravity/alwaysLoad"] !== undefined,
+    );
+    expect(eager.map(({ tool }) => tool.name).toSorted()).toEqual([
+      "delegate_task",
+      "oni_background_wait",
+      "orchestrator_capabilities",
+      "request_secret",
+      "send_to_user",
+      "task_status",
+    ]);
+    const schemaText = JSON.stringify(
+      eager.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      })),
+    );
+    expect(utf8Bytes(schemaText)).toBeLessThan(10_000);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
 // Growth costs every thread's context. Raise these values only with a reason in the PR, and

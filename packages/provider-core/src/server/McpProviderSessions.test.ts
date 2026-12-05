@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ExecId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
 
@@ -417,6 +418,31 @@ describe("McpProviderSessions run_code images and live mode", () => {
       assert.strictEqual(yield* sessions.liveSessionMode(threadId), "auto");
       yield* sessions.clear(threadId);
       assert.isUndefined(yield* sessions.liveSessionMode(threadId));
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+});
+
+describe("McpProviderSessions credential rotation", () => {
+  const threadId = ThreadId.make("thread-credential-rotation");
+
+  it.effect("ends a rotation only once the pinned process no longer holds the old id", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.pinCredentialToProcess(threadId, "credential-a");
+      yield* sessions.deferRevocation(threadId, "credential-a", 60_000);
+      // A second re-issue keeps the first record and its deadline.
+      yield* sessions.deferRevocation(threadId, "credential-b", 120_000);
+      assert.equal(yield* sessions.rotationState(threadId), "rotate");
+
+      // A process spawned before the re-issue still holds the old credential.
+      assert.isUndefined(yield* sessions.rotationListed(threadId));
+      yield* sessions.pinCredentialToProcess(threadId, "credential-c");
+      assert.equal(yield* sessions.rotationListed(threadId), "credential-a");
+      assert.equal(yield* sessions.rotationState(threadId), "none");
+
+      yield* sessions.deferRevocation(threadId, "credential-c", 60_000);
+      yield* TestClock.adjust("1 minute");
+      assert.equal(yield* sessions.rotationState(threadId), "expired");
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 });

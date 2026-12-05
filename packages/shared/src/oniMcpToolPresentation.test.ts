@@ -22,6 +22,10 @@ describe("resolveOniMcpToolPresentation", () => {
         "oni_code/",
         "onicode:",
         "mcp_onicode_",
+        // agy names the server from Onicode's profile plugin `onicode_onicode`.
+        "mcp__onicode_onicode__",
+        "mcp_onicode_onicode_",
+        "onicode_onicode.",
         "Onicode ",
         "onicode · ",
       ]) {

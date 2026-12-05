@@ -404,10 +404,13 @@ const antigravityModels = [
   { modelId: "gemini-test-high", name: "Gemini Test High" },
 ] satisfies ReadonlyArray<AcpCompat.ModelInfo>;
 
+// agy 1.5.25 offers default, accept-edits, plan and, on some tiers, auto. yolo stays for adapter
+// tests, which send the flavor's mode without the driver's mapping of yolo to default.
 const availableModes: ReadonlyArray<AcpCompat.SessionMode> = antigravityProfile
   ? [
       { id: "default", name: "Default" },
-      { id: "auto_edit", name: "Auto edit" },
+      { id: "accept-edits", name: "Accept edits" },
+      { id: "plan", name: "Plan" },
       { id: "yolo", name: "YOLO" },
     ]
   : copilotModesProfile

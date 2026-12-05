@@ -96,6 +96,8 @@ const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+// A replaced credential a live process was spawned with outlives its longest call (3900 s).
+const PINNED_CREDENTIAL_GRACE = Duration.minutes(65);
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -833,6 +835,39 @@ export const layerWithOptions = (
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
             };
+      const revokeCredential = (providerSessionId: string) =>
+        mcpSessionRegistry
+          .revokeProviderSession(providerSessionId)
+          .pipe(
+            Effect.andThen(
+              Option.isSome(mcpGateway)
+                ? mcpGateway.value.revokeCredential(providerSessionId)
+                : Effect.void,
+            ),
+          );
+      /**
+       * A pinned credential serves its live process until the process restarts and lists its
+       * tools, or until the grace ends. An intermediate credential no process holds ends now.
+       */
+      const revokeReplacedCredentials = Effect.fn(
+        "ProviderSessionManagerV2.revokeReplacedCredentials",
+      )(function* (threadId: ThreadId, replacedId: string | undefined) {
+        const pinned = yield* mcpSessions.pinnedCredential(threadId);
+        if (pinned === undefined) return yield* mcpSessionRegistry.revokeThread(threadId);
+        if ((yield* mcpSessions.rotationState(threadId)) !== "none") {
+          if (replacedId !== undefined && replacedId !== pinned) {
+            yield* revokeCredential(replacedId);
+          }
+          return;
+        }
+        const deadline =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(PINNED_CREDENTIAL_GRACE);
+        yield* mcpSessions.deferRevocation(threadId, pinned, deadline);
+        yield* Effect.sleep(PINNED_CREDENTIAL_GRACE).pipe(
+          Effect.andThen(revokeCredential(pinned)),
+          Effect.forkIn(layerScope),
+        );
+      });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -957,16 +992,14 @@ export const layerWithOptions = (
                 }
                 // The old bearer's gateway routes end with it, before routing the new one can be
                 // interrupted, so its open relays don't outlive the revocation.
-                yield* mcpSessionRegistry
-                  .revokeThread(threadId)
-                  .pipe(
-                    Effect.andThen(
-                      Option.isSome(mcpGateway)
-                        ? mcpGateway.value.forgetThread(threadId)
-                        : Effect.void,
-                    ),
-                    Effect.uninterruptible,
-                  );
+                yield* revokeReplacedCredentials(threadId, existing?.providerSessionId).pipe(
+                  Effect.andThen(
+                    Option.isSome(mcpGateway)
+                      ? mcpGateway.value.forgetThread(threadId)
+                      : Effect.void,
+                  ),
+                  Effect.uninterruptible,
+                );
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,

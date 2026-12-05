@@ -111,13 +111,15 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode.
+// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode; agy names the server
+// from Onicode's profile plugin "onicode_onicode".
 const ONICODE_MCP_SERVER_ALIASES = new Set([
   "onicode",
   "oni_code",
   "onicode-direct",
   "onicode_direct",
   "oni_code_direct",
+  "onicode_onicode",
 ]);
 
 // `server: null` removes the server, so that call reads as a removal.
@@ -538,16 +540,17 @@ function parseOniMcpToolName(value: string): string | null {
   }
 
   const namespaceMatch =
-    /^(?<server>onicode[-_]direct|oni_code_direct|onicode|oni_code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>onicode[-_]direct|oni_code_direct|onicode_onicode|onicode|oni_code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?(?:onicode|oni[-_ ]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
-    label,
-  );
+  const prefixed =
+    /^(?:mcp[-_]{1,2})?(?:onicode(?:_onicode)?|oni[-_ ]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
+      label,
+    );
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(ONICODE_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.

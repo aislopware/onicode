@@ -170,6 +170,11 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `oni-tool-exposure` when an ACP client defers optional Onicode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /**
+   * agy's plugin server: one process lists tools for every thread of the profile, so the list is
+   * the same for all of them and the thread's own rules apply when a tool is called.
+   */
+  readonly toolList?: "stable" | undefined;
 }
 
 /**
@@ -190,6 +195,15 @@ export class McpInvocationContext extends Context.Service<
 export const pendingUploadOwner = (scope: McpInvocationScope): string =>
   scope.thread?.threadId ?? scope.requestNamespace;
 
+/** On when the call gate re-checks a stable list's per-thread rules for the tool being called. */
+export const ScopeGateStrict = Context.Reference<boolean>("onicode/mcp/ScopeGateStrict", {
+  defaultValue: () => false,
+});
+
+/** A stable list shows the per-thread tools; only the call gate applies them. */
+const listsForEveryThread = (fiber: Fiber.Fiber<unknown, unknown>, scope: McpInvocationScope) =>
+  scope.toolList === "stable" && !fiber.getRef(ScopeGateStrict);
+
 /**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.
  * EnabledWhen only receives the MCP client profile, so read the Onicode caller from the request fiber.
@@ -197,6 +211,7 @@ export const pendingUploadOwner = (scope: McpInvocationScope): string =>
 export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (fiber && scope && listsForEveryThread(fiber, scope)) return true;
   return scope?.thread?.subagent !== true;
 };
 
@@ -215,6 +230,7 @@ export const hiddenFromOutsideClients = (): boolean => {
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (fiber && scope && listsForEveryThread(fiber, scope)) return true;
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
   );
@@ -255,6 +271,7 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
 export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (fiber && scope && listsForEveryThread(fiber, scope)) return true;
   return scope?.forge !== false;
 };
 

@@ -4,6 +4,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 
 import { responsePayloads } from "./mcpResponsePayloads.ts";
+import { responsePayloadsAsync } from "./mcpSse.ts";
 
 it.effect("reads SSE line endings across byte-chunk boundaries without splitting CRLF", () =>
   Effect.gen(function* () {
@@ -150,4 +151,24 @@ it.effect.each(["text/event-stream", "application/json"])(
         if (body.locked) controller.close();
       }
     }),
+);
+
+it.effect("reads the same payloads without Effect", () =>
+  Effect.gen(function* () {
+    const responses = () => [
+      new Response('data: {"id":1}\n\n: keep-alive\n\ndata: {"id":2}\n\n', {
+        headers: { "content-type": "Text/Event-Stream; charset=utf-8" },
+      }),
+      new Response('[{"id":3},{"id":4}]', { headers: { "content-type": "application/json" } }),
+      new Response("  ", { headers: { "content-type": "application/json" } }),
+      new Response('{"id":5}', { status: 202 }),
+    ];
+    for (const [index, response] of responses().entries()) {
+      const viaEffect = Array.from(yield* Stream.runCollect(responsePayloads(response, String)));
+      const viaAsync = yield* Effect.promise(() =>
+        Array.fromAsync(responsePayloadsAsync(responses()[index]!)),
+      );
+      expect(viaAsync, String(index)).toEqual(viaEffect);
+    }
+  }),
 );

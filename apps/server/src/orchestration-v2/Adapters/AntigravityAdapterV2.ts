@@ -21,6 +21,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import type * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
@@ -31,13 +33,15 @@ import {
   pushHooksQuestion,
   type PullRequestPushTargetShape,
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import { ensureOnicodePlugin, lazySchemasDir } from "../../provider/acp/AntigravityPluginMcp.ts";
 import {
   antigravityAppendsSystemPrompt,
   antigravityOniMcpCall,
   antigravityModelOptions,
   antigravityPermissionDisposition,
-  antigravityPermissionMode,
+  antigravitySessionModeForPolicy,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
@@ -81,6 +85,7 @@ import {
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
+  type AcpOnicodeDelivery,
 } from "@onicode/provider-acp/server/adapter";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
@@ -143,7 +148,17 @@ export interface AntigravityAdapterV2Options {
   readonly pushTarget?: PullRequestPushTargetShape;
   readonly gitCore?: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
   readonly codeModeGrants?: CodeModeGrants.CodeModeGrants["Service"];
+  /** `"plugin"`: agy loads Onicode's server from the profile, as a plugin with a long call limit. */
+  readonly onicodeDelivery?: Effect.Effect<AcpOnicodeDelivery>;
+  /** Where the plugin process reports that it listed Onicode's tools. */
+  readonly bridgeReadiness?: McpBridgeReadiness.McpBridgeReadiness["Service"];
+  /** The credential a plugin-route process was spawned with outlives a re-issue until it restarts. */
+  readonly mcpSessions?: McpProviderSessions.McpProviderSessions["Service"];
+  readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
 }
+
+/** agy reads profile plugins after the session starts; without Onicode's tools a turn is useless. */
+const PLUGIN_LISTING_TIMEOUT = "20 seconds";
 
 const claimsPullRequestCreate = (request: EffectAcpSchema.RequestPermissionRequest) =>
   antigravityOniMcpCall(request)?.tool === "pull_request_create";
@@ -269,26 +284,78 @@ export function makeAntigravityAcpAdapterFlavor(
       activeModels.set(target, modelId);
     }
   };
-  const antigravityClientFileRoots = (
-    cwd: string | null,
-    extraRoots: ReadonlyArray<string> = [],
-  ) => [...(cwd === null ? [] : [cwd]), ...extraRoots, options.host.paths.attachmentsDir];
+  const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
+    ...(cwd === null ? [] : [cwd]),
+    ...extraRoots,
+    options.host.paths.attachmentsDir,
+    // agy reads the schemas of the tools it listed lazily from here.
+    ...(profileDirectory === undefined ? [] : [lazySchemasDir(options.path, profileDirectory)]),
+  ];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       const spawnedAt = yield* Clock.currentTimeMillis;
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const pluginRoute =
+        input.onicodeDelivery === "plugin" && profileDirectory !== undefined
+          ? { profileDirectory, generation: yield* randomUuidV4 }
+          : undefined;
+      let pluginListed = pluginRoute === undefined || options.bridgeReadiness === undefined;
+      if (pluginRoute !== undefined) {
+        yield* ensureOnicodePlugin({
+          profileDirectory: pluginRoute.profileDirectory,
+          self: options.selfInvocation,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+          Effect.mapError(
+            (cause) =>
+              new EffectAcpErrors.AcpTransportError({
+                detail: "Could not write Onicode's plugin to the Antigravity profile.",
+                cause,
+              }),
+          ),
+        );
+        const readiness = options.bridgeReadiness;
+        if (readiness !== undefined) {
+          yield* Scope.addFinalizer(
+            scope,
+            readiness.forget(input.threadId, pluginRoute.generation),
+          );
+        }
+      }
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            ...(pluginRoute === undefined
+              ? {}
+              : {
+                  // The plugin's bridge refuses to run without these, so no other agy process
+                  // (sign-in, text generation) lists Onicode's tools twice.
+                  processEnvironment: {
+                    ...input.processEnvironment,
+                    ONICODE_ACP_MCP_PLUGIN: "1",
+                    ONICODE_ACP_MCP_GENERATION: pluginRoute.generation,
+                  },
+                }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      if (
+        pluginRoute !== undefined &&
+        options.mcpSessions !== undefined &&
+        input.mcpProviderSessionId !== undefined
+      ) {
+        yield* options.mcpSessions.pinCredentialToProcess(
+          input.threadId,
+          input.mcpProviderSessionId,
+        );
+      }
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -322,6 +389,38 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
+          const readiness = options.bridgeReadiness;
+          if (!pluginListed && pluginRoute !== undefined && readiness !== undefined) {
+            const stopped = yield* Deferred.make<void>();
+            stopProfileMcpWait = stopped;
+            const listed = yield* readiness
+              .awaitListed(input.threadId, pluginRoute.generation, PLUGIN_LISTING_TIMEOUT)
+              .pipe(
+                Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(undefined))),
+                Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+              );
+            if (listed === undefined) {
+              if (promptOptions?.dispatched) {
+                yield* Deferred.succeed(promptOptions.dispatched, undefined);
+              }
+              return { stopReason: "cancelled" as const };
+            }
+            if (!listed) {
+              return yield* new EffectAcpErrors.AcpTransportError({
+                method: "session/prompt",
+                detail: "Antigravity did not load Onicode's tools within 20 s.",
+                cause: null,
+              });
+            }
+            pluginListed = true;
+            const replaced =
+              options.mcpSessions === undefined
+                ? undefined
+                : yield* options.mcpSessions.rotationListed(input.threadId);
+            if (replaced !== undefined && options.revokeProviderSession !== undefined) {
+              yield* options.revokeProviderSession(replaced);
+            }
+          }
           if (!profileMcpChecked && profileDirectory !== undefined) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
@@ -459,7 +558,9 @@ export function makeAntigravityAcpAdapterFlavor(
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
     // Antigravity freezes its toolbox per turn, so optional Onicode tools run through `tool_call`.
+    // The plugin route lists every tool instead (the adapter skips this there).
     deferMcpTools: "proxy",
+    ...(options.onicodeDelivery === undefined ? {} : { onicodeDelivery: options.onicodeDelivery }),
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
@@ -476,6 +577,14 @@ export function makeAntigravityAcpAdapterFlavor(
     // Loading history replays tool calls; resume avoids replay.
     preferSessionResume: true,
     appliesModelSelectionLive: true,
+    ...(options.mcpSessions === undefined
+      ? {}
+      : {
+          credentialRotation: {
+            state: options.mcpSessions.rotationState,
+            busy: () => Effect.succeed(false),
+          },
+        }),
     ...(options.isRuntimeOutdated === undefined
       ? {}
       : {
@@ -546,7 +655,7 @@ export function makeAntigravityAcpAdapterFlavor(
       recordActiveModel(runtime, resolved);
       return resolved;
     }),
-    sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
+    sessionModeForPolicy: antigravitySessionModeForPolicy,
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
       readTextFile: (request, cwd, extraRoots) =>
@@ -568,7 +677,12 @@ export function makeAntigravityAcpAdapterFlavor(
           ? "permission_error"
           : acpDefaultPromptFailureClass(cause),
       }),
-    permissionDisposition: antigravityPermissionDisposition,
+    permissionDisposition: (policy, request, { threadId }) =>
+      antigravityPermissionDisposition(policy, request, {
+        threadId,
+        readRoots: antigravityClientFileRoots(policy.cwd, policy.workspace?.extraRoots ?? []),
+        stateDir: options.host.paths.stateDir,
+      }),
     approvalOptions: antigravityApprovalOptions,
     ...(pushHookServices === undefined
       ? {}
