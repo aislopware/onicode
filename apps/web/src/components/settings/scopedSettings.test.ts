@@ -8,11 +8,14 @@ import {
   type ServerSettingsPatch,
 } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import * as Cause from "effect/Cause";
+import * as Duration from "effect/Duration";
 import { resolveWorktreeCleanup } from "@onicode/shared/projectSettings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { backgroundActivityOverrideSettings } from "./SettingsPanels.logic";
 import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
@@ -314,7 +317,7 @@ describe("scoped settings writes", () => {
       }));
     const outcome = async (
       plan: ReturnType<typeof planScopedSettingsPatch>,
-      persistServer: ReturnType<typeof upgradedLaptop>,
+      persistServer: Parameters<typeof persistScopedSettingsPatch>[1],
     ) => {
       const result = await persistScopedSettingsPatch(plan, persistServer, vi.fn());
       return {
@@ -366,6 +369,65 @@ describe("scoped settings writes", () => {
           upgradedLaptop({}),
         ),
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
+    });
+
+    it("compares Advanced background activity edits by their effective values", async () => {
+      const custom: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        backgroundActivity: {
+          schemaVersion: 1,
+          profile: "custom",
+          baseProfile: "balanced",
+          overrides: { pauseWhenHostLocked: false, pauseWhenOnBattery: true },
+        },
+      };
+      const edit = (
+        initial: ServerSettings,
+        overrides: Parameters<typeof backgroundActivityOverrideSettings>[2],
+      ) => {
+        const targets = [
+          environment("Laptop", { settings: initial }),
+          environment("Server", { settings: initial }),
+        ];
+        const patch = backgroundActivityOverrideSettings(
+          initial.backgroundActivity,
+          resolveServerBackgroundActivitySettings(initial),
+          overrides,
+        );
+        return (serverSaves: (patch: ServerSettingsPatch) => ServerSettings) =>
+          outcome(
+            planScopedSettingsPatch(resolveSettingsScope({}, [], targets), targets, patch),
+            vi.fn(async ({ environmentId, input }) => ({
+              _tag: "Success" as const,
+              value:
+                environmentId === laptop.environmentId
+                  ? applyServerSettingsPatch(initial, input.patch)
+                  : serverSaves(input.patch),
+            })),
+          );
+      };
+      const fetchEveryMinute = { automaticGitFetchInterval: Duration.seconds(60) };
+      const saved = { saved: [laptop.label, server.label], failed: [] };
+      const dropped = { saved: [laptop.label], failed: unsupported };
+
+      const fromDefaults = edit(DEFAULT_SERVER_SETTINGS, fetchEveryMinute);
+      expect(
+        await fromDefaults((patch) => applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, patch)),
+      ).toEqual(saved);
+      expect(await fromDefaults(() => DEFAULT_SERVER_SETTINGS)).toEqual(dropped);
+
+      const resetOne = edit(custom, { ...fetchEveryMinute, pauseWhenHostLocked: undefined });
+      expect(await resetOne((patch) => applyServerSettingsPatch(custom, patch))).toEqual(saved);
+      expect(
+        await resetOne(() =>
+          applyServerSettingsPatch(custom, {
+            backgroundActivity: {
+              ...custom.backgroundActivity,
+              overrides: { ...custom.backgroundActivity.overrides, ...fetchEveryMinute },
+            },
+          }),
+        ),
+      ).toEqual(dropped);
     });
   });
 
