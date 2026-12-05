@@ -6964,3 +6964,4 @@ deec193ddb	take	Clean port of OpenCode 1.x acceptForSession -> once reply mappin
 c58ce1b30f	take	Remapped apps/server/src/cloud/pinnedRuntime.{ts,test.ts} to apps/server/src/service/pinnedRuntime.{ts,test.ts}, omitted absent infra/relay HookForwarder and docs/user/telemetry.md (added ONICODE_OTLP_* note to docs/operations/04_observability.md), kept ONICODE_OTLP_HEADERS and both HttpObservability tests.
 b030642511	skip	apps/mobile-nitro/ not present in Onicode
 8e622fca1a	take	Adapted tracked-folder & discovered-repo guard to Onicode's SharedCheckoutGuard service (no ws.ts change needed; GitWorkflowService already invokes checkoutGuard.assertIdle), added readRegularFile inside WorkspaceFolders readWithin/readCodeWorkspaceFolders while keeping reachesShare + ONICODE_PROJECT_FILE_NAME/parseOniProjectFile.
+511a1e264b	take	Clean port of blockquote depth check for closing code fences.
