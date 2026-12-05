@@ -8,6 +8,7 @@ import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
+import * as CodeModePushHooks from "./CodeModePushHooks.ts";
 import * as CodeModeDirs from "./CodeModeDirs.ts";
 import * as CodeModeWithdrawals from "./CodeModeWithdrawals.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
@@ -95,9 +96,18 @@ export const permissiveHubPolicyLayer = Layer.succeed(
   }),
 );
 
+/** Push hooks for scripts that open no pull request, or push from checkouts with none. */
+export const noPushHooksLayer = Layer.succeed(
+  CodeModePushHooks.CodeModePushHooks,
+  CodeModePushHooks.CodeModePushHooks.of({
+    resolveTargets: Effect.fn("CodeModePushHooks.resolveTargets")(() => Effect.succeed([])),
+    read: Effect.fn("CodeModePushHooks.read")(() => Effect.succeed({})),
+  }),
+);
+
 /** The code-mode services a provider driver's env carries, for tests that never run a script. */
 export const driverServicesLayer = Layer.mergeAll(
-  CodeModeBoundary.layer,
+  CodeModeBoundary.layer.pipe(Layer.provide(noPushHooksLayer)),
   CodeModeGrants.layer,
   HubExecControl.layer,
   ClaudeRuleCache.layer,

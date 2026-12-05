@@ -33,11 +33,12 @@ export const claimsRunCode = (request: EffectAcpSchema.RequestPermissionRequest)
 
 const decodeRunCodeInput = Schema.decodeUnknownEffect(RunCodeInput);
 
-const approvedGrant = (threadId: ThreadId, decision: BoundaryDecision) => ({
+/** Only the card shows push hooks, so only its approval carries their digests. */
+const approvedGrant = (threadId: ThreadId, decision: BoundaryDecision, onCard = false) => ({
   threadId,
   inputDigest: decision.inputDigest,
   codeSha256: decision.codeSha256,
-  approvedPushDigests: {},
+  approvedPushDigests: onCard ? { ...decision.pushDigests } : {},
   manifestDigest: decision.manifestDigest,
   dispositions: decision.entries.flatMap((entry) =>
     entry.disposition === "deny" ? [] : [{ op: entry.op, disposition: entry.disposition }],
@@ -90,7 +91,7 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
         onDecision: (accepted: boolean) =>
           accepted
             ? codeMode.grants
-                .put({ ...approvedGrant(threadId, decision), source: "user_card" })
+                .put({ ...approvedGrant(threadId, decision, true), source: "user_card" })
                 .pipe(Effect.asVoid)
             : Effect.void,
       } satisfies OnicodePermissionDecision;

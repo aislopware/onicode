@@ -10873,6 +10873,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const message = "Push tools and run this repository's hook file .husky/pre-push?";
         const pushHooks = { branch: "tools", files: [".husky/pre-push"], commands: [] };
         yield* sessions.recordApprovalRequest(harness.threadId, { message, pushHooks });
+        // A script's pushes, asked before it runs: each checkout's hooks on the one card.
+        const scriptMessage = "Run this script's pushes with these hooks?";
+        const pushHooksByCwd = { "/work/app": pushHooks, "/work/lib": pushHooks };
+        yield* sessions.recordApprovalRequest(harness.threadId, {
+          message: scriptMessage,
+          pushHooksByCwd,
+        });
         const cards = () =>
           harness.events.flatMap((event) =>
             event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
@@ -10902,6 +10909,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* awaitCard(3);
         assert.deepInclude(cards().at(-1), { prompt: "Push tools?", appName: "onicode" });
         assert.notProperty(cards().at(-1), "pushHooks");
+
+        yield* elicit({ ...own, message: scriptMessage });
+        yield* awaitCard(4);
+        assert.deepInclude(cards().at(-1), { prompt: scriptMessage, pushHooksByCwd });
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 

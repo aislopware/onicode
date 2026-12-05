@@ -341,6 +341,23 @@ export function pushHooksApprovalRows(
   ];
 }
 
+/** The push hooks an approval names: one push's, or each checkout's for a script's pushes. */
+export function approvalPushHooksRows(
+  approval: Pick<ThreadPendingApproval, "pushHooks" | "pushHooksByCwd">,
+  resolve: M = mFallback,
+): ReadonlyArray<ApprovalDetailRow> {
+  if (approval.pushHooks) return pushHooksApprovalRows(approval.pushHooks, resolve);
+  return Object.entries(approval.pushHooksByCwd ?? {})
+    .sort(([left], [right]) => left.localeCompare(right))
+    .flatMap(([cwd, hooks]) => [
+      {
+        label: resolve(msg({ context: "field label, the folder a push runs from" })`Checkout`),
+        code: cwd,
+      },
+      ...pushHooksApprovalRows(hooks, resolve),
+    ]);
+}
+
 export const CODE_MODE_APPROVAL_LABEL = msg("Script approval");
 export const CODE_MODE_APPROVAL_QUESTION = msg("Run this script?");
 export const CODE_MODE_MANIFEST_TRUNCATED = msg("More calls are not shown.");

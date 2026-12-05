@@ -13,11 +13,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import { canonicalJson, runCodeInputDigest, runCodeSha256, sha256Hex } from "./codeModeHash.ts";
 import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
 import type { Manifest } from "./CodeModeManifestAnalyser.ts";
+import { type CodeModeCwdPushHooks, CodeModePushHooks } from "./CodeModePushHooks.ts";
 import type { OpMeta } from "./CodeModeRegistry.ts";
 import {
   type ClaudeRules,
@@ -54,8 +56,35 @@ export interface BoundaryDecision {
   readonly codeSha256: string;
   readonly manifestDigest: string;
   readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>> | undefined;
+  /** Beside `pushHooksByCwd`: what an approval of the card writes into the grant, by cwd. */
+  readonly pushDigests?: Readonly<Record<string, string>> | undefined;
   readonly error?: OniError | undefined;
 }
+
+/**
+ * §4.3: the hooks the script's pushes would run, by cwd, below Full access. A head that is not a
+ * constant, or does not resolve, fails `push_target_unresolved`.
+ */
+export const scriptPushHooks = Effect.fnUntraced(function* (
+  pushHooks: CodeModePushHooks["Service"],
+  input: {
+    readonly manifest: Pick<Manifest, "pushHeads">;
+    readonly threadId: ThreadId;
+    readonly fullAccess: boolean;
+    readonly policy: Pick<ProviderAdapterV2RuntimePolicy, "interactionMode">;
+  },
+) {
+  // Full access runs the repository's hooks unasked, except in plan (`projectCommandsForAgent`).
+  const runsHooksUnasked = input.fullAccess && input.policy.interactionMode !== "plan";
+  if (input.manifest.pushHeads.length === 0 || runsHooksUnasked) return {};
+  const targets = yield* pushHooks.resolveTargets(input.manifest, input.threadId);
+  return yield* pushHooks.read(targets);
+});
+
+const mapHooks = <A>(
+  hooks: Readonly<Record<string, CodeModeCwdPushHooks>>,
+  f: (hooks: CodeModeCwdPushHooks) => A,
+) => Object.fromEntries(Object.entries(hooks).map(([cwd, value]) => [cwd, f(value)]));
 
 const byOp = new Map(CODE_MODE_OP_CATALOGUE.map((op) => [op.op, op]));
 
@@ -98,6 +127,7 @@ export class CodeModeBoundary extends Context.Service<
 
 const make = Effect.gen(function* () {
   const analyser = yield* CodeModeManifestAnalyser.CodeModeManifestAnalyser;
+  const pushHooks = yield* CodeModePushHooks;
 
   const decide = Effect.fn("CodeMode.decide")(function* (input: BoundaryInput) {
     const inputDigest = runCodeInputDigest(input.input);
@@ -136,7 +166,7 @@ const make = Effect.gen(function* () {
         ...(acpBase === undefined ? {} : { acpBase }),
       }),
     }));
-    return {
+    const decided = {
       _tag: decisionTag(scriptDisposition(entries)),
       script,
       manifest,
@@ -144,6 +174,22 @@ const make = Effect.gen(function* () {
       inputDigest,
       codeSha256,
       manifestDigest: expansionDigest(ops),
+    } satisfies BoundaryDecision;
+    if (decided._tag === "Deny") return decided;
+    const hooks = yield* scriptPushHooks(pushHooks, {
+      manifest,
+      threadId: input.threadId,
+      fullAccess: input.fullAccess,
+      policy: input.policy,
+    }).pipe(Effect.result);
+    if (hooks._tag === "Failure") return reject(hooks.failure);
+    if (Object.keys(hooks.success).length === 0) return decided;
+    return {
+      ...decided,
+      // agy shows hooks only on its own card, so they make it ask (canon 15).
+      _tag: input.provider === "antigravity" && decided._tag === "Allow" ? "Ask" : decided._tag,
+      pushHooksByCwd: mapHooks(hooks.success, (cwdHooks) => cwdHooks.named),
+      pushDigests: mapHooks(hooks.success, (cwdHooks) => cwdHooks.digest),
     } satisfies BoundaryDecision;
   });
 
@@ -159,8 +205,13 @@ const make = Effect.gen(function* () {
             ...shown.map(summaryLine),
             ...(truncated ? [`- and ${decision.entries.length - shown.length} more`] : []),
           ].join("\n");
+    const hooks = Object.entries(decision.pushHooksByCwd ?? {}).map(
+      ([cwd, named]) =>
+        `- ${cwd}: ${pushHooksQuestion(named, { ...named, cwd, digest: decision.pushDigests?.[cwd] ?? "" })}`,
+    );
+    const pushes = hooks.length === 0 ? "" : `\n\nIts pushes run these hooks:\n${hooks.join("\n")}`;
     return {
-      prompt: `${summary}\n\n${script}`,
+      prompt: `${summary}${pushes}\n\n${script}`,
       codeMode: {
         script,
         manifest: shown,
@@ -173,6 +224,7 @@ const make = Effect.gen(function* () {
   return CodeModeBoundary.of({ decide, card });
 });
 
+/** Needs `CodeModePushHooks`, which needs only services below provider hydration. */
 export const layer = Layer.effect(CodeModeBoundary, make).pipe(
   Layer.provide(CodeModeManifestAnalyser.layer),
 );

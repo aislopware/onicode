@@ -13,6 +13,12 @@ import type * as OxcTransform from "oxc-transform";
 import { canonicalJson, sha256Hex } from "./codeModeHash.ts";
 import { UI_SURFACES, uiSurfaceAnalyserRules } from "./UiSurfaceSpec.ts";
 
+/** The `head` one `oni.pullRequests.create` call site pushes: the thread's branch when omitted. */
+export type PushHead =
+  | { readonly kind: "omitted" }
+  | { readonly kind: "literal"; readonly head: string }
+  | { readonly kind: "dynamic" };
+
 export interface Manifest {
   /** Every op path a call site reaches, exactly. */
   readonly calls: ReadonlyArray<string>;
@@ -24,6 +30,8 @@ export interface Manifest {
   readonly digest: string;
   /** `source` line (index + 1) → the user's line, 0 where none maps. */
   readonly lineMap: ReadonlyArray<number>;
+  /** One per call site of `oni.pullRequests.create`, plus one `dynamic` when a wildcard covers it. */
+  readonly pushHeads: ReadonlyArray<PushHead>;
 }
 
 /** One line, so script positions map back by a fixed offset. */
@@ -34,6 +42,9 @@ const PROMISE_KEYS = new Set(["then", "catch", "finally"]);
 const FUNCTION_KEYS = new Set(["call", "apply", "bind"]);
 const INTERNAL_KEYS = new Set(["__proto__", "prototype"]);
 const HANDLE_RULES = UI_SURFACES.map(uiSurfaceAnalyserRules);
+const PULL_REQUEST_CREATE = "oni.pullRequests.create";
+const OMITTED_HEAD: PushHead = { kind: "omitted" };
+const DYNAMIC_HEAD: PushHead = { kind: "dynamic" };
 
 // oxc is a native CLI runtime external; a single executable loads it from disk only with require.
 const requireOxc = NodeModule.createRequire(import.meta.url);
@@ -187,12 +198,20 @@ interface ScopeVariable {
 interface Analysis {
   readonly calls: ReadonlyArray<string>;
   readonly wild: ReadonlyArray<string>;
+  readonly pushHeads: ReadonlyArray<PushHead>;
   readonly dynamic: ReadonlyArray<{
     readonly path: string;
     readonly why: string;
     readonly line: number;
   }>;
 }
+
+/** `oni.x.read.call` names the same function as `oni.x.read`. */
+const withoutFunctionKey = (path: string) => {
+  const segments = path.split(".");
+  while (segments.length > 2 && FUNCTION_KEYS.has(segments.at(-1)!)) segments.pop();
+  return segments.join(".");
+};
 
 /**
  * Flow- and context-insensitive points-to over namespace refs (`r:oni.threads`) and user functions
@@ -239,6 +258,7 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
   const escapedFunctions = new Set<number>();
   const calls = new Set<string>();
   const wild = new Set<string>();
+  const pushHeads = new Map<AstNode, PushHead>();
   const dynamic: Array<{ node: AstNode | undefined; path: string; why: string; line: number }> = [];
   let changed = false;
 
@@ -341,6 +361,29 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
       return property.type === "PrivateIdentifier" ? undefined : text(property, "name");
     }
     return fold(property);
+  };
+
+  /** `{ head: <constant> }` folds; anything else that could set `head` is `dynamic`. */
+  const pushHeadOf = (first: AstNode | null | undefined): PushHead => {
+    if (first === undefined) return OMITTED_HEAD;
+    if (first === null || first.type !== "ObjectExpression") return DYNAMIC_HEAD;
+    let head: PushHead = OMITTED_HEAD;
+    for (const property of children(first, "properties")) {
+      if (property === null || property.type !== "Property") return DYNAMIC_HEAD;
+      const keyNode = child(property, "key");
+      const key =
+        property.computed === true
+          ? fold(keyNode)
+          : keyNode === undefined
+            ? undefined
+            : (text(keyNode, "name") ?? fold(keyNode));
+      if (key === undefined) return DYNAMIC_HEAD;
+      if (key !== "head") continue;
+      if (property.kind !== "init" || property.method === true) return DYNAMIC_HEAD;
+      const value = fold(child(property, "value"));
+      head = value === undefined ? DYNAMIC_HEAD : { kind: "literal", head: value };
+    }
+    return head;
   };
 
   const member = (values: ValueSet, key: string | undefined, node: AstNode): ValueSet => {
@@ -576,6 +619,18 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     for (const value of calleeValues) {
       if (isRef(value) && value !== "r:$g") addOne(calls, value.slice(2));
     }
+    // A direct call folds its `head`; `.call`, `.apply`, `.bind` or a tag does not.
+    const reachesCreate = [...calleeValues].some(
+      (value) => isRef(value) && withoutFunctionKey(value.slice(2)) === PULL_REQUEST_CREATE,
+    );
+    if (reachesCreate) {
+      pushHeads.set(
+        node,
+        !tagged && calleeValues.has(`r:${PULL_REQUEST_CREATE}`)
+          ? pushHeadOf(args[0])
+          : DYNAMIC_HEAD,
+      );
+    }
     let functionTargets = [...calleeValues].filter(isFunction);
     let known = calleeValues.size > 0 && [...calleeValues].every(isFunction);
     let argumentOffset = 0;
@@ -752,15 +807,11 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
   return {
     calls: [...calls].toSorted(),
     wild: [...wild].toSorted(),
+    pushHeads: [...pushHeads.entries()]
+      .toSorted(([left], [right]) => left.start - right.start)
+      .map(([, head]) => head),
     dynamic: dynamic.map(({ path, why, line }) => ({ path, why, line })),
   };
-};
-
-/** `oni.x.read.call` names the same function as `oni.x.read`. */
-const withoutFunctionKey = (path: string) => {
-  const segments = path.split(".");
-  while (segments.length > 2 && FUNCTION_KEYS.has(segments.at(-1)!)) segments.pop();
-  return segments.join(".");
 };
 
 export const manifestDigest = (calls: ReadonlyArray<string>, wild: ReadonlyArray<string>) =>
@@ -806,7 +857,18 @@ export const analyseScript = (code: string): Manifest | OniError => {
   }
   const calls = [...new Set(analysis.calls.map(withoutFunctionKey))].toSorted();
   const wild = [...new Set(analysis.wild.map(withoutFunctionKey))].toSorted();
-  return { calls, wild, source: out.code, digest: manifestDigest(calls, wild), lineMap };
+  const createIsWild = wild.some(
+    (path) => path === PULL_REQUEST_CREATE || PULL_REQUEST_CREATE.startsWith(`${path}.`),
+  );
+  const pushHeads = createIsWild ? [...analysis.pushHeads, DYNAMIC_HEAD] : analysis.pushHeads;
+  return {
+    calls,
+    wild,
+    source: out.code,
+    digest: manifestDigest(calls, wild),
+    lineMap,
+    pushHeads,
+  };
 };
 
 const isOniError = Schema.is(OniError);

@@ -107,13 +107,14 @@ const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: 
   return { _tag: "Decided" as const, decision, rules };
 });
 
-const grantOf = (call: ClaudeRunCodeCall, decision: BoundaryDecision) => ({
+/** Only the card shows push hooks, so only its approval carries their digests. */
+const grantOf = (call: ClaudeRunCodeCall, decision: BoundaryDecision, onCard = false) => ({
   threadId: call.threadId,
   toolUseId: call.toolUseId,
   ...(call.agentId === undefined ? {} : { agentId: call.agentId }),
   inputDigest: decision.inputDigest,
   codeSha256: decision.codeSha256,
-  approvedPushDigests: {},
+  approvedPushDigests: onCard ? { ...decision.pushDigests } : {},
   manifestDigest: decision.manifestDigest,
   dispositions: decision.entries.flatMap((entry) =>
     entry.disposition === "deny" ? [] : [{ op: entry.op, disposition: entry.disposition }],
@@ -222,7 +223,7 @@ export const claudeRunCodeAnswer = Effect.fn("ClaudeCodeMode.answer")(function* 
 ) {
   if (approved) {
     yield* codeMode.grants.upsert({
-      ...grantOf(call, decision),
+      ...grantOf(call, decision, true),
       stage: "approved",
       source: "user_card",
     });

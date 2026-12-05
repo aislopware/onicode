@@ -26,6 +26,7 @@ import {
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
+  approvalPushHooksRows,
   pushHooksApprovalRows,
   codeModeApprovalRows,
   codeModeScriptPreview,
@@ -239,6 +240,15 @@ describe("a push hooks approval", () => {
       { label: "Hook file", code: ".husky/pre-push" },
       { label: "Configured hook", name: "checks", code: "pnpm run checks" },
     ]);
+    // A script's pushes: each checkout, in order, then what its push runs.
+    expect(
+      approvalPushHooksRows({ pushHooksByCwd: { "/work/b": pushHooks, "/work/a": pushHooks } }),
+    ).toEqual(
+      ["/work/a", "/work/b"].flatMap((cwd) => [
+        { label: "Checkout", code: cwd },
+        ...pushHooksApprovalRows(pushHooks),
+      ]),
+    );
   });
 });
 

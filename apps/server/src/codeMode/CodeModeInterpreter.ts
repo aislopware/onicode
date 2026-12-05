@@ -18,6 +18,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as McpClientInput from "../mcp/McpClientInput.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { isOpWithheld } from "../mcp/McpToolExposure.ts";
+import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
@@ -126,13 +127,20 @@ const make = Effect.gen(function* () {
     }
   };
 
-  /** An inner op runs as the exec's caller and can never ask mid-script. */
+  /**
+   * An inner op runs as the exec's caller and can never ask mid-script: a push runs only hooks
+   * approved before the script ran.
+   */
   const asInnerCall = <A>(ctx: ExecContext, effect: Effect.Effect<A, OniError>) =>
     effect.pipe(
       Effect.updateContext((context: Context.Context<never>) =>
         Context.omit(McpClientInput.McpClientInput, McpSchema.McpServerClient)(context),
       ),
       Effect.provideService(McpInvocationContext.McpInvocationContext, ctx.scope),
+      Effect.provideService(PushHooksPolicy, {
+        _tag: "refuse",
+        approvedDigests: ctx.grant?.approvedPushDigests ?? {},
+      }),
       Effect.catchCause((cause) => {
         const failure = cause.reasons.find(Cause.isFailReason);
         if (failure !== undefined && isOniError(failure.error)) {

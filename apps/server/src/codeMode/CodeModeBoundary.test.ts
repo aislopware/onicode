@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { CodeModeManifestEntry } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
-import { testThreadId } from "./codeModeTestkit.ts";
+import { noPushHooksLayer, testThreadId } from "./codeModeTestkit.ts";
 
 const policy = {
   runtimeMode: "full-access",
@@ -22,15 +23,16 @@ const baseInput = (code: string): CodeModeBoundary.BoundaryInput => ({
   fullAccess: true,
 });
 
-// The layer needs only the analyser: provider drivers can require it below hydration.
+const boundaryLayer = CodeModeBoundary.layer.pipe(Layer.provide(noPushHooksLayer));
+
 const decide = (input: CodeModeBoundary.BoundaryInput) =>
   CodeModeBoundary.CodeModeBoundary.use((boundary) => boundary.decide(input)).pipe(
-    Effect.provide(CodeModeBoundary.layer),
+    Effect.provide(boundaryLayer),
   );
 
 const card = (decision: CodeModeBoundary.BoundaryDecision) =>
   CodeModeBoundary.CodeModeBoundary.use((boundary) => Effect.succeed(boundary.card(decision))).pipe(
-    Effect.provide(CodeModeBoundary.layer),
+    Effect.provide(boundaryLayer),
   );
 
 describe("CodeModeBoundary", () => {

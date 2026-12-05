@@ -15215,7 +15215,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // Onicode asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
-              : { pushHooks: ownRequest.pushHooks }),
+              : {
+                  pushHooks: ownRequest.pushHooks,
+                  ...(ownRequest.pushHooksByCwd === undefined
+                    ? {}
+                    : { pushHooksByCwd: ownRequest.pushHooksByCwd }),
+                }),
             options:
               ownRequest === undefined
                 ? CLAUDE_MCP_ELICITATION_OPTIONS

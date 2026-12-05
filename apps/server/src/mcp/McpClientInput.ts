@@ -114,6 +114,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   readonly state: string;
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks;
+  readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>>;
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
   const elicitation = context?.clientCapabilities.elicitation;
@@ -137,6 +138,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
       : requests.sessions.recordApprovalRequest(requests.thread.threadId, {
           message: input.message,
           pushHooks: input.pushHooks,
+          pushHooksByCwd: input.pushHooksByCwd,
           state: input.state,
         });
 

@@ -52,6 +52,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
+import { PushHooksPolicy } from "../../PushHooksPolicy.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
@@ -1194,7 +1195,31 @@ const make = Effect.gen(function* () {
           TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
           "permitted";
         let hooksSkipped = false;
+        // Code mode: only hooks approved on the script's card run, and nothing is asked.
+        const createIfPreApproved = Effect.fnUntraced(function* (
+          approvedDigests: Readonly<Record<string, string>>,
+        ) {
+          const unapproved = (hooks: GitManager.GitPushHooksUnapprovedError) =>
+            new PullRequestForgeError({
+              detail: `This repository's push hooks (contents ${hooks.digest.slice(0, 8)}) were not approved for ${hooks.cwd ?? cwd}. Nothing was pushed and no PR was opened.`,
+              reason: "push-hooks-unapproved",
+            });
+          const outcome = yield* create({ approvedDigest: null }).pipe(
+            Effect.catchTags({
+              GitPushHooksUnapprovedError: (hooks) => Effect.succeed(hooks),
+            }),
+          );
+          if (!isPushHooksUnapproved(outcome)) return outcome;
+          if (approvedDigests[outcome.cwd ?? cwd] !== outcome.digest) {
+            return yield* unapproved(outcome);
+          }
+          return yield* create({ approvedDigest: outcome.digest }).pipe(
+            Effect.catchTags({ GitPushHooksUnapprovedError: (hooks) => unapproved(hooks) }),
+          );
+        });
         const createOnceApproved = Effect.gen(function* () {
+          const policy = yield* PushHooksPolicy;
+          if (policy._tag === "refuse") return yield* createIfPreApproved(policy.approvedDigests);
           // A client asked by the last call's answer is back with the reply. It is read before
           // any push: a decline pushes nothing, whatever the hooks are by now.
           const reply = yield* McpClientInput.answered("push-hooks");

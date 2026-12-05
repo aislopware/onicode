@@ -114,6 +114,7 @@ import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
 import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
 import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
+import * as CodeModePushHooks from "./codeMode/CodeModePushHooks.ts";
 import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
 import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
@@ -883,14 +884,18 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       CodeModeGrants.layer,
       // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
       CodeModeManifestAnalyser.layer,
-      CodeModeBoundary.layer,
       // Drivers wait on it and the /mcp auth middleware above hydration marks it.
       McpBridgeReadiness.layer,
       // Drivers read push targets and hooks below hydration; GitManager is built above it.
-      PullRequestPushTarget.layer.pipe(
-        Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
-        Layer.provide(layerServerSettings),
-        Layer.provideMerge(GitVcsDriver.layer),
+      CodeModeBoundary.layer.pipe(
+        Layer.provideMerge(CodeModePushHooks.layer),
+        Layer.provideMerge(
+          PullRequestPushTarget.layer.pipe(
+            Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
+            Layer.provide(layerServerSettings),
+            Layer.provideMerge(GitVcsDriver.layer),
+          ),
+        ),
       ),
     ),
   ),

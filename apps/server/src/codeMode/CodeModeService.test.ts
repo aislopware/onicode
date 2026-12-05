@@ -14,16 +14,21 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type { McpSchema } from "effect/ai";
+import { McpSchema } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import * as McpClientInput from "../mcp/McpClientInput.ts";
 import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
+import { PullRequestPushTarget } from "../mcp/toolkits/pullRequests/pushTarget.ts";
 import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
 import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
@@ -31,9 +36,11 @@ import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
+import * as CodeModePushHooks from "./CodeModePushHooks.ts";
 import * as CodeModeService from "./CodeModeService.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import {
+  noPushHooksLayer,
   permissiveHubPolicyLayer,
   testOp,
   testRegistryLayer,
@@ -56,12 +63,24 @@ interface Setup {
   readonly activeRun?: boolean;
   readonly typeError?: OniError;
   readonly read?: Effect.Effect<unknown>;
+  /** The hooks a push from each cwd would run; the thread pushes from `/workspace`. */
+  readonly pushHooks?: Readonly<Record<string, GitVcsDriver.PushHooks>>;
 }
 
 const setup = (options: Setup = {}) => {
   const withdrawn: Array<WithdrawalKey & { readonly reason: string }> = [];
   const recorded: Array<unknown> = [];
-  const ops = [testOp("oni.threads.read", () => options.read ?? Effect.succeed({ title: "T" }))];
+  let pushes = 0;
+  const ops = [
+    testOp("oni.threads.read", () => options.read ?? Effect.succeed({ title: "T" })),
+    // Reports the push-hook policy it ran under.
+    testOp("oni.pullRequests.create", () =>
+      Effect.gen(function* () {
+        pushes += 1;
+        return yield* PushHooksPolicy;
+      }),
+    ),
+  ];
   const base = ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-service" }).pipe(
     Layer.provideMerge(NodeServices.layer),
   );
@@ -82,7 +101,29 @@ const setup = (options: Setup = {}) => {
       Layer.provideMerge(CodeModeVmRunner.layerInProcessWith(ops.map((op) => op.op))),
     ),
     HubExecControl.layer,
-    CodeModeBoundary.layer,
+    CodeModeBoundary.layer.pipe(
+      Layer.provideMerge(
+        options.pushHooks === undefined
+          ? noPushHooksLayer
+          : CodeModePushHooks.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(PullRequestPushTarget)({
+                    resolve: ({ head }) =>
+                      Effect.succeed({
+                        cwd: "/workspace",
+                        branch: head ?? "main",
+                        fullAccess: false,
+                      }),
+                  }),
+                  Layer.mock(GitVcsDriver.GitVcsDriver)({
+                    pushHooks: (cwd) => Effect.succeed(options.pushHooks?.[cwd] ?? null),
+                  }),
+                ),
+              ),
+            ),
+      ),
+    ),
     CodeModeManifestAnalyser.layer,
     CodeModeGrants.layer,
   ).pipe(Layer.provideMerge(base));
@@ -123,7 +164,7 @@ const setup = (options: Setup = {}) => {
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
-  return { layer, withdrawn, recorded };
+  return { layer, withdrawn, recorded, pushes: () => pushes };
 };
 
 const scopeWith = (
@@ -353,5 +394,127 @@ describe("CodeModeService.run", () => {
         [["oni.threads.read", "ok"]],
       );
     }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("CodeModeService.run push hooks", () => {
+  const PUSH = `return await oni.pullRequests.create({ title: "t", body: "b" });`;
+  const hooks = {
+    "/workspace": { files: ["/workspace/.husky/pre-push"], commands: [], digest: "d1" },
+  };
+  const pushGrant = (toolUseId: string) =>
+    Effect.gen(function* () {
+      const grants = yield* CodeModeGrants.CodeModeGrants;
+      const input = { code: PUSH };
+      // The hook allowed the script by parity, so no card showed its hooks.
+      yield* grants.put({
+        threadId: testThreadId,
+        toolUseId,
+        inputDigest: runCodeInputDigest(input),
+        codeSha256: runCodeSha256(input),
+        stage: "approved",
+        source: "parity",
+        approvedPushDigests: {},
+        manifestDigest: CodeModeBoundary.expansionDigest([{ op: "oni.pullRequests.create" }]),
+        dispositions: [{ op: "oni.pullRequests.create", disposition: "allow" }],
+      });
+      const key = {
+        threadId: testThreadId,
+        toolUseId,
+        codeSha256: runCodeSha256(input),
+        inputDigest: runCodeInputDigest(input),
+      };
+      return { peek: grants.peek(key) };
+    });
+  /** A sessionless client that takes forms: asked by the call's answer, it calls again. */
+  const asClient = (reply?: { readonly action: "accept" | "decline"; readonly state: string }) => {
+    const request = Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined);
+    const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(McpClientInput.McpClientInput, { request }),
+        Effect.provideService(
+          McpSchema.McpRequestContext,
+          McpSchema.McpRequestContext.of({
+            clientId: 1,
+            protocolVersion: "2026-07-28",
+            clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+            ...(reply === undefined
+              ? {}
+              : {
+                  inputResponses: { "code-mode-push-hooks": { action: reply.action } },
+                  requestState: reply.state,
+                }),
+          }),
+        ),
+      );
+    return { request, provide };
+  };
+
+  it.effect("a reply call finds the peeked grant and runs under the hooks it approved", () => {
+    const harness = setup({ runtimeMode: "auto", pushHooks: hooks });
+    return Effect.gen(function* () {
+      const { peek } = yield* pushGrant("toolu_push");
+      const first = asClient();
+      const asked = errorOf(yield* run(PUSH, scopeWith(), "toolu_push").pipe(first.provide));
+      assert.strictEqual(asked?.reason, "approval_required");
+      const sent = Ref.getUnsafe(first.request);
+      assert.deepStrictEqual(Object.keys(sent?.inputRequests ?? {}), ["code-mode-push-hooks"]);
+      assert.isDefined(yield* peek);
+      assert.strictEqual(harness.pushes(), 0);
+
+      const second = asClient({ action: "accept", state: sent?.requestState ?? "" });
+      const envelope = yield* run(PUSH, scopeWith(), "toolu_push").pipe(second.provide);
+      assert.isTrue(envelope.ok);
+      assert.deepStrictEqual(JSON.parse(envelope.ok ? (envelope.text ?? "null") : "null"), {
+        _tag: "refuse",
+        approvedDigests: { "/workspace": "d1" },
+      });
+      assert.isUndefined(yield* peek);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("a declined question removes the grant and runs nothing", () => {
+    const harness = setup({ runtimeMode: "auto", pushHooks: hooks });
+    return Effect.gen(function* () {
+      const { peek } = yield* pushGrant("toolu_decline");
+      const first = asClient();
+      yield* run(PUSH, scopeWith(), "toolu_decline").pipe(first.provide);
+      const state = Ref.getUnsafe(first.request)?.requestState ?? "";
+      const declined = asClient({ action: "decline", state });
+      const error = errorOf(yield* run(PUSH, scopeWith(), "toolu_decline").pipe(declined.provide));
+      assert.strictEqual(error?.reason, "push_hooks_unapproved");
+      assert.isUndefined(yield* peek);
+      assert.strictEqual(harness.pushes(), 0);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("agy without a grant fails push_hooks_unapproved and never elicits", () => {
+    const harness = setup({
+      driver: "antigravity",
+      runtimeMode: "auto",
+      liveMode: "auto",
+      pushHooks: hooks,
+    });
+    return Effect.gen(function* () {
+      const client = asClient();
+      const error = errorOf(yield* run(PUSH, scopeWith()).pipe(client.provide));
+      assert.strictEqual(error?.reason, "push_hooks_unapproved");
+      assert.isUndefined(Ref.getUnsafe(client.request));
+      assert.strictEqual(harness.pushes(), 0);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("the grant-less entry rejects a head that is not a constant", () => {
+    const harness = setup({ driver: "antigravity", runtimeMode: "auto", pushHooks: hooks });
+    return Effect.gen(function* () {
+      const error = errorOf(
+        yield* run(
+          `let head = "x";\nreturn await oni.pullRequests.create({ head, title: "t", body: "b" });`,
+        ),
+      );
+      assert.strictEqual(error?.reason, "push_target_unresolved");
+      assert.strictEqual(error?.hint, "Pass a literal head branch name.");
+      assert.strictEqual(harness.pushes(), 0);
+    }).pipe(Effect.provide(harness.layer));
   });
 });

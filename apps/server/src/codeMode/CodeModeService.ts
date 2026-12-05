@@ -6,11 +6,15 @@ import { CodeModeGrants, type RunCodeGrant } from "@onicode/provider-core/server
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type { McpSchema } from "effect/ai";
 
+import * as McpClientInput from "../mcp/McpClientInput.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
 import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -21,12 +25,15 @@ import {
   CodeModeBoundary,
   expandManifest,
   expansionDigest,
+  scriptPushHooks,
 } from "./CodeModeBoundary.ts";
 import type { CodeModeProvider, ExecContext } from "./CodeModeContext.ts";
-import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
+import { canonicalJson, runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
+import type { Manifest } from "./CodeModeManifestAnalyser.ts";
+import { CodeModePushHooks } from "./CodeModePushHooks.ts";
 import { buildRunCodeResult, type ExecResult } from "./codeModeResult.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
@@ -75,6 +82,7 @@ const make = Effect.gen(function* () {
   const grants = yield* CodeModeGrants;
   const boundary = yield* CodeModeBoundary;
   const analyser = yield* CodeModeManifestAnalyser.CodeModeManifestAnalyser;
+  const pushHooks = yield* CodeModePushHooks;
   const rules = yield* ClaudeRuleCache;
   const sessions = yield* McpProviderSessions;
   const withdrawals = yield* CodeModeWithdrawals;
@@ -89,6 +97,8 @@ const make = Effect.gen(function* () {
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
+  const pushHooksUnapproved = (message: string) =>
+    oniError("permission_denied", message, { reason: "push_hooks_unapproved", tool: "run_code" });
 
   /** §3.8 step 0: the thread, its run, the provider and the policy its turn resolved. */
   const resolveEntry = Effect.fnUntraced(function* (
@@ -187,7 +197,15 @@ const make = Effect.gen(function* () {
         if (yield* grants.takeClaim({ threadId, codeSha256: decision.codeSha256 })) {
           return yield* approvalRequired();
         }
-        if (liveMode === "auto") return yield* approvalRequired({ unclaimed: true });
+        if (liveMode === "auto") {
+          // agy shows hooks only on its own card, and skipped it: never asked here.
+          if (decision.pushHooksByCwd !== undefined) {
+            return yield* pushHooksUnapproved(
+              "The script pushes with this repository's hooks, which nobody approved.",
+            );
+          }
+          return yield* approvalRequired({ unclaimed: true });
+        }
         const version = entry.version ?? "unknown";
         yield* withdrawals.withdraw({
           driver: "antigravity",
@@ -200,6 +218,72 @@ const make = Effect.gen(function* () {
           { reason: "code_mode_withdrawn", tool: "run_code" },
         );
       }
+    }
+  });
+
+  /**
+   * §3.8 step 6, before the VM: hooks the grant has no digest for are asked about through the
+   * thread's client (Claude); agy shows them only on its card. The grant is only peeked, so a
+   * sessionless client's reply call still finds it.
+   */
+  const approvePushHooks = Effect.fnUntraced(function* (
+    entry: Entry,
+    grant: RunCodeGrant,
+    manifest: Manifest,
+    hardEndAt: number,
+  ) {
+    const hooks = yield* scriptPushHooks(pushHooks, {
+      manifest,
+      threadId: entry.ctx.threadId,
+      fullAccess: entry.policy.runtimeMode === "full-access",
+      policy: entry.policy,
+    });
+    const missing = Object.entries(hooks).filter(
+      ([cwd, cwdHooks]) => grant.approvedPushDigests[cwd] !== cwdHooks.digest,
+    );
+    if (missing.length === 0) return grant.approvedPushDigests;
+    const refuse = (message: string) =>
+      grants
+        .remove({ threadId: entry.ctx.threadId, grantId: grant.grantId })
+        .pipe(Effect.andThen(pushHooksUnapproved(message)));
+    if (entry.provider === "antigravity") {
+      return yield* refuse("The script's push hooks changed after they were approved.");
+    }
+    const digests = Object.fromEntries(missing.map(([cwd, cwdHooks]) => [cwd, cwdHooks.digest]));
+    const remaining = hardEndAt - (yield* Clock.currentTimeMillis);
+    const answer = yield* McpClientInput.askApproval({
+      key: "code-mode-push-hooks",
+      state: canonicalJson(digests),
+      message: [
+        "Run this script's pushes with these hooks?",
+        ...missing.map(
+          ([cwd, cwdHooks]) =>
+            `- ${cwd}: ${pushHooksQuestion(cwdHooks.named, { ...cwdHooks.named, cwd, digest: cwdHooks.digest })}`,
+        ),
+      ].join("\n"),
+      pushHooksByCwd: Object.fromEntries(missing.map(([cwd, cwdHooks]) => [cwd, cwdHooks.named])),
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(Math.max(0, remaining))),
+      Effect.map(Option.getOrElse(() => "unconfirmed" as const)),
+    );
+    switch (answer) {
+      case "accepted": {
+        const approved = { ...grant.approvedPushDigests, ...digests };
+        yield* grants.setPushDigests(grant.grantId, approved);
+        return approved;
+      }
+      case "asked":
+        // Never read: the question is this call's answer.
+        return yield* oniError("permission_denied", "Waiting for approval.", {
+          reason: "approval_required",
+          tool: "run_code",
+        });
+      default:
+        return yield* refuse(
+          answer === "declined"
+            ? "The person declined to run this repository's push hooks. The script did not run."
+            : "Onicode has no approval from the person for this repository's push hooks. The script did not run.",
+        );
     }
   });
 
@@ -251,15 +335,19 @@ const make = Effect.gen(function* () {
             ),
           )
         : yield* expandGranted(entry, input, grant);
+    const approvedPushDigests =
+      grant === undefined
+        ? undefined
+        : yield* approvePushHooks(entry, grant, expanded.manifest, hardEndAt);
     yield* typeCheck.check({ code: input.code, extraDts: [] });
     if (grant !== undefined) yield* grants.consume(key);
     const ctx: ExecContext = {
       ...entry.ctx,
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
-      ...(grant === undefined
+      ...(grant === undefined || approvedPushDigests === undefined
         ? {}
-        : { grant: { source: grant.source, approvedPushDigests: grant.approvedPushDigests } }),
+        : { grant: { source: grant.source, approvedPushDigests } }),
     };
     const join = yield* hub.launch(
       {

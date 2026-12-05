@@ -38,15 +38,16 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
-      {approval.pushHooks ? (
-        <>
-          <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
-          <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
-        </>
-      ) : approval.codeMode ? (
+      {approval.codeMode ? (
         <>
           <p className="mb-1">{messages(CODE_MODE_APPROVAL_QUESTION)}</p>
           <CodeModeApprovalDetails card={approval.codeMode} />
+          {approval.pushHooksByCwd ? <PushHooksApprovalDetails approval={approval} /> : null}
+        </>
+      ) : approval.pushHooks || approval.pushHooksByCwd ? (
+        <>
+          <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
+          <PushHooksApprovalDetails approval={approval} />
         </>
       ) : (
         <ApprovalText text={approval.detail || approval.requestKind} />

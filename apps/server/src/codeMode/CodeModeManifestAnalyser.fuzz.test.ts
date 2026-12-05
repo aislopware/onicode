@@ -117,6 +117,48 @@ describe("CodeModeManifestAnalyser", () => {
     expect(manifestDigest(["b", "a"], ["d", "c"])).toBe(manifestDigest(["a", "b"], ["c", "d"]));
   });
 
+  it("folds the head of each pull_request_create call site", () => {
+    const create = "oni.pullRequests.create";
+    const rows: ReadonlyArray<readonly [string, ReadonlyArray<Manifest["pushHeads"][number]>]> = [
+      [`await ${create}({ title: "t" })`, [{ kind: "omitted" }]],
+      [`await ${create}()`, [{ kind: "omitted" }]],
+      [`await ${create}({ head: "feat/a", title: "t" })`, [{ kind: "literal", head: "feat/a" }]],
+      [
+        `const b = "feat/" + "b"; await ${create}({ head: b })`,
+        [{ kind: "literal", head: "feat/b" }],
+      ],
+      [`const head = \`x\`; await ${create}({ head })`, [{ kind: "literal", head: "x" }]],
+      [`await ${create}({ ["he" + "ad"]: "c" })`, [{ kind: "literal", head: "c" }]],
+      [`await ${create}({ head: "a", head: "z" })`, [{ kind: "literal", head: "z" }]],
+      [`let b = "x"; await ${create}({ head: b })`, [{ kind: "dynamic" }]],
+      [`const k = String(1); await ${create}({ [k]: "x" })`, [{ kind: "dynamic" }]],
+      [`const o = { head: "x" }; await ${create}(o)`, [{ kind: "dynamic" }]],
+      [`const o = {}; await ${create}({ ...o, title: "t" })`, [{ kind: "dynamic" }]],
+      [`await ${create}({ get head() { return "x"; } })`, [{ kind: "dynamic" }]],
+      [`await ${create}.call(null, { head: "x" })`, [{ kind: "dynamic" }]],
+      [
+        `const f = ${create}.bind(null, { head: "x" }); await f()`,
+        [{ kind: "dynamic" }, { kind: "omitted" }],
+      ],
+      [`const c = ${create}; await c({ head: "x" })`, [{ kind: "literal", head: "x" }]],
+      [`const go = (h) => ${create}({ head: h }); await go("x")`, [{ kind: "dynamic" }]],
+      [
+        `await ${create}({ head: "a" }); await ${create}({})`,
+        [{ kind: "literal", head: "a" }, { kind: "omitted" }],
+      ],
+      [
+        `const pr = oni.pullRequests; Object.keys(pr); await oni.threads.list({})`,
+        [{ kind: "dynamic" }],
+      ],
+      [`await oni.pullRequests.list({})`, []],
+    ];
+    for (const [code, pushHeads] of rows) {
+      const manifest = analyseScript(code);
+      expect(manifest, code).not.toBeInstanceOf(OniError);
+      expect((manifest as Manifest).pushHeads, code).toEqual(pushHeads);
+    }
+  });
+
   it("never throws on mutated scripts, and every manifest is wrapped and rooted", () => {
     const seeds = [
       ...(cases as ReadonlyArray<Fixture>).map((fixture) => fixture.code),
