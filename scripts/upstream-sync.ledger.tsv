@@ -6928,3 +6928,4 @@ c77c2ea234	skip	Onicode has no web-app mode startup browser auto-open (maybeOpen
 5b639a69fc	take	adapted: preserved displayedPlanMarkdown while splitting lineCount on /\r\n?|\n/ in ProposedPlanCard.tsx
 786a2df37f	take	fix(server): validate existing Git worktree roots (#49035)
 78f3c7da6d	take	adapted: used onicode/assets/PendingUploadOwners service tag and preserved oni_attachment_* names
+fdab0bf122	take	fix(web): EPUB chapter picker keeps names given through aria-label (#48897)

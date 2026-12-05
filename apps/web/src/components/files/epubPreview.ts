@@ -429,7 +429,9 @@ export async function openEpub(archive: OfficeArchive) {
     if (!location || !label) return;
     const title =
       label.name === "a"
-        ? (shortTitle(navLabelText(label)) ?? shortTitle(label.attrs.title ?? ""))
+        ? (shortTitle(label.attrs["aria-label"] ?? "") ??
+          shortTitle(navLabelText(label)) ??
+          shortTitle(label.attrs.title ?? ""))
         : shortTitle(text(label));
     if (!title) return;
     const key = `${location.index}:${location.anchor ?? ""}`;
