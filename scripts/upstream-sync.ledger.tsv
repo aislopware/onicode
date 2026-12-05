@@ -6960,3 +6960,4 @@ ca8fd208f1	take	Omitted absent apps/mobile-nitro/src/features/settings/Scheduled
 4f94f6b3cd	take	Clean port of baseline checkpoint capture on pre-start interruption and rollback guard.
 deec193ddb	take	Clean port of OpenCode 1.x acceptForSession -> once reply mapping.
 2ba59aa6b6	take	Clean port of ACP v1 schema-v1.35.0 bindings with surgical decoded.type === session narrowing in AntigravityProtocol.ts.
+89822a0bfb	take	Preserved Onicode MCP app branding (oni-mcp-app-document, onicode payload key, __oniMcpAppReceive, oni-mcp-app-document-check, ~/icons, onicode/* lint rules) and html-render renderIntent in AssetAccess/http.

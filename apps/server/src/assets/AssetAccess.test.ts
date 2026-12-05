@@ -1923,6 +1923,9 @@ describe("AssetAccess", () => {
               attachmentId,
               disposition,
               ...(renderIntent ? { renderIntent } : {}),
+              ...(renderIntent === "mcp-app"
+                ? { mcpAppDocumentId: "00000000-0000-4000-8000-000000000001" }
+                : {}),
             },
           });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -1932,11 +1935,30 @@ describe("AssetAccess", () => {
             suffix.slice(separator + 1),
           );
           if (asset?.kind !== "file") throw new Error("Expected attachment file");
-          expect("renderIntent" in asset ? asset.renderIntent : undefined).toBe(
+          const resolvedRenderIntent = "renderIntent" in asset ? asset.renderIntent : undefined;
+          expect(resolvedRenderIntent).toBe(
             extension === "html" && disposition === "inline"
               ? (renderIntent ?? "html-render")
               : undefined,
           );
+          expect("mcpAppDocumentProof" in asset ? asset.mcpAppDocumentProof : undefined).toBe(
+            result.mcpAppDocumentProof,
+          );
+          if (resolvedRenderIntent === "mcp-app") {
+            expect(result.mcpAppDocumentProof).toBeTruthy();
+            const other = yield* issueAssetUrl({
+              resource: {
+                _tag: "attachment",
+                attachmentId,
+                disposition,
+                renderIntent: "mcp-app",
+                mcpAppDocumentId: "00000000-0000-4000-8000-000000000002",
+              },
+            });
+            expect(other.mcpAppDocumentProof).not.toBe(result.mcpAppDocumentProof);
+          } else {
+            expect(result.mcpAppDocumentProof).toBeUndefined();
+          }
           const token = suffix.slice(0, separator);
           const [payload, signature] = token.split(".");
           const claims = JSON.parse(Buffer.from(payload!, "base64url").toString("utf8"));
