@@ -73,6 +73,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import {
   applyServerConfigProjection,
+  expandServerConfigStreamEvent,
   reuseUnchanged,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
@@ -466,6 +467,7 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly editorUpdates?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
 }
 
 type ServerProviderEntry = ServerConfig["providers"][number];
@@ -666,9 +668,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
       ...(subscription.editorUpdates === true ? { editorUpdates: true } : {}),
+      ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, event);
+        const next = applyServerConfigProjection(current, expandServerConfigStreamEvent(event));
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>
@@ -999,6 +1002,7 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly providerCatalogDigests?: boolean;
     readonly providerStatusDeltas?: boolean;
     readonly editorUpdates?: boolean;
+    readonly modelCapabilityProfiles?: boolean;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
   },
@@ -1033,6 +1037,7 @@ export function createServerEnvironmentAtoms<R, E>(
             ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
             ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
             ...(options.editorUpdates === true ? { editorUpdates: true } : {}),
+            ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
           },
           // Scoped to the stream, which restarts with every new session.
           AtomRegistry.toStream(get.registry, fetchedMachineCatalogsAtom(environmentId)),
