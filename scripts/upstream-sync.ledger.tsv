@@ -6908,3 +6908,4 @@ eeb9fe2e81	take	adapted: preserved selectedIssueHost, issueSurfaceTargetFromSear
 55f878d126	take	adapted: replaced JSZip with Map archive fixture in FilePreviewPanel.test.ts
 1b82c023ff	take	fix(mobile): keep a Codex follow-up label from disappearing into a divider (#49198)
 0d03fc48fb	take	adapted: kept Onicode multi-subscriber serverConfigSubscribers/publishServerConfig in apps/web/test/fakeEnvironment.ts
+06237b2ab1	skip	Both GuestPage.tsx and GuestPage.browser.test.tsx are removed-surface guest sharing files absent in Onicode
