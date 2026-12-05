@@ -6850,3 +6850,4 @@ ba7703727a	take	clean take; regenerated and populated 11 web locales for cd4d7b3
 f00e76751c	take	applied to relocated apps/server/src/service/bootService.{ts,test.ts} keeping ONICODE_INSTALL_BIN_DIR
 45474e80f0	take	add required width: 280 to resolveThreadDetailsCardLayout call in new chatCanvasLayout.test.ts case
 c60c07ab2a	take	rewrite @t3tools/* package names to @onicode/* in scripts/check-changed.{ts,test.ts}
+82627a64e3	skip	Already applied in Wave 27 #1171 (e75db043da9: chatCanvasLayout.test.ts:132 already passes width: 280)
