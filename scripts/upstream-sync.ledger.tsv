@@ -6909,3 +6909,4 @@ eeb9fe2e81	take	adapted: preserved selectedIssueHost, issueSurfaceTargetFromSear
 1b82c023ff	take	fix(mobile): keep a Codex follow-up label from disappearing into a divider (#49198)
 0d03fc48fb	take	adapted: kept Onicode multi-subscriber serverConfigSubscribers/publishServerConfig in apps/web/test/fakeEnvironment.ts
 06237b2ab1	skip	Both GuestPage.tsx and GuestPage.browser.test.tsx are removed-surface guest sharing files absent in Onicode
+a9cd824069	take	fix(server): preview_open and preview_status say why a tab is not visible (#49230)
