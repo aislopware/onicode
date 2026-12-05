@@ -27,6 +27,10 @@
       "types": "./src/server/auth.ts",
       "import": "./src/server/auth.ts"
     },
+    "./server/CodeModeGrants": {
+      "types": "./src/server/CodeModeGrants.ts",
+      "import": "./src/server/CodeModeGrants.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"

@@ -63,6 +63,9 @@ import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import * as PullRequestPushTarget from "../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
@@ -4733,6 +4736,9 @@ it.layer(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
           Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(CodeModeGrants.layer),
+          Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
           Layer.provideMerge(ModelManifest.layerTest),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(
@@ -4859,6 +4865,9 @@ it.layer(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
           Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(CodeModeGrants.layer),
+          Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
           Layer.provideMerge(ModelManifest.layerTest),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(
@@ -4984,6 +4993,9 @@ it.layer(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
           Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(CodeModeGrants.layer),
+          Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
         ),

@@ -73,6 +73,7 @@ import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
@@ -107,6 +108,7 @@ import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -863,6 +865,13 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      CodeModeGrants.layer,
+      // Drivers read push targets and hooks below hydration; GitManager is built above it.
+      PullRequestPushTarget.layer.pipe(
+        Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
+        Layer.provide(layerServerSettings),
+        Layer.provideMerge(GitVcsDriver.layer),
+      ),
     ),
   ),
   Layer.provideMerge(

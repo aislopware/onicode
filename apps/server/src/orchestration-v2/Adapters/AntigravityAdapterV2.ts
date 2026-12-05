@@ -13,19 +13,28 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import type * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
+  pushHooksNamed,
+  pushHooksQuestion,
+  type PullRequestPushTargetShape,
+} from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import {
   antigravityAppendsSystemPrompt,
+  antigravityOniMcpCall,
   antigravityModelOptions,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
@@ -127,7 +136,52 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  /**
+   * agy cancels every MCP elicitation unseen, so a direct `pull_request_create` asks about
+   * the repository's push hooks on Onicode's own approval card, and the answer waits here.
+   */
+  readonly pushTarget?: PullRequestPushTargetShape;
+  readonly gitCore?: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
+  readonly codeModeGrants?: CodeModeGrants.CodeModeGrants["Service"];
 }
+
+const claimsPullRequestCreate = (request: EffectAcpSchema.RequestPermissionRequest) =>
+  antigravityOniMcpCall(request)?.tool === "pull_request_create";
+
+/**
+ * Below Full access a push runs the repository's hooks only once a person approves them. agy
+ * never shows Onicode's elicitation, so the hooks go on the approval card for the call itself.
+ */
+const pushHooksPermission = Effect.fn("AntigravityAdapterV2.pushHooksPermission")(function* (
+  input: Parameters<NonNullable<AcpAdapterV2Flavor["onicodePermission"]>>[0],
+  services: {
+    readonly pushTarget: PullRequestPushTargetShape;
+    readonly gitCore: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
+    readonly codeModeGrants: CodeModeGrants.CodeModeGrants["Service"];
+  },
+) {
+  const { threadId, policy, request } = input;
+  // A call the policy refuses is refused, hooks or not.
+  if (antigravityPermissionDisposition(policy, request) === "deny") return undefined;
+  const head = antigravityOniMcpCall(request)?.args?.head;
+  const target = yield* services.pushTarget
+    .resolve({ threadId, ...(typeof head === "string" ? { head } : {}) })
+    .pipe(Effect.option);
+  // The call runs, and the tool reports why it cannot push.
+  if (Option.isNone(target) || target.value.fullAccess) return undefined;
+  const { cwd, branch } = target.value;
+  const hooks = yield* services.gitCore.pushHooks(cwd).pipe(Effect.option);
+  if (Option.isNone(hooks) || hooks.value === null) return undefined;
+  const unapproved = { cwd, branch, ...hooks.value };
+  const named = pushHooksNamed(cwd, unapproved);
+  const digest = hooks.value.digest;
+  return {
+    _tag: "Ask" as const,
+    card: { prompt: pushHooksQuestion(named, unapproved), pushHooks: named },
+    onDecision: (accepted: boolean) =>
+      accepted ? services.codeModeGrants.putPushHooks({ threadId, cwd, digest }) : Effect.void,
+  };
+});
 
 function currentAntigravityModelId(
   setup: Pick<
@@ -195,7 +249,11 @@ interface AntigravityFlavorServices {
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
-  const { profileDirectory } = options;
+  const { profileDirectory, pushTarget, gitCore, codeModeGrants } = options;
+  const pushHookServices =
+    pushTarget === undefined || gitCore === undefined || codeModeGrants === undefined
+      ? undefined
+      : { pushTarget, gitCore, codeModeGrants };
   const rawRuntimes = new WeakMap<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AcpSessionRuntime.AcpSessionRuntime["Service"]
@@ -512,6 +570,17 @@ export function makeAntigravityAcpAdapterFlavor(
       }),
     permissionDisposition: antigravityPermissionDisposition,
     approvalOptions: antigravityApprovalOptions,
+    ...(pushHookServices === undefined
+      ? {}
+      : {
+          claimsPermission: claimsPullRequestCreate,
+          // "Allow for this thread" would let every later push through unasked.
+          answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
+            claimsPullRequestCreate(request)
+              ? request.options.filter((option) => option.kind !== "allow_always")
+              : request.options,
+          onicodePermission: (input) => pushHooksPermission(input, pushHookServices),
+        }),
     extractPermissionQuestion: (request) => {
       const question = extractAntigravityUserInputQuestion(request);
       if (question === undefined) return undefined;

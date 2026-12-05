@@ -1,3 +1,4 @@
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import {
   AntigravitySettings,
@@ -46,6 +47,8 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   ANTIGRAVITY_ACP_DIRECTORY_NAME,
   ANTIGRAVITY_TOKEN_FILE_NAMES,
@@ -175,14 +178,17 @@ export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
+  | CodeModeGrants.CodeModeGrants
   | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | GitVcsDriver.GitVcsDriver
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | ModelCatalog.ModelCatalog
   | Path.Path
-  | ProviderEventLoggers.ProviderEventLoggers;
+  | ProviderEventLoggers.ProviderEventLoggers
+  | PullRequestPushTarget.PullRequestPushTarget;
 
 export const AntigravityDriver: ProviderDriver<
   AntigravitySettings,
@@ -220,6 +226,9 @@ export const AntigravityDriver: ProviderDriver<
             AcpSessionRuntime.readDarwinProcessTable(spawner),
           );
     const host = yield* ProviderHost.ProviderHost;
+    const pushTarget = yield* PullRequestPushTarget.PullRequestPushTarget;
+    const gitCore = yield* GitVcsDriver.GitVcsDriver;
+    const codeModeGrants = yield* CodeModeGrants.CodeModeGrants;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -986,6 +995,9 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      pushTarget,
+      gitCore,
+      codeModeGrants,
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

@@ -25,9 +25,9 @@ export class McpClientInput extends Context.Service<
 
 /**
  * "asked": the request went out with this call's answer, so the handler ends now and runs again
- * when the client calls back. "unavailable": this client cannot ask a person anything.
- * "unconfirmed": the client replied that the person accepted, and Onicode, which showed the
- * request to the person itself, has no approval from them for it.
+ * when the client calls back. "unavailable": this client declared no form elicitation.
+ * "unconfirmed": Onicode has no approval from the person: the client replied that they accepted
+ * a request Onicode showed itself and they did not approve, or nobody could be asked.
  */
 export type Approval = "accepted" | "declined" | "unconfirmed" | "asked" | "unavailable";
 
@@ -69,6 +69,19 @@ const accepted = Effect.fnUntraced(function* (id: string | undefined, state?: st
   }
   return request?.approved === true && (state === undefined || request.state === state)
     ? ("accepted" as const)
+    : ("unconfirmed" as const);
+});
+
+/**
+ * A thread client's "cancel". agy answers every form with it without showing anyone, so
+ * from an adapter that does not show Onicode's requests itself it says nobody was asked.
+ */
+const cancelled = Effect.fnUntraced(function* (requests: {
+  readonly sessions: McpProviderSessions.McpProviderSessions["Service"];
+  readonly thread: McpInvocationContext.McpThreadCaller;
+}) {
+  return (yield* requests.sessions.areApprovalRequestsShown(requests.thread.providerInstanceId))
+    ? ("declined" as const)
     : ("unconfirmed" as const);
 });
 
@@ -136,7 +149,11 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
       Effect.flatMap((client) => client.elicit(request)),
       Effect.scoped,
       Effect.flatMap(({ action }) =>
-        action === "accept" ? accepted(recorded) : Effect.succeed("declined" as const),
+        action === "accept"
+          ? accepted(recorded)
+          : action === "cancel" && requests !== undefined
+            ? cancelled(requests)
+            : Effect.succeed("declined" as const),
       ),
       // A request that ends without an answer is not an approval.
       Effect.catchCause(() => Effect.succeed("declined" as const)),
@@ -148,7 +165,8 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
     );
   }
 
-  if (pending === undefined) return "unavailable";
+  // The client takes forms, but this call cannot carry one (code mode strips it): nobody was asked.
+  if (pending === undefined) return "unconfirmed";
   const answer = context.inputResponses?.[input.key];
   const sent = context.requestState === undefined ? undefined : sentState(context.requestState);
   if (answer !== undefined && sent?.state === input.state) {

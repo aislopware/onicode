@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@onicode/contracts";
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
+import { CodeModeGrants } from "@onicode/provider-core/server/CodeModeGrants";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -76,6 +77,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
+  Layer.mock(CodeModeGrants)({}),
   ThreadViewers.layer,
   Layer.mock(OrchestratorV2)({}),
   Layer.mock(PeerForwarding)({}),

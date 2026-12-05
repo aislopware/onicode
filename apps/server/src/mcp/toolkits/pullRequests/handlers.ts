@@ -1,7 +1,6 @@
 import {
   CommandId,
   NonNegativeInt,
-  type ProviderApprovalPushHooks,
   type PullRequestActivity,
   type PullRequestDiffResult,
   PullRequestListCursors,
@@ -19,6 +18,7 @@ import {
   pullRequestConversationThreads,
 } from "@onicode/contracts";
 import { isHeadSha } from "@onicode/shared/git";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -55,6 +55,12 @@ import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
+import {
+  makePullRequestCwd,
+  pushHooksApprovalKey,
+  pushHooksNamed,
+  pushHooksQuestion,
+} from "./pushTarget.ts";
 import {
   type ListThreadPullRequestsResult,
   PullRequestBranchHasNoneError,
@@ -318,71 +324,6 @@ const pushHooksRequestOf = (state: string) => {
   return match === null ? undefined : { digest: match[1]!, request: Number(match[2]) };
 };
 
-/**
- * What one approval is given for, and so what a client that remembers approvals remembers it by:
- * the contents of the named files. The request's state carries these whole and its text the
- * start of each, so edited files read differently and are asked about again.
- */
-const pushHooksApprovalKey = (hooks: GitManager.GitPushHooksUnapprovedError) => [hooks.digest];
-
-const normalizeHookPathForPrefix = (value: string) => {
-  const forward = value.replaceAll("\\", "/");
-  return /^[A-Za-z]:(?:\/|$)/.test(forward)
-    ? `${forward[0]!.toLowerCase()}${forward.slice(1)}`
-    : forward;
-};
-
-/** The branch and hooks one approval names, for a client that shows them as details. */
-const pushHooksNamed = (
-  cwd: string,
-  hooks: GitManager.GitPushHooksUnapprovedError,
-): ProviderApprovalPushHooks => {
-  // Prefer the worktree that will push (e.g. a sibling `head` worktree), falling back to the
-  // thread's checkout for shared `.git/hooks` files. Normalize separators and Windows drive
-  // letters so Git's forward-slash worktree paths match Node's backslash hook paths.
-  const roots = [hooks.cwd, cwd]
-    .filter((root): root is string => root !== undefined)
-    .map((root) => normalizeHookPathForPrefix(root).replace(/\/+$/, ""))
-    .filter((root) => root.length > 0);
-  return {
-    branch: hooks.branch,
-    // Hooks kept in the checkout read as the person knows them, such as `.husky/pre-push`.
-    files: hooks.files.map((file) => {
-      const normalized = normalizeHookPathForPrefix(file);
-      for (const root of roots) {
-        if (normalized.startsWith(root) && normalized[root.length] === "/") {
-          return file.slice(root.length + 1);
-        }
-      }
-      return file;
-    }),
-    commands: hooks.commands,
-  };
-};
-
-/** What the person approves: the push, the hooks named, and the start of the approval's key. */
-const pushHooksQuestion = (
-  { branch, files, commands: configured }: ProviderApprovalPushHooks,
-  hooks: GitManager.GitPushHooksUnapprovedError,
-) => {
-  const list = (one: string, many: string, items: ReadonlyArray<string>) =>
-    items.length === 0
-      ? []
-      : items.length === 1
-        ? [`${one} ${items[0]}`]
-        : [`${many} ${items.slice(0, -1).join(", ")} and ${items.at(-1)}`];
-  // A command is quoted whole on one line, so it cannot read as part of the question.
-  const commands = configured.map(({ name, command }) => `${name} (${JSON.stringify(command)})`);
-  const named = [
-    ...list("hook file", "hook files", files),
-    ...list("configured hook", "configured hooks", commands),
-  ].join(" and its ");
-  const key = pushHooksApprovalKey(hooks)
-    .map((part) => part.slice(0, 8))
-    .join(" ");
-  return `Push ${branch} and run this repository's ${named} (contents ${key})?`;
-};
-
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -393,6 +334,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const grants = yield* CodeModeGrants.CodeModeGrants;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
     ?.maxRuntimeMode;
@@ -440,30 +382,7 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
-  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
-  // the one repository the thread works in there.
-  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
-    thread: OrchestrationV2ThreadShell,
-    project: OrchestrationProjectShell,
-  ) {
-    const own = thread.worktreePath ?? project.workspaceRoot;
-    if (project.repositoryIdentity != null) return own;
-    // A repository with no remote also has no identity; its PR must not go to a nested one.
-    const ownIsRepository = yield* fileSystem
-      .exists(path.join(own, ".git"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (ownIsRepository) return own;
-    const { folders } = yield* workspaceFolders
-      .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
-      .pipe(Effect.mapError(forgeFailure));
-    const repositories = folders.filter((folder) => folder.isGitRepository);
-    if (repositories.length <= 1) return repositories[0]?.path ?? own;
-    return yield* new PullRequestForgeError({
-      detail: `This project's folder is not a repository and holds several (${repositories
-        .map((folder) => folder.name)
-        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
-    });
-  });
+  const pullRequestCwd = makePullRequestCwd({ workspaceFolders, fileSystem, path });
 
   const dispatchFailure =
     (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
@@ -1297,6 +1216,17 @@ const make = Effect.gen(function* () {
               }),
             );
             if (!isPushHooksUnapproved(outcome)) return outcome;
+            // A person approved these hooks on the provider's own card for this call (agy).
+            if (
+              yield* grants.consumePushHooks({
+                threadId: thread.id,
+                cwd: outcome.cwd ?? cwd,
+                digest: outcome.digest,
+              })
+            ) {
+              approvedDigest = outcome.digest;
+              continue;
+            }
             if (requests >= PUSH_HOOKS_MAX_REQUESTS) {
               return yield* new PullRequestForgeError({ detail: PUSH_HOOKS_KEPT_CHANGING });
             }

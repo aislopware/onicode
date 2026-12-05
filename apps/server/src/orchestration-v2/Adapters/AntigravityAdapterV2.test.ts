@@ -47,6 +47,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
@@ -252,6 +253,128 @@ describe("AntigravityAdapterV2 flavor", () => {
       assert.notStrictEqual(question.header, question.question);
     }
   });
+});
+
+describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)", () => {
+  const threadId = ThreadId.make("thread-antigravity-push-hooks");
+  const policy = {
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    cwd: "/workspace/repo",
+  };
+  const createRequest = (head?: string): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: {
+      toolCallId: "call-pr",
+      title: "Run mcp_onicode_onicode_pull_request_create?",
+      kind: "execute",
+      rawInput: { title: "Add tools", ...(head === undefined ? {} : { head }) },
+    },
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "always", name: "Allow always", kind: "allow_always" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  const hookFlavor = (input: {
+    readonly fullAccess: boolean;
+    readonly hooks: { readonly files: ReadonlyArray<string>; readonly digest: string } | null;
+    readonly grants: CodeModeGrants.CodeModeGrants["Service"];
+    readonly resolved?: Array<string | undefined>;
+  }) =>
+    makeAntigravityAcpAdapterFlavor({
+      instanceId: ProviderInstanceId.make("antigravity-test"),
+      random: undefined as never,
+      fileSystem: undefined as never,
+      path: undefined as never,
+      host: undefined as never,
+      selfInvocation: undefined as never,
+      makeRuntime: () => Effect.die("not spawned in this test"),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      pushTarget: {
+        resolve: ({ head }) =>
+          Effect.sync(() => {
+            input.resolved?.push(head);
+            return {
+              cwd: head === undefined ? "/workspace/repo" : `/workspace/repo-${head}`,
+              branch: head ?? "tools",
+              fullAccess: input.fullAccess,
+            };
+          }),
+      },
+      gitCore: {
+        pushHooks: () =>
+          Effect.succeed(input.hooks === null ? null : { ...input.hooks, commands: [] }),
+      },
+      codeModeGrants: input.grants,
+    });
+
+  it.effect("asks on Onicode's card, with the hooks, and an accept leaves the grant", () =>
+    Effect.gen(function* () {
+      const grants = yield* CodeModeGrants.CodeModeGrants;
+      const resolved: Array<string | undefined> = [];
+      const flavor = hookFlavor({
+        fullAccess: false,
+        hooks: { files: ["/workspace/repo-tools/.husky/pre-push"], digest: "digest-1" },
+        grants,
+        resolved,
+      });
+      const request = createRequest("tools");
+      assert.isTrue(flavor.claimsPermission?.(request));
+      // "Allow for this thread" would let every later push through unasked.
+      assert.deepEqual(
+        flavor.answerablePermissionOptions?.(request).map((option) => option.kind),
+        ["allow_once", "reject_once"],
+      );
+      const decision = yield* flavor.onicodePermission!({ threadId, policy, request });
+      assert.deepEqual(resolved, ["tools"]);
+      assert.strictEqual(decision?._tag, "Ask");
+      if (decision?._tag !== "Ask") return;
+      assert.deepEqual(decision.card, {
+        prompt:
+          "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?",
+        pushHooks: { branch: "tools", files: [".husky/pre-push"], commands: [] },
+      });
+      yield* decision.onDecision(false);
+      const grant = { threadId, cwd: "/workspace/repo-tools", digest: "digest-1" };
+      assert.isFalse(yield* grants.consumePushHooks(grant));
+      yield* decision.onDecision(true);
+      assert.isTrue(yield* grants.consumePushHooks(grant));
+    }).pipe(Effect.provide(CodeModeGrants.layer)),
+  );
+
+  it.effect.each([
+    ["the push would run no hook", { fullAccess: false, hooks: null }],
+    [
+      "the thread has Full access",
+      { fullAccess: true, hooks: { files: ["/workspace/repo/.husky/pre-push"], digest: "d" } },
+    ],
+  ] as const)("leaves the call to the usual approval when %s", ([, setup]) =>
+    Effect.gen(function* () {
+      const grants = yield* CodeModeGrants.CodeModeGrants;
+      const flavor = hookFlavor({ ...setup, grants });
+      const decision = yield* flavor.onicodePermission!({
+        threadId,
+        policy,
+        request: createRequest(),
+      });
+      assert.isUndefined(decision);
+    }).pipe(Effect.provide(CodeModeGrants.layer)),
+  );
+
+  it.effect("claims no other Onicode tool", () =>
+    Effect.gen(function* () {
+      const grants = yield* CodeModeGrants.CodeModeGrants;
+      const flavor = hookFlavor({ fullAccess: false, hooks: null, grants });
+      assert.isFalse(
+        flavor.claimsPermission?.({
+          ...createRequest(),
+          toolCall: { toolCallId: "call-2", title: "Run mcp_onicode_oni_thread_list?" },
+        }),
+      );
+    }).pipe(Effect.provide(CodeModeGrants.layer)),
+  );
 });
 
 const layerSession = Layer.mergeAll(

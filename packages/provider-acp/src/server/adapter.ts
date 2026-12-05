@@ -24,6 +24,7 @@ import {
   type OrchestrationV2WebSearchResult,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
+  type ProviderApprovalPushHooks,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderDriverKind,
@@ -95,6 +96,7 @@ import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@onicode/provider-core/server/mcpToolPresentation";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import {
@@ -510,6 +512,23 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
+/** An approval card Onicode asks itself, for a request whose decision Onicode owns. */
+export interface OnicodeApprovalCard {
+  readonly prompt: string;
+  /** Today's push-hook details, which old clients render as they are. */
+  readonly pushHooks?: ProviderApprovalPushHooks;
+}
+
+export type OnicodePermissionDecision =
+  | undefined
+  | { readonly _tag: "Allow" }
+  | { readonly _tag: "Deny" }
+  | {
+      readonly _tag: "Ask";
+      readonly card: OnicodeApprovalCard;
+      readonly onDecision: (accepted: boolean) => Effect.Effect<void>;
+    };
+
 export interface AcpAdapterV2Flavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -681,6 +700,20 @@ export interface AcpAdapterV2Flavor {
   readonly answerablePermissionOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<EffectAcpSchema.PermissionOption>;
+  /**
+   * The request is one `onicodePermission` decides (a call of Onicode's own tool). It waits for
+   * its turn like an ask, never grants the tool kind for the turn, and offers no session option.
+   */
+  readonly claimsPermission?: (request: EffectAcpSchema.RequestPermissionRequest) => boolean;
+  /**
+   * Onicode's decision for a claimed request, run once when it is handled. Undefined leaves it to
+   * `permissionDisposition`; `Ask` shows `card` and reports the person's answer to `onDecision`.
+   */
+  readonly onicodePermission?: (input: {
+    readonly threadId: ThreadId;
+    readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly request: EffectAcpSchema.RequestPermissionRequest;
+  }) => Effect.Effect<OnicodePermissionDecision>;
   readonly onSessionEvent?: (
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
     cwd: string,
@@ -2897,6 +2930,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  // Only a flavor that answers Onicode's own requests writes grants; the server provides the store.
+  const codeModeGrants = Option.getOrUndefined(
+    yield* Effect.serviceOption(CodeModeGrants.CodeModeGrants),
+  );
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const ownMcpServerNames = (threadId: ThreadId) =>
     Effect.map(mcpSessions.read(threadId), McpProviderSession.ownMcpServerNames);
@@ -8712,10 +8749,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          claim?: {
+            /** The request without the options Onicode never answers with. */
+            readonly answerableParams: EffectAcpSchema.RequestPermissionRequest;
+            readonly card?: OnicodeApprovalCard | undefined;
+          },
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
-          const approvalOptions = flavor.approvalOptions?.(params);
+          const approvalOptions = flavor.approvalOptions?.(claim?.answerableParams ?? params);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
@@ -8734,7 +8776,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = providerRequestKind(parsed.kind);
+          // A claimed request is a call of Onicode's own tool, whatever kind the agent gave it.
+          const requestKind: ProviderRequestKind =
+            claim === undefined ? providerRequestKind(parsed.kind) : "permission";
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -8789,7 +8833,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             type: "approval_request",
             requestId,
             requestKind,
-            ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
+            ...(claim?.card !== undefined
+              ? { prompt: claim.card.prompt }
+              : parsed.detail === undefined
+                ? {}
+                : { prompt: parsed.detail }),
+            ...(claim?.card?.pushHooks === undefined ? {} : { pushHooks: claim.card.pushHooks }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -9787,9 +9836,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
+              const claimed = flavor.claimsPermission?.(params) === true;
               if (
                 (followsAgentWorkState &&
-                  dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
+                  (claimed ||
+                    dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask")) ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
@@ -9801,14 +9852,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
-                  );
+                  const policy = context?.input.runtimePolicy ?? latestRuntimePolicy;
+                  const onicode =
+                    claimed && flavor.onicodePermission !== undefined
+                      ? yield* flavor.onicodePermission({
+                          threadId: input.threadId,
+                          policy,
+                          request: params,
+                        })
+                      : undefined;
+                  const disposition =
+                    onicode === undefined
+                      ? dispositionFor(
+                          policy,
+                          policyRequest(
+                            params.sessionId === (yield* Ref.get(activeSessionId))
+                              ? context?.tools.get(params.toolCall.toolCallId)
+                              : undefined,
+                          ),
+                        )
+                      : onicode._tag === "Allow"
+                        ? "allow"
+                        : onicode._tag === "Deny"
+                          ? "deny"
+                          : "ask";
                   if (disposition === "allow") {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);
                     return {
@@ -9840,7 +9907,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      claimed
+                        ? {
+                            answerableParams,
+                            card: onicode?._tag === "Ask" ? onicode.card : undefined,
+                          }
+                        : undefined,
                     ),
+                    onDecision: onicode?._tag === "Ask" ? onicode.onDecision : undefined,
                   };
                 }),
               );
@@ -9872,6 +9946,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 requestId,
                 transportRequestId: pendingTransportRequestId,
               } = admitted.value.pending;
+              const onDecision = admitted.value.onDecision;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
                 Effect.ensuring(
@@ -9888,14 +9963,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
-              const offeredOptions = flavor.approvalOptions?.(params);
+              const offeredOptions = flavor.approvalOptions?.(claimed ? answerableParams : params);
               const decision =
                 answered === "acceptForSession" &&
                 offeredOptions !== undefined &&
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
-              if (decision === "accept" || decision === "acceptForSession") {
+              // Approving one call of Onicode's tool must not let the tool kind through for the turn.
+              if (!claimed && (decision === "accept" || decision === "acceptForSession")) {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
                   scope: decision === "acceptForSession" ? "session" : "turn",
@@ -9911,6 +9987,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? ({ outcome: { outcome: "cancelled" } } as const)
                   : ({ outcome: { outcome: "selected", optionId } } as const);
               })();
+              if (onDecision !== undefined) {
+                yield* onDecision(decision === "accept" || decision === "acceptForSession");
+              }
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.succeed(response),
@@ -11289,6 +11368,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
+          if (codeModeGrants !== undefined) yield* codeModeGrants.endTurn(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);

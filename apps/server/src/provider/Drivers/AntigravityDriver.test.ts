@@ -47,6 +47,9 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
@@ -415,6 +418,9 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(CodeModeGrants.layer),
+  Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+  Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
 );
 const layerTest = ProviderHostLive.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),

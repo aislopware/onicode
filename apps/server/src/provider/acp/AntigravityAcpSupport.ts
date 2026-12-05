@@ -216,8 +216,11 @@ export function antigravitySessionMode(
 }
 
 // Only calls that name Onicode's server: before agy 1.5.8 "Running <tool>" names no server, so another
-// MCP server's tool of the same name would pass.
-const ANTIGRAVITY_ONI_MCP_TITLE = /^Run mcp_onicode_(?<tool>[A-Za-z0-9_]+)\??$/;
+// MCP server's tool of the same name would pass. The plugin route's server is `onicode_onicode`.
+const ANTIGRAVITY_ONI_MCP_TITLE = /^Run mcp_onicode_(?:onicode_)?(?<tool>[A-Za-z0-9_]+)\??$/;
+
+/** Onicode's server as agy names it: the session route's entry, or the plugin's `<plugin>_<server>`. */
+const ONICODE_AGY_SERVER_NAMES: ReadonlySet<string> = new Set(["onicode", "onicode_onicode"]);
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.
@@ -236,20 +239,48 @@ function antigravityOniTool(
     : undefined;
 }
 
-function antigravityOniMcpTool(
+// The arguments the Onicode tool itself gets: tool_call passes on its `arguments`.
+function antigravityOniToolArguments(
+  tool: string,
+  toolArgs: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  return tool === TOOL_CALL ? unknownRecord(toolArgs?.arguments) : toolArgs;
+}
+
+/** The Onicode tool a permission request would run, and the arguments that tool gets. */
+export function antigravityOniMcpCall(
   request: EffectAcpSchema.RequestPermissionRequest,
-): string | undefined {
+): { readonly tool: string; readonly args: Record<string, unknown> | undefined } | undefined {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
-    return rawInput?.ServerName === "onicode" && rawInput.ToolName === proxiedTool
-      ? antigravityOniTool(proxiedTool, unknownRecord(rawInput.Arguments))
-      : undefined;
+    if (
+      typeof rawInput?.ServerName !== "string" ||
+      !ONICODE_AGY_SERVER_NAMES.has(rawInput.ServerName) ||
+      rawInput.ToolName !== proxiedTool
+    ) {
+      return undefined;
+    }
+    const toolArgs = unknownRecord(rawInput.Arguments);
+    const tool = antigravityOniTool(proxiedTool, toolArgs);
+    return tool === undefined
+      ? undefined
+      : { tool, args: antigravityOniToolArguments(proxiedTool, toolArgs) };
   }
   if (typeof rawInput?.CommandLine === "string") return undefined;
-  const tool = ANTIGRAVITY_ONI_MCP_TITLE.exec(title)?.groups?.tool;
-  return tool === undefined ? undefined : antigravityOniTool(tool, rawInput);
+  const named = ANTIGRAVITY_ONI_MCP_TITLE.exec(title)?.groups?.tool;
+  if (named === undefined) return undefined;
+  const tool = antigravityOniTool(named, rawInput);
+  return tool === undefined
+    ? undefined
+    : { tool, args: antigravityOniToolArguments(named, rawInput) };
+}
+
+function antigravityOniMcpTool(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): string | undefined {
+  return antigravityOniMcpCall(request)?.tool;
 }
 
 export function antigravityPermissionDisposition(
