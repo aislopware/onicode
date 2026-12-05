@@ -69,6 +69,10 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
 import * as CodeModeService from "../codeMode/CodeModeService.ts";
+import * as CodeModeLayer from "../codeMode/codeModeLayer.ts";
+import { permissiveHubPolicyLayer, testExecContext } from "../codeMode/codeModeTestkit.ts";
+import * as OniAttachments from "../codeMode/OniAttachments.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -1725,6 +1729,111 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     ),
   );
 });
+
+it.effect("a file oni.attachments.stage staged is the calling thread's own pending upload", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const token = "codeModeThread";
+      const scope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId,
+        requestNamespace: token,
+        thread: {
+          threadId,
+          providerSessionId: token,
+          // The instance liveThreadsLayer's running threads belong to.
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration", "code-mode"]),
+        issuedAt: 1,
+      };
+      const files = yield* FileSystem.FileSystem;
+      const root = yield* files.makeTempDirectoryScoped({ prefix: "oni-stage-" });
+      yield* files.writeFileString(`${root}/notes.md`, "# Notes\n");
+      const captured = yield* Deferred.make<{
+        readonly stage: OniAttachments.OniAttachments["Service"]["stage"];
+        readonly attachmentsDir: string;
+      }>();
+      const capture = Layer.effectDiscard(
+        Effect.gen(function* () {
+          const { stage } = yield* OniAttachments.OniAttachments;
+          const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+          yield* Deferred.succeed(captured, { stage, attachmentsDir });
+        }),
+      );
+      // One build, as server.ts builds McpHttpServer.layer beside code mode's layers.
+      const serverLayer = Layer.mergeAll(
+        McpHttpServer.layerMcpTransport(McpHttpServer.layerAttachmentToolkit),
+        capture.pipe(
+          Layer.provide(
+            CodeModeLayer.layerOniAttachments.pipe(Layer.provide(permissiveHubPolicyLayer)),
+          ),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: (presented) => Effect.succeed(presented === token ? scope : undefined),
+          }),
+        ),
+        Layer.provide(
+          AssetSigner.layer.pipe(
+            Layer.provideMerge(ServerSecretStore.layer),
+            Layer.provideMerge(ServerConfig.layerTest(root, { prefix: "oni-mcp-stage-" })),
+            Layer.provideMerge(DocumentText.layer),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const { stage, attachmentsDir } = yield* Deferred.await(captured);
+      const staged = yield* stage(
+        { ...testExecContext("return 1;", { cwd: root }), threadId, scope },
+        // The permissive policy takes paths as given.
+        { path: `${root}/notes.md` },
+      );
+      const stored = resolveAttachmentPathById({ attachmentsDir, attachmentId: staged.id })!;
+      expect(yield* files.exists(stored)).toBe(true);
+
+      const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      };
+      const initialize = yield* httpClient.post("/mcp", {
+        headers,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.0"}}}`,
+          "application/json",
+        ),
+      });
+      // Only the caller that prepared a pending upload may discard it, so the direct tool must
+      // see the owner the stage recorded: one PendingUploadOwners for both.
+      const discard = yield* httpClient.post("/mcp", {
+        headers: {
+          ...headers,
+          "mcp-session-id": initialize.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: HttpBody.text(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "oni_attachment_discard", arguments: { attachmentId: staged.id } },
+          }),
+          "application/json",
+        ),
+      });
+      const body = (yield* discard.json) as { result: { isError?: boolean } };
+      expect(body.result.isError).toBe(false);
+      expect(yield* files.exists(stored)).toBe(false);
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer))),
+);
 
 it.effect("gives outside clients an upload URL on the origin their request reached", () =>
   Effect.scoped(

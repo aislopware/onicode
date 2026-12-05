@@ -121,6 +121,12 @@ const NON_TOOL_DOCS: Readonly<
       "Deletes a file, a link (never its target) or an empty directory; `recursive` deletes a directory's tree, after checking every entry, so one refused entry deletes nothing.",
     output: "{ readonly removed: number }",
   },
+  "oni.attachments.stage": {
+    description:
+      "Stages a workspace file as a pending upload: an image (PNG, JPEG, GIF, WebP by its bytes, at most 10 MiB) or any other file (at most 50 MiB). Pass the result in `attachments` of a send.",
+    output:
+      '{ readonly type: "image" | "file"; readonly id: string; readonly name: string; readonly mimeType: string; readonly sizeBytes: number }',
+  },
   "oni.images.bytes": {
     description: "The bytes of an image, at most 4 MiB. The only way image bytes enter the script.",
     output: "Uint8Array",

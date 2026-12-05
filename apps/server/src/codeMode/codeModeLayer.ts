@@ -1,5 +1,6 @@
 import * as Layer from "effect/Layer";
 
+import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { layerRuntimePolicy } from "../orchestration-v2/runtimeLayer.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
@@ -12,16 +13,26 @@ import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
 import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
 import * as CodeModeWorkers from "./CodeModeWorkers.ts";
 import * as HubPolicy from "./HubPolicy.ts";
+import * as OniAttachments from "./OniAttachments.ts";
 import * as OniFs from "./OniFs.ts";
 
 const layerLeaves = Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer);
 
 const layerPolicy = HubPolicy.layer;
 
+/** The `PendingUploadOwners` constant `BUILT_IN_DEPS` provides: staged and direct uploads share owners. */
+export const layerOniAttachments = OniAttachments.layer.pipe(
+  Layer.provide(PendingUploadOwners.layer),
+);
+
 const layerInterpreter = CodeModeInterpreter.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      CodeModeRegistry.layer.pipe(Layer.provide(OniFs.layer.pipe(Layer.provide(layerPolicy)))),
+      CodeModeRegistry.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(OniFs.layer, layerOniAttachments).pipe(Layer.provide(layerPolicy)),
+        ),
+      ),
       layerPolicy,
       CodeModeLanes.layer,
       CodeModeBreakers.layer,

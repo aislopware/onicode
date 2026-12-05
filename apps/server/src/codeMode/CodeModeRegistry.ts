@@ -10,6 +10,7 @@ import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as MediaOps from "./mediaOps.ts";
+import * as OniAttachmentOps from "./oniAttachmentOps.ts";
 import * as OniFsOps from "./oniFsOps.ts";
 
 /** Step 4 adds "upstream". */
@@ -114,6 +115,7 @@ export const layer = Layer.effect(
       BuiltInOpRun.makeRuns(T.thread, rows),
       BuiltInOpRun.makeRuns(T.worktree, rows),
       OniFsOps.makeRuns,
+      OniAttachmentOps.makeRuns,
       MediaOps.makeRuns,
     ]),
   ),
