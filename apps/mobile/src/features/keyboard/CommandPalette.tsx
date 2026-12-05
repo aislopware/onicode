@@ -5,16 +5,17 @@ import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
   claimThreadOpen,
+  filterSearchableThreads,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@onicode/client-runtime/state/thread-search";
-import { isShownUnderParent } from "@onicode/client-runtime/state/threads";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@onicode/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
+  projectSearchPathTerm,
   rankMessageMatches,
   splitSearchText,
   pickedQuery,
@@ -47,7 +48,6 @@ import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { OniKeyboardCommands } from "../../native/OniKeyboardCommands";
 import {
-  useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
   useThreadShell,
@@ -254,7 +254,6 @@ export function CommandPalette(props: {
   const projectIconFallbacksByKey = useProjectIconFallbacksByKey(sidebarProjectGroupingMode);
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = useVisibleThreadShells();
-  const delegatedUnderParent = useDelegatedUnderParent();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
@@ -282,15 +281,18 @@ export function CommandPalette(props: {
     [environments],
   );
   // The palette matches environment names when there are several; older rows must match the same.
-  const environmentLabels =
-    environments.length > 1
-      ? Object.fromEntries(
-          searchEnvironmentIds.flatMap((environmentId) => {
-            const label = savedConnectionsById[environmentId]?.environmentLabel;
-            return label === undefined ? [] : [[environmentId, label]];
-          }),
-        )
-      : undefined;
+  const environmentLabels = useMemo(
+    () =>
+      environments.length > 1
+        ? Object.fromEntries(
+            searchEnvironmentIds.flatMap((environmentId) => {
+              const label = savedConnectionsById[environmentId]?.environmentLabel;
+              return label === undefined ? [] : [[environmentId, label]];
+            }),
+          )
+        : undefined,
+    [environments.length, savedConnectionsById, searchEnvironmentIds],
+  );
   const search = useThreadSearch(
     searchEnvironmentIds,
     query.startsWith(">") ? "" : query,
@@ -484,65 +486,58 @@ export function CommandPalette(props: {
     }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
       .filter((project) => project.archivedAt == null)
-      .map((project) => ({
-        key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
-        kind: "project",
-        project,
-        projectIconFallbacks:
-          projectIconFallbacksByKey.get(scopedProjectKey(project.environmentId, project.id)) ??
-          NO_PROJECT_ICON_FALLBACKS,
-        title: project.title,
-        detail: gt`New thread · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
-        searchTerms: [project.workspaceRoot, "new thread", "project"],
-        run: () =>
-          selectDetail({
-            name: "Thread",
-            params: {
-              draft: {
-                requestId: uuidv4(),
-                environmentId: project.environmentId,
-                projectId: project.id,
-                title: project.title,
-              },
-            },
-          }),
-      }));
-    const threadItems: CommandPaletteItem[] = threads
-      .filter(
-        (thread) =>
-          thread.archivedAt === null &&
-          !isShownUnderParent(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            thread.lineage,
-            delegatedUnderParent,
-          ),
-      )
-      .map((thread) => {
-        const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
-        const environment =
-          savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
+      .map((project) => {
+        const pathTerm = projectSearchPathTerm(project.workspaceRoot);
         return {
-          key: scopedThreadKey(thread.environmentId, thread.id),
-          kind: "thread",
-          title: threadTitleText(thread.title, messages),
-          detail: [project?.title, environment].filter(Boolean).join(" · "),
-          searchTerms: [],
-          threadSearch: threadSearchSubject(
-            thread,
-            project?.title,
-            environments.length > 1 ? environment : null,
-          ),
-          // Last among threads: picking the thread already open does nothing.
-          ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
-            ? { secondary: true }
-            : {}),
+          key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
+          kind: "project",
+          project,
+          projectIconFallbacks:
+            projectIconFallbacksByKey.get(scopedProjectKey(project.environmentId, project.id)) ??
+            NO_PROJECT_ICON_FALLBACKS,
+          title: project.title,
+          detail: gt`New thread · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
+          searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
           run: () =>
             selectDetail({
               name: "Thread",
-              params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
+              params: {
+                draft: {
+                  requestId: uuidv4(),
+                  environmentId: project.environmentId,
+                  projectId: project.id,
+                  title: project.title,
+                },
+              },
             }),
         };
       });
+    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+      const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
+      const environment =
+        savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
+      return {
+        key: scopedThreadKey(thread.environmentId, thread.id),
+        kind: "thread",
+        title: threadTitleText(thread.title, messages),
+        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        searchTerms: [],
+        threadSearch: threadSearchSubject(
+          thread,
+          project?.isScratch ? null : project?.title,
+          environments.length > 1 ? environment : null,
+        ),
+        // Last among threads: picking the thread already open does nothing.
+        ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
+          ? { secondary: true }
+          : {}),
+        run: () =>
+          selectDetail({
+            name: "Thread",
+            params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
+          }),
+      };
+    });
     // Recent means used recently: written in or opened, whichever is later.
     threadItems.sort(
       (left, right) =>
@@ -568,7 +563,6 @@ export function CommandPalette(props: {
     selectDetail,
     startTriage,
     threads,
-    delegatedUnderParent,
     triageEnvironmentId,
     gt,
   ]);
@@ -593,6 +587,7 @@ export function CommandPalette(props: {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
+    { locked: selection !== null || search.isSettled },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
   const messageMatchKeys = useMemo(

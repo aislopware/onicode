@@ -12,7 +12,10 @@ import {
 } from "@onicode/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import { resolveThreadProviderStack } from "@onicode/client-runtime/state/models";
-import { threadSearchMatchKey } from "@onicode/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadSearchMatchKey,
+} from "@onicode/client-runtime/state/thread-search";
 import { foldSearchQuery } from "@onicode/shared/paletteSearch";
 import { createInboxReturnTracker } from "@onicode/client-runtime/state/thread-inbox";
 import {
@@ -684,6 +687,8 @@ export function buildThreadListV2Items(input: {
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly searchQuery: string;
   readonly matchedThreadKeys?: ReadonlySet<string>;
+  readonly projectTitleByKey?: ReadonlyMap<string, string>;
+  readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly settledLimit?: number;
@@ -737,10 +742,24 @@ export function buildThreadListV2Items(input: {
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
     const { titleMatches, contentMatches } = searchThreadList(
-      partition.searchableThreads,
+      filterSearchableThreads(partition.searchableThreads),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
+      {
+        ...(input.projectTitleByKey === undefined
+          ? {}
+          : {
+              projectTitleOf: (thread) =>
+                input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+            }),
+        ...(input.environmentLabelById === undefined
+          ? {}
+          : {
+              environmentLabelOf: (thread) =>
+                input.environmentLabelById?.get(thread.environmentId) ?? null,
+            }),
+      },
     );
     const contentOnlyThreadKeys = new Set(
       contentMatches.map((thread) =>

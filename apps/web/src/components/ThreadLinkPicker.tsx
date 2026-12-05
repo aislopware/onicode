@@ -1,5 +1,6 @@
 import { scopedProjectKey, scopeProjectRef } from "@onicode/client-runtime/environment";
 import { threadTitleText } from "@onicode/client-runtime/operations";
+import { filterSearchableThreads } from "@onicode/client-runtime/state/thread-search";
 import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { CheckIcon, MessageSquareIcon } from "~/icons";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
@@ -47,8 +48,10 @@ export function ThreadLinkPicker({
   const projectNameFor = (thread: ThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query, locale);
-  const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
-    matches(`${threadTitleText(thread.title, m)} ${projectNameFor(thread) ?? ""}`),
+  const { candidates, matchesElsewhere } = threadLinkCandidates(
+    filterSearchableThreads(threads),
+    environmentId,
+    (thread) => matches(`${threadTitleText(thread.title, m)} ${projectNameFor(thread) ?? ""}`),
   );
   // An older match elsewhere only reaches the shells once its environment's search answers.
   const searchStatus = localSearch.isPending
