@@ -3,6 +3,7 @@ import { splitMarkdown } from "@onicode/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
 import { downloadText, nextMarkdownSplit, nextShownFileText } from "./fullFileText";
@@ -95,6 +96,20 @@ describe("downloadText", () => {
       );
       expect(file.text).toBe("one\r\ntwo\r\nthree\r\rfour");
       expect(file.lines).toBe(5);
+    }),
+  );
+
+  it.effect("keeps the signed asset URL out of spans", () =>
+    Effect.gen(function* () {
+      const spans: Array<string> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          spans.push(options.name);
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      yield* download(encoder.encode("text\n")).pipe(Effect.withTracer(tracer));
+      expect(spans).toEqual([]);
     }),
   );
 });

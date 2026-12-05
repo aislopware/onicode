@@ -63,6 +63,8 @@ export const downloadText = (src: string) =>
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.map((response) => response.stream),
     Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+    // The asset token is a path segment, which span URL redaction keeps.
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Stream.unwrap,
     decodeTextFatally,
     Stream.scan(

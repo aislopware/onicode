@@ -23,6 +23,7 @@ import {
 } from "@onicode/shared/cliRelease";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as HttpObservability from "@onicode/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath } from "@onicode/shared/windowsSystem";
@@ -252,6 +253,8 @@ const fetchReleaseAsset = Effect.fn("service.pinned_runtime.fetch_release_asset"
           cause,
         }),
     ),
+    // A mirror's query can sign the download under any name, such as a token or signature.
+    HttpObservability.redactingEveryUrlParam,
   );
 });
 

@@ -9,6 +9,7 @@ import type {
 } from "@onicode/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@onicode/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@onicode/shared/cliRelease";
+import { redactConfiguredUrl } from "@onicode/shared/httpObservability";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as NetService from "@onicode/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@onicode/shared/schemaJson";
@@ -498,6 +499,7 @@ fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`onicode service install\` reuses it.
 ONICODE_RELEASE_BASE_URL=@@ONICODE_RELEASE_BASE_URL@@
+ONICODE_RELEASE_BASE_URL_SHOWN=@@ONICODE_RELEASE_BASE_URL_SHOWN@@
 ONICODE_RUNTIME_DIR="$HOME/.onicode/runtime/versions/$ONICODE_ARCHIVE_VERSION"
 oni_runtime_ready() {
   [ -x "$ONICODE_RUNTIME_DIR/onicode" ] && [ "$(cat "$ONICODE_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$ONICODE_ARCHIVE_VERSION" ]
@@ -553,7 +555,7 @@ if ! oni_runtime_ready; then
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$ONICODE_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download onicode %s from %s. If this host cannot reach it, install onicode %s on it with https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.sh (ONICODE_VERSION=%s; ONICODE_RELEASE_BASE_URL selects a mirror).\\n' "$ONICODE_ARCHIVE_VERSION" "$1" "$ONICODE_ARCHIVE_VERSION" "$ONICODE_ARCHIVE_VERSION" >&2
+      printf 'Could not download onicode %s from %s. If this host cannot reach it, install onicode %s on it with https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.sh (ONICODE_VERSION=%s; ONICODE_RELEASE_BASE_URL selects a mirror).\\n' "$ONICODE_ARCHIVE_VERSION" "$ONICODE_RELEASE_BASE_URL_SHOWN" "$ONICODE_ARCHIVE_VERSION" "$ONICODE_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
@@ -1235,6 +1237,9 @@ export function buildRemoteOniRunnerScript(input?: RemoteOniRunnerOptions): stri
       ONICODE_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       ONICODE_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
       ONICODE_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
+      // The download error reaches the desktop's error and trace, so it names the mirror
+      // without its credentials.
+      ONICODE_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
       ONICODE_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
       ONICODE_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       ONICODE_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),

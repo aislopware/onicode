@@ -22,6 +22,7 @@ import {
   desktopReadinessProof,
 } from "@onicode/shared/desktopReadinessProof";
 import { decodeOtlpTraceRecords } from "@onicode/shared/observability";
+import * as HttpObservability from "@onicode/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -460,9 +461,11 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
         Effect.tapError((cause) =>
           Effect.logWarning("Failed to export browser OTLP traces", {
             cause,
-            otlpTracesUrl,
+            otlpTracesUrl: HttpObservability.redactConfiguredUrl(otlpTracesUrl),
           }),
         ),
+        // The configured URL can carry a collector key under any query name.
+        HttpObservability.redactingEveryUrlParam,
         Effect.orElseSucceed(() =>
           HttpServerResponse.text("Trace export failed.", { status: 502 }),
         ),

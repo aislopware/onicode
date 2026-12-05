@@ -360,11 +360,9 @@ export const resolveSignalEndpoint = (
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
       if (url === undefined) return undefined;
-      return {
-        url,
-        export: onicode.export,
-        source: url === settingsUrl ? "settings" : "bootstrap",
-      };
+      if (url !== settingsUrl) return { url, export: onicode.export, source: "bootstrap" };
+      // A saved endpoint is not the operator's, so it does not get their ONICODE_OTLP_HEADERS.
+      return { url, export: { ...onicode.export, headers: undefined }, source: "settings" };
     },
   });
 };
