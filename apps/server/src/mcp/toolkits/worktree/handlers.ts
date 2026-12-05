@@ -26,7 +26,7 @@ const handlers = {
       const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
       if (Option.isNone(project))
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
+          code: "not_found",
           message: "The project was not found.",
         });
       const service = yield* WorktreeMcpService.WorktreeMcpService;

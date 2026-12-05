@@ -55,7 +55,9 @@ const handlers = {
                 code:
                   cause.reason === "unavailable" || cause.reason === "stop-failed"
                     ? "orchestration_error"
-                    : "invalid_request",
+                    : cause.reason === "not-running"
+                      ? "conflict"
+                      : "invalid_request",
                 message: cause.message,
               }),
           ),

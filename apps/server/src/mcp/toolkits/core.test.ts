@@ -180,11 +180,11 @@ it.effect("an answered question reports already answered instead of not found", 
           Effect.provideService(McpSchema.McpServerClient, client),
         );
     expect(declaredFailure(yield* respond(requestId))).toMatchObject({
-      code: "invalid_request",
+      code: "conflict",
       message: "The user-input request was already answered.",
     });
     expect(declaredFailure(yield* respond("missing-question"))).toMatchObject({
-      code: "invalid_request",
+      code: "not_found",
       message: "The pending user-input request was not found.",
     });
   }).pipe(
@@ -331,7 +331,7 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     commandId: command.commandId,
     threadId,
   });
-  expect(dispatchFailure(busy)).toMatchObject({ code: "invalid_request", message: busy.message });
+  expect(dispatchFailure(busy)).toMatchObject({ code: "conflict", message: busy.message });
   for (const cause of [
     undefined,
     "",
@@ -1405,7 +1405,7 @@ it.effect.each([
     scenario: "reports a missing task before trying to run it",
     tasks: [],
     error: new ScheduledTaskError({ message: "must not run a missing task" }),
-    code: "invalid_request",
+    code: "not_found",
     message: "The scheduled task was not found.",
   },
 ])("run_scheduled_task_now $scenario", ({ tasks, error, code, message }) =>

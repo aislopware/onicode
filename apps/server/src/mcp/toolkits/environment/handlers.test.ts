@@ -257,7 +257,7 @@ it.effect("oni_mcp_server_update refuses to keep a secret across a change of tra
         server: { command: "linear-mcp", env: { Authorization: { stored: true } } },
       })
       .pipe(Stream.unwrap, Stream.runCollect);
-    expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    expect(result.at(-1)?.result).toMatchObject({ code: "not_found" });
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
@@ -349,7 +349,7 @@ it.effect(
         },
       ]);
       expect(missing.at(-1)?.result).toMatchObject({
-        code: "invalid_request",
+        code: "not_found",
         message: "No server by that name; give `command` or `url` to add one.",
       });
       expect(oauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });

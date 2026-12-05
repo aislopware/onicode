@@ -1287,7 +1287,7 @@ it.effect("a launch into an unknown project says the project was not found", () 
         })
         .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
       expect(result.at(-1)?.result).toMatchObject({
-        code: "invalid_request",
+        code: "not_found",
         message: "The project was not found.",
       });
     }

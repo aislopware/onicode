@@ -6818,7 +6818,7 @@ describe("OrchestratorMcpService thread list", () => {
       if (Result.isSuccess(listed)) {
         assert.fail(`listed threads for a missing project: ${JSON.stringify(listed.success)}`);
       }
-      assert.equal(listed.failure.code, "invalid_request");
+      assert.equal(listed.failure.code, "not_found");
       assert.include(listed.failure.message, "not found");
     }).pipe(Effect.provide(service)),
   );

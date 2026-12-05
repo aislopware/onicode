@@ -1565,8 +1565,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.flatMap(
         Option.match({
-          onNone: () =>
-            Effect.fail(failure("invalid_request", `Project ${projectId} was not found.`)),
+          onNone: () => Effect.fail(failure("not_found", `Project ${projectId} was not found.`)),
           onSome: Effect.succeed,
         }),
       ),
@@ -2762,13 +2761,15 @@ const make = Effect.gen(function* () {
         const replayed = tasks.find((candidate) => candidate.id === replayedId);
         if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
       }
-      const { task } = yield* scheduledTasks
-        .upsert(upsertInput)
-        .pipe(
-          Effect.mapError((error) =>
-            failure("orchestration_error", `Could not schedule task: ${error.message}`),
+      const { task } = yield* scheduledTasks.upsert(upsertInput).pipe(
+        Effect.mapError((error) =>
+          // A replayed key's task changed since its read.
+          failure(
+            error.current === undefined ? "orchestration_error" : "conflict",
+            `Could not schedule task: ${error.message}`,
           ),
-        );
+        ),
+      );
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
     }),
     listScheduledTasks: Effect.fn("OrchestratorMcpService.listScheduledTasks")(
@@ -2873,7 +2874,10 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError((error) =>
-              failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
+              failure(
+                error.current === undefined ? "orchestration_error" : "conflict",
+                `Could not update scheduled task: ${error.message}`,
+              ),
             ),
           );
         return scheduledTaskSummary(task, false);

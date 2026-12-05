@@ -123,6 +123,7 @@ interface McpServerInput {
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+const missing = (message: string) => new OrchestratorMcpFailure({ code: "not_found", message });
 
 const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
   server: McpServerInput,
@@ -144,7 +145,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     } satisfies McpServerConfig;
   }
   if (onlyEnabled && existing === undefined) {
-    return yield* invalid("No server by that name; give `command` or `url` to add one.");
+    return yield* missing("No server by that name; give `command` or `url` to add one.");
   }
   if ((server.command === undefined) === (server.url === undefined)) {
     return yield* invalid("Give either `command` or `url`.");
@@ -174,7 +175,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   for (const [name, value] of entries) {
     if (typeof value === "string") continue;
     if ("stored" in value && !stored.has(name)) {
-      return yield* invalid(`No secret is stored for ${name}.`);
+      return yield* missing(`No secret is stored for ${name}.`);
     }
     if ("secretRef" in value && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -187,7 +188,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     transport.oauth.clientSecret.value !== "";
   if (oauthSecret !== undefined && typeof oauthSecret !== "string") {
     if ("stored" in oauthSecret && !storedOAuthSecret) {
-      return yield* invalid("No OAuth client secret is stored for this server.");
+      return yield* missing("No OAuth client secret is stored for this server.");
     }
     if ("secretRef" in oauthSecret && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -277,7 +278,7 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
     );
   }
   if (inherited === undefined) {
-    return yield* invalid("The environment has no server by that name to switch.");
+    return yield* missing("The environment has no server by that name to switch.");
   }
   return {
     enabled: server.enabled ?? existing?.enabled ?? true,
@@ -289,7 +290,7 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
 ) {
   const projects = yield* Project.ProjectService;
   const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
-  if (Option.isNone(project)) return yield* invalid("The project was not found.");
+  if (Option.isNone(project)) return yield* missing("The project was not found.");
 });
 
 const GB = 1e9;

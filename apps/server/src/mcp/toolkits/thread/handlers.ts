@@ -86,12 +86,12 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   );
   if (request === undefined || item?.type !== "user_input_request")
     return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
+      code: "not_found",
       message: "The pending user-input request was not found.",
     });
   if (request.status !== "pending")
     return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
+      code: "conflict",
       message:
         request.status === "resolved"
           ? "The user-input request was already answered."
@@ -120,7 +120,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
       if (!tasks.some((task) => task.id === input.taskId))
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
+          code: "not_found",
           message: "The scheduled task was not found.",
         });
       const { task, threadId } = yield* scheduler
@@ -264,7 +264,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const next = withThreadToolSwitches(listed, thread.toolOverrides, input.toolOverrides);
           if ("unknown" in next) {
             return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
+              code: "not_found",
               message: `This thread has no MCP server or skill named ${next.unknown}.`,
             });
           }
@@ -395,7 +395,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return (
           queueEntry(projection, queuedRunId, 16000) ??
           (yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
+            code: "not_found",
             message: "The queued message was not found.",
           }))
         );
