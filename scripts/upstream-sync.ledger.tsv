@@ -6887,3 +6887,4 @@ f310996d15	take	fix(web): collapsing an open Markdown details block keeps focus 
 8ed54ef220	take	adapted: added contextBoundaryOrdinal import to ProviderTurnStartService.ts and replaces_provider_thread rollback mode to providerSwitchTestHelpers.ts
 41417742f2	take	adapted: added DeferredStorage.cancel() in storage.ts and called reviewDraftStorage.cancel() before rehydrate() on cross-tab storage events; adapted test with fake timers
 0d9e6b73fe	take	fix(web): highlight the right text after CRLF in quoted response comments (#49190)
+8f97d99846	take	fix(server): resolve repeated webhook parameters to the same value in every placeholder (#49195)
