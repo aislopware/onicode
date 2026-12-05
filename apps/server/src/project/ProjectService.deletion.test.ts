@@ -646,6 +646,11 @@ const skillsLock: ManagedPolicyDocument = {
   organization: "Example Corp",
   settings: { disabledSkills: { value: ["deploy"], locked: true } },
 };
+const instanceLock: ManagedPolicyDocument = {
+  schemaVersion: 1,
+  organization: "Example Corp",
+  settings: { "providerInstances.codex_work": { value: { driver: "codex" }, locked: true } },
+};
 
 it.effect.each([
   { policy: "no", worktreeCleanup: undefined, lock: undefined },
@@ -655,6 +660,11 @@ it.effect.each([
     policy: "its off, under a skills lock,",
     worktreeCleanup: { mode: "off" } as const,
     lock: skillsLock,
+  },
+  {
+    policy: "its off, under a provider instance lock,",
+    worktreeCleanup: { mode: "off" } as const,
+    lock: instanceLock,
   },
 ])(
   "clears a deleted project's settings overrides, keeping $policy worktree cleanup policy, so a machine-disabled instance cannot stay alive",
@@ -700,10 +710,24 @@ it.effect.each([
         Effect.map(Option.isSome),
         Effect.provide(layerSecretStore),
       );
-      const kept =
-        worktreeCleanup === undefined
-          ? {}
-          : { [projectId]: { worktreeCleanup, providerInstances: {} } };
+      const kept = worktreeCleanup === undefined ? {} : { [projectId]: { worktreeCleanup } };
+      // Counts the sweep's writes: one that finds nothing to clear must not rewrite the file.
+      const writes: Array<ServerSettingsPatch> = [];
+      const layerCountedSettings = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        ServerSettings.ServerSettingsService.pipe(
+          Effect.map((settings) =>
+            ServerSettings.ServerSettingsService.of({
+              ...settings,
+              updateSettings: (patch) =>
+                Effect.suspend(() => {
+                  writes.push(patch);
+                  return settings.updateSettings(patch);
+                }),
+            }),
+          ),
+        ),
+      ).pipe(Layer.provide(layerStoredSettings(lock)));
 
       yield* Effect.gen(function* () {
         yield* write({ projectSettingsOverrides: { [projectId]: overrides } });
@@ -733,12 +757,16 @@ it.effect.each([
             [missingProjectId]: { worktreeCleanup: { mode: "off" } },
           },
         });
-        yield* ProjectSettingsOverrideSweep.sweep.pipe(Effect.provide(layerStoredSettings(lock)));
+        yield* ProjectSettingsOverrideSweep.sweep.pipe(Effect.provide(layerCountedSettings));
         assert.deepStrictEqual(yield* stored, {
           [liveProjectId]: { defaultAutoPull: true },
           ...kept,
         });
         assert.isFalse(yield* projectSecret);
+        assert.lengthOf(writes, 1);
+        // The next start finds the kept policy and leaves the file alone.
+        yield* ProjectSettingsOverrideSweep.sweep.pipe(Effect.provide(layerCountedSettings));
+        assert.lengthOf(writes, 1);
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
 );
