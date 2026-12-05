@@ -1024,6 +1024,9 @@ export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
   "**/*.so",
   "**/*.so.*",
   "**/*.dylib",
+  // Code mode: the VM's .wasm files, and the lib.*.d.ts files tsrs reads beside its binary.
+  "**/node_modules/quickjs-wasi/**",
+  "**/node_modules/@tsrs/**",
 ] as const;
 // Keep sidecar exclusions aligned with the app; .bin symlinks are unused and unsupported by ASAR extraction.
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
@@ -1261,6 +1264,36 @@ export function resolveFffNativeDependencies(
   );
 }
 
+export interface CodeModeNativeVersions {
+  readonly "oxc-parser": string;
+  readonly "oxc-transform": string;
+  readonly tsrs: string;
+}
+
+/** electron-builder drops pnpm-nested platform packages, so code mode's become direct dependencies. */
+export function resolveCodeModeNativeDependencies(
+  platform: typeof BuildPlatform.Type,
+  arch: typeof BuildArch.Type,
+  versions: CodeModeNativeVersions,
+): Record<string, string> {
+  const architectures = arch === "universal" ? (["arm64", "x64"] as const) : [arch];
+  return Object.fromEntries(
+    architectures.flatMap((architecture) => {
+      const [binding, tsrs] =
+        platform === "mac"
+          ? [`darwin-${architecture}`, `darwin-${architecture}`]
+          : platform === "win"
+            ? [`win32-${architecture}-msvc`, `win32-${architecture}`]
+            : [`linux-${architecture}-gnu`, `linux-${architecture}-gnu`];
+      return [
+        [`@oxc-parser/binding-${binding}`, versions["oxc-parser"]],
+        [`@oxc-transform/binding-${binding}`, versions["oxc-transform"]],
+        [`@tsrs/${tsrs}`, versions.tsrs],
+      ];
+    }),
+  );
+}
+
 // macOS and Linux share one app.asar; stage the union of both bundles' external dependencies.
 export function resolveMergedStageDependencies(input: {
   readonly platform: "mac" | "linux";
@@ -1268,11 +1301,27 @@ export function resolveMergedStageDependencies(input: {
   readonly desktopDependencies: Record<string, string>;
   readonly arch: typeof BuildArch.Type;
   readonly fffNodeVersion: string;
+  readonly codeModeVersions: CodeModeNativeVersions;
 }) {
   return {
     ...selectCliRuntimeExternalDependencies(input.serverDependencies),
     ...input.desktopDependencies,
     ...resolveFffNativeDependencies(input.platform, input.arch, input.fffNodeVersion),
+    ...resolveCodeModeNativeDependencies(input.platform, input.arch, input.codeModeVersions),
+  };
+}
+
+// Windows stages the server's externals into its sidecar, never the desktop app dir.
+export function resolveWindowsServerSidecarDependencies(input: {
+  readonly runtimeExternalDependencies: Record<string, string>;
+  readonly arch: typeof BuildArch.Type;
+  readonly fffNodeVersion: string;
+  readonly codeModeVersions: CodeModeNativeVersions;
+}) {
+  return {
+    ...input.runtimeExternalDependencies,
+    ...resolveFffNativeDependencies("win", input.arch, input.fffNodeVersion),
+    ...resolveCodeModeNativeDependencies("win", input.arch, input.codeModeVersions),
   };
 }
 
@@ -2587,6 +2636,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+            "**/node_modules/quickjs-wasi/**",
+            "**/node_modules/@oxc-parser/**/*.node",
+            "**/node_modules/@oxc-transform/**/*.node",
+            "**/node_modules/@tsrs/**",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
               ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
@@ -2893,6 +2946,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   readonly appVersion: string;
   readonly runtimeExternalDependencies: Record<string, string>;
   readonly fffNodeVersion: string;
+  readonly codeModeVersions: CodeModeNativeVersions;
   readonly allowBuilds: Record<string, boolean>;
   readonly patchedDependencies: Record<string, string>;
   readonly overrides: Record<string, string>;
@@ -2906,10 +2960,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
   yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
 
-  const sidecarDependencies = {
-    ...input.runtimeExternalDependencies,
-    ...resolveFffNativeDependencies("win", input.arch, input.fffNodeVersion),
-  };
+  const sidecarDependencies = resolveWindowsServerSidecarDependencies(input);
   const sidecarPatchedDependencies = createStagePatchedDependencies(
     input.patchedDependencies,
     sidecarDependencies,
@@ -3715,6 +3766,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           desktopDependencies: resolvedDesktopRuntimeDependencies,
           arch: options.arch,
           fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
+          codeModeVersions: serverPackageJson.dependencies,
         });
   const stagePatchedDependencies = createStagePatchedDependencies(
     workspacePatchedDependencies,
@@ -3800,6 +3852,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       appVersion,
       runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
       fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
+      codeModeVersions: serverPackageJson.dependencies,
       allowBuilds: workspaceAllowBuilds,
       patchedDependencies: workspacePatchedDependencies,
       overrides: resolvedOverrides,

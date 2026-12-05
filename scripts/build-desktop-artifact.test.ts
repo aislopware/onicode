@@ -40,6 +40,7 @@ import {
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
+  resolveWindowsServerSidecarDependencies,
   resolveBuildOptions,
   stageWslRuntimeArchive,
   ancestorNodeModulesPaths,
@@ -59,6 +60,7 @@ import {
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
+  WINDOWS_SERVER_ASAR_UNPACK_GLOBS,
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
@@ -565,6 +567,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("unpacks code mode's wasm, native bindings and tsrs files", () =>
+    Effect.gen(function* () {
+      const files = [
+        "node_modules/quickjs-wasi/quickjs.wasm",
+        "node_modules/quickjs-wasi/extensions/url/url.so",
+        "node_modules/@oxc-parser/binding-darwin-arm64/parser.darwin-arm64.node",
+        "node_modules/@oxc-transform/binding-linux-x64-gnu/transform.linux-x64-gnu.node",
+        "node_modules/@tsrs/darwin-arm64/tsrs",
+        "node_modules/@tsrs/linux-x64-gnu/lib.es5.d.ts",
+      ];
+      for (const platform of ["mac", "linux"] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          platform === "mac" ? "zip" : "AppImage",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const unpacked = (file: string) =>
+          (config.asarUnpack as string[]).some((glob) => NodePath.matchesGlob(file, glob));
+        for (const file of files) assert.isTrue(unpacked(file), `${platform}: ${file}`);
+        assert.isFalse(unpacked("node_modules/@oxc-parser/binding-darwin-arm64/package.json"));
+      }
+      const sidecarUnpacked = (file: string) =>
+        WINDOWS_SERVER_ASAR_UNPACK_GLOBS.some((glob) => NodePath.matchesGlob(file, glob));
+      assert.isTrue(sidecarUnpacked("node_modules/quickjs-wasi/quickjs.wasm"));
+      assert.isTrue(sidecarUnpacked("node_modules/@tsrs/win32-x64/lib.es5.d.ts"));
+    }),
+  );
+
   it.effect("names the Electron window class in the Linux desktop entry", () =>
     Effect.gen(function* () {
       const linux = yield* createBuildConfig(
@@ -655,6 +689,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 
   it("stages only the externals of both bundles in merged packages", () => {
+    // Distinct versions show each binding takes its own parent's pin.
+    const codeModeVersions = {
+      "oxc-parser": "0.161.0",
+      "oxc-transform": "0.161.1",
+      tsrs: "7.1.0-beta.tsrs7",
+    };
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
         platform: "mac",
@@ -672,6 +712,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         },
         arch: "arm64",
         fffNodeVersion: "0.9.4",
+        codeModeVersions,
       }),
       {
         "@cursor/sdk": "1.0.22",
@@ -680,6 +721,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@napi-rs/keyring": "1.3.0",
         "playwright-core": "1.60.0",
         "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
+        "@oxc-parser/binding-darwin-arm64": "0.161.0",
+        "@oxc-transform/binding-darwin-arm64": "0.161.1",
+        "@tsrs/darwin-arm64": "7.1.0-beta.tsrs7",
       },
     );
 
@@ -690,12 +734,32 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
         arch: "x64",
         fffNodeVersion: "0.9.4",
+        codeModeVersions,
       }),
       {
         "@ff-labs/fff-node": "0.9.4",
         "node-pty": "1.1.0",
         "@crowecawcaw/xa11y": "0.13.0",
         "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
+        "@oxc-parser/binding-linux-x64-gnu": "0.161.0",
+        "@oxc-transform/binding-linux-x64-gnu": "0.161.1",
+        "@tsrs/linux-x64-gnu": "7.1.0-beta.tsrs7",
+      },
+    );
+
+    assert.deepStrictEqual(
+      resolveWindowsServerSidecarDependencies({
+        runtimeExternalDependencies: { "quickjs-wasi": "3.7.1" },
+        arch: "x64",
+        fffNodeVersion: "0.9.4",
+        codeModeVersions,
+      }),
+      {
+        "quickjs-wasi": "3.7.1",
+        "@ff-labs/fff-bin-win32-x64": "0.9.4",
+        "@oxc-parser/binding-win32-x64-msvc": "0.161.0",
+        "@oxc-transform/binding-win32-x64-msvc": "0.161.1",
+        "@tsrs/win32-x64": "7.1.0-beta.tsrs7",
       },
     );
   });
