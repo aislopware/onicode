@@ -370,3 +370,11 @@ export type ValueCodecResult =
       readonly preview: string;
     }
   | { readonly ok: false; readonly reason: string };
+
+/** An op result that is a saved value: the gate sends its codec text for the VM to rebuild. */
+export class CodecValue {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}

@@ -79,6 +79,11 @@ describe("CodeModeTypeCheck", () => {
         extraDts: [],
       });
       assert.isUndefined(clean, clean?.message);
+      const state = yield* check({
+        code: "const saved = await oni.vars.list();\nawait oni.vars.delete(saved[0].name);\nawait oni.vars.pin('cfg');\nconst past = await oni.vars.history('cfg', { limit: 5 });\nconst v = await oni.vars.get('cfg', { exec: past[0].exec, seq: past[0].seq });\nconst page = await oni.exec.calls('exec-1', { cursor: 0 });\nreturn [v, page.nextCursor, await oni.exec.callResult('exec-1', page.rows[0].seq)];",
+        extraDts: [],
+      });
+      assert.isUndefined(state, state?.message);
       const wrong = yield* check({
         code: "await oni.exec.status({ execId: 'exec-1' });",
         extraDts: [],

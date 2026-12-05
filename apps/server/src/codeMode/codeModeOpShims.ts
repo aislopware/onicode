@@ -84,4 +84,11 @@ export const CODE_MODE_OP_SHIMS: Readonly<Record<string, string>> = {
   "oni.exec.wait": `(call) => (execId, options) => call("oni.exec.wait", { ...(options ?? {}), execId })`,
   "oni.exec.stop": `(call) => (execId) => call("oni.exec.stop", { execId })`,
   "oni.fetch": FETCH_SHIM,
+  "oni.vars.list": `(call) => () => call("oni.vars.list", {})`,
+  "oni.vars.history": `(call) => (name, options) => call("oni.vars.history", { ...(options ?? {}), name })`,
+  "oni.vars.get": `(call) => (name, options) => call("oni.vars.get", { ...(options ?? {}), name })`,
+  "oni.vars.delete": `(call) => (name) => call("oni.vars.delete", { name })`,
+  "oni.vars.pin": `(call) => (name) => call("oni.vars.pin", { name })`,
+  "oni.exec.calls": `(call) => (execId, options) => call("oni.exec.calls", { ...(options ?? {}), execId })`,
+  "oni.exec.callResult": `(call) => (execId, seq) => call("oni.exec.callResult", { execId, seq })`,
 };

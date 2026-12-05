@@ -29,11 +29,12 @@ import * as CodeModeSpills from "./CodeModeSpills.ts";
 import type { RecordedCall } from "./CodeModeStateStore.ts";
 import { STATE_CALL_RESULT_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits.ts";
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
+import { CodecValue } from "./ValueCodec.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 
-export const CALL_CAP = 1_000;
+const CALL_CAP = 1_000;
 /** Background scripts poll, so they get a larger cap; a detached exec moves to it at the detach. */
-export const BACKGROUND_CALL_CAP = 10_000;
+const BACKGROUND_CALL_CAP = 10_000;
 const EXEC_JOURNAL_MAX_ROWS = 100;
 const EXEC_JOURNAL_MAX_TEXT = 2_048;
 const isOniError = Schema.is(OniError);
@@ -65,7 +66,7 @@ interface ExecState {
 const RECORDED_RESULTS_MAX_BYTES = STATE_RUN_RAW_BYTES;
 const textEncoder = new TextEncoder();
 
-/** A recorded result: one tag byte (0 JSON text, 1 raw bytes), then the payload. */
+/** A recorded result: one tag byte (0 JSON text, 1 raw bytes, 2 codec text), then the payload. */
 const recordedResult = (reply: GateReply): Uint8Array => {
   const body =
     reply._tag === "Bytes"
@@ -74,7 +75,7 @@ const recordedResult = (reply: GateReply): Uint8Array => {
           reply._tag === "Codec" ? reply.value : JSON.stringify(reply.value ?? null),
         );
   const out = new Uint8Array(body.byteLength + 1);
-  out[0] = reply._tag === "Bytes" ? 1 : 0;
+  out[0] = reply._tag === "Bytes" ? 1 : reply._tag === "Codec" ? 2 : 0;
   out.set(body, 1);
   return out;
 };
@@ -214,6 +215,8 @@ const make = Effect.gen(function* () {
     value: unknown,
   ) {
     if (value instanceof Uint8Array) return { _tag: "Bytes", value } satisfies GateReply;
+    if (value instanceof CodecValue)
+      return { _tag: "Codec", value: value.text } satisfies GateReply;
     const admission = spills.admit(value, {
       allocated: call.allocated,
       heapBytes: CODE_MODE_VM_LIMITS.heapBytes,

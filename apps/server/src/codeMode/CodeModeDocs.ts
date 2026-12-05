@@ -203,6 +203,49 @@ function wait(execId: string, options?: { timeoutMs?: number }): Promise<ExecSta
 function stop(execId: string): Promise<ExecStatus>;`,
   },
   { op: "oni.fetch", replaces: ["oni.fetch.read", "oni.fetch.write"], declaration: FETCH_DTS },
+  {
+    op: "oni.vars.list",
+    replaces: ["oni.vars.list"],
+    declaration: `/** The thread's saved values, newest version of each. A script's top-level bindings are saved when it ends. */
+function list(): Promise<Array<{ name: string; type: string; size: number; exec: string; pinned: boolean }>>;`,
+  },
+  {
+    op: "oni.vars.history",
+    replaces: ["oni.vars.history"],
+    declaration: `/** Earlier versions of a saved value, newest first; \`limit\` defaults to and is at most 100. */
+function history(name: string, options?: { limit?: number }): Promise<Array<{ exec: string; seq: number; kind: "final" | "overwritten"; line: number | null; col: number | null; type: string; size: number; preview: string }>>;`,
+  },
+  {
+    op: "oni.vars.get",
+    replaces: ["oni.vars.get"],
+    declaration: `/** A saved value, or the version an exec saved (\`exec\`, \`seq\` from \`history\`). A free name in a script already reads the newest one. */
+function get(name: string, options?: { exec?: string; seq?: number }): Promise<any>;`,
+  },
+  {
+    op: "oni.vars.delete",
+    replaces: ["oni.vars.delete"],
+    declaration: `/** Forgets a saved value; later scripts no longer see it. */
+function _delete(name: string): Promise<void>;
+export { _delete as delete };`,
+  },
+  {
+    op: "oni.vars.pin",
+    replaces: ["oni.vars.pin"],
+    declaration: `/** Keeps a saved value when the thread's state is over its limit and older values are evicted. */
+function pin(name: string): Promise<void>;`,
+  },
+  {
+    op: "oni.exec.calls",
+    replaces: ["oni.exec.calls"],
+    declaration: `/** The calls an exec of this thread made, in order; page with \`cursor\`. \`limit\` defaults to and is at most 500. */
+function calls(execId: string, options?: { cursor?: number; limit?: number }): Promise<{ rows: Array<{ seq: number; op: string; status: string; bytes: number; recorded: boolean }>; nextCursor?: number }>;`,
+  },
+  {
+    op: "oni.exec.callResult",
+    replaces: ["oni.exec.callResult"],
+    declaration: `/** What a recorded call of an exec returned, without calling again. Results over 2 MiB are not recorded. */
+function callResult(execId: string, seq: number): Promise<any>;`,
+  },
 ];
 const SHIM_REPLACED: ReadonlySet<string> = new Set(SHIM_DOCS.flatMap((shim) => shim.replaces));
 

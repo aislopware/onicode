@@ -294,7 +294,7 @@ const compileModules = (compiler) => {
     finish({ ok: false, error: Object.assign({ kind: "compile" }, detail) });
     return undefined;
   }
-  return { modules, intrinsics: compiler.compile(VALUE_CODEC_INTRINSICS, "intrinsics.js", 0) };
+  return modules;
 };
 
 const moduleSources = () => {
@@ -342,13 +342,17 @@ const start = async () => {
   });
   let bytecode;
   let compiled;
+  let intrinsics;
   try {
     if (state === undefined) bytecode = compileScript(compiler, workerData.source);
     else compiled = compileModules(compiler);
+    if (bytecode !== undefined || compiled !== undefined) {
+      intrinsics = compiler.compile(VALUE_CODEC_INTRINSICS, "intrinsics.js", 0);
+    }
   } finally {
     compiler.dispose();
   }
-  if ((bytecode === undefined && compiled === undefined) || done) return;
+  if (intrinsics === undefined || done) return;
   vm = await QuickJS.create({
     wasm: workerData.wasmModule,
     extensions: workerData.extensions,
@@ -403,8 +407,9 @@ const start = async () => {
       return vm.undefined;
     },
   };
+  // Every exec can be handed a saved value (oni.vars.get); only state mode captures.
+  codec = makeValueCodec(vm, captureValueCodecIntrinsics(vm, vm.evalBytecode(intrinsics)));
   if (state !== undefined) {
-    codec = makeValueCodec(vm, captureValueCodecIntrinsics(vm, vm.evalBytecode(compiled.intrinsics)));
     host[${JSON.stringify(CAPTURE_BIND_GLOBAL)}] = (nameH, thunkH) => {
       const name = nameH.toString();
       const previous = bound.get(name);
@@ -449,7 +454,7 @@ const start = async () => {
         value.dispose();
       }
       let namespace;
-      for (const code of compiled.modules) {
+      for (const code of compiled) {
         if (namespace !== undefined) namespace.dispose();
         namespace = await evaluateModule(code);
         if (done) return;

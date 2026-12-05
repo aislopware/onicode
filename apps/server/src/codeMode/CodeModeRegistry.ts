@@ -14,6 +14,7 @@ import * as OniAttachmentOps from "./oniAttachmentOps.ts";
 import * as OniFsOps from "./oniFsOps.ts";
 import * as ExecOpRuns from "./ops/execOpRuns.ts";
 import * as FetchOpRuns from "./ops/fetchOpRuns.ts";
+import * as StateOpRuns from "./ops/stateOpRuns.ts";
 
 /** Step 4 adds "upstream". */
 export type OpServer = "onicode" | "browser" | "computer";
@@ -125,6 +126,7 @@ export const layer = Layer.effect(
       MediaOps.makeRuns,
       ExecOpRuns.makeRuns,
       FetchOpRuns.makeRuns,
+      StateOpRuns.makeRuns,
     ]),
   ),
 ).pipe(Layer.provide(BUILT_IN_HANDLERS), Layer.provide(BUILT_IN_DEPS));
