@@ -41,6 +41,7 @@
     "@muse-code/sdk": "1.4.25",
     "@onicode/issue-tracker-jira": "workspace:*",
     "@onicode/issue-tracker-linear": "workspace:*",
+    "@onicode/locator-engine": "workspace:*",
     "@onicode/provider-acp": "workspace:*",
     "@onicode/provider-acp-registry": "workspace:*",
     "@onicode/provider-command-code": "workspace:*",

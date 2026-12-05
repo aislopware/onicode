@@ -18,7 +18,13 @@ const layer = CodeModeDocs.layer.pipe(
 describe("CodeModeDocs", () => {
   it("emits one file per oni namespace; splits show neither their fixed keys nor the other split", () => {
     const { files } = CodeModeDocs.buildDocFiles();
-    assert.includeMembers(Object.keys(files), ["core.d.ts", "oni.threads.d.ts", "oni.fs.d.ts"]);
+    assert.includeMembers(Object.keys(files), [
+      "core.d.ts",
+      "oni.threads.d.ts",
+      "oni.fs.d.ts",
+      "browser.d.ts",
+      "ui.d.ts",
+    ]);
     const threads = files["oni.threads.d.ts"]!;
     assert.include(threads, "declare namespace oni.threads.organize {");
     const pin = /function pin\(args: (\w+)/.exec(threads)?.[1];
@@ -41,6 +47,7 @@ describe("CodeModeDocs", () => {
     const index = CodeModeDocs.buildIndex("/state/code-mode-docs/hash", files);
     assert.isAtMost(index.length, CodeModeDocs.CODE_MODE_INDEX_MAX_CHARS);
     assert.include(index, "`oni.threads`:");
+    assert.include(index, "- `browser`: page, newPage, tabs, info, obu;");
     assert.include(index, "/state/code-mode-docs/hash");
     assert.include(index, "one parallel batch");
   });

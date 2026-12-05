@@ -68,6 +68,30 @@ describe("CodeModeTypeCheck", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.live("checks browser scripts against the surface typings", () =>
+    Effect.gen(function* () {
+      const clean = yield* check({
+        code: [
+          "const p = browser.page();",
+          'await p.goto("http://localhost:3000");',
+          'await p.getByRole("button", { name: "Save" }).click();',
+          'await expect(p.getByText("Saved")).toBeVisible();',
+          'await expect.poll(() => p.title()).toContain("Saved");',
+          'for (const row of await p.locator("tr").all()) console.log(await row.textContent());',
+          "p.lastDialog()?.message;",
+        ].join("\n"),
+        extraDts: [],
+      });
+      assert.isUndefined(clean, clean?.message);
+      const wrong = yield* check({
+        code: 'const p = browser.page();\nawait p.getByRole("buton").click();',
+        extraDts: [],
+      });
+      assert.strictEqual(wrong?.reason, "type_error");
+      assert.strictEqual(diagnosticsOf(wrong)[0]?.line, 2);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live("wrapped code is not wrapped again; a node_modules barrel resolves", () =>
     Effect.gen(function* () {
       const barrel = [

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 
 import { isOpWithheld, isWithheldForCodeMode } from "./McpToolExposure.ts";
 
@@ -27,5 +27,32 @@ describe("code mode withholding", () => {
         tool: "preview_snapshot",
       }),
     ).toBe(true);
+  });
+});
+
+describe("isOpWithheld", () => {
+  it("withholds browser ops without browser-use and the driven page ops under preview-driver", () => {
+    const table: ReadonlyArray<
+      readonly [
+        capabilities: ReadonlyArray<string>,
+        server: string,
+        tool: string,
+        withheld: boolean,
+      ]
+    > = [
+      [["code-mode"], "browser", "browser.locator.click", true],
+      [["code-mode", "browser-use"], "browser", "browser.locator.click", false],
+      [["code-mode", "browser-use"], "browser", "browser.obu.see", false],
+      [["preview-driver", "browser-use"], "onicode", "preview_act", true],
+      [["preview-driver"], "onicode", "preview_screenshot", false],
+      [[], "onicode", "preview_act", false],
+    ];
+    for (const [capabilities, server, tool, withheld] of table) {
+      assert.strictEqual(
+        isOpWithheld(new Set(capabilities), { server, tool }),
+        withheld,
+        `${server} ${tool} with ${capabilities.join(",")}`,
+      );
+    }
   });
 });

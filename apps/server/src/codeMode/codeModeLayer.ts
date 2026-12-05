@@ -30,7 +30,11 @@ const layerInterpreter = CodeModeInterpreter.layer.pipe(
     Layer.mergeAll(
       CodeModeRegistry.layer.pipe(
         Layer.provide(
-          Layer.mergeAll(OniFs.layer, layerOniAttachments).pipe(Layer.provide(layerPolicy)),
+          Layer.mergeAll(
+            Layer.mergeAll(OniFs.layer, layerOniAttachments).pipe(Layer.provide(layerPolicy)),
+            layerPolicy,
+            CodeModeLanes.layer,
+          ),
         ),
       ),
       layerPolicy,

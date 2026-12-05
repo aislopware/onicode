@@ -209,4 +209,7 @@ export const make = (
 export const isOpWithheld = (
   capabilities: ReadonlySet<string>,
   op: { readonly server: string; readonly tool: string },
-) => op.server === "onicode" && isWithheldForThread(capabilities, op.tool);
+) =>
+  op.server === "browser"
+    ? !capabilities.has("browser-use")
+    : op.server === "onicode" && isWithheldForThread(capabilities, op.tool);

@@ -862,6 +862,9 @@ importers:
       '@onicode/issue-tracker-linear':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-linear
+      '@onicode/locator-engine':
+        specifier: workspace:*
+        version: link:../../packages/locator-engine
       '@onicode/provider-acp':
         specifier: workspace:*
         version: link:../../packages/provider-acp
