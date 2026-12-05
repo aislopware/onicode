@@ -8,6 +8,7 @@ import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
+  toolOutputImages,
 } from "@onicode/shared/toolOutput";
 
 import {
@@ -140,10 +141,11 @@ export function threadHtmlRenderAttachmentIds(
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
       previewRecordingIdFromToolItem(item);
-    return attachmentId !== undefined &&
-      parseThreadSegmentFromAttachmentId(attachmentId) === segment
-      ? [attachmentId]
-      : [];
+    // run_code images live in the attachment store once their data is dropped from the item.
+    const imageIds = toolOutputImages(item.output).flatMap((image) => image.attachmentId ?? []);
+    return [...(attachmentId === undefined ? [] : [attachmentId]), ...imageIds].filter(
+      (id) => parseThreadSegmentFromAttachmentId(id) === segment,
+    );
   });
 }
 

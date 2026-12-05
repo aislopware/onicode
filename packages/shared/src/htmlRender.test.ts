@@ -301,6 +301,20 @@ describe("htmlRenderFromToolItem", () => {
       ["html_render", result],
       // OpenCode 2 Code Mode reports a script's nested html_render call as one `execute` item.
       ["execute", JSON.stringify(result)],
+      // A run_code envelope carries the script's return value as JSON text, up to 32 KB.
+      [
+        "mcp__onicode__run_code",
+        [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ok: true,
+              execId: "exec-1",
+              text: JSON.stringify({ ...result, padding: "x".repeat(30_000) }),
+            }),
+          },
+        ],
+      ],
       // Antigravity runs the `acp-mcp-call` terminal fallback and wraps its stdout.
       ["onicode.html_render", terminal(stdout())],
       // Only the stdout counts against the parse budget, not the header before it.

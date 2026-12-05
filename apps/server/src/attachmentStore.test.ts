@@ -200,6 +200,31 @@ describe("threadHtmlRenderAttachmentIds", () => {
     ).toEqual([own]);
   });
 
+  it("includes this thread's run_code images, with or without their data", () => {
+    const own = createAttachmentId("thread-a", "png")!;
+    const kept = createAttachmentId("thread-a", "png")!;
+    const other = createAttachmentId("thread-b", "png")!;
+    const image = (attachmentId: string, data?: string) => ({
+      type: "image",
+      mimeType: "image/png",
+      attachmentId,
+      ...(data === undefined ? {} : { data }),
+    });
+    expect(
+      threadHtmlRenderAttachmentIds("thread-a", [
+        {
+          toolName: "mcp__onicode__run_code",
+          output: [
+            { type: "text", text: '{"ok":true,"execId":"e1"}' },
+            image(own),
+            image(kept, "AAAA"),
+            image(other),
+          ],
+        },
+      ]),
+    ).toEqual([own, kept]);
+  });
+
   it("includes captured MCP App documents from any tool", () => {
     const app = createAttachmentId("thread-a", "html")!;
     expect(

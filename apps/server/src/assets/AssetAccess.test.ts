@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - tests inject swaps at the native open boundary.
+import { createAttachmentId } from "../attachmentStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -109,6 +110,21 @@ const oversizedScreenshotItem = {
   },
 };
 
+const runCodeOwnImageId = createAttachmentId("thread-1", "png")!;
+const runCodeOtherImageId = createAttachmentId("thread-2", "png")!;
+// run_code images keep only their attachment id once the item drops their data.
+const runCodeImageItem = {
+  ...screenshotItem,
+  id: TurnItemId.make("tool-run-code-images"),
+  toolName: "mcp__onicode__run_code",
+  input: { code: "return 1;" },
+  output: [
+    { type: "text", text: '{"ok":true,"execId":"exec-1"}' },
+    { type: "image", mimeType: "image/png", attachmentId: runCodeOwnImageId },
+    { type: "image", mimeType: "image/png", attachmentId: runCodeOtherImageId },
+  ],
+};
+
 const gitHubMedia = sourceControlDefinitions.mediaUrl(
   "https://raw.githubusercontent.com/owner/repo/main/shot.png",
 )!.definition;
@@ -145,7 +161,9 @@ const layerTest = Layer.mergeAll(
           ? screenshotItem
           : itemId === oversizedScreenshotItem.id
             ? oversizedScreenshotItem
-            : null,
+            : itemId === runCodeImageItem.id
+              ? runCodeImageItem
+              : null,
       ),
   }),
   layerConfig,
@@ -246,6 +264,36 @@ describe("AssetAccess", () => {
         resource: { ...resource, itemId: oversizedScreenshotItem.id },
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves a run_code image from the attachment store, only the item's own thread's", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      for (const id of [runCodeOwnImageId, runCodeOtherImageId]) {
+        yield* fs.writeFile(`${attachmentsDir}/${id}.png`, screenshotPng);
+      }
+      const resource = {
+        _tag: "tool-output-image" as const,
+        threadId: runCodeImageItem.threadId,
+        itemId: runCodeImageItem.id,
+        index: 0,
+      };
+      const result = yield* issueAssetUrl({ resource });
+      expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      expect(yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1))).toEqual({
+        kind: "bytes",
+        mimeType: "image/png",
+        bytes: screenshotPng,
+      });
+      const foreign = yield* issueAssetUrl({ resource: { ...resource, index: 1 } }).pipe(
+        Effect.flip,
+      );
+      expect(foreign._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -496,13 +496,47 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
-      assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
-        "answer-document",
-        "answer-image",
-        "attachment:old",
-        "message-file",
-        recordingId,
-      ]);
+      // A run_code item frees the images it attached and a recording its script returned.
+      const runCodeImageId = "thread-completion-reads-1b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f-png";
+      const runCodeRecordingId =
+        "thread-completion-reads-2b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f-webm";
+      yield* store.apply({
+        id: EventId.make("attachment:run-code-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:run-code"),
+          type: "dynamic_tool",
+          toolName: "mcp__onicode__run_code",
+          input: { code: "return 1;" },
+          output: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: true,
+                execId: "exec-1",
+                text: JSON.stringify({ id: runCodeRecordingId }),
+              }),
+            },
+            { type: "image", mimeType: "image/png", attachmentId: runCodeImageId },
+          ],
+        },
+      });
+      assert.deepEqual(
+        (yield* store.getThreadAttachmentIds(threadId)).toSorted(),
+        [
+          "answer-document",
+          "answer-image",
+          "attachment:old",
+          "message-file",
+          recordingId,
+          runCodeRecordingId,
+          runCodeImageId,
+        ].toSorted(),
+      );
     }).pipe(Effect.provide(layerDatabase)),
 );
 
