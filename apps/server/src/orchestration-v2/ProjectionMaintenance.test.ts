@@ -469,6 +469,14 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     const live = makeThread(ThreadId.make("thread:purge-live"), now);
     yield* writeThread(deleted, now);
     yield* writeThread(live, now);
+    yield* Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql`
+        INSERT INTO code_mode_server_allows (thread_id, server, created_at)
+        VALUES (${deleted.id}, 'linear', ${DateTime.formatIso(now)}),
+          (${live.id}, 'linear', ${DateTime.formatIso(now)})
+      `,
+    );
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);
 
@@ -505,6 +513,13 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     );
     assert.equal(leaked[0]?.count, 0);
     assert.deepEqual(yield* projections.getThreadProjection(live.id), liveProjection);
+    const liveAllows = yield* Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ readonly server: string }>`
+        SELECT server FROM code_mode_server_allows WHERE thread_id = ${live.id}
+      `,
+    );
+    assert.deepEqual(liveAllows, [{ server: "linear" }]);
     assert.deepEqual(yield* maintenance.purgeDeletedThread(deleted.id), {
       purgedRowCount: 0,
       purged: true,

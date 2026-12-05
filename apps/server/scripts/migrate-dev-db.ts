@@ -227,6 +227,8 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "peer_environment_links",
   // Task folders hold real worktree paths; storage cleanup would remove them.
   "task_folders",
+  // Consents the developer gave in their own threads.
+  "code_mode_server_allows",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
