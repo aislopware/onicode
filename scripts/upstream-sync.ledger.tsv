@@ -6845,3 +6845,4 @@ e8112509ad	take	use onicode:hidden-navigation-entries key, delegate resolveWorks
 1fb06d14cc	skip	Onicode intentionally renders pixel-art oni ./assets/splash-icon.png on SPLASH_BACKDROP (app.config.ts:452-462); upstream android-splash-icon-* and export-android-icons.ts do not exist
 84cf39d055	take	preserve Cyrillic/Greek guard and non-Latin Option test in KeybindingsSettings.logic
 d795bc1a48	take	omit removed adoptPrivateObjects; gate background refreshRemoteHead on outcome === done
+ba7703727a	take	clean take; regenerated and populated 11 web locales for cd4d7b3556bc9fdf
