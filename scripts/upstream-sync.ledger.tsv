@@ -6904,3 +6904,4 @@ d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in 
 f38caf14bc	take	fix(shared): use the displayed dimensions for EXIF-rotated PNGs (#49201)
 eeb9fe2e81	take	adapted: preserved selectedIssueHost, issueSurfaceTargetFromSearch, and onicode/no-unreasoned-state-sync in IssuesPage.tsx
 3edb46045d	take	fix(web): round exact half-step context token counts consistently (#49207)
+99d4addcab	take	adapted: preserved resolveFailsAfterCreate in GitManager.test.ts, gitCommandErrorMessage in pullRequestDetail.logic.ts, and Array.isArray/isPullRequestsPanelKey guards in rightPanelStore.ts

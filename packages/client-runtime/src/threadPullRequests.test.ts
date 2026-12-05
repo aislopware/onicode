@@ -9,6 +9,7 @@ import { foldSearchQuery, scoreThreadSearch } from "@onicode/shared/paletteSearc
 import { threadSearchPullRequests } from "@onicode/shared/threadPullRequests";
 
 import {
+  applyThreadPullRequestLinkUpdate,
   legacyThreadPullRequestKey,
   pullRequestListLines,
   threadPullRequestSearchTerms,
@@ -105,6 +106,27 @@ describe("threadPullRequestKeysEqual", () => {
         number: 7,
       }),
     ).toBe(true);
+  });
+});
+
+describe("applyThreadPullRequestLinkUpdate", () => {
+  it("folds a TanStack Source companion link into its pull request", () => {
+    const source = (repository: string) =>
+      link(49038, {
+        host: "source.tanstack.com",
+        repository,
+        url: `https://source.tanstack.com/@${repository}/pull/49038`,
+      });
+    const companion = source("aislopware/onicode.private");
+    expect(threadPullRequestKeysEqual(companion, source("aislopware/onicode"))).toBe(true);
+    const updated = { ...source("aislopware/onicode"), snapshot: snapshot() };
+    const thread = {
+      pullRequests: [link(1), companion, source("aislopware/onicode")],
+    } as unknown as Parameters<typeof applyThreadPullRequestLinkUpdate>[0];
+    expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([
+      link(1),
+      updated,
+    ]);
   });
 });
 
