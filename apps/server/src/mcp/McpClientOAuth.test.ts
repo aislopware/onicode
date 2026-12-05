@@ -205,7 +205,10 @@ it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine
       transport: { type: "http", url: mock.url, headers: [] },
     };
     const error = yield* Effect.flip(oauth.start(server));
-    assert.include(error.detail, "doesn't offer an OAuth sign-in");
+    assert.include(error.detail, "insecure or local address");
+    // Refused for every client: the agent's own sign-in must not send it there either.
+    assert.isTrue(error.untrusted);
+    assert.strictEqual(yield* oauth.status(server), "noSignIn");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
@@ -457,7 +460,7 @@ it.effect("authenticates a confidential client with Basic when the server lists 
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("a remote server can't point discovery or registration at this machine", () =>
+it.effect("a server can't point discovery or registration at this machine", () =>
   Effect.gen(function* () {
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const fetched: Array<string> = [];
@@ -466,18 +469,33 @@ it.effect("a remote server can't point discovery or registration at this machine
         status: 200,
         headers: { "content-type": "application/json" },
       });
-    const pivots = [
+    const remote = (index: number) => `https://mcp${index}.example/mcp`;
+    const pivots: ReadonlyArray<{
+      readonly server?: string;
+      readonly issuer?: string;
+      readonly authorization?: string;
+      readonly token?: string;
+      readonly registration?: string;
+    }> = [
       { registration: "http://127.0.0.1:2375/containers/create" },
       { registration: "https://[::ffff:127.0.0.1]/register" },
       { registration: "https://0.0.0.0/register" },
       { registration: "https://[::]/register" },
       { registration: "https://localhost./register" },
       { issuer: "http://127.0.0.1:2375" },
+      { token: "http://127.0.0.1:2375/token" },
+      { authorization: "http://localhost:2375/authorize" },
+      // A server on this machine may use it, but never an unspecified address.
+      { server: "http://127.0.0.2:3000/mcp", registration: "https://0.0.0.0/register" },
+      { server: "http://127.0.0.3:3000/mcp", registration: "https://[::]/register" },
+      { server: "http://127.0.0.4:3000/mcp", token: "https://[::ffff:0.0.0.0]/token" },
     ];
     const fakeFetch: typeof globalThis.fetch = async (input) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       fetched.push(url.href);
-      const pivot = pivots[Number(url.hostname.replace(/\D/g, ""))];
+      const pivot = pivots.find(
+        (candidate, index) => new URL(candidate.server ?? remote(index)).origin === url.origin,
+      );
       if (url.pathname.startsWith("/.well-known/oauth-protected-resource"))
         return json({
           resource: `${url.origin}/mcp`,
@@ -486,22 +504,31 @@ it.effect("a remote server can't point discovery or registration at this machine
       if (url.pathname === "/.well-known/oauth-authorization-server")
         return json({
           issuer: url.origin,
-          authorization_endpoint: `${url.origin}/authorize`,
-          token_endpoint: `${url.origin}/token`,
+          authorization_endpoint: pivot?.authorization ?? `${url.origin}/authorize`,
+          token_endpoint: pivot?.token ?? `${url.origin}/token`,
           registration_endpoint: pivot?.registration,
         });
       return new Response("{}", { status: 404 });
     };
     for (const [index, pivot] of pivots.entries()) {
       const server: ResolvedMcpServer = {
-        name: "remote",
-        transport: { type: "http", url: `https://mcp${index}.example/mcp`, headers: [] },
+        name: "pivot",
+        transport: { type: "http", url: pivot.server ?? remote(index), headers: [] },
       };
-      yield* Effect.flip(oauth.start(server)).pipe(
+      const refused = yield* Effect.flip(oauth.start(server)).pipe(
         Effect.provideService(FetchHttpClient.Fetch, fakeFetch),
       );
+      // Refused for every client, so the agent's own sign-in can't go there instead.
+      assert.isTrue(refused.untrusted, JSON.stringify(pivot));
+      const status = yield* oauth
+        .status(server)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, fakeFetch));
+      assert.strictEqual(status, "noSignIn", JSON.stringify(pivot));
+      const target = new URL(
+        pivot.issuer ?? pivot.authorization ?? pivot.token ?? pivot.registration!,
+      );
       assert.deepStrictEqual(
-        fetched.filter((href) => !new URL(href).hostname.endsWith(".example")),
+        fetched.filter((href) => new URL(href).host === target.host),
         [],
         JSON.stringify(pivot),
       );

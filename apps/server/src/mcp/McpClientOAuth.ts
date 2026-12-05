@@ -74,9 +74,14 @@ interface Discovery {
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly registrationEndpoint: string | undefined;
+  /** The metadata names a registration endpoint this server may not send requests to. */
+  readonly registrationRefused: boolean;
   readonly scopes: ReadonlyArray<string>;
   readonly basicAuthOnly: boolean;
 }
+
+/** `untrusted`: the documents name an address the server may not send sign-in requests to. */
+type Discovered = Discovery | "untrusted" | null;
 
 interface PendingSignIn {
   readonly startedAt: number;
@@ -209,19 +214,22 @@ function discoveryFrom(
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
-): Discovery | null {
+): Discovered {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
   // stand in for it (RFC 8414 §3.3).
   const named = stringOf(authServer?.issuer);
   if (named === undefined || !sameIdentifier(named, issuer)) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
-  // same policy as the server itself; a discovery document can name any address.
+  // credential policy, and may reach this machine only when the server is on it. Null: refused.
   const endpoint = (value: unknown) => {
     const text = stringOf(value);
-    return text === undefined ? undefined : parseDiscoveredDestination(text, server)?.toString();
+    if (text === undefined) return undefined;
+    return parseDiscoveredDestination(text, server)?.toString() ?? null;
   };
   const authorizationEndpoint = endpoint(authServer?.authorization_endpoint);
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
+  const registrationEndpoint = endpoint(authServer?.registration_endpoint);
+  if (authorizationEndpoint === null || tokenEndpoint === null) return "untrusted";
   if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
   const scopes = protectedResource?.scopes_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
@@ -233,7 +241,8 @@ function discoveryFrom(
     tokenEndpoint,
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
-    registrationEndpoint: endpoint(authServer?.registration_endpoint),
+    registrationEndpoint: registrationEndpoint ?? undefined,
+    registrationRefused: registrationEndpoint === null,
     scopes: Array.isArray(scopes)
       ? scopes.filter((scope): scope is string => typeof scope === "string")
       : [],
@@ -281,7 +290,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const pending = new Map<string, PendingSignIn>();
-  const discovered = new Map<string, { readonly at: number; readonly value: Discovery | null }>();
+  const discovered = new Map<string, { readonly at: number; readonly value: Discovered }>();
   // Per server, so one slow sign-in server never holds another server's requests.
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
@@ -305,6 +314,12 @@ const make = Effect.gen(function* () {
     new McpClientOAuthError({
       server: server.name,
       detail: `${server.name} sends its sign-in to a server it doesn't trust. Set its OAuth issuer and token endpoint to trust them.`,
+      untrusted: true,
+    });
+  const refuseAddress = (server: ResolvedMcpServer) =>
+    new McpClientOAuthError({
+      server: server.name,
+      detail: `${server.name} sends its sign-in to an insecure or local address, so Onicode won't sign it in.`,
       untrusted: true,
     });
   const randomText = (bytes: number) =>
@@ -355,7 +370,9 @@ const make = Effect.gen(function* () {
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
-  const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
+  const discover = Effect.fn("McpClientOAuth.discover")(function* (
+    url: string,
+  ): Effect.fn.Return<Discovered> {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
@@ -376,7 +393,10 @@ const make = Effect.gen(function* () {
     const issuerText =
       Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
     const issuer = parseDiscoveredDestination(issuerText, resource);
-    if (issuer === undefined) return null;
+    if (issuer === undefined) {
+      discovered.set(url, { at: now, value: "untrusted" });
+      return "untrusted";
+    }
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
       (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
@@ -505,6 +525,7 @@ const make = Effect.gen(function* () {
     if (discovery === null) {
       return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
     }
+    if (discovery === "untrusted") return yield* refuseAddress(server);
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
@@ -519,6 +540,8 @@ const make = Effect.gen(function* () {
       client = { clientId: registered, issuedClientSecret: undefined };
     } else if (discovery.registrationEndpoint !== undefined) {
       client = yield* register(server, discovery.registrationEndpoint, redirectUri);
+    } else if (discovery.registrationRefused) {
+      return yield* refuseAddress(server);
     } else {
       return yield* fail(
         server,
@@ -774,7 +797,15 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    const discovery = yield* discover(url);
+    // Refused before any sign-in starts, so prompting for one would only fail.
+    if (
+      discovery === "untrusted" ||
+      (discovery?.registrationRefused === true && configuredOAuth(server) === undefined)
+    ) {
+      return "noSignIn" as const;
+    }
+    if (discovery !== null) return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
