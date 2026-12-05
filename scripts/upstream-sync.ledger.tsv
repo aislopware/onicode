@@ -6860,3 +6860,4 @@ c16c547bfa	take	clean take
 a6a6e3ce70	take	use viewedImagePreviewPath in ClaudeAdapterV2 and provider-acp preserving Antigravity toolCall.data.imagePath at both read and default branches
 15bea890fe	take	rewrite refs/onicode/test/ordinal/{1,2} in CheckpointDiffQuery.test.ts
 ab3a6219e5	skip	Exact @nodable/entities 3.1.0 packageOverrides notice is already present at third-party-licenses.config.json:265-273
+b341950939	take	preserve steerTarget/sendNowFor in QueuedRunsControl.tsx returning true while editing; adapt new test to Onicode state.sent fixture

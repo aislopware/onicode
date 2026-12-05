@@ -489,11 +489,12 @@ it("names the wait on a message held for compaction and steers past it and a com
     ]),
   );
 
-  // The key leaves a row that is being edited alone: its saved text is about to change.
+  // The key keeps the chord without sending while editing: its saved text is about to change.
   await screen.rerender(
     <QueuedRunsControl {...baseProps} ref={ref} editingRunId={RunId.make("run:next")} />,
   );
-  expect(ref.current?.steerNext(false)).toBe(false);
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.sent).toHaveLength(1);
 
   // Without a goal driver the server treats /goal as a plain command, and with one it may stop
   // the turn; either way Send now never steers it into the turn.
@@ -568,6 +569,42 @@ it("keeps the send shortcut from the composer while Stop blocks the queued messa
   await expect.element(page.getByText("Follow up", { exact: true })).toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(true);
   expect(state.sent).toEqual([]);
+});
+
+it("keeps the send shortcut without sending while editing the first queued message", async () => {
+  setup();
+  const firstRunId = RunId.make("run:first");
+  const secondRunId = RunId.make("run:second");
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: firstRunId, userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: secondRunId, userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({ ref, editingRunId: firstRunId });
+
+  await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.sent).toHaveLength(0);
+
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
+  await act(async () => {
+    expect(ref.current?.steerNext(false)).toBe(true);
+  });
+  expect(state.sent).toHaveLength(1);
 });
 
 it("shares the hover tooltip between Remove and Edit and keeps it when Edit is blocked", async () => {
