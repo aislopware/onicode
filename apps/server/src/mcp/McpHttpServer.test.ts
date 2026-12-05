@@ -2120,6 +2120,12 @@ it.effect(
               capabilities: ["pull-requests", "background-wait", "preview", "preview-driver"],
             }),
           ],
+          [
+            "codeMode",
+            scopeFor("codeMode", {
+              capabilities: ["pull-requests", "background-wait", "code-mode"],
+            }),
+          ],
         ]);
         const tool = (name: string) =>
           Tool.make(name, {
@@ -2143,6 +2149,10 @@ it.effect(
             McpInvocationContext.hiddenWithoutBackgroundWait,
           ),
           tool("preview_snapshot"),
+          tool("oni_thread_organize"),
+          tool("device_open"),
+          tool("task_status").annotate(Tool.Meta, { "antigravity/alwaysLoad": true }),
+          tool("oni_background_wait").annotate(Tool.Meta, { "antigravity/alwaysLoad": true }),
         );
         const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
         const marks: Array<readonly [string, string]> = [];
@@ -2156,6 +2166,10 @@ it.effect(
               forge_tool: reads,
               wait_tool: reads,
               preview_snapshot: reads,
+              oni_thread_organize: reads,
+              device_open: reads,
+              task_status: reads,
+              oni_background_wait: reads,
             }),
           ).pipe(Layer.provideMerge(McpHttpServer.layerToolSearch)),
         ).pipe(
@@ -2239,15 +2253,23 @@ it.effect(
           };
         });
 
+        const namesOf = (list: string) =>
+          (JSON.parse(list) as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
+            .map(({ name }) => name)
+            .sort();
         const root = yield* session("root");
         const rootList = yield* root.listed;
-        expect(
-          (
-            JSON.parse(rootList) as { result: { tools: ReadonlyArray<{ name: string }> } }
-          ).result.tools
-            .map(({ name }) => name)
-            .sort(),
-        ).toEqual(["forge_tool", "plain_tool", "preview_snapshot", "wait_tool", "watch_tool"]);
+        expect(namesOf(rootList)).toEqual([
+          "device_open",
+          "forge_tool",
+          "oni_background_wait",
+          "oni_thread_organize",
+          "plain_tool",
+          "preview_snapshot",
+          "task_status",
+          "wait_tool",
+          "watch_tool",
+        ]);
         for (const token of ["subagent", "noForge", "noBackgroundWait", "previewDriver"]) {
           expect(yield* (yield* session(token)).listed).toBe(rootList);
         }
@@ -2278,6 +2300,24 @@ it.effect(
         expect(yield* (yield* session("previewDriver")).call("preview_snapshot")).toMatchObject(
           refused("preview_snapshot"),
         );
+        // Code mode's withholding holds on the stable list: the capability is fixed per session.
+        // A covered tool leaves, alwaysLoad entry included; a direct-only one and device_* stay.
+        const codeMode = yield* session("codeMode");
+        const codeModeList = yield* codeMode.listed;
+        expect(namesOf(codeModeList)).toEqual([
+          "device_open",
+          "forge_tool",
+          "oni_background_wait",
+          "plain_tool",
+          "preview_snapshot",
+          "wait_tool",
+          "watch_tool",
+        ]);
+        expect(codeModeList.match(/antigravity\/alwaysLoad/g)).toHaveLength(1);
+        expect(yield* codeMode.call("oni_thread_organize")).toMatchObject(
+          refused("oni_thread_organize"),
+        );
+        expect(yield* codeMode.call("device_open")).toMatchObject({ result: { isError: false } });
         // A session-route client never lists a withheld tool, and naming it anyway is refused.
         const claude = yield* session("claudeDriver", false);
         expect(yield* claude.listed).not.toContain("preview_snapshot");
