@@ -461,8 +461,22 @@ export function IssuesPage() {
   // A link that left the host out opens the tab a row or link with the host opens.
   const projectsLoaded = useAllEnvironmentShellsBootstrapped();
   const selectedHost = selectedIssueHost(search, projects, projectsLoaded);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
+  const urlNamedIssueRef = useRef(false);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
+    const wasNamed = urlNamedIssueRef.current;
+    if (rightPanelRef === null) {
+      urlNamedIssueRef.current = false;
+      return;
+    }
+    if (!tracker || !scope || !issueKey || !selectedProjectId) {
+      urlNamedIssueRef.current = false;
+      // Back past the first selection: hide the issue, keeping its tab and any open pull request.
+      const store = useRightPanelStore.getState();
+      const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
+      if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
+      return;
+    }
     if (selectedHost === null) return;
     const target = issueSurfaceTargetFromSearch({
       selectedEnvironmentId,
@@ -473,7 +487,11 @@ export function IssuesPage() {
       key: issueKey,
       selectedIssueUrl,
     });
-    if (rightPanelRef === null || target === null) return;
+    if (target === null) {
+      urlNamedIssueRef.current = false;
+      return;
+    }
+    urlNamedIssueRef.current = true;
     useRightPanelStore.getState().openIssue(rightPanelRef, target);
   }, [
     rightPanelRef,
