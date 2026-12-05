@@ -58,6 +58,7 @@ import { RootStack, rootPathnameFromState } from "./Stack";
 import { I18nProvider, useSettledLocale } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
+import { environmentCatalog } from "./connection/catalog";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
@@ -210,6 +211,10 @@ declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
 const appServiceDisposers = [
   installCrashReporting(),
+  // Building the connection runtime connects every saved environment. Starting here rather than at
+  // the first screen read lets the handshakes, several round trips on a slow network, overlap the
+  // first render instead of following it.
+  appAtomRegistry.mount(environmentCatalog.catalogValueAtom),
   installUiRuntimeMemoryWarningGc(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
