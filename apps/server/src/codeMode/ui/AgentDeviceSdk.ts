@@ -30,7 +30,7 @@ export class AgentDeviceSdkError extends Schema.TaggedError<AgentDeviceSdkError>
 export class AgentDeviceSdk extends Context.Service<
   AgentDeviceSdk,
   { readonly load: Effect.Effect<AgentDeviceModule, AgentDeviceSdkError> }
->()("onicode/codeMode/AgentDeviceSdk") {}
+>()("onicode/codeMode/ui/AgentDeviceSdk") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
