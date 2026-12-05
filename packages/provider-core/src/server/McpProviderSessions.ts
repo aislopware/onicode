@@ -219,12 +219,17 @@ export class McpProviderSessions extends Context.Service<
       providerSessionId: string,
     ) => Effect.Effect<void>;
     readonly pinnedCredential: (threadId: ThreadId) => Effect.Effect<string | undefined>;
-    /** Keeps a rotation already pending, with its old id and deadline (epoch milliseconds). */
+    /**
+     * Records `oldId` as the pending rotation's until `deadline` (epoch milliseconds) and answers
+     * whether it did. One already pending for `oldId` keeps its deadline; one for an id whose
+     * process a restart replaced gives way.
+     */
     readonly deferRevocation: (
       threadId: ThreadId,
       oldId: string,
       deadline: number,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<boolean>;
+    readonly pendingRevocation: (threadId: ThreadId) => Effect.Effect<string | undefined>;
     readonly rotationState: (threadId: ThreadId) => Effect.Effect<CredentialRotationState>;
     /** Ends the rotation and returns the id to revoke, unless the pinned process still holds it. */
     readonly rotationListed: (threadId: ThreadId) => Effect.Effect<string | undefined>;
@@ -643,11 +648,16 @@ const make = Effect.gen(function* () {
     }),
     deferRevocation: Effect.fn("McpProviderSessions.deferRevocation")(
       function (threadId, oldId, deadline) {
-        return Ref.update(rotations, (kept) =>
-          kept.has(threadId) ? kept : new Map(kept).set(threadId, { oldId, deadline }),
+        return Ref.modify(rotations, (kept) =>
+          kept.get(threadId)?.oldId === oldId
+            ? [false, kept]
+            : [true, new Map(kept).set(threadId, { oldId, deadline })],
         );
       },
     ),
+    pendingRevocation: Effect.fn("McpProviderSessions.pendingRevocation")(function (threadId) {
+      return Ref.get(rotations).pipe(Effect.map((kept) => kept.get(threadId)?.oldId));
+    }),
     rotationState: Effect.fn("McpProviderSessions.rotationState")(function* (threadId) {
       const rotation = (yield* Ref.get(rotations)).get(threadId);
       if (rotation === undefined) return "none";

@@ -429,19 +429,28 @@ describe("McpProviderSessions credential rotation", () => {
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       yield* sessions.pinCredentialToProcess(threadId, "credential-a");
-      yield* sessions.deferRevocation(threadId, "credential-a", 60_000);
-      // A second re-issue keeps the first record and its deadline.
-      yield* sessions.deferRevocation(threadId, "credential-b", 120_000);
+      assert.isTrue(yield* sessions.deferRevocation(threadId, "credential-a", 60_000));
+      // A second re-issue before a restart keeps the record and its deadline.
+      assert.isFalse(yield* sessions.deferRevocation(threadId, "credential-a", 120_000));
       assert.equal(yield* sessions.rotationState(threadId), "rotate");
-
       // A process spawned before the re-issue still holds the old credential.
       assert.isUndefined(yield* sessions.rotationListed(threadId));
-      yield* sessions.pinCredentialToProcess(threadId, "credential-c");
-      assert.equal(yield* sessions.rotationListed(threadId), "credential-a");
-      assert.equal(yield* sessions.rotationState(threadId), "none");
-
-      yield* sessions.deferRevocation(threadId, "credential-c", 60_000);
       yield* TestClock.adjust("1 minute");
+      assert.equal(yield* sessions.rotationState(threadId), "expired");
+
+      // A re-issue before the restarted process lists makes that process's credential the old id.
+      yield* sessions.pinCredentialToProcess(threadId, "credential-b");
+      assert.isTrue(yield* sessions.deferRevocation(threadId, "credential-b", 180_000));
+      assert.equal(yield* sessions.pendingRevocation(threadId), "credential-b");
+      assert.equal(yield* sessions.rotationState(threadId), "rotate");
+      assert.isUndefined(yield* sessions.rotationListed(threadId));
+      yield* sessions.pinCredentialToProcess(threadId, "credential-c");
+      assert.equal(yield* sessions.rotationListed(threadId), "credential-b");
+      assert.equal(yield* sessions.rotationState(threadId), "none");
+      assert.isUndefined(yield* sessions.pendingRevocation(threadId));
+
+      yield* sessions.deferRevocation(threadId, "credential-c", 240_000);
+      yield* TestClock.adjust("3 minutes");
       assert.equal(yield* sessions.rotationState(threadId), "expired");
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
