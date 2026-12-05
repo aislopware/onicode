@@ -6841,3 +6841,4 @@ a36b40bdb0	take	Rewrite prefix to oni-acp-can-resume- in AcpAdapterV2.test.ts; c
 3fec143d29	take	fix(web): Copy as PNG keeps wrapped RTL and mixed-direction words inside cells (#49112)
 03c994eeb4	take	omit removed Relay test; drop snapshotSequence from PushNotifications.test.ts
 bce7294f7b	take	preserve Wave 26 connection-status recede, strip removed guest sharing, preserve Onicode branding & React Compiler sidebar hooks, update mobile i18n
+e8112509ad	take	use onicode:hidden-navigation-entries key, delegate resolveWorkspaceHiddenTabs to effectiveHiddenNavigationTabs preserving workflowsEnabled and SettingsNotifications, omit legalLinks, update web+mobile i18n
