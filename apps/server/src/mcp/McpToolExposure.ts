@@ -172,3 +172,9 @@ export const make = (
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
   });
 };
+
+/** Whether the thread's exposure hides a code-mode op, checked once per call. */
+export const isOpWithheld = (
+  capabilities: ReadonlySet<string>,
+  op: { readonly server: string; readonly tool: string },
+) => op.server === "onicode" && isWithheld(capabilities, op.tool);

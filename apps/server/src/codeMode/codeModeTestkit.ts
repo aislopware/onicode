@@ -1,0 +1,86 @@
+import { EnvironmentId, ExecId, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import type { ExecContext } from "./CodeModeContext.ts";
+import { analyseScript } from "./CodeModeManifestAnalyser.ts";
+import * as CodeModeRegistry from "./CodeModeRegistry.ts";
+import * as HubPolicy from "./HubPolicy.ts";
+
+export const testThreadId = ThreadId.make("code-mode-thread");
+
+export const testScope: McpThreadInvocationScope = {
+  environmentId: EnvironmentId.make("code-mode-environment"),
+  capabilities: new Set(),
+  issuedAt: 0,
+  requestNamespace: "code-mode-session",
+  thread: {
+    threadId: testThreadId,
+    providerSessionId: "code-mode-session",
+    providerInstanceId: ProviderInstanceId.make("claude"),
+  },
+  client: undefined,
+};
+
+let execCounter = 0;
+
+/** Analyses `code` and builds the context its exec runs under; `admitted` defaults to its calls. */
+export const testExecContext = (
+  code: string,
+  overrides: Partial<ExecContext> & { readonly cwd?: string } = {},
+): ExecContext => {
+  const manifest = analyseScript(code);
+  if (!("calls" in manifest)) throw new Error(`test script rejected: ${manifest.message}`);
+  execCounter += 1;
+  return {
+    execId: ExecId.make(`exec-test-${execCounter}`),
+    threadId: testThreadId,
+    runId: RunId.make("run-test"),
+    provider: "claude",
+    cwd: "/workspace",
+    extraRoots: [],
+    policy: { runtimeMode: "full-access", interactionMode: "default", cwd: "/workspace" },
+    manifest,
+    admitted: new Set(manifest.calls),
+    scope: testScope,
+    ...overrides,
+  };
+};
+
+/** An op with a JSON-native schema, outside the catalogue. */
+export const testOp = (
+  op: string,
+  run: CodeModeRegistry.OpSpec["run"],
+  extra: Partial<Omit<CodeModeRegistry.OpSpec, "op" | "run">> = {},
+): CodeModeRegistry.OpSpec => ({
+  op,
+  tool: op,
+  server: "onicode",
+  access: "read",
+  directOnly: false,
+  inputSchema: Schema.Struct({}),
+  run,
+  ...extra,
+});
+
+export const testRegistryLayer = (ops: ReadonlyArray<CodeModeRegistry.OpSpec>) =>
+  Layer.succeed(
+    CodeModeRegistry.CodeModeRegistry,
+    CodeModeRegistry.CodeModeRegistry.of({
+      op: (name) => ops.find((op) => op.op === name),
+      ops: () => ops,
+    }),
+  );
+
+/** Admits every call and every path as given: policy has its own tests. */
+export const permissiveHubPolicyLayer = Layer.succeed(
+  HubPolicy.HubPolicy,
+  HubPolicy.HubPolicy.of({
+    check: Effect.fn("HubPolicy.check")(function* () {}),
+    confineRead: Effect.fn("HubPolicy.confineRead")(function* (_ctx: ExecContext, path: string) {
+      return path;
+    }),
+  }),
+);

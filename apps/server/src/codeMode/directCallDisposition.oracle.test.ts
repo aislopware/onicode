@@ -1,0 +1,704 @@
+// Reference-model oracle for `directCallDisposition`: rows 1–9 restated per provider, rule coverage
+// from an explicit table instead of glob matching, and agy direct calls judged against today's
+// `antigravityPermissionDisposition`.
+import { describe, expect, it } from "@effect/vitest";
+import type { CodeModeDisposition, RuntimeMode } from "@onicode/contracts";
+import {
+  acpClientExecuteDisposition,
+  acpPermissionDisposition,
+  type AcpRuntimePolicy,
+} from "@onicode/provider-acp/server/clientPolicy";
+import { differs, oracleProperty, pass } from "@tanstack/oracles";
+import type * as EffectAcpSchema from "effect-acp/compat";
+import fc from "fast-check";
+
+import { antigravityPermissionDisposition } from "../provider/acp/AntigravityAcpSupport.ts";
+import {
+  type ClaudeRule,
+  claudePathRuleMatches,
+  directCallDisposition,
+  type DirectCallDispositionInput,
+  type DispositionOp,
+  scriptDisposition,
+} from "./directCallDisposition.ts";
+
+const OPS = {
+  onicodeRead: {
+    op: "oni.threads.list",
+    tool: "oni_thread_list",
+    server: "onicode",
+    access: "read",
+    directOnly: false,
+  },
+  onicodeWrite: {
+    op: "oni.threads.send",
+    tool: "oni_thread_send",
+    server: "onicode",
+    access: "write",
+    directOnly: false,
+  },
+  onicodePlanSafe: {
+    op: "oni.threads.read",
+    tool: "oni_thread_read",
+    server: "onicode",
+    access: "plan_safe",
+    directOnly: false,
+  },
+  directOnly: {
+    op: "oni.messages.sendToUser",
+    tool: "send_to_user",
+    server: "onicode",
+    access: "write",
+    directOnly: true,
+  },
+  fsRead: {
+    op: "oni.fs.read",
+    tool: "oni.fs.read",
+    server: "onicode",
+    access: "read",
+    directOnly: false,
+    directEquivalent: "Read",
+  },
+  fsWrite: {
+    op: "oni.fs.write",
+    tool: "oni.fs.write",
+    server: "onicode",
+    access: "write",
+    directOnly: false,
+    directEquivalent: "Edit",
+  },
+  browserRead: {
+    op: "oni.browser.see",
+    tool: "see",
+    server: "browser",
+    access: "read",
+    directOnly: false,
+  },
+  browserWrite: {
+    op: "oni.browser.act",
+    tool: "act",
+    server: "browser",
+    access: "write",
+    directOnly: false,
+  },
+  computerWrite: {
+    op: "oni.computer.click",
+    tool: "click",
+    server: "computer",
+    access: "write",
+    directOnly: false,
+  },
+  toolSearch: {
+    op: "tool_search",
+    tool: "tool_search",
+    server: "onicode",
+    access: "read",
+    directOnly: false,
+  },
+} as const satisfies Record<string, DispositionOp>;
+type OpKey = keyof typeof OPS;
+const CODE_OPS: ReadonlyArray<OpKey> = [
+  "onicodeRead",
+  "onicodeWrite",
+  "onicodePlanSafe",
+  "directOnly",
+  "fsRead",
+  "fsWrite",
+  "browserRead",
+  "browserWrite",
+  "computerWrite",
+];
+const AGY_DIRECT_OPS: ReadonlyArray<OpKey> = ["onicodeRead", "onicodeWrite", "toolSearch"];
+
+/** Which ops each rule reaches, for deny and for ask, written out instead of derived. */
+const RULE_POOL: Record<
+  string,
+  { readonly deny: ReadonlyArray<OpKey>; readonly ask: ReadonlyArray<OpKey> }
+> = (() => {
+  // Anything matching `mcp__onicode__run_code` reaches every op but the bare stand-ins.
+  const mcpNamed: ReadonlyArray<OpKey> = [
+    "onicodeRead",
+    "onicodeWrite",
+    "onicodePlanSafe",
+    "directOnly",
+    "toolSearch",
+    "browserRead",
+    "browserWrite",
+    "computerWrite",
+  ];
+  const every = Object.keys(OPS) as ReadonlyArray<OpKey>;
+  return {
+    "mcp__onicode__*": { deny: mcpNamed, ask: mcpNamed },
+    mcp__onicode: { deny: mcpNamed, ask: mcpNamed },
+    mcp__onicode__run_code: { deny: every, ask: every },
+    mcp__onicode__oni_thread_send: { deny: ["onicodeWrite"], ask: ["onicodeWrite"] },
+    mcp__linear__delete_issue: { deny: [], ask: [] },
+    "mcp__browser__*": {
+      deny: ["browserRead", "browserWrite"],
+      ask: ["browserRead", "browserWrite"],
+    },
+    Edit: { deny: ["fsWrite"], ask: ["fsWrite"] },
+    Write: { deny: ["fsWrite"], ask: ["fsWrite"] },
+    "Edit(//x/**)": { deny: [], ask: ["fsWrite"] },
+    "Edit(src/**)": { deny: [], ask: ["fsWrite"] },
+    Read: { deny: ["fsRead"], ask: ["fsRead"] },
+    "Read(.env)": { deny: [], ask: ["fsRead"] },
+    Bash: { deny: [], ask: [] },
+  };
+})();
+const RULE_NAMES = Object.keys(RULE_POOL);
+
+const CLAUDE_MODES = ["default", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan"];
+const AGY_MODES: ReadonlyArray<RuntimeMode> = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+];
+const APPROVAL_POLICIES = [undefined, "never", "on-request"] as const;
+const SANDBOXES = [undefined, { type: "readOnly" }, { type: "workspaceWrite", writableRoots: [] }];
+
+interface DrawnRule {
+  readonly behavior: ClaudeRule["behavior"];
+  readonly name: string;
+  readonly notInEffect: boolean;
+}
+
+/** Drawn from primitive leaves only, so constructed histories shrink; `view` reads it. */
+interface History {
+  readonly provider: "claude" | "antigravity";
+  readonly caller: "direct" | "code";
+  readonly codeOp: OpKey;
+  readonly directOp: OpKey;
+  readonly claudeMode: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: "default" | "plan";
+  readonly approvalPolicy: (typeof APPROVAL_POLICIES)[number];
+  readonly sandbox: number;
+  readonly writesEnabled: boolean;
+  readonly unreadable: boolean;
+  readonly rules: ReadonlyArray<DrawnRule>;
+}
+
+interface View extends History {
+  readonly op: OpKey;
+  readonly claudeRules: "unreadable" | ReadonlyArray<DrawnRule>;
+}
+
+/** Claude's CLI decides its own direct calls, so a Claude history is always a code one. */
+const view = (history: History): View => {
+  const caller = history.provider === "claude" ? "code" : history.caller;
+  return {
+    ...history,
+    caller,
+    op: caller === "direct" ? history.directOp : history.codeOp,
+    claudeRules: history.unreadable ? "unreadable" : history.rules,
+  };
+};
+
+interface Plan {
+  readonly history: View;
+  readonly input: DirectCallDispositionInput;
+  readonly request: EffectAcpSchema.RequestPermissionRequest;
+  readonly acpPolicy: AcpRuntimePolicy;
+}
+
+const historyArb: fc.Arbitrary<History> = fc.record({
+  provider: fc.constantFrom("claude" as const, "antigravity" as const),
+  caller: fc.constantFrom("direct" as const, "code" as const),
+  codeOp: fc.constantFrom(...CODE_OPS),
+  directOp: fc.constantFrom(...AGY_DIRECT_OPS),
+  claudeMode: fc.constantFrom(...CLAUDE_MODES),
+  runtimeMode: fc.constantFrom(...AGY_MODES),
+  interactionMode: fc.constantFrom("default" as const, "plan" as const),
+  approvalPolicy: fc.constantFrom(...APPROVAL_POLICIES),
+  sandbox: fc.integer({ min: 0, max: SANDBOXES.length - 1 }),
+  writesEnabled: fc.boolean(),
+  unreadable: fc.boolean(),
+  rules: fc.array(
+    fc.record({
+      behavior: fc.constantFrom("allow" as const, "deny" as const, "ask" as const),
+      name: fc.constantFrom(...RULE_NAMES),
+      notInEffect: fc.boolean(),
+    }),
+    { maxLength: 3 },
+  ),
+});
+
+const permissionRequest = (tool: string): EffectAcpSchema.RequestPermissionRequest => ({
+  sessionId: "session-1",
+  toolCall: { toolCallId: "call-1", title: `Run mcp_onicode_${tool}`, rawInput: {} },
+  options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+});
+
+const resolve = (drawn: History): Plan => {
+  const history = view(drawn);
+  const op = OPS[history.op];
+  const sandboxPolicy = SANDBOXES[history.sandbox];
+  const acpPolicy: AcpRuntimePolicy = {
+    runtimeMode: history.runtimeMode,
+    cwd: "/workspace",
+    ...(history.approvalPolicy === undefined ? {} : { approvalPolicy: history.approvalPolicy }),
+    ...(sandboxPolicy === undefined ? {} : { sandboxPolicy }),
+  };
+  const request = permissionRequest(op.tool);
+  const agy = history.provider === "antigravity";
+  const rules: DirectCallDispositionInput["rules"] = agy
+    ? "none"
+    : history.claudeRules === "unreadable"
+      ? "unreadable"
+      : history.claudeRules.map((rule) => ({
+          behavior: rule.behavior,
+          rule: rule.name,
+          ...(rule.notInEffect ? { notInEffect: true } : {}),
+        }));
+  return {
+    history,
+    request,
+    acpPolicy,
+    input: {
+      caller: history.caller,
+      provider: history.provider,
+      policy: {
+        runtimeMode: history.runtimeMode,
+        interactionMode: history.interactionMode,
+        approvalPolicy: history.approvalPolicy,
+        sandboxPolicy,
+      },
+      liveMode: agy ? history.runtimeMode : history.claudeMode,
+      rules,
+      writesEnabled: history.writesEnabled,
+      op,
+      ...(agy
+        ? {
+            acpBase:
+              history.caller === "direct"
+                ? acpPermissionDisposition(acpPolicy, request)
+                : acpClientExecuteDisposition(acpPolicy),
+          }
+        : {}),
+    },
+  };
+};
+
+interface Expected {
+  readonly disposition: CodeModeDisposition;
+  readonly row: string;
+}
+
+const reference = (plan: Plan): Expected => {
+  const { history, input } = plan;
+  const op = OPS[history.op];
+  const never = history.approvalPolicy === "never";
+  const askOrDeny: CodeModeDisposition = never ? "deny" : "ask";
+  const code = history.caller === "code";
+  const write = op.access === "write";
+  const readOnlySandbox = SANDBOXES[history.sandbox]?.type === "readOnly";
+  const at = (row: string, disposition: CodeModeDisposition): Expected => ({ disposition, row });
+
+  if (code && op.directOnly) return at("direct-only", "deny");
+  if (code && write && !history.writesEnabled) return at("read-only-step", "deny");
+  if (history.provider === "claude") {
+    if (history.claudeRules === "unreadable") return at("rules-unreadable", askOrDeny);
+    const live = history.claudeRules.filter((rule) => !rule.notInEffect);
+    const covers = (behavior: "deny" | "ask") =>
+      live.some(
+        (rule) =>
+          rule.behavior === behavior && RULE_POOL[rule.name]![behavior].includes(history.op),
+      );
+    if (covers("deny")) return at("rule-deny", "deny");
+    if (covers("ask")) return at("rule-ask", askOrDeny);
+  }
+  if (code && write && history.interactionMode === "plan") return at("plan-write", askOrDeny);
+  if (code && history.op === "fsWrite") {
+    if (history.provider === "claude") {
+      const own: Record<string, CodeModeDisposition> = {
+        acceptEdits: "allow",
+        auto: "allow",
+        bypassPermissions: "allow",
+        dontAsk: "deny",
+      };
+      return at("edit-stand-in", own[history.claudeMode] ?? askOrDeny);
+    }
+    if (input.acpBase === "deny") return at("edit-stand-in", "deny");
+    const autoEdits = history.runtimeMode !== "approval-required";
+    const quiet = history.approvalPolicy === undefined || never;
+    return at("edit-stand-in", autoEdits && quiet ? "allow" : (input.acpBase ?? "ask"));
+  }
+  if (history.provider === "claude") {
+    if (!write) return at("claude-read", "allow");
+    if (readOnlySandbox) return at("claude-read-only-sandbox", askOrDeny);
+    return at("claude-pre-allowed", "allow");
+  }
+  const readOnly = readOnlySandbox || (code && history.interactionMode === "plan");
+  if (readOnly && !write) return at("agy-read-only-read", "allow");
+  const base = input.acpBase ?? "ask";
+  if (base === "deny") return at("agy-base-deny", "deny");
+  const autoMode = history.runtimeMode === "auto" || history.runtimeMode === "auto-accept-edits";
+  const quiet = history.approvalPolicy === undefined || never;
+  const ownServer = op.server === "onicode" || code;
+  if (autoMode && quiet && ownServer) return at("agy-auto-allow", "allow");
+  if (history.runtimeMode === "auto") return at("agy-auto-ask", "ask");
+  return at("agy-base", base);
+};
+
+const STATES = [
+  "direct-only",
+  "read-only-step",
+  "rules-unreadable",
+  "rule-deny",
+  "rule-ask",
+  "plan-write",
+  "edit-stand-in",
+  "claude-read",
+  "claude-read-only-sandbox",
+  "claude-pre-allowed",
+  "agy-read-only-read",
+  "agy-base-deny",
+  "agy-auto-allow",
+  "agy-auto-ask",
+  "agy-base",
+  "agy-direct",
+] as const;
+
+const constructed = (
+  name: string,
+  enters: ReadonlyArray<(typeof STATES)[number]>,
+  patch: Partial<History>,
+) => ({
+  name,
+  enters,
+  build: (base: History): History => ({
+    ...base,
+    rules: [],
+    unreadable: false,
+    interactionMode: "default",
+    approvalPolicy: undefined,
+    sandbox: 0,
+    ...patch,
+  }),
+});
+
+oracleProperty({
+  id: "code-mode.direct-call-disposition",
+  owns: [
+    "src/codeMode/directCallDisposition.ts#directCallDisposition",
+    "src/codeMode/directCallDisposition.ts#claudeRuleMatches",
+  ],
+  law: {
+    statement:
+      "For every provider, caller, live mode, interaction mode, approval policy, sandbox, writes flag, rule table and op, directCallDisposition returns the first matching row of spec-core §3.4, and an agy direct call to an Onicode tool gets exactly what antigravityPermissionDisposition gives today.",
+    authority: "spec-core §3.4 and AntigravityAcpSupport.ts antigravityPermissionDisposition",
+    limits:
+      "Rows 7 and 7b (upstream and oni.fetch) ship in later steps; rule coverage uses a fixed pool of rule strings.",
+  },
+  histories: {
+    arbitrary: historyArb,
+    runs: 400,
+    fixedSeeds: [42, 2026],
+    bases: 2,
+    states: [...STATES],
+    constructed: [
+      constructed("code direct-only op", ["direct-only"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "directOnly",
+      }),
+      constructed("write in a read-only step", ["read-only-step"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "onicodeWrite",
+        writesEnabled: false,
+      }),
+      constructed("unreadable rules", ["rules-unreadable"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "onicodeRead",
+        unreadable: true,
+      }),
+      constructed("rule deny and ask", ["rule-deny"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "onicodeWrite",
+        writesEnabled: true,
+        rules: [{ behavior: "deny", name: "mcp__onicode__oni_thread_send", notInEffect: false }],
+      }),
+      constructed("rule ask", ["rule-ask"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "fsWrite",
+        writesEnabled: true,
+        rules: [{ behavior: "ask", name: "Edit(src/**)", notInEffect: false }],
+      }),
+      constructed("plan write", ["plan-write"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "onicodeWrite",
+        writesEnabled: true,
+        interactionMode: "plan",
+      }),
+      constructed("Edit stand-in on agy", ["edit-stand-in"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "fsWrite",
+        writesEnabled: true,
+        runtimeMode: "auto",
+      }),
+      constructed("Claude read and pre-allowed write", ["claude-read"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "browserRead",
+      }),
+      constructed("Claude write in a read-only sandbox", ["claude-read-only-sandbox"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "computerWrite",
+        writesEnabled: true,
+        sandbox: 1,
+      }),
+      constructed("Claude pre-allowed write", ["claude-pre-allowed"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "browserWrite",
+        writesEnabled: true,
+      }),
+      constructed("agy plan read", ["agy-read-only-read"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "browserRead",
+        interactionMode: "plan",
+        runtimeMode: "approval-required",
+      }),
+      constructed("agy base deny", ["agy-base-deny", "agy-direct"], {
+        provider: "antigravity",
+        caller: "direct",
+        directOp: "onicodeWrite",
+        runtimeMode: "approval-required",
+        approvalPolicy: "never",
+      }),
+      constructed("agy auto browser write", ["agy-auto-allow"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "browserWrite",
+        writesEnabled: true,
+        runtimeMode: "auto-accept-edits",
+      }),
+      constructed("agy auto with a policy asks", ["agy-auto-ask", "agy-direct"], {
+        provider: "antigravity",
+        caller: "direct",
+        directOp: "onicodeWrite",
+        runtimeMode: "auto",
+        approvalPolicy: "on-request",
+      }),
+      constructed("agy approval-required read", ["agy-base"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "onicodeRead",
+        runtimeMode: "approval-required",
+        approvalPolicy: "on-request",
+      }),
+    ],
+  },
+  resolve,
+  model: reference,
+  reached: (plan, _trace, expected) =>
+    plan.history.provider === "antigravity" && plan.history.caller === "direct"
+      ? [expected.row, "agy-direct"]
+      : [expected.row],
+  driver: (plan, observe) => {
+    observe("disposition", directCallDisposition(plan.input));
+    if (plan.history.provider === "antigravity" && plan.history.caller === "direct") {
+      observe("today", antigravityPermissionDisposition(plan.acpPolicy, plan.request));
+    }
+  },
+  check: (plan, observations, expected) => {
+    const value = (checkpoint: string) =>
+      observations.find((observation) => observation.checkpoint === checkpoint)?.value;
+    return (
+      differs("disposition", expected.row, value("disposition"), expected.disposition) ??
+      (plan.history.caller === "direct"
+        ? differs("today", "agy-direct-parity", value("disposition"), value("today"))
+        : undefined) ??
+      pass
+    );
+  },
+  calibrations: [
+    {
+      name: "rejects-an-allowed-plan-write",
+      law: "plan-write",
+      history: { constructed: "plan write" },
+      corrupt: (trace) =>
+        trace.map((observation) =>
+          observation.checkpoint === "disposition"
+            ? { ...observation, value: "allow" }
+            : observation,
+        ),
+    },
+    {
+      name: "rejects-agy-direct-drift",
+      law: "agy-direct-parity",
+      history: { constructed: "agy auto with a policy asks" },
+      corrupt: (trace) =>
+        trace.map((observation) =>
+          observation.checkpoint === "today" ? { ...observation, value: "allow" } : observation,
+        ),
+    },
+  ],
+});
+
+const claudeEdit = (
+  liveMode: string,
+  rules: ReadonlyArray<ClaudeRule>,
+  approvalPolicy?: string,
+): CodeModeDisposition =>
+  directCallDisposition({
+    caller: "code",
+    provider: "claude",
+    policy: { runtimeMode: "approval-required", interactionMode: "default", approvalPolicy },
+    liveMode,
+    rules,
+    writesEnabled: true,
+    op: OPS.fsWrite,
+  });
+
+const agyCode = (runtimeMode: RuntimeMode, op: DispositionOp): CodeModeDisposition => {
+  const policy = { runtimeMode, cwd: "/workspace" };
+  return directCallDisposition({
+    caller: "code",
+    provider: "antigravity",
+    policy: { runtimeMode, interactionMode: "default" },
+    liveMode: runtimeMode,
+    rules: "none",
+    writesEnabled: true,
+    op,
+    acpBase: acpClientExecuteDisposition(policy),
+  });
+};
+
+describe("directCallDisposition canon rows", () => {
+  const onicodeAllow: ClaudeRule = { behavior: "allow", rule: "mcp__onicode__*" };
+
+  it.each([
+    ["default", "ask"],
+    ["acceptEdits", "allow"],
+    ["auto", "allow"],
+    ["bypassPermissions", "allow"],
+    ["dontAsk", "deny"],
+  ] as const)("canon 42: an Edit stand-in under Claude %s gives %s", (mode, expected) => {
+    expect(claudeEdit(mode, [onicodeAllow])).toBe(expected);
+  });
+
+  it("canon 42: an Edit stand-in under never denies", () => {
+    expect(claudeEdit("default", [onicodeAllow], "never")).toBe("deny");
+  });
+
+  it.each([
+    ["auto-accept-edits", "allow"],
+    ["auto", "allow"],
+    ["full-access", "allow"],
+  ] as const)("canon 42: an Edit stand-in under agy %s gives %s", (mode, expected) => {
+    expect(agyCode(mode, OPS.fsWrite)).toBe(expected);
+  });
+
+  it("canon 42: agy approval-required gives acpBase for an Edit stand-in", () => {
+    const base = acpClientExecuteDisposition({
+      runtimeMode: "approval-required",
+      cwd: "/workspace",
+    });
+    expect(agyCode("approval-required", OPS.fsWrite)).toBe(base);
+  });
+
+  it.each([
+    [{ behavior: "deny", rule: "Edit" }, "deny"],
+    [{ behavior: "deny", rule: "Edit(//x/**)" }, "allow"],
+    [{ behavior: "ask", rule: "Edit(src/**)" }, "ask"],
+    [{ behavior: "deny", rule: "mcp__onicode__*" }, "allow"],
+  ] as const)("canon 42: rule %o on an Edit stand-in in acceptEdits gives %s", (rule, expected) => {
+    expect(claudeEdit("acceptEdits", [onicodeAllow, rule])).toBe(expected);
+  });
+
+  it.each(["auto", "auto-accept-edits"] as const)(
+    "canon 45: agy browser and computer ops allow under %s like Onicode ops",
+    (mode) => {
+      for (const op of [OPS.browserRead, OPS.browserWrite, OPS.computerWrite, OPS.onicodeWrite]) {
+        expect(agyCode(mode, op)).toBe("allow");
+      }
+    },
+  );
+
+  it("canon 45: agy browser and computer ops ask under approval-required", () => {
+    expect(agyCode("approval-required", OPS.browserWrite)).toBe("ask");
+    expect(agyCode("approval-required", OPS.computerWrite)).toBe("ask");
+  });
+
+  it("Full access direct write allows, a read-only sandbox denies, on-request asks", () => {
+    const direct = (policy: AcpRuntimePolicy) =>
+      directCallDisposition({
+        caller: "direct",
+        provider: "antigravity",
+        policy,
+        liveMode: policy.runtimeMode,
+        rules: "none",
+        writesEnabled: false,
+        op: OPS.onicodeWrite,
+        acpBase: acpPermissionDisposition(policy, permissionRequest("oni_thread_send")),
+      });
+    expect(direct({ runtimeMode: "full-access", cwd: "/workspace" })).toBe("allow");
+    expect(
+      direct({
+        runtimeMode: "full-access",
+        cwd: "/workspace",
+        sandboxPolicy: { type: "readOnly" },
+      }),
+    ).toBe("deny");
+    expect(
+      direct({ runtimeMode: "approval-required", cwd: "/workspace", approvalPolicy: "on-request" }),
+    ).toBe("ask");
+  });
+
+  it("a user's deny on another server's tool denies no script", () => {
+    expect(
+      directCallDisposition({
+        caller: "code",
+        provider: "claude",
+        policy: { runtimeMode: "approval-required", interactionMode: "default" },
+        liveMode: "default",
+        rules: [{ behavior: "deny", rule: "mcp__linear__delete_issue" }],
+        writesEnabled: false,
+        op: OPS.onicodeRead,
+      }),
+    ).toBe("allow");
+  });
+
+  it("scriptDisposition takes the strictest entry", () => {
+    expect(scriptDisposition([])).toBe("allow");
+    expect(scriptDisposition([{ disposition: "allow" }, { disposition: "ask" }])).toBe("ask");
+    expect(
+      scriptDisposition([
+        { disposition: "ask" },
+        { disposition: "deny" },
+        { disposition: "allow" },
+      ]),
+    ).toBe("deny");
+  });
+});
+
+describe("claudePathRuleMatches", () => {
+  const context = { cwd: "/repo", home: "/home/me" };
+  it.each([
+    [{ rule: "Read(//etc/secrets/**)" }, "/etc/secrets/a.txt", true],
+    [{ rule: "Read(//etc/secrets/**)" }, "/etc/other", false],
+    [{ rule: "Read(~/x)" }, "/home/me/x/y", true],
+    [{ rule: "Read(/x)", source: "projectSettings" }, "/repo/x", true],
+    [{ rule: "Read(/x)", source: "userSettings" }, "/home/me/.claude/x", true],
+    [{ rule: "Read(/x)", source: "userSettings" }, "/repo/x", false],
+    [{ rule: "Read(.env)" }, "/repo/a/b/.env", true],
+    [{ rule: "Read(src/*.ts)" }, "/repo/src/a.ts", true],
+    [{ rule: "Read(src/*.ts)" }, "/repo/lib/src/a.ts", false],
+    [{ rule: "Read(!.env)" }, "/repo/.env", true],
+    [{ rule: "Read(.env)", notInEffect: true }, "/repo/.env", false],
+    [{ rule: "Read(//c/Users/me/**)" }, "C:\\Users\\me\\file", true],
+  ] as const)("%o covers %s: %s", (rule, path, expected) => {
+    expect(claudePathRuleMatches(rule, path, context)).toBe(expected);
+  });
+});

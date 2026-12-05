@@ -1,0 +1,229 @@
+[
+  {
+    "name": "direct",
+    "code": "await oni.threads.read({ threadId: \"a\" })",
+    "calls": ["oni.threads.read"],
+    "wild": []
+  },
+  {
+    "name": "alias",
+    "code": "const t = oni.threads; await t.send({})",
+    "calls": ["oni.threads.send"],
+    "wild": []
+  },
+  {
+    "name": "alias chain + reassign",
+    "code": "let t = oni.prs; const u = t; t = oni.issues; await u.list({}); await t.read({})",
+    "calls": ["oni.issues.list", "oni.issues.read", "oni.prs.list", "oni.prs.read"],
+    "wild": []
+  },
+  {
+    "name": "destructure",
+    "code": "const { threads: { read }, issues } = oni; await read({}); await issues.comment({})",
+    "calls": ["oni.issues.comment", "oni.threads.read"],
+    "wild": []
+  },
+  {
+    "name": "destructure default + rest",
+    "code": "const { send = oni.threads.read, ...rest } = oni.threads; await send({}); await rest.wait({})",
+    "calls": ["oni.threads.read", "oni.threads.send", "oni.threads.wait"],
+    "wild": []
+  },
+  {
+    "name": "helper fn param",
+    "code": "async function get(ns, id) { return ns.read({ id }) } await get(oni.threads, \"a\"); await get(oni.issues, \"b\")",
+    "calls": ["oni.issues.read", "oni.threads.read"],
+    "wild": []
+  },
+  {
+    "name": "helper returns ns",
+    "code": "const ns = () => oni.prs; const pick = async () => oni.issues; await ns().list({}); await (await pick()).read({})",
+    "calls": ["oni.issues.read", "oni.prs.list"],
+    "wild": []
+  },
+  {
+    "name": "closure",
+    "code": "const t = oni.threads; const go = (id) => t.send({ threadId: id }); await Promise.all([\"a\"].map(go))",
+    "calls": ["oni.threads.send"],
+    "wild": []
+  },
+  {
+    "name": "higher-order user fn",
+    "code": "async function retry(fn, n) { for (let i = 0; i < n; i++) try { return await fn() } catch {} } await retry(() => oni.prs.merge({}), 3)",
+    "calls": ["oni.prs.merge"],
+    "wild": []
+  },
+  {
+    "name": "optional chaining",
+    "code": "await oni?.threads?.read?.({}); await (oni.prs)?.[\"list\"]?.({})",
+    "calls": ["oni.prs.list", "oni.threads.read"],
+    "wild": []
+  },
+  {
+    "name": "computed literal + const + template",
+    "code": "const k = 'comment'; await oni.issues[k]({}); await oni['prs'][`re${'ad'}`]({})",
+    "calls": ["oni.issues.comment", "oni.prs.read"],
+    "wild": []
+  },
+  {
+    "name": "dynamic dispatch",
+    "code": "for (const op of [\"read\", \"send\"]) await oni.threads[op]({})",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "dynamic namespace",
+    "code": "const ns = process.argv ? \"threads\" : \"prs\"; await oni[ns].read({})",
+    "calls": [],
+    "wild": ["oni"]
+  },
+  {
+    "name": "method as value",
+    "code": "const ids = [\"a\"]; await Promise.all(ids.map(oni.threads.read))",
+    "calls": [],
+    "wild": ["oni.threads.read"]
+  },
+  {
+    "name": "bind/call/apply",
+    "code": "const r = oni.threads.read.bind(null); await r({}); await oni.issues.list.call(null, {}); await oni.prs.list.apply(null, [{}])",
+    "calls": ["oni.issues.list", "oni.prs.list", "oni.threads.read"],
+    "wild": []
+  },
+  {
+    "name": "object literal escape",
+    "code": "const api = { t: oni.threads }; await api.t.send({})",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "array of namespaces",
+    "code": "for (const ns of [oni.prs, oni.issues]) await ns.list({})",
+    "calls": [],
+    "wild": ["oni.issues", "oni.prs"]
+  },
+  {
+    "name": "Object.keys enumeration",
+    "code": "for (const k of Object.keys(oni.threads)) await oni.threads[k]({})",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "globalThis alias",
+    "code": "const g = globalThis; await g.oni.threads.send({}); await globalThis[\"browser\"].act({})",
+    "calls": ["browser.act", "oni.threads.send"],
+    "wild": []
+  },
+  {
+    "name": "globalThis escape",
+    "code": "const all = Object.values(globalThis); await all[0].threads.send({})",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "globalThis dynamic",
+    "code": "const n = String(1); await globalThis[n].x()",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "eval",
+    "code": "eval(\"oni.threads.send({})\")",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "Function via constructor",
+    "code": "const F = (async () => {}).constructor; await F(\"return oni.threads.send({})\")()",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "Reflect.construct(Function)",
+    "code": "const f = Reflect.construct(Function, [\"return oni.prs.merge({})\"]); await f()",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "benign constructor",
+    "code": "class E extends Error { constructor(m) { super(m) } } try { await oni.issues.read({}) } catch (e) { e.constructor.name }",
+    "calls": ["oni.issues.read"],
+    "wild": []
+  },
+  {
+    "name": "shadowed oni",
+    "code": "const oni = { threads: { send: async () => 1 } }; await oni.threads.send()",
+    "calls": [],
+    "wild": []
+  },
+  {
+    "name": "promise then",
+    "code": "const p = (async () => oni.threads)(); await p.then((t) => t.send({}))",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "arguments",
+    "code": "function f() { return arguments[0].send({}) } await f(oni.threads)",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "mcp",
+    "code": "const r = await mcp.github.search_issues({ q: \"x\" }); await mcp[\"brave-search\"].web_search({})",
+    "calls": ["mcp.brave-search.web_search", "mcp.github.search_issues"],
+    "wild": []
+  },
+  {
+    "name": "class field",
+    "code": "class C { t = oni.threads; go() { return this.t.send({}) } } await new C().go()",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "map store",
+    "code": "const m = new Map(); m.set(\"t\", oni.threads); await m.get(\"t\").send({})",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "default param",
+    "code": "async function f(t = oni.threads) { return t.send({}) } await f()",
+    "calls": ["oni.threads.send"],
+    "wild": []
+  },
+  {
+    "name": "mixed known/unknown callee",
+    "code": "async function h(x) { return 1 } const f = Math.random() ? h : Reflect.apply; await f(oni.threads.send, null, [{}])",
+    "calls": [],
+    "wild": ["oni.threads.send"]
+  },
+  {
+    "name": "for-of rebinding a known fn",
+    "code": "let g = (x) => x; for (g of [Reflect.apply]) {} await g(oni.prs.merge, null, [{}])",
+    "calls": [],
+    "wild": ["oni.prs.merge"]
+  },
+  {
+    "name": "iife",
+    "code": "await ((t) => t.read({}))(oni.issues)",
+    "calls": ["oni.issues.read"],
+    "wild": []
+  },
+  {
+    "name": "comma callee",
+    "code": "await (0, oni.threads.send)({})",
+    "calls": ["oni.threads.send"],
+    "wild": []
+  },
+  {
+    "name": "getter",
+    "code": "const o = { get t() { return oni.threads } }; await o.t.send({})",
+    "calls": [],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "module import",
+    "code": "import { github, browser as b, sleep } from \"oni\"; export default async function () { await github.getFile({}); await b.open({}); await sleep(1) }",
+    "expect": "compile_error"
+  },
+  {
+    "name": "effect yield* service",
+    "code": "import { Effect } from \"effect\"; import { GitHub } from \"oni\"; export default Effect.gen(function* () { const gh = yield* GitHub; return yield* gh.listFiles({}) })",
+    "expect": "compile_error"
+  }
+]

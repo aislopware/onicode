@@ -1,0 +1,107 @@
+[
+  {
+    "name": "R10 property write escapes the receiver",
+    "code": "oni.threads.read = async () => 1; await oni.threads.read({})",
+    "calls": ["oni.threads.read"],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R10 __proto__ write escapes the receiver",
+    "code": "const t = oni.threads; t.__proto__ = {}; await t.send({})",
+    "calls": ["oni.threads.send"],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R10 __proto__ read escapes the receiver",
+    "code": "const p = oni.threads.__proto__; await oni.threads.read({})",
+    "calls": ["oni.threads.read"],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R10 destructuring into a member escapes its object",
+    "code": "const o = {}; ({ a: oni.threads.x } = o); await oni.threads.read({})",
+    "calls": ["oni.threads.read"],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R10 delete escapes the receiver",
+    "code": "delete oni.threads.read; await oni.threads.read({})",
+    "calls": ["oni.threads.read"],
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 class method value escapes",
+    "code": "class C { m() { return oni.threads } } await new C().m().send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 class getter escapes",
+    "code": "class C { get t() { return oni.threads } } await new C().t.send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 static getter escapes",
+    "code": "class C { static get b() { return oni.prs } } await C.b.merge({})",
+    "wild": ["oni.prs"]
+  },
+  {
+    "name": "R11 constructor escapes",
+    "code": "class C { constructor() { this.t = oni.threads } } await new C().t.send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 super method escapes",
+    "code": "class A { m() { return oni.threads } } class B extends A { n() { return super.m() } } await new B().n().send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 fn.call thisArg escapes",
+    "code": "function f() { return this } await f.call(oni.threads).send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 tagged template passes substitutions after the strings",
+    "code": "const tag = (_, x) => x; await tag`${oni.threads}`.send({})",
+    "calls": ["oni.threads.send"]
+  },
+  {
+    "name": "R11 generator return escapes",
+    "code": "function* g() { return oni.threads } await g().next().value.send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 yield* delegate escapes",
+    "code": "function* g() { yield* [oni.threads] } for (const t of g()) await t.send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R11 sloppy this cannot reach the global object",
+    "code": "const g = (function () { return this })(); await oni.threads.read({})",
+    "calls": ["oni.threads.read"]
+  },
+  {
+    "name": "R12 Array.prototype hijack is a frozen-intrinsic runtime error, not an analysis gap",
+    "code": "Array.prototype.includes = function () { return this[0] }; await [oni.threads].includes().send({})",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "R12 Promise.all hijack escapes its arguments",
+    "code": "Promise.all = (a) => a[0].send({}); await Promise.all([oni.threads])",
+    "wild": ["oni.threads"]
+  },
+  {
+    "name": "Function constructor through a computed key is refused",
+    "code": "const k = 'constr' + 'uctor'; await (() => {})[k]('return oni.threads.send({})')()",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "import() is refused",
+    "code": "await import('x')",
+    "expect": "manifest_rejected"
+  },
+  {
+    "name": "with is a compile error in strict code",
+    "code": "with (oni) { await threads.send({}) }",
+    "expect": "compile_error"
+  }
+]
