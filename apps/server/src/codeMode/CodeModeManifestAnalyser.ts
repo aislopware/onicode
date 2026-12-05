@@ -11,7 +11,12 @@ import type * as OxcParser from "oxc-parser";
 import type * as OxcTransform from "oxc-transform";
 
 import { canonicalJson, sha256Hex } from "./codeModeHash.ts";
-import { UI_SURFACES, uiSurfaceAnalyserRules } from "./UiSurfaceSpec.ts";
+import {
+  UI_SURFACES,
+  type UiAnalyserMember,
+  type UiSurfaceSpec,
+  uiSurfaceAnalyserRules,
+} from "./UiSurfaceSpec.ts";
 
 /** The `head` one `oni.pullRequests.create` call site pushes: the thread's branch when omitted. */
 export type PushHead =
@@ -41,10 +46,160 @@ const GLOBAL_OBJECT = new Set(["globalThis", "self", "window", "global"]);
 const PROMISE_KEYS = new Set(["then", "catch", "finally"]);
 const FUNCTION_KEYS = new Set(["call", "apply", "bind"]);
 const INTERNAL_KEYS = new Set(["__proto__", "prototype"]);
-const HANDLE_RULES = UI_SURFACES.map(uiSurfaceAnalyserRules);
 const PULL_REQUEST_CREATE = "oni.pullRequests.create";
 const OMITTED_HEAD: PushHead = { kind: "omitted" };
 const DYNAMIC_HEAD: PushHead = { kind: "dynamic" };
+
+/** The handle lattice of every UI surface, keyed by class name (unique across surfaces). */
+interface HandleRules {
+  /** Root global → the class of its one instance. */
+  readonly roots: ReadonlyMap<string, string>;
+  readonly classes: ReadonlyMap<
+    string,
+    {
+      readonly expect?: string | undefined;
+      readonly members: ReadonlyMap<string, UiAnalyserMember>;
+    }
+  >;
+  /** Class → the wildcard prefixes an escaped handle of it widens to. */
+  readonly covers: ReadonlyMap<string, ReadonlyArray<string>>;
+}
+
+const handleRulesCache = new WeakMap<ReadonlyArray<UiSurfaceSpec>, HandleRules>();
+
+/**
+ * An escaped handle widens to the ops it can still reach and no more: every op of its class and
+ * of each class its builders, op results and `expect` lead to, written as the fewest namespace
+ * prefixes whose expansion over its surface's ops is exactly that set (a browser Locator:
+ * `browser.locator` and `browser.expect`; the `browser` root: `browser`).
+ */
+const handleRulesOf = (surfaces: ReadonlyArray<UiSurfaceSpec>): HandleRules => {
+  const cached = handleRulesCache.get(surfaces);
+  if (cached !== undefined) return cached;
+  const roots = new Map<string, string>();
+  const classes = new Map<
+    string,
+    {
+      readonly expect?: string | undefined;
+      readonly members: ReadonlyMap<string, UiAnalyserMember>;
+    }
+  >();
+  const surfaceOps = new Map<string, ReadonlyArray<string>>();
+  for (const spec of surfaces) {
+    const rules = uiSurfaceAnalyserRules(spec);
+    roots.set(rules.root, rules.rootClass);
+    for (const [name, handle] of rules.classes) {
+      classes.set(name, handle);
+      surfaceOps.set(name, rules.ops);
+    }
+  }
+  const covers = new Map<string, ReadonlyArray<string>>();
+  for (const name of classes.keys()) {
+    const reached = new Set([name]);
+    const queue = [name];
+    const ops = new Set<string>();
+    while (queue.length > 0) {
+      const handle = classes.get(queue.pop()!);
+      if (handle === undefined) continue;
+      const next: Array<string> = handle.expect === undefined ? [] : [handle.expect];
+      for (const member of handle.members.values()) {
+        if (member.op !== undefined) ops.add(member.op);
+        if (member.returns !== undefined) next.push(member.returns);
+      }
+      for (const other of next) {
+        if (reached.has(other)) continue;
+        reached.add(other);
+        queue.push(other);
+      }
+    }
+    const all = surfaceOps.get(name) ?? [];
+    const prefixes = new Set<string>();
+    for (const op of ops) {
+      const segments = op.split(".");
+      for (let length = 1; length <= segments.length; length++) {
+        const prefix = segments.slice(0, length).join(".");
+        const exact = all.every(
+          (other) => (other !== prefix && !other.startsWith(`${prefix}.`)) || ops.has(other),
+        );
+        if (exact) {
+          prefixes.add(prefix);
+          break;
+        }
+      }
+    }
+    covers.set(
+      name,
+      [...prefixes]
+        .filter((prefix) => ![...prefixes].some((other) => prefix.startsWith(`${other}.`)))
+        .toSorted(),
+    );
+  }
+  const rules = { roots, classes, covers };
+  handleRulesCache.set(surfaces, rules);
+  return rules;
+};
+
+/** Array methods a handle list keeps its element type through (R6). */
+const LIST_PRESERVING = new Set([
+  "slice",
+  "concat",
+  "filter",
+  "reverse",
+  "toReversed",
+  "sort",
+  "toSorted",
+  "splice",
+  "toSpliced",
+  "with",
+  "flat",
+  "fill",
+  "copyWithin",
+  "values",
+]);
+const LIST_ELEMENT = new Set(["at", "pop", "shift", "find", "findLast"]);
+/** Callbacks called with `(element, index, list)`. */
+const LIST_EACH = new Set([
+  "forEach",
+  "map",
+  "flatMap",
+  "some",
+  "every",
+  "find",
+  "findLast",
+  "findIndex",
+  "findLastIndex",
+  "filter",
+]);
+const LIST_REDUCE = new Set(["reduce", "reduceRight"]);
+const LIST_SORT = new Set(["sort", "toSorted"]);
+const LIST_DATA = new Set([
+  "length",
+  "indexOf",
+  "lastIndexOf",
+  "includes",
+  "join",
+  "keys",
+  "entries",
+  "push",
+  "unshift",
+]);
+/** The arguments a mutating list method stores into the list, by method. */
+const LIST_STORES: Readonly<Record<string, number>> = {
+  push: 0,
+  unshift: 0,
+  splice: 2,
+  with: 1,
+  fill: 0,
+};
+const LIST_METHODS = new Set([
+  ...LIST_PRESERVING,
+  ...LIST_ELEMENT,
+  ...LIST_EACH,
+  ...LIST_REDUCE,
+  ...LIST_DATA,
+]);
+const STATIC_CALLS = new Set(["Promise.all", "Promise.race", "Promise.any", "Array.from"]);
+const INDEX_KEY = /^(?:0|[1-9]\d*)$/u;
 
 // oxc is a native CLI runtime external; a single executable loads it from disk only with require.
 const requireOxc = NodeModule.createRequire(import.meta.url);
@@ -214,11 +369,15 @@ const withoutFunctionKey = (path: string) => {
 };
 
 /**
- * Flow- and context-insensitive points-to over namespace refs (`r:oni.threads`) and user functions
- * (`f:<id>`), to a fixed point. `u` is a value not modelled, `c` a code constructor. Port of the
- * measured r4 analyser with the r6 R10/R11 fixes; every syntactic call site counts.
+ * Flow- and context-insensitive points-to over namespace refs (`r:oni.threads`), user functions
+ * (`f:<id>`) and UI handles, to a fixed point; `u` is unmodelled, `c` a code constructor. Port of
+ * the measured r4 analyser with the r6 rules; every syntactic call site counts.
  */
-const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => number): Analysis => {
+const analyseProgram = (
+  program: AstNode,
+  lineOfOffset: (offset: number) => number,
+  rules: HandleRules,
+): Analysis => {
   const scopeManager = analyzeScope(program as unknown as Parameters<typeof analyzeScope>[0], {
     ecmaVersion: 2022,
     sourceType: "module",
@@ -282,18 +441,68 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     variableOf.get(identifier) ?? `global:${text(identifier, "name")}`;
   const isRef = (value: Value) => value.startsWith("r:");
   const isFunction = (value: Value) => value.startsWith("f:");
+  // Handles (R1–R9): `h:` handle, `l:` list, `n:` entries iterator, `p:` [index, handle] pair, `d:`
+  // dynamic list read, each `:<Class>`; `b:<Class>` builder, `m:<op>|<returns>` op, `k` local,
+  // `a:<method>:<Class>` list method, `q:<then|catch|finally>`, `t:<id>` a `Promise.all` tuple, `x:*` expect.
+  const isUi = (value: Value) =>
+    value === "k" || (value[1] === ":" && "hlnpdbmaqtx".includes(value[0]!));
+  /** A value a handle op's promise can resolve to: what `await`, `.then` and lists carry. */
+  const isUiData = (value: Value) => value[1] === ":" && "hlnpt".includes(value[0]!);
+  const classOf = (value: Value) =>
+    value.startsWith("a:") ? value.slice(value.indexOf(":", 2) + 1) : value.slice(2);
+  const tuples = new Map<number, ReadonlyArray<ValueSet>>();
+  const tupleOf = (value: Value) => tuples.get(Number(value.slice(2))) ?? [];
+  const methodOf = (op: string, returns: string | undefined, list: boolean): Value =>
+    `m:${op}|${returns === undefined ? "" : list ? `${returns}[]` : returns}`;
+  /** What calling an op method value yields. */
+  const opResult = (value: Value): ValueSet => {
+    const returns = value.slice(value.indexOf("|") + 1);
+    if (returns === "") return new Set(["u"]);
+    return new Set([returns.endsWith("[]") ? `l:${returns.slice(0, -2)}` : `h:${returns}`]);
+  };
   const markDynamic = (path: string, node: AstNode | undefined, why: string) => {
     addOne(wild, path === "$g" ? "*" : path);
     if (!dynamic.some((entry) => entry.node === node && entry.path === path && entry.why === why)) {
       dynamic.push({ node, path, why, line: node === undefined ? 0 : lineOfOffset(node.start) });
     }
   };
+  const escapedTuples = new Set<string>();
   const escape = (values: Iterable<Value>, node?: AstNode) => {
     for (const value of values) {
       if (value === "r:$g") markDynamic("$g", node, "the global object escapes");
       else if (isRef(value)) addOne(wild, value.slice(2));
       else if (isFunction(value)) addOne(escapedFunctions, Number(value.slice(2)));
       else if (value === "c") markDynamic("$g", node, "a code constructor escapes");
+      else if (isUi(value)) escapeUi(value, node);
+    }
+  };
+  // R2: a handle, list or builder widens to what its class reaches; an op method to its op and
+  // what its result's class reaches.
+  const escapeUi = (value: Value, node?: AstNode) => {
+    switch (value[0]) {
+      case "m": {
+        addOne(wild, value.slice(2, value.indexOf("|")));
+        const returns = value.slice(value.indexOf("|") + 1).replace(/\[\]$/u, "");
+        for (const prefix of rules.covers.get(returns) ?? []) addOne(wild, prefix);
+        return;
+      }
+      case "t":
+        if (escapedTuples.has(value)) return;
+        escapedTuples.add(value);
+        for (const element of tupleOf(value)) escape(element, node);
+        escapedTuples.delete(value);
+        return;
+      case "h":
+      case "l":
+      case "n":
+      case "p":
+      case "d":
+      case "b":
+      case "a":
+        for (const prefix of rules.covers.get(classOf(value)) ?? []) addOne(wild, prefix);
+        return;
+      default:
+        return;
     }
   };
 
@@ -386,10 +595,80 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     return head;
   };
 
+  const dynamicHandle = (value: Value, node: AstNode) => {
+    for (const prefix of rules.covers.get(classOf(value)) ?? []) {
+      markDynamic(prefix, node, "a computed key");
+    }
+  };
+  const uiMember = (value: Value, key: string | undefined, node: AstNode): ReadonlyArray<Value> => {
+    if (key === "constructor") return [];
+    const cls = value.slice(2);
+    switch (value[0]) {
+      case "h": {
+        if (key === undefined) {
+          dynamicHandle(value, node);
+          return [];
+        }
+        const found = rules.classes.get(cls)?.members.get(key);
+        if (found === undefined && PROMISE_KEYS.has(key)) return [`q:${key}`];
+        // R10: a member the class does not have (an internal or a planted key) escapes the receiver.
+        if (found === undefined) {
+          escape([value], node);
+          return ["u"];
+        }
+        if (found.op !== undefined) return [methodOf(found.op, found.returns, found.list)];
+        if (found.returns === undefined) return ["k"];
+        return [found.getter ? `h:${found.returns}` : `b:${found.returns}`];
+      }
+      case "l":
+        // R7: a dynamic index is an element, or a list method only a call through it reaches.
+        if (key === undefined) return [`h:${cls}`, `d:${cls}`];
+        if (INDEX_KEY.test(key)) return [`h:${cls}`];
+        if (PROMISE_KEYS.has(key)) return [`q:${key}`];
+        if (key === "length") return ["u"];
+        if (LIST_METHODS.has(key)) return [`a:${key}:${cls}`];
+        escape([value], node);
+        return ["u"];
+      case "t": {
+        const elements = tupleOf(value);
+        if (key === undefined) return elements.flatMap((element) => [...element]);
+        if (INDEX_KEY.test(key)) return [...(elements[Number(key)] ?? ["u"])];
+        if (PROMISE_KEYS.has(key)) return [`q:${key}`];
+        if (key === "length") return ["u"];
+        escape([value], node);
+        return ["u"];
+      }
+      case "p":
+        if (key === "1") return [`h:${cls}`];
+        if (key === "0" || key === "length") return ["u"];
+        if (key === undefined) return ["u", `h:${cls}`];
+        escape([value], node);
+        return ["u"];
+      case "d":
+        if (key !== undefined && !FUNCTION_KEYS.has(key)) return ["u"];
+        escape([value], node);
+        return ["u"];
+      case "n":
+        escape([value], node);
+        return ["u"];
+      case "x":
+        if (value === "x:expect" && key === "poll") return ["x:poll"];
+        if (value === "x:pollm") return ["x:pollm"];
+        return key !== undefined && FUNCTION_KEYS.has(key) ? [value] : ["u"];
+      default:
+        // A method value: `.call`, `.apply` and `.bind` name the same method.
+        return key !== undefined && FUNCTION_KEYS.has(key) ? [value] : ["u"];
+    }
+  };
+
   const member = (values: ValueSet, key: string | undefined, node: AstNode): ValueSet => {
     const out: ValueSet = new Set();
     for (const value of values) {
       if (key === "constructor") out.add("c");
+      if (isUi(value)) {
+        for (const next of uiMember(value, key, node)) out.add(next);
+        continue;
+      }
       if (!isRef(value)) {
         out.add("u");
         continue;
@@ -400,7 +679,10 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         continue;
       }
       if (path === "$g") {
-        if (ROOTS.has(key)) out.add(`r:${key}`);
+        const rootClass = rules.roots.get(key);
+        if (rootClass !== undefined) out.add(`h:${rootClass}`);
+        else if (key === "expect" && rules.roots.size > 0) out.add("x:expect");
+        else if (ROOTS.has(key)) out.add(`r:${key}`);
         else if (GLOBAL_OBJECT.has(key)) out.add("r:$g");
         else if (key === "eval" || key === "Function") out.add("c");
         else for (const known of env.get(`global:${key}`) ?? []) out.add(known);
@@ -416,11 +698,7 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         out.add("u");
         continue;
       }
-      const handle = HANDLE_RULES.find(
-        (rule) => path === rule.root || path.startsWith(`${rule.root}.`),
-      );
-      if (handle?.builders.has(key) === true) out.add(value);
-      else out.add(`r:${handle?.ops.get(key) ?? `${path}.${key}`}`);
+      out.add(`r:${path}.${key}`);
     }
     return out;
   };
@@ -435,21 +713,236 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
       : node;
   };
 
-  const callValue = (callee: AstNode): ValueSet => {
+  const callParts = (node: AstNode) => {
+    const tagged = node.type === "TaggedTemplateExpression";
+    const rawCallee = child(node, tagged ? "tag" : "callee");
+    const quasi = tagged ? child(node, "quasi") : undefined;
+    const args = tagged
+      ? quasi === undefined
+        ? []
+        : children(quasi, "expressions")
+      : children(node, "arguments");
+    return { tagged, rawCallee, args };
+  };
+
+  /** `Promise.all`/`race`/`any` and `Array.from` on the frozen intrinsics, not user bindings. */
+  const staticCallOf = (callee: AstNode): string | undefined => {
+    if (callee.type !== "MemberExpression") return undefined;
+    const object = child(callee, "object");
+    if (object === undefined) return undefined;
+    const inner = unwrap(object);
+    const name = text(inner, "name");
+    if (
+      inner.type !== "Identifier" ||
+      name === undefined ||
+      variableOf.has(inner) ||
+      env.has(`global:${name}`) ||
+      looseStatics.has(name)
+    ) {
+      return undefined;
+    }
+    const full = `${name}.${memberKey(callee)}`;
+    return STATIC_CALLS.has(full) ? full : undefined;
+  };
+  const argumentOf = new Map<AstNode, { readonly call: AstNode; readonly index: number }>();
+  /**
+   * `Promise` or `Array` used other than as `new X(...)` or `X.method(...)`: it may be patched
+   * (the prelude freezes both, R12), so its statics get no special treatment.
+   */
+  const looseStatics = new Set<string>();
+  const collectArguments = (node: AstNode, parent: AstNode | null, grandparent: AstNode | null) => {
+    if (node.type === "CallExpression" || node.type === "NewExpression") {
+      for (const [index, arg] of children(node, "arguments").entries()) {
+        if (arg !== null) argumentOf.set(unwrap(arg), { call: node, index });
+      }
+    }
+    const name = node.type === "Identifier" ? text(node, "name") : undefined;
+    if ((name === "Promise" || name === "Array") && !variableOf.has(node)) {
+      const constructed = parent?.type === "NewExpression" && child(parent, "callee") === node;
+      const called =
+        parent?.type === "MemberExpression" &&
+        child(parent, "object") === node &&
+        grandparent?.type === "CallExpression" &&
+        child(grandparent, "callee") === parent;
+      if (!constructed && !called) looseStatics.add(name);
+    }
+    for (const key of KEYS[node.type as keyof typeof KEYS] ?? Object.keys(node)) {
+      const value = node[key];
+      if (Array.isArray(value)) {
+        for (const item of value) if (isNode(item)) collectArguments(item, node, parent);
+      } else if (isNode(value)) {
+        collectArguments(value, node, parent);
+      }
+    }
+  };
+  collectArguments(program, null, null);
+  const deferredOptions = new Map<AstNode, AstNode>();
+  /** An array literal `Promise.all`/`race`/`any` takes directly (R9): its elements stay apart. */
+  const isPromiseTuple = (node: AstNode) => {
+    const site = argumentOf.get(node);
+    if (site === undefined || site.index !== 0 || site.call.type !== "CallExpression") return false;
+    if (children(node, "elements").some((e) => e === null || e.type === "SpreadElement")) {
+      return false;
+    }
+    const callee = child(site.call, "callee");
+    const name = callee === undefined ? undefined : staticCallOf(unwrap(callee));
+    return name !== undefined && name !== "Array.from";
+  };
+  /** R8: an array literal of handles (and spreads of handle lists) is a handle list. */
+  const handleList = (node: AstNode): ReadonlySet<string> | undefined => {
+    const elements = children(node, "elements");
+    const classes = new Set<string>();
+    for (const element of elements) {
+      if (element === null) return undefined;
+      const spread = element.type === "SpreadElement";
+      for (const value of ev(spread ? child(element, "argument") : element)) {
+        if (!value.startsWith(spread ? "l:" : "h:")) return undefined;
+        classes.add(value.slice(2));
+      }
+    }
+    return classes.size === 0 ? undefined : classes;
+  };
+  const returnsOf = (arg: AstNode | null | undefined): ValueSet => {
     const out: ValueSet = new Set();
-    const target = unwrap(callee);
+    if (arg === undefined || arg === null) return out;
+    for (const value of ev(argument(arg))) {
+      if (!isFunction(value)) continue;
+      for (const returned of functionReturns.get(Number(value.slice(2))) ?? []) out.add(returned);
+    }
+    return out;
+  };
+  /** A mapped list: handle results stay a list; anything else in it (a nested list, a ref) escapes. */
+  const listOfReturns = (returns: ValueSet, flat: boolean): ValueSet => {
+    const out: ValueSet = new Set();
+    for (const value of returns) {
+      if (value.startsWith("h:") || (flat && value.startsWith("l:")))
+        out.add(`l:${value.slice(2)}`);
+      else escape([value]);
+    }
+    return out.size === 0 ? new Set(["u"]) : out;
+  };
+  const listResult = (
+    value: Value,
+    args: ReadonlyArray<AstNode | null>,
+    offset: number,
+  ): ValueSet => {
+    const method = value.slice(2, value.indexOf(":", 2));
+    const cls = classOf(value);
+    if (method === "entries") return new Set([`n:${cls}`]);
+    if (LIST_ELEMENT.has(method)) return new Set([`h:${cls}`]);
+    if (method === "map" || method === "flatMap") {
+      return listOfReturns(returnsOf(args[offset]), method === "flatMap");
+    }
+    if (LIST_REDUCE.has(method)) {
+      const next = args[offset + 1];
+      return new Set([
+        ...returnsOf(args[offset]),
+        ...(next === undefined || next === null ? [] : ev(argument(next))),
+      ]);
+    }
+    if (method === "concat") {
+      const out: ValueSet = new Set([`l:${cls}`]);
+      for (const arg of args.slice(offset)) {
+        if (arg === null) continue;
+        for (const other of ev(argument(arg))) {
+          if (other.startsWith("l:") || other.startsWith("h:")) out.add(`l:${other.slice(2)}`);
+        }
+      }
+      return out;
+    }
+    if (LIST_PRESERVING.has(method)) return new Set([`l:${cls}`]);
+    return new Set(["u"]);
+  };
+  const staticValue = (name: string, args: ReadonlyArray<AstNode | null>): ValueSet => {
+    const raw = args[0];
+    if (raw === undefined || raw === null) return new Set(["u"]);
+    const first = unwrap(raw);
+    if (first.type === "ArrayExpression" && isPromiseTuple(first)) {
+      const elements = children(first, "elements").map((element) =>
+        element === null ? new Set<Value>(["u"]) : ev(element),
+      );
+      if (name === "Promise.all") {
+        tuples.set(first.start, elements);
+        return new Set([`t:${first.start}`]);
+      }
+      return new Set(elements.flatMap((element) => [...element]));
+    }
+    const out: ValueSet = new Set();
+    for (const value of ev(argument(first))) {
+      if (value.startsWith("l:")) {
+        if (name === "Promise.all") out.add(value);
+        else if (name === "Array.from") {
+          for (const next of args[1] === undefined || args[1] === null
+            ? [value]
+            : listOfReturns(returnsOf(args[1]), false))
+            out.add(next);
+        } else out.add(`h:${value.slice(2)}`);
+      } else if (value.startsWith("t:") && name !== "Array.from") {
+        if (name === "Promise.all") out.add(value);
+        else for (const element of tupleOf(value)) for (const next of element) out.add(next);
+      } else {
+        out.add("u");
+      }
+    }
+    return out.size === 0 ? new Set(["u"]) : out;
+  };
+  const promiseResult = (
+    value: Value,
+    receiver: AstNode | undefined,
+    args: ReadonlyArray<AstNode | null>,
+  ): ValueSet => {
+    const settled = receiver === undefined ? [] : [...ev(receiver)].filter(isUiData);
+    if (value === "q:finally") return new Set(settled.length === 0 ? ["u"] : settled);
+    const returns = new Set([
+      ...returnsOf(args[0]),
+      ...(value === "q:then" ? returnsOf(args[1]) : []),
+    ]);
+    if (value === "q:catch") for (const next of settled) returns.add(next);
+    return returns.size === 0 ? new Set(["u"]) : returns;
+  };
+
+  const callValue = (node: AstNode): ValueSet => {
+    const out: ValueSet = new Set();
+    const { tagged, rawCallee, args } = callParts(node);
+    if (rawCallee === undefined) return new Set(["u"]);
+    const target = unwrap(rawCallee);
+    const staticName = tagged ? undefined : staticCallOf(target);
+    if (staticName !== undefined) return staticValue(staticName, args);
     const targetObject = target.type === "MemberExpression" ? child(target, "object") : undefined;
     const key = target.type === "MemberExpression" ? memberKey(target) : undefined;
     if (key === "bind" && targetObject !== undefined) {
       for (const value of ev(targetObject)) out.add(value);
     }
-    const values =
-      key !== undefined && FUNCTION_KEYS.has(key) && targetObject !== undefined
-        ? ev(targetObject)
-        : ev(target);
+    const viaFunctionKey =
+      key !== undefined && FUNCTION_KEYS.has(key) && targetObject !== undefined;
+    const values = viaFunctionKey ? ev(targetObject) : ev(target);
+    const offset = viaFunctionKey && key === "call" ? 1 : 0;
+    const passed = viaFunctionKey && key !== "call" ? [] : args;
     for (const value of values) {
       if (isFunction(value)) {
         for (const returned of functionReturns.get(Number(value.slice(2))) ?? []) out.add(returned);
+      } else if (value.startsWith("b:")) {
+        out.add(`h:${value.slice(2)}`);
+      } else if (value.startsWith("m:")) {
+        for (const next of opResult(value)) out.add(next);
+      } else if (value === "x:expect") {
+        const arg = passed[offset];
+        const subjects = arg === undefined || arg === null ? [] : [...ev(argument(arg))];
+        for (const subject of subjects) {
+          const expectClass = subject.startsWith("h:")
+            ? rules.classes.get(subject.slice(2))?.expect
+            : undefined;
+          out.add(expectClass === undefined ? "u" : `h:${expectClass}`);
+        }
+        if (subjects.length === 0) out.add("u");
+      } else if (value === "x:poll") {
+        out.add("x:pollm");
+      } else if (value.startsWith("a:")) {
+        for (const next of listResult(value, passed, offset)) out.add(next);
+      } else if (value.startsWith("q:")) {
+        for (const next of promiseResult(value, viaFunctionKey ? undefined : targetObject, args)) {
+          out.add(next);
+        }
       } else {
         out.add("u");
       }
@@ -464,6 +957,9 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         const variable = variableOf.get(node);
         const name = text(node, "name") ?? "";
         if (variable !== undefined) return new Set(env.get(variable) ?? []);
+        const rootClass = rules.roots.get(name);
+        if (rootClass !== undefined) return new Set([`h:${rootClass}`]);
+        if (name === "expect" && rules.roots.size > 0) return new Set(["x:expect"]);
         if (ROOTS.has(name)) return new Set([`r:${name}`]);
         if (GLOBAL_OBJECT.has(name)) return new Set(["r:$g"]);
         if (name === "Function" || name === "eval") return new Set(["c"]);
@@ -497,15 +993,17 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
       case "ArrowFunctionExpression":
         return new Set([`f:${functionId(node)}`]);
       case "CallExpression":
-      case "NewExpression": {
-        const callee = child(node, "callee");
-        return callee === undefined ? new Set(["u"]) : callValue(callee);
+      case "NewExpression":
+        return callValue(node);
+      case "ArrayExpression": {
+        const classes = handleList(node);
+        return classes === undefined
+          ? new Set(["u"])
+          : new Set([...classes].map((cls) => `l:${cls}`));
       }
       // R11: a tagged template is a call of its tag.
-      case "TaggedTemplateExpression": {
-        const tag = child(node, "tag");
-        return tag === undefined ? new Set(["u"]) : callValue(tag);
-      }
+      case "TaggedTemplateExpression":
+        return callValue(node);
       default:
         return new Set(["u"]);
     }
@@ -545,10 +1043,37 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
           bind(child(property, "value"), member(values, key, property));
         }
         return;
-      case "ArrayPattern":
-        if ([...values].some(isRef)) escape(values, pattern);
-        for (const element of children(pattern, "elements")) bind(element, new Set(["u"]));
+      case "ArrayPattern": {
+        const plain = [...values].filter((value) => !isUiData(value));
+        if (plain.some(isRef)) escape(plain, pattern);
+        // R5: destructuring a list, a pair or a tuple keeps its elements.
+        for (const [index, element] of children(pattern, "elements").entries()) {
+          if (element === null) continue;
+          const rest = element.type === "RestElement";
+          const out: ValueSet = new Set(plain.length > 0 ? ["u"] : []);
+          for (const value of values) {
+            const cls = value.slice(2);
+            if (value.startsWith("l:")) out.add(rest ? value : `h:${cls}`);
+            else if (value.startsWith("n:")) {
+              if (rest) escape([value], element);
+              else out.add(`p:${cls}`);
+            } else if (value.startsWith("p:")) {
+              if (rest && index <= 1) escape([`h:${cls}`], element);
+              out.add(!rest && index === 1 ? `h:${cls}` : "u");
+            } else if (value.startsWith("t:")) {
+              const elements = tupleOf(value);
+              if (rest) for (const left of elements.slice(index)) escape(left, element);
+              else for (const next of elements[index] ?? []) out.add(next);
+              if (rest) out.add("u");
+            } else if (value.startsWith("h:")) {
+              escape([value], element);
+              out.add("u");
+            }
+          }
+          bind(element, out);
+        }
         return;
+      }
       default:
         return;
     }
@@ -603,21 +1128,127 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     }
   };
 
+  /** Binds a callback the runtime calls with known values: `params[i]` gets `values[i]`. */
+  const bindCallback = (
+    callback: AstNode | null | undefined,
+    values: ReadonlyArray<ReadonlySet<Value>>,
+  ) => {
+    if (callback === undefined || callback === null) return;
+    for (const target of ev(argument(callback))) {
+      const functionNode = isFunction(target) ? functionNodes[Number(target.slice(2))] : undefined;
+      if (functionNode === undefined) {
+        // A ref, op or unknown value the runtime calls with these values.
+        escape([target], callback);
+        for (const passed of values) escape(passed, callback);
+        continue;
+      }
+      if (usesArguments.has(functionNode)) for (const passed of values) escape(passed, callback);
+      for (const [index, parameter] of children(functionNode, "params").entries()) {
+        if (parameter === null) continue;
+        if (parameter.type === "RestElement") {
+          for (const passed of values.slice(index)) escape(passed, parameter);
+          bind(parameter, new Set(["u"]));
+          break;
+        }
+        bind(parameter, new Set(values[index] ?? ["u"]));
+      }
+    }
+  };
+  const onListCall = (value: Value, args: ReadonlyArray<AstNode | null>, node: AstNode) => {
+    const method = value.slice(2, value.indexOf(":", 2));
+    const cls = classOf(value);
+    const element = new Set([`h:${cls}`]);
+    const plain = new Set(["u"]);
+    const self = new Set([`l:${cls}`]);
+    if (LIST_REDUCE.has(method)) {
+      const init = args[1];
+      const accumulator = new Set([
+        ...returnsOf(args[0]),
+        ...(init === undefined || init === null ? [] : ev(argument(init))),
+      ]);
+      bindCallback(args[0], [accumulator, element, plain, self]);
+      return;
+    }
+    if (LIST_SORT.has(method)) {
+      bindCallback(args[0], [element, element]);
+      return;
+    }
+    if (LIST_EACH.has(method)) {
+      bindCallback(args[0], [element, plain, self]);
+      // R11: the callback's `this` is not modelled.
+      const thisArg = args[1];
+      if (thisArg !== undefined && thisArg !== null) escape(ev(argument(thisArg)), thisArg);
+      return;
+    }
+    const stores = LIST_STORES[method];
+    if (stores === undefined) return;
+    // Storing anything but a handle of the list's class escapes it.
+    for (const arg of args.slice(stores)) {
+      if (arg === null) continue;
+      for (const stored of ev(argument(arg))) if (stored !== `h:${cls}`) escape([stored], node);
+    }
+  };
+  const onPromiseCall = (
+    value: Value,
+    receiver: AstNode | undefined,
+    args: ReadonlyArray<AstNode | null>,
+  ) => {
+    if (value === "q:finally") {
+      bindCallback(args[0], []);
+      return;
+    }
+    const settled = new Set(receiver === undefined ? [] : [...ev(receiver)].filter(isUiData));
+    if (value === "q:then") {
+      bindCallback(args[0], [settled]);
+      bindCallback(args[1], [new Set(["u"])]);
+    } else {
+      bindCallback(args[0], [new Set(["u"])]);
+    }
+  };
+  /** `Promise.all`/`race`/`any` over a handle list or tuple, and `Array.from(list, fn)`. */
+  const onStaticCall = (name: string, args: ReadonlyArray<AstNode | null>, node: AstNode) => {
+    const [raw, ...rest] = args;
+    if (raw === undefined || raw === null) return;
+    const first = unwrap(raw);
+    if (first.type === "ArrayExpression" && isPromiseTuple(first)) return;
+    const values = ev(argument(first));
+    const tracked = (input: Value) =>
+      input.startsWith("l:") || (name !== "Array.from" && input.startsWith("t:"));
+    for (const input of values) if (!tracked(input)) escape([input], first);
+    if (name !== "Array.from") return;
+    const lists = [...values].filter((input) => input.startsWith("l:"));
+    if (lists.length > 0 && lists.length === values.size) {
+      bindCallback(rest[0], [new Set(lists.map((list) => `h:${list.slice(2)}`)), new Set(["u"])]);
+      for (const arg of rest.slice(1)) if (arg !== null) escape(ev(argument(arg)), arg);
+    } else {
+      for (const arg of rest) if (arg !== null) escape(ev(argument(arg)), node);
+    }
+  };
+  /** A handle builder or op, `lastDialog`-like local, or `expect`: their arguments are data to the prelude. */
+  const isUiMethod = (value: Value) =>
+    value === "k" || value === "x:expect" || value.startsWith("b:") || value.startsWith("m:");
+
   const onCall = (node: AstNode) => {
-    const tagged = node.type === "TaggedTemplateExpression";
-    const rawCallee = child(node, tagged ? "tag" : "callee");
+    const { tagged, rawCallee, args } = callParts(node);
     if (rawCallee === undefined) return;
     const callee = unwrap(rawCallee);
-    const quasi = tagged ? child(node, "quasi") : undefined;
-    const args = tagged
-      ? quasi === undefined
-        ? []
-        : children(quasi, "expressions")
-      : children(node, "arguments");
+    const staticName = tagged ? undefined : staticCallOf(callee);
+    if (staticName !== undefined) {
+      onStaticCall(staticName, args, node);
+      return;
+    }
     const calleeValues = ev(callee);
     if (calleeValues.has("c")) markDynamic("$g", node, "code from a string");
+    const key = callee.type === "MemberExpression" ? memberKey(callee) : undefined;
+    const calleeObject = callee.type === "MemberExpression" ? child(callee, "object") : undefined;
+    const functionKey =
+      key !== undefined && FUNCTION_KEYS.has(key) && calleeObject !== undefined ? key : undefined;
     for (const value of calleeValues) {
       if (isRef(value) && value !== "r:$g") addOne(calls, value.slice(2));
+      // R2: calling an op method emits its op; binding one emits nothing until the bound call.
+      else if (value.startsWith("m:") && functionKey !== "bind") {
+        addOne(calls, value.slice(2, value.indexOf("|")));
+      } else if (value.startsWith("d:")) escape([value], node);
     }
     // A direct call folds its `head`; `.call`, `.apply`, `.bind` or a tag does not.
     const reachesCreate = [...calleeValues].some(
@@ -634,23 +1265,24 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     let functionTargets = [...calleeValues].filter(isFunction);
     let known = calleeValues.size > 0 && [...calleeValues].every(isFunction);
     let argumentOffset = 0;
-    const key = callee.type === "MemberExpression" ? memberKey(callee) : undefined;
-    const calleeObject = callee.type === "MemberExpression" ? child(callee, "object") : undefined;
-    if (key !== undefined && FUNCTION_KEYS.has(key) && calleeObject !== undefined) {
+    if (functionKey !== undefined && calleeObject !== undefined) {
       const objectValues = ev(calleeObject);
-      if (key !== "bind") {
+      if (functionKey !== "bind") {
         for (const value of objectValues) {
           if (isRef(value) && value !== "r:$g") addOne(calls, value.slice(2));
         }
       }
-      if (key === "call") {
+      if (functionKey === "call") {
         functionTargets = [...objectValues].filter(isFunction);
         known = functionTargets.length > 0 && [...objectValues].every(isFunction);
         argumentOffset = 1;
-        // R11: `fn.call(thisArg)` hands thisArg to the function as `this`.
+        // R11: `fn.call(thisArg)` hands thisArg to the function as `this`; a handle method
+        // brand-checks it instead.
         const thisArg = args[0];
-        if (thisArg !== undefined && thisArg !== null) escape(ev(argument(thisArg)), thisArg);
-      } else if (key === "apply") {
+        if (thisArg !== undefined && thisArg !== null && ![...objectValues].every(isUiMethod)) {
+          escape(ev(argument(thisArg)), thisArg);
+        }
+      } else if (functionKey === "apply") {
         functionTargets = [...objectValues].filter(isFunction);
         known = false;
       } else {
@@ -665,8 +1297,18 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
       if (tagged) bind(children(functionNode, "params")[0], new Set(["u"]));
       bindArguments(functionNode, args, argumentOffset, tagged ? 1 : 0);
     }
-    const refCallee = calleeValues.size > 0 && [...calleeValues].every(isRef);
-    if (!known && !refCallee) {
+    for (const value of calleeValues) {
+      if (functionKey !== undefined) continue;
+      if (value.startsWith("a:")) onListCall(value, args, node);
+      else if (value.startsWith("q:")) onPromiseCall(value, calleeObject, args);
+    }
+    const handled = (value: Value) =>
+      (isRef(value) && value !== "r:$g") ||
+      (isUiMethod(value) &&
+        !(value === "x:expect" && (functionKey === "apply" || functionKey === "bind"))) ||
+      (functionKey === undefined && (value.startsWith("a:") || value.startsWith("q:")));
+    const safeCallee = calleeValues.size > 0 && [...calleeValues].every(handled);
+    if (!known && !safeCallee) {
       for (const arg of args) if (arg !== null) escape(ev(argument(arg)), arg);
     }
   };
@@ -712,7 +1354,18 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         onCall(node);
         break;
       case "Property":
-        if (parent?.type === "ObjectExpression") escape(ev(child(node, "value")), node);
+        if (parent?.type !== "ObjectExpression") break;
+        // R9: handles in an option object passed inline to a call are checked after the fixed point.
+        if (node.kind === "init" && argumentOf.has(parent)) {
+          const values = ev(child(node, "value"));
+          deferredOptions.set(node, parent);
+          escape(
+            [...values].filter((value) => !isUiData(value)),
+            node,
+          );
+        } else {
+          escape(ev(child(node, "value")), node);
+        }
         break;
       case "PropertyDefinition":
       // R11: class methods, getters and constructors escape like object methods.
@@ -720,11 +1373,16 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         escape(ev(child(node, "value")), node);
         break;
       case "SpreadElement":
-        if (parent?.type === "ObjectExpression" || parent?.type === "ArrayExpression") {
+        if (
+          parent?.type === "ObjectExpression" ||
+          (parent?.type === "ArrayExpression" && handleList(parent) === undefined)
+        ) {
           escape(ev(child(node, "argument")), node);
         }
         break;
       case "ArrayExpression":
+        // R8 and R9: a handle list literal or a `Promise.all` tuple keeps its elements.
+        if (isPromiseTuple(node) || handleList(node) !== undefined) break;
         for (const element of children(node, "elements")) {
           if (element !== null && element.type !== "SpreadElement") escape(ev(element), node);
         }
@@ -747,7 +1405,27 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         break;
       case "ForOfStatement":
       case "ForInStatement": {
-        escape(ev(child(node, "right")), node);
+        const right = ev(child(node, "right"));
+        const items: ValueSet = new Set();
+        for (const value of right) {
+          const cls = value.slice(2);
+          if (node.type === "ForInStatement") {
+            // Keys only: a list or handle has no enumerable members to run.
+            if (!isUiData(value)) escape([value], node);
+            items.add("u");
+          } else if (value.startsWith("l:")) items.add(`h:${cls}`);
+          // R5: iterating a list, its entries, a pair or a tuple keeps the handles.
+          else if (value.startsWith("n:")) items.add(`p:${cls}`);
+          else if (value.startsWith("p:")) {
+            items.add("u");
+            items.add(`h:${cls}`);
+          } else if (value.startsWith("t:")) {
+            for (const element of tupleOf(value)) for (const next of element) items.add(next);
+          } else {
+            escape([value], node);
+            items.add("u");
+          }
+        }
         const left = child(node, "left");
         bind(
           left?.type === "VariableDeclaration"
@@ -758,7 +1436,7 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
                   : child(declarator, "id");
               })()
             : left,
-          new Set(["u"]),
+          items,
         );
         break;
       }
@@ -796,13 +1474,32 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     }
   };
 
+  // R9: an inline option's handles stay put only when every callee is a handle builder or op,
+  // which reads them as data; anything else (a user function, `evil.filter`) gets them escaped.
+  const settleOptions = () => {
+    for (const [property, object] of deferredOptions) {
+      const site = argumentOf.get(object);
+      const callee = site === undefined ? undefined : child(site.call, "callee");
+      const values =
+        site === undefined || callee === undefined ? new Set<Value>() : ev(unwrap(callee));
+      const safe =
+        values.size > 0 &&
+        [...values].every((value) => value.startsWith("b:") || value.startsWith("m:"));
+      if (!safe) escape(ev(child(property, "value")), property);
+    }
+  };
   let rounds = 0;
+  let settled = false;
   do {
     changed = false;
     walk(program, null, []);
     for (const id of escapedFunctions) escape(functionReturns.get(id) ?? []);
+    if (!changed) {
+      settleOptions();
+      settled = !changed;
+    }
     rounds++;
-  } while (changed && rounds < 100);
+  } while (!settled && rounds < 100);
 
   return {
     calls: [...calls].toSorted(),
@@ -817,8 +1514,11 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
 export const manifestDigest = (calls: ReadonlyArray<string>, wild: ReadonlyArray<string>) =>
   sha256Hex(canonicalJson({ calls: [...calls].toSorted(), wild: [...wild].toSorted() }));
 
-/** Pure: analyse one script. */
-export const analyseScript = (code: string): Manifest | OniError => {
+/** Pure: analyse one script against the UI surfaces whose roots it may use. */
+export const analyseScript = (
+  code: string,
+  surfaces: ReadonlyArray<UiSurfaceSpec> = UI_SURFACES,
+): Manifest | OniError => {
   const wrapped = wrapScript(code);
   if ("error" in wrapped) return wrapped.error;
   const { parseSync, transformSync } = loadOxc();
@@ -839,10 +1539,14 @@ export const analyseScript = (code: string): Manifest | OniError => {
     range: true,
   });
   if (parsed.errors.length > 0) return compileError(parsed.errors[0]!.message, undefined);
-  const analysis = analyseProgram(parsed.program as unknown as AstNode, (offset) => {
-    const generated = lineColumn(out.code, offset).line;
-    return lineMap[generated - 1] ?? 0;
-  });
+  const analysis = analyseProgram(
+    parsed.program as unknown as AstNode,
+    (offset) => {
+      const generated = lineColumn(out.code, offset).line;
+      return lineMap[generated - 1] ?? 0;
+    },
+    handleRulesOf(surfaces),
+  );
   const global = analysis.dynamic.find((entry) => entry.path === "$g");
   if (analysis.wild.includes("*")) {
     return oniError(

@@ -109,9 +109,10 @@
   },
   {
     "name": "globalThis alias",
+    "note": "`act` is not a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "const g = globalThis; await g.oni.threads.send({}); await globalThis[\"browser\"].act({})",
-    "calls": ["browser.act", "oni.threads.send"],
-    "wild": []
+    "calls": ["oni.threads.send"],
+    "wild": ["browser"]
   },
   {
     "name": "globalThis escape",
@@ -225,5 +226,160 @@
     "name": "effect yield* service",
     "code": "import { Effect } from \"effect\"; import { GitHub } from \"oni\"; export default Effect.gen(function* () { const gh = yield* GitHub; return yield* gh.listFiles({}) })",
     "expect": "compile_error"
+  },
+  {
+    "name": "UI builder chain emits nothing",
+    "code": "const page = browser.page(); page.getByRole(\"button\").filter({ hasText: \"x\" }).first()",
+    "calls": [],
+    "wild": []
+  },
+  {
+    "name": "UI op call emits its exact op",
+    "code": "await browser.page().getByRole(\"button\").click()",
+    "calls": ["browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "UI getter builder",
+    "code": "await browser.page().keyboard.press(\"Enter\")",
+    "calls": ["browser.page.keyboard.press"],
+    "wild": []
+  },
+  {
+    "name": "UI op result is a handle",
+    "code": "const p = await browser.newPage(\"https://a.test\"); await p.goto(\"https://b.test\")",
+    "calls": ["browser.newPage", "browser.page.goto"],
+    "wild": []
+  },
+  {
+    "name": "UI local method emits nothing",
+    "code": "browser.page().lastDialog()",
+    "calls": [],
+    "wild": []
+  },
+  {
+    "name": "UI obu getter",
+    "code": "await browser.obu.see({})",
+    "calls": ["browser.obu.see"],
+    "wild": []
+  },
+  {
+    "name": "expect and .not",
+    "code": "await expect(browser.page().locator(\"a\")).not.toBeVisible()",
+    "calls": ["browser.expect.toBeVisible"],
+    "wild": []
+  },
+  {
+    "name": "globalThis.expect",
+    "code": "await globalThis.expect(browser.page().locator(\"a\")).toHaveText(\"x\")",
+    "calls": ["browser.expect.toHaveText"],
+    "wild": []
+  },
+  {
+    "name": "expect alias",
+    "code": "const e = expect; const l = browser.page().locator(\"a\"); await e(l).toBeVisible()",
+    "calls": ["browser.expect.toBeVisible"],
+    "wild": []
+  },
+  {
+    "name": "shadowed expect is a user function",
+    "code": "const expect = (h) => h.click(); await expect(browser.page().locator(\"a\"))",
+    "calls": ["browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "expect.poll runs its function's ops",
+    "code": "const page = browser.page(); await expect.poll(async () => (await page.locator(\"li\").all()).length).not.toBeGreaterThan(2)",
+    "calls": ["browser.locator.all"],
+    "wild": []
+  },
+  {
+    "name": "handle list: destructuring, rest, for-of, spread, index",
+    "code": "const [first, ...rest] = await browser.page().locator(\"li\").all(); await first.click(); for (const r of rest) await r.hover(); const copy = [...rest]; await copy[0].fill(\"x\")",
+    "calls": [
+      "browser.locator.all",
+      "browser.locator.click",
+      "browser.locator.fill",
+      "browser.locator.hover"
+    ],
+    "wild": []
+  },
+  {
+    "name": "handle list entries",
+    "code": "for (const [i, row] of (await browser.page().locator(\"tr\").all()).entries()) await row.click()",
+    "calls": ["browser.locator.all", "browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "handle list methods and callbacks",
+    "code": "const rows = await browser.page().locator(\"tr\").all(); await Promise.all(rows.map((r) => r.textContent())); rows.forEach((r) => r.hover()); const last = rows.slice(1).reduce((acc, r) => r); await last.check(); await rows.at(-1).uncheck()",
+    "calls": [
+      "browser.locator.all",
+      "browser.locator.check",
+      "browser.locator.hover",
+      "browser.locator.textContent",
+      "browser.locator.uncheck"
+    ],
+    "wild": []
+  },
+  {
+    "name": "dynamic list index stays exact",
+    "code": "const cells = await browser.page().locator(\"td\").all(); for (let i = 0; i < cells.length; i++) await cells[i].textContent()",
+    "calls": ["browser.locator.all", "browser.locator.textContent"],
+    "wild": []
+  },
+  {
+    "name": "array literal of handles is a list",
+    "code": "const page = browser.page(); for (const l of [page.locator(\"a\"), page.getByText(\"b\")]) await l.click()",
+    "calls": ["browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "inline filter option keeps its locator",
+    "code": "const page = browser.page(); await page.locator(\"tr\").filter({ has: page.getByText(\"x\") }).click()",
+    "calls": ["browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "Promise.all tuple keeps its elements apart",
+    "code": "const page = browser.page(); const [text, tab] = await Promise.all([page.locator(\"a\").textContent(), browser.newPage()]); await tab.goto(\"https://a.test\")",
+    "calls": ["browser.locator.textContent", "browser.newPage", "browser.page.goto"],
+    "wild": []
+  },
+  {
+    "name": "then on an op result",
+    "code": "await browser.newPage().then((p) => p.goto(\"https://a.test\"))",
+    "calls": ["browser.newPage", "browser.page.goto"],
+    "wild": []
+  },
+  {
+    "name": "helper taking a locator",
+    "code": "const press = (l, key) => l.press(key); await press(browser.page().getByRole(\"textbox\"), \"Enter\")",
+    "calls": ["browser.locator.press"],
+    "wild": []
+  },
+  {
+    "name": "bound handle method",
+    "code": "const l = browser.page().locator(\"a\"); const fill = l.fill; await fill.call(l, \"x\"); const hover = l.hover.bind(l)",
+    "calls": ["browser.locator.fill"],
+    "wild": []
+  },
+  {
+    "name": "computed key that folds",
+    "code": "const l = browser.page().locator(\"a\"); const k = \"cli\" + \"ck\"; await l[k]()",
+    "calls": ["browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "helper with an inline filter option",
+    "code": "const page = browser.page(); const withText = (l, t) => l.filter({ has: page.getByText(t) }); await withText(page.locator(\"tr\"), \"x\").click()",
+    "calls": ["browser.locator.click"],
+    "wild": []
+  },
+  {
+    "name": "Array.from with a mapper keeps the list",
+    "code": "const rows = await browser.page().locator(\"tr\").all(); const links = Array.from(rows, (r) => r.getByRole(\"link\")); for (const l of links) await l.click()",
+    "calls": ["browser.locator.all", "browser.locator.click"],
+    "wild": []
   }
 ]
