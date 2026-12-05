@@ -6864,3 +6864,4 @@ b341950939	take	preserve steerTarget/sendNowFor in QueuedRunsControl.tsx returni
 5d707e4522	take	adapted: added withoutParentSpan to all 4 Orchestrator.ts forkScoped reaction streams incl. provider-turn.updated deliverDeferredSteers
 3e1c47bef2	take	clean take: file preview word-wrap toggle order before rendered toggle
 5113a69098	take	adapted: preserved mobile gallery save coordination (savingImage/beginSaveImage) & onDraw/WorktreeSetupDetails/useThreadQueuedMessages; adapted ExpandedImageDialog AttachPreviewFileButton to Onicode media-ghost pill toolbar & MediaActions saveWithToasts; +1 mobile i18n key across 11 locales
+aa15becbd5	take	clean take: initialize useTimelineFollow followEnd & pill state from remembered timeline position
