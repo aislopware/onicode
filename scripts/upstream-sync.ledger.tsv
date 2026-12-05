@@ -6978,3 +6978,4 @@ d21a120b7c	skip	infra/task-cache/scripts/manage.ts not present in Onicode
 de88e313c2	take	remapped backgroundActivity to apps/mobile/src/connection/background-activity.{ts,test.ts}, omitted absent cloud/dpop and prewarmDpopProofKeyPair, dropped markdownWithTextDirection, kept OniServerConfig/noModelReason
 da7084a0c3	skip	Clerk not used in Onicode; apps/mobile-nitro/ absent
 14d682fb2a	skip	apps/mobile-nitro/ not present in Onicode
+32d8583a1c	skip	apps/mobile-nitro/ not present in Onicode
