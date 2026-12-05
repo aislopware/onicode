@@ -190,6 +190,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ['"No project" is the built-in scratch project and c', "invalid_request"],
     ['code: "orchestration_error",', "orchestration_error"],
   ],
+  "toolkits/pullRequests/tools.ts": [['"conflict", "push-hooks-unapproved",', "conflict"]],
   "toolkits/theme/handlers.ts": [
     [
       'new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),',
