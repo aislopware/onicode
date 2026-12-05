@@ -129,6 +129,7 @@ import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
+import * as ObuDataSessions from "./browserUse/ObuDataSessions.ts";
 import * as BrowserUseSessionReactor from "./browserUse/BrowserUseSessionReactor.ts";
 import * as ComputerDriver from "./computer/ComputerDriver.ts";
 import * as ComputerService from "./computer/ComputerService.ts";
@@ -578,6 +579,8 @@ const layerComputer = ComputerService.layer.pipe(
 
 const layerBrowserUse = BrowserUseService.layer.pipe(
   Layer.provide(BrowserUseDriver.layer),
+  // Code mode's `obu data` children; it needs only the process spawner.
+  Layer.provide(ObuDataSessions.layer),
   Layer.provide(PreviewCdpBridge.layer),
   Layer.provide(PreviewBrowser.layer),
   Layer.provide(layerServerSettings),

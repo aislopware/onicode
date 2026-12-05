@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no synchronous digest.
-import type {
-  AgentBrowserUseTarget,
-  BrowserUseStatus,
-  ServerSettings as ServerSettingsSnapshot,
-  ThreadId,
+import {
+  type AgentBrowserUseTarget,
+  type BrowserUseStatus,
+  type OniError,
+  oniError,
+  type ServerSettings as ServerSettingsSnapshot,
+  type ThreadId,
 } from "@onicode/contracts";
 import type { McpStdioServer } from "@onicode/provider-core/server/mcpSession";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -15,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
@@ -25,6 +28,7 @@ import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewCdpBridge from "../preview/PreviewCdpBridge.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BrowserUseDriver from "./BrowserUseDriver.ts";
+import * as ObuDataSessions from "./ObuDataSessions.ts";
 
 export class BrowserUseService extends Context.Service<
   BrowserUseService,
@@ -38,7 +42,19 @@ export class BrowserUseService extends Context.Service<
       /** The personal browser's fixed debug port, when it has one. */
       readonly port: number | null;
     }) => Effect.Effect<Option.Option<McpStdioServer>>;
-    /** Closes the tabs the thread's driver opened in the user's browser. `forget` drops its record. */
+    /**
+     * The thread's `obu data` client for code mode, started on first use. A new target, port or
+     * panel credential replaces the thread's previous child. Call after `ready`.
+     */
+    readonly dataSession: (input: {
+      readonly scope: McpInvocationContext.McpThreadInvocationScope;
+      readonly target: AgentBrowserUseTarget;
+      readonly port: number | null;
+    }) => Effect.Effect<ObuDataSessions.ObuDataClient, OniError, Scope.Scope>;
+    /**
+     * Ends the thread's data session, then closes the tabs the thread's driver opened in the
+     * user's browser. `forget` drops its record.
+     */
     readonly endSession: (
       threadId: ThreadId,
       options: { readonly forget: boolean },
@@ -79,6 +95,7 @@ const browserUseEnabledAnywhere = (settings: ServerSettingsSnapshot) =>
 
 export const make = Effect.gen(function* () {
   const driver = yield* BrowserUseDriver.BrowserUseDriver;
+  const dataSessions = yield* ObuDataSessions.ObuDataSessions;
   const bridge = yield* PreviewCdpBridge.PreviewCdpBridge;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -150,48 +167,64 @@ export const make = Effect.gen(function* () {
     Effect.map(Option.map((browser) => browser.path)),
   );
 
+  /** How obu starts for one thread: `mcp` for the provider's stdio server, `data` for code mode. */
+  const launchSpec = Effect.fn("BrowserUseService.launchSpec")(function* (input: {
+    readonly scope: McpInvocationContext.McpThreadInvocationScope;
+    readonly target: AgentBrowserUseTarget;
+    readonly port: number | null;
+    readonly mode: "mcp" | "data";
+  }) {
+    const { scope, target, port, mode } = input;
+    const command = yield* driver.executable;
+    const base = sessionEnvironment(scope.thread.threadId);
+    // Data mode opens its tabs in the background, and the model reads the target's note from its
+    // per-turn context instead of obu's.
+    const env: Record<string, string> =
+      mode === "data" ? { ...base, OBU_NO_ACTIVATE: "1" } : { ...base };
+    const note = (text: string) => (mode === "mcp" ? { OBU_HOST_NOTE: text } : {});
+    switch (target) {
+      case "panel": {
+        const endpoint = yield* bridge.endpoint(scope);
+        return {
+          command,
+          args: [mode, "--host", endpoint.host, "--port", String(endpoint.port)],
+          // The real lane sends a page no stealth patches: the panel's browser is Onicode's.
+          env: {
+            ...env,
+            OBU_LANE: "real",
+            OBU_ENDPOINT_PATH: endpoint.path,
+            ...note(PANEL_NOTE),
+          },
+        } satisfies McpStdioServer;
+      }
+      case "isolated": {
+        const browser = yield* chromeForObu;
+        return {
+          command,
+          args: [mode],
+          env: {
+            ...env,
+            ...(Option.isSome(browser) ? { CHROME_PATH: browser.value } : {}),
+            OBU_LANE: "agent",
+            ...note(ISOLATED_NOTE),
+          },
+        } satisfies McpStdioServer;
+      }
+      case "personal":
+        yield* syncPersonalPort(port);
+        return {
+          command,
+          args: [mode],
+          env: { ...env, OBU_LANE: "real" },
+        } satisfies McpStdioServer;
+    }
+  });
+
   const mcpServer: BrowserUseService["Service"]["mcpServer"] = Effect.fn(
     "BrowserUseService.mcpServer",
   )(
-    function* ({ scope, target, port }) {
-      const command = yield* driver.executable;
-      const env = sessionEnvironment(scope.thread.threadId);
-      switch (target) {
-        case "panel": {
-          const endpoint = yield* bridge.endpoint(scope);
-          return Option.some<McpStdioServer>({
-            command,
-            args: ["mcp", "--host", endpoint.host, "--port", String(endpoint.port)],
-            // The real lane sends a page no stealth patches: the panel's browser is Onicode's.
-            env: {
-              ...env,
-              OBU_LANE: "real",
-              OBU_ENDPOINT_PATH: endpoint.path,
-              OBU_HOST_NOTE: PANEL_NOTE,
-            },
-          });
-        }
-        case "isolated": {
-          const browser = yield* chromeForObu;
-          return Option.some<McpStdioServer>({
-            command,
-            args: ["mcp"],
-            env: {
-              ...env,
-              ...(Option.isSome(browser) ? { CHROME_PATH: browser.value } : {}),
-              OBU_LANE: "agent",
-              OBU_HOST_NOTE: ISOLATED_NOTE,
-            },
-          });
-        }
-        case "personal":
-          yield* syncPersonalPort(port);
-          return Option.some<McpStdioServer>({
-            command,
-            args: ["mcp"],
-            env: { ...env, OBU_LANE: "real" },
-          });
-      }
+    function* (input) {
+      return Option.some<McpStdioServer>(yield* launchSpec({ ...input, mode: "mcp" }));
     },
     Effect.catch((cause) =>
       Effect.logWarning("Browser use is unavailable for this session.", { cause }).pipe(
@@ -200,10 +233,33 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const dataSession: BrowserUseService["Service"]["dataSession"] = Effect.fn(
+    "BrowserUseService.dataSession",
+  )(function* ({ scope, target, port }) {
+    const spec = yield* launchSpec({ scope, target, port, mode: "data" }).pipe(
+      Effect.mapError((cause) =>
+        oniError("unavailable", "obu is not available on this machine.", {
+          reason: "driver_tool_missing",
+          data: { detail: String(cause) },
+        }),
+      ),
+    );
+    return yield* dataSessions.acquire(
+      {
+        threadId: scope.thread.threadId,
+        target,
+        port,
+        panelSession: target === "panel" ? scope.thread.providerSessionId : "",
+      },
+      spec,
+    );
+  });
+
   const endSession: BrowserUseService["Service"]["endSession"] = Effect.fn(
     "BrowserUseService.endSession",
   )(
     function* (threadId, options) {
+      yield* dataSessions.release(threadId);
       yield* bridge.release(threadId);
       const directory = path.join(home, "agent-sessions", browserUseSessionName(threadId));
       // Only a driver that attached to a browser leaves a record.
@@ -256,7 +312,7 @@ export const make = Effect.gen(function* () {
     return { driverVersion: driver.version, install } satisfies BrowserUseStatus;
   }).pipe(Effect.withSpan("BrowserUseService.status"));
 
-  return BrowserUseService.of({ ready, mcpServer, endSession, status });
+  return BrowserUseService.of({ ready, mcpServer, dataSession, endSession, status });
 });
 
 export const layer = Layer.effect(BrowserUseService, make);
