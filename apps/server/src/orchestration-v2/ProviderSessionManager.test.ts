@@ -3917,6 +3917,109 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 drives desktops through computer.* in code mode only where roles are final",
+  () =>
+    Effect.gen(function* () {
+      const run = (codeMode: boolean, platform: NodeJS.Platform) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-provider-session-manager-code-mode-computer");
+          const settingsLayer = ServerSettings.layerTest({
+            codeMode,
+            enableAgentComputerAccess: true,
+          }).pipe(Layer.orDie);
+          return yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+              ],
+            });
+            const open = Effect.gen(function* () {
+              const providerSessionId = yield* idAllocator.allocate.providerSession({
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+              });
+              yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+              const config = (yield* mcpSessions.read(threadId))!;
+              const scope = yield* registry.resolve(
+                config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              );
+              return {
+                credential: config.providerSessionId,
+                computer: scope?.capabilities.has("computer") === true,
+                server: config.computerMcpServer?.command,
+                suppressed: config.suppressedStdioServerNames,
+              };
+            });
+            const on = yield* open;
+            yield* settings.updateSettings({ enableAgentComputerAccess: false });
+            const off = yield* open;
+            return { on, off };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: { ...CodexCapabilities.tools, supportsCodeMode: true },
+                  },
+                  computerServiceLayer: Layer.mock(ComputerService.ComputerService)({
+                    mcpServer: Effect.succeedSome(TEST_COMPUTER_MCP_SERVER),
+                  }),
+                  serverSettingsLayer: settingsLayer,
+                }).pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform))),
+                settingsLayer,
+              ),
+            ),
+            Effect.orDie,
+          );
+        });
+      const fields = ({ credential: _, ...rest }: { readonly credential: string }) => rest;
+
+      // macOS's table is final: the grant replaces the direct server and masks a user's namesake.
+      const mac = yield* run(true, "darwin");
+      assert.deepEqual(fields(mac.on), {
+        computer: true,
+        server: undefined,
+        suppressed: ["computer"],
+      });
+      // Off re-issues, so run_code's computer ops leave with the credential.
+      assert.notEqual(mac.off.credential, mac.on.credential);
+      assert.deepEqual(fields(mac.off), {
+        computer: false,
+        server: undefined,
+        suppressed: undefined,
+      });
+
+      // Provisional tables keep the direct server, and the server swaps in place as before.
+      for (const [codeMode, platform] of [
+        [true, "linux"],
+        [true, "win32"],
+        [false, "darwin"],
+      ] as const) {
+        const { on, off } = yield* run(codeMode, platform);
+        assert.strictEqual(off.credential, on.credential, platform);
+        assert.deepEqual(
+          [fields(on), fields(off)],
+          [
+            { computer: false, server: TEST_COMPUTER_MCP_SERVER.command, suppressed: undefined },
+            { computer: false, server: undefined, suppressed: undefined },
+          ],
+          `${platform} code mode ${codeMode}`,
+        );
+      }
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 withholds the preview capability when agent browser access is off",
   () =>
     Effect.gen(function* () {

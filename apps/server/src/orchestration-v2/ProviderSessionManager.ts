@@ -1,4 +1,5 @@
 import { AgentScope } from "@onicode/shared/AgentScope";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import {
@@ -57,6 +58,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as BrowserUseService from "../browserUse/BrowserUseService.ts";
+import { desktopRolesFinal } from "../codeMode/ui/desktopSurface.ts";
 import * as ComputerService from "../computer/ComputerService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
@@ -578,6 +580,7 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const computerService = yield* Effect.serviceOption(ComputerService.ComputerService);
+      const platform = yield* HostProcess.Platform;
       const browserUseService = yield* Effect.serviceOption(BrowserUseService.BrowserUseService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -946,12 +949,26 @@ export const layerWithOptions = (
                 let carriedCodeMode = false;
                 // Code mode drives the browser through `browser.*`, so the direct `browser` server
                 // stays out and a user's server by that name stays masked.
-                const codeModeBrowserSession = (
+                // `computer.*` replaces the direct server only where the OS's role table is final.
+                const codeModeComputer =
+                  computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
+                const codeModeSession = (
                   granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
-                ) =>
-                  granted.has("browser-use") && browserUse !== undefined
-                    ? { suppressedStdioServerNames: ["browser"], browserUse }
-                    : {};
+                ) => {
+                  const browser = granted.has("browser-use") && browserUse !== undefined;
+                  const computer = granted.has("computer");
+                  const suppressedStdioServerNames = [
+                    ...(browser ? ["browser"] : []),
+                    ...(computer ? ["computer"] : []),
+                  ];
+                  return {
+                    ...(computerMcpServer && !computer ? { computerMcpServer } : {}),
+                    ...(suppressedStdioServerNames.length > 0
+                      ? { suppressedStdioServerNames }
+                      : {}),
+                    ...(browser ? { browserUse } : {}),
+                  };
+                };
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -989,6 +1006,8 @@ export const layerWithOptions = (
                     resolved.capabilities.has("browser-use") ===
                       (Option.getOrElse(codeMode, () => carriedCodeMode) &&
                         browserUse !== undefined) &&
+                    resolved.capabilities.has("computer") ===
+                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeComputer) &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
@@ -1019,9 +1038,8 @@ export const layerWithOptions = (
                       );
                       yield* mcpSessions.set({
                         ...kept,
-                        ...(computerMcpServer ? { computerMcpServer } : {}),
                         ...(browserMcpServer ? { browserMcpServer } : {}),
-                        ...codeModeBrowserSession(resolved.capabilities),
+                        ...codeModeSession(resolved.capabilities),
                         ...gatewaySignInRequiredFor(threadId),
                         tools: routedTools,
                       });
@@ -1049,6 +1067,7 @@ export const layerWithOptions = (
                 if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
                   capabilities.add("code-mode");
                   if (browserUse !== undefined) capabilities.add("browser-use");
+                  if (codeModeComputer) capabilities.add("computer");
                 }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
@@ -1065,9 +1084,8 @@ export const layerWithOptions = (
                   issuedScope === undefined ? undefined : yield* browserMcpServerFor(issuedScope);
                 yield* mcpSessions.set({
                   ...credential.config,
-                  ...(computerMcpServer ? { computerMcpServer } : {}),
                   ...(browserMcpServer ? { browserMcpServer } : {}),
-                  ...codeModeBrowserSession(capabilities),
+                  ...codeModeSession(capabilities),
                   ...gatewaySignInRequiredFor(threadId),
                   tools: yield* routeThroughGateway(
                     threadId,
