@@ -5,6 +5,7 @@ import {
   oniError,
   type OniError,
   type RunCodeEnvelope,
+  type RunCodeWaitingOn,
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
@@ -85,7 +86,7 @@ interface ExecEntry {
   detaching: boolean;
   readonly startedAt: number;
   readonly admitted: Deferred.Deferred<void>;
-  readonly detachRequested: Deferred.Deferred<void>;
+  readonly detachRequested: Deferred.Deferred<RunCodeWaitingOn | undefined>;
   readonly detached: Deferred.Deferred<void>;
   readonly ended: Deferred.Deferred<void>;
   /** Completes once the exec's outcome is known: its recorded result, or its stop. */
@@ -146,9 +147,13 @@ export class HubExecControl extends Context.Service<
     readonly detach: (
       execId: ExecId,
       cause: "deadline" | "input_request",
+      waitingOn?: RunCodeWaitingOn,
     ) => Effect.Effect<void, OniError>;
-    /** Completes when `detach` asked for this exec; never for one launched in the background. */
-    readonly detachRequested: (execId: ExecId) => Effect.Effect<void>;
+    /**
+     * Completes when `detach` asked for this exec, with the call it waits on; never for one
+     * launched in the background.
+     */
+    readonly detachRequested: (execId: ExecId) => Effect.Effect<RunCodeWaitingOn | undefined>;
     /** The run_code entry's side of a detach: the `exec:` item exists and its watcher runs. */
     readonly completeDetach: (execId: ExecId) => Effect.Effect<void>;
     /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
@@ -301,7 +306,7 @@ const make = Effect.gen(function* () {
       detaching: false,
       startedAt: yield* Clock.currentTimeMillis,
       admitted: yield* Deferred.make<void>(),
-      detachRequested: yield* Deferred.make<void>(),
+      detachRequested: yield* Deferred.make<RunCodeWaitingOn | undefined>(),
       detached: yield* Deferred.make<void>(),
       ended: yield* Deferred.make<void>(),
       settled: yield* Deferred.make<void>(),
@@ -382,6 +387,7 @@ const make = Effect.gen(function* () {
   const detach = Effect.fn("HubExecControl.detach")(function* (
     execId: ExecId,
     cause: "deadline" | "input_request",
+    waitingOn?: RunCodeWaitingOn,
   ) {
     const entry = entries.get(execId);
     if (entry === undefined) return;
@@ -400,7 +406,7 @@ const make = Effect.gen(function* () {
     entry.liveBackground = true;
     entry.backgroundPermits = EXEC_PERMITS;
     backgroundPermits += EXEC_PERMITS;
-    Deferred.doneUnsafe(entry.detachRequested, Exit.void);
+    Deferred.doneUnsafe(entry.detachRequested, Exit.succeed(waitingOn));
     yield* Deferred.await(entry.detached);
   });
 
@@ -498,7 +504,7 @@ const make = Effect.gen(function* () {
     detachRequested: Effect.fn("HubExecControl.detachRequested")(function* (execId) {
       const entry = entries.get(execId);
       if (entry === undefined) return yield* Effect.never;
-      yield* Deferred.await(entry.detachRequested);
+      return yield* Deferred.await(entry.detachRequested);
     }),
     completeDetach: Effect.fn("HubExecControl.completeDetach")(function* (execId) {
       const entry = entries.get(execId);

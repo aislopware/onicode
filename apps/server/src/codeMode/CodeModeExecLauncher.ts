@@ -180,7 +180,7 @@ const make = Effect.gen(function* () {
     });
     const detachRequested = hub
       .detachRequested(ctx.execId)
-      .pipe(Effect.as({ _tag: "Detached" } as const));
+      .pipe(Effect.map((waitingOn) => ({ _tag: "Detached", waitingOn }) as const));
     const joined = join.pipe(
       Effect.exit,
       Effect.map((exit) => ({ _tag: "Joined", exit }) as const),
@@ -215,6 +215,7 @@ const make = Effect.gen(function* () {
       ok: true,
       execId: ctx.execId,
       detached: true,
+      ...(first.waitingOn === undefined ? {} : { waitingOn: first.waitingOn }),
       journal: interpreter.journal(ctx),
     });
   });

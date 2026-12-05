@@ -13,6 +13,7 @@ import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpMeta, OpSpec } from "../CodeModeRegistry.ts";
 import { HubApprovalRegistry } from "../HubApprovalRegistry.ts";
+import { HubExecControl } from "../HubExecControl.ts";
 import { HubPolicy } from "../HubPolicy.ts";
 import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 import {
@@ -67,9 +68,12 @@ export class UpstreamMcpAdapter extends Context.Service<
 const make = Effect.gen(function* () {
   const pool = yield* Effect.serviceOption(UpstreamMcpPool);
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
+  const hub = yield* Effect.serviceOption(HubExecControl);
   const notices = yield* Effect.serviceOption(McpSignInNotices);
   const policy = yield* HubPolicy;
   const media = yield* CodeModeMedia;
+  // Best-effort cancels outlive the call that sent them, never the adapter.
+  const scope = yield* Effect.scope;
 
   const failure = (
     code: OniError["code"],
@@ -139,7 +143,6 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** An image type the media store does not keep reaches the script as the server sent it. */
   const failWith = (
     ctx: ExecContext,
     server: string,
@@ -148,6 +151,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<never, OniError> =>
     Effect.flatMap(mapError(ctx, server, tool, error), Effect.fail);
 
+  /** An image type the media store does not keep reaches the script as the server sent it. */
   const imageOf = (ctx: ExecContext, bytes: Uint8Array, mimeType: string) =>
     media.ingestBytes(ctx, bytes, mimeType).pipe(
       Effect.map((ref): ImageRef | undefined => ref),
@@ -213,7 +217,7 @@ const make = Effect.gen(function* () {
       if (attempt._tag === "Success") return yield* mapResult(ctx, server, tool, attempt.success);
       const reason = attempt.failure.reason;
       if (reason._tag !== "InputRequiredError" || Option.isNone(approvals)) {
-        return yield* mapError(ctx, server, tool, attempt.failure);
+        return yield* failWith(ctx, server, tool, attempt.failure);
       }
       if (round >= INPUT_ROUNDS_MAX) {
         return yield* failure(
@@ -223,6 +227,21 @@ const make = Effect.gen(function* () {
           tool,
           { reason: "unsupported_input_request" },
         );
+      }
+      // Canon 46: a foreground script moves to the background in place before anyone is asked.
+      if (!ctx.isBackground() && Option.isSome(hub)) {
+        const detached = yield* hub.value
+          .detach(ctx.execId, "input_request", { server, tool })
+          .pipe(Effect.result);
+        if (detached._tag === "Failure") {
+          return yield* failure(
+            "unavailable",
+            `${server}/${tool} asked for input, but too many background scripts are running to wait for it. The script continues; retry the call later.`,
+            server,
+            tool,
+            { reason: "background_full" },
+          );
+        }
       }
       const requests = Object.entries(reason.result.inputRequests ?? {});
       const answers: Record<string, McpSchema.McpInputResponse> = {};
@@ -239,6 +258,7 @@ const make = Effect.gen(function* () {
       // §3.6 step 6: the user answered, but the op must still be allowed when it resumes.
       const allowed = yield* policy.check(ctx, spec, args).pipe(Effect.result);
       if (allowed._tag === "Failure") {
+        // The script gets the refusal now; the upstream hears the cancel when it answers.
         yield* pool.value
           .call({
             threadId: ctx.threadId,
@@ -252,7 +272,7 @@ const make = Effect.gen(function* () {
               ? {}
               : { requestState: reason.result.requestState }),
           })
-          .pipe(Effect.ignore);
+          .pipe(Effect.ignore, Effect.forkIn(scope));
         return yield* allowed.failure;
       }
       inputResponses = answers;

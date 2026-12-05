@@ -262,6 +262,10 @@ export const RunCodeState = Schema.Struct({
 });
 export type RunCodeState = typeof RunCodeState.Type;
 
+/** The upstream call a script detached to wait on: its server asked the user for input. */
+export const RunCodeWaitingOn = Schema.Struct({ server: Schema.String, tool: Schema.String });
+export type RunCodeWaitingOn = typeof RunCodeWaitingOn.Type;
+
 export const RunCodeEnvelope = Schema.Struct({
   ok: Schema.Boolean,
   execId: ExecId,
@@ -272,6 +276,8 @@ export const RunCodeEnvelope = Schema.Struct({
   spilled: Schema.optional(RunCodeSpill),
   /** A foreground script that ran into its deadline and kept running in the background. */
   detached: Schema.optional(Schema.Literal(true)),
+  /** With `detached`: the script waits for the user's answer to this server's question. */
+  waitingOn: Schema.optional(RunCodeWaitingOn),
   /** Set for a background launch. */
   status: Schema.optional(Schema.Literals(["running", "queued"])),
   state: Schema.optional(RunCodeState),

@@ -120,6 +120,7 @@ describe("CodeModeExecLauncher", () => {
           );
           const outcome = yield* Fiber.join(fiber);
           assert.strictEqual(outcome._tag === "Answered" && outcome.envelope.detached, true);
+          assert.isUndefined(outcome._tag === "Answered" ? outcome.envelope.waitingOn : "replied");
           assert.isTrue(exec.ctx.isBackground());
           // The item and the 6 h deadline exist before the reply.
           assert.deepEqual(yield* Queue.takeAll(log), [
@@ -130,6 +131,37 @@ describe("CodeModeExecLauncher", () => {
           assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed", true]);
         }).pipe(Effect.provide(layerWith(log)));
       }),
+  );
+
+  it.effect("an input-request detach answers detached with the call it waits on", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const hub = yield* HubExecControl.HubExecControl;
+        const exec = yield* controlled(false);
+        const waitingOn = { server: "linear", tool: "create_issue" };
+        // The upstream adapter detaches from inside the script, then waits for the answer.
+        const outcome = yield* launcher.run({
+          ...exec.input,
+          exec: hub
+            .detach(exec.ctx.execId, "input_request", waitingOn)
+            .pipe(Effect.andThen(Deferred.await(exec.release))),
+        });
+        assert.deepEqual(
+          outcome._tag === "Answered"
+            ? [outcome.envelope.detached, outcome.envelope.waitingOn]
+            : [],
+          [true, waitingOn],
+        );
+        assert.deepEqual(yield* Queue.takeAll(log), [
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+          ["started", exec.ctx.execId, false],
+        ]);
+        yield* Deferred.succeed(exec.release, "answered");
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed", false]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
   );
 
   it.effect("a background exec answers running at once; archive records it cancelled", () =>
