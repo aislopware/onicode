@@ -6885,3 +6885,4 @@ f4412ae485	take	adapted: used await using _settings = setup() in FilePreviewPane
 b335ab6692	take	adapted: preserved backgroundTaskLaunch and backgroundWorkTextPreview in BackgroundWorkDetails.tsx, ~/icons and onicode/no-unreasoned-state-sync in ThreadNow.tsx, and Stopping… in ThreadActivityBanners.tsx
 f310996d15	take	fix(web): collapsing an open Markdown details block keeps focus on its summary (#49188)
 8ed54ef220	take	adapted: added contextBoundaryOrdinal import to ProviderTurnStartService.ts and replaces_provider_thread rollback mode to providerSwitchTestHelpers.ts
+41417742f2	take	adapted: added DeferredStorage.cancel() in storage.ts and called reviewDraftStorage.cancel() before rehydrate() on cross-tab storage events; adapted test with fake timers
