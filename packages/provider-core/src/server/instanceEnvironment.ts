@@ -78,14 +78,22 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   }
 
   const home = yield* HostProcess.HomeDirectory;
+  const windows = platform === "win32";
   const next = environmentView(hostEnv, platform);
   for (const variable of environment) {
-    // An unresolved secret reference carries no value; the registry resolves it for the provider.
-    if (typeof variable.value !== "string") continue;
-    // A child gets the first spelling of a Windows name in sort order. Upper case sorts first, so
-    // the configured value wins even where a spawn merges the parent environment back in.
-    const name = platform === "win32" ? variable.name.toUpperCase() : variable.name;
-    next[name] = expandHomeVariable(name, variable.value, home);
+    // Windows reads names without regard to case, and a child gets the first spelling in sort
+    // order. Upper case sorts first, so the configured value wins even where a spawn merges the
+    // parent environment back in.
+    const name = windows ? variable.name.toUpperCase() : variable.name;
+    if (windows) {
+      for (const inherited of Object.keys(next)) {
+        if (inherited.toUpperCase() === name) delete next[inherited];
+      }
+    }
+    // An unresolved secret reference carries no value (the registry resolves it for the
+    // provider), and an inherited value of the same name must not stand in for it.
+    if (typeof variable.value !== "string") delete next[name];
+    else next[name] = expandHomeVariable(name, variable.value, home);
   }
   return next;
 });
