@@ -7,7 +7,7 @@ import type { ThreadId } from "@onicode/contracts";
 import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 
 /** Lower-cased segments can collide, so a short hash of the id keeps each thread's dir its own. */
-export const codeModeThreadSegment = (threadId: ThreadId | string) => {
+const codeModeThreadSegment = (threadId: ThreadId | string) => {
   const hash = NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 10);
   return `${toSafeThreadAttachmentSegment(threadId) ?? "thread"}-${hash}`;
 };

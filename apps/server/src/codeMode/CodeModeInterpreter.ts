@@ -28,13 +28,13 @@ import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 
-export const CALL_CAP = 1_000;
+const CALL_CAP = 1_000;
 const EXEC_JOURNAL_MAX_ROWS = 100;
 const EXEC_JOURNAL_MAX_TEXT = 2_048;
 const isOniError = Schema.is(OniError);
 const decodeImageRef = Schema.decodeUnknownEffect(ImageRef);
 /** The reserved gate op `image(ref)` emits; never in a manifest, counted against the cap. */
-export const IMAGE_GATE_OP = "image";
+const IMAGE_GATE_OP = "image";
 
 const WAITING_OPS: ReadonlySet<string> = new Set(["oni.threads.wait", "oni.preview.waitFor"]);
 

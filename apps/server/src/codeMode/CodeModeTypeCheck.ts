@@ -81,7 +81,7 @@ export const resolveTsrsBinary = (input: {
 const DIAGNOSTIC_LINE = /^(.+?)\((\d+),(\d+)\): error TS\d+: (.*)$/;
 
 /** The script's diagnostics, in the user's lines: the wrap adds one header line. */
-export const parseDiagnostics = (
+const parseDiagnostics = (
   output: string,
   scriptFile: string,
   headerLines: number,

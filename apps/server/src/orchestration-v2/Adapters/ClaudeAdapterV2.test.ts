@@ -2593,11 +2593,11 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
     {},
   ).pipe(
     Effect.provide(
-      ServerConfig.layerTest(process.cwd(), {
-        prefix: "oni-claude-binary-path-",
-      }),
+      Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "oni-claude-binary-path-" }),
+        CodeModeTestkit.driverServicesLayer,
+      ),
     ),
-    Effect.provide(CodeModeTestkit.driverServicesLayer),
     Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
       allocateSessionId: Effect.succeed("native-thread-claude-binary-path"),
       open: (input) =>

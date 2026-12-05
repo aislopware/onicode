@@ -12,7 +12,7 @@ import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import { CODE_MODE_VM_LIMITS, CodeModeVmRunner, type VmOutcome } from "./CodeModeVmRunner.ts";
 
 /** MiB permits: each exec is charged its heap cap, so at most four run at once. */
-export const MEMORY_POOL_MIB = 1_024;
+const MEMORY_POOL_MIB = 1_024;
 const EXEC_PERMITS = CODE_MODE_VM_LIMITS.heapBytes / (1024 * 1024);
 const MEMORY_QUEUE_MS = 30_000;
 const VM_WALL_MS = 60 * 60 * 1000;

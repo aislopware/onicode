@@ -40,7 +40,7 @@ export type OpRuns = Readonly<Record<string, OpSpec["run"]>>;
  * Joins the static catalogue to the runs every source built. A duplicate run, a catalogued op
  * with no run, or a run with no op is a programming error and dies at layer build.
  */
-export const joinOpRuns = (
+const joinOpRuns = (
   catalogue: ReadonlyArray<OpMeta>,
   sources: ReadonlyArray<OpRuns>,
 ): ReadonlyArray<OpSpec> => {

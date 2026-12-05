@@ -16,12 +16,12 @@ import * as CodeModeMedia from "./CodeModeMedia.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 
 /** Design §5: a larger final text is spilled and the call still succeeds. */
-export const RESULT_TEXT_MAX_BYTES: Readonly<Record<CodeModeProvider, number>> = {
+const RESULT_TEXT_MAX_BYTES: Readonly<Record<CodeModeProvider, number>> = {
   claude: 32 * 1024,
   antigravity: 8 * 1024,
 };
 /** Design §7: agy shows an image inline only up to this size; larger ones are read from disk. */
-export const AGY_INLINE_IMAGE_MAX_BYTES = 10_240;
+const AGY_INLINE_IMAGE_MAX_BYTES = 10_240;
 const CLAUDE_RESULT_TOKENS = 24_000;
 const CLAUDE_BASE64_MAX_BYTES = 12 * 1024 * 1024;
 const CLAUDE_IMAGE_MAX_EDGE = 2_000;
@@ -52,7 +52,7 @@ const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).byteLength;
 
-export const resultText = (value: unknown, logs: string) => {
+const resultText = (value: unknown, logs: string) => {
   const body =
     value === undefined
       ? ""
@@ -77,7 +77,7 @@ const headWithin = (text: string, maxBytes: number) => {
 };
 
 /** Claude Code's cost for one image after its own resize, plus its note. */
-export const claudeImageTokens = (width: number, height: number) => {
+const claudeImageTokens = (width: number, height: number) => {
   const scale = Math.min(1, CLAUDE_IMAGE_MAX_EDGE / Math.max(width, height, 1));
   const tiles = Math.ceil((width * scale) / 28) * Math.ceil((height * scale) / 28);
   return Math.min(tiles, CLAUDE_IMAGE_MAX_TILES) + CLAUDE_IMAGE_NOTE_TOKENS;

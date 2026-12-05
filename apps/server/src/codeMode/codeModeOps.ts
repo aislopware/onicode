@@ -80,7 +80,7 @@ const asStruct = (tool: string, schema: Schema.Top): StructLike => {
   return schema as StructLike;
 };
 
-export const omitParameters = (tool: string, schema: Schema.Top, keys: ReadonlyArray<string>) => {
+const omitParameters = (tool: string, schema: Schema.Top, keys: ReadonlyArray<string>) => {
   if (keys.length === 0) return schema;
   const struct = asStruct(tool, schema);
   for (const key of keys) {
@@ -302,7 +302,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
 ];
 
 /** The JSON side of a docs schema: what the script passes and what the built-in handle accepts. */
-export const opInputSchema = (docsSchema: Schema.Top): Schema.Top =>
+const opInputSchema = (docsSchema: Schema.Top): Schema.Top =>
   Schema.toEncoded(Schema.toCodecJson(docsSchema));
 
 const buildRow = (input: CodeModeOpRowInput): CodeModeOpRow => {

@@ -99,7 +99,7 @@ const parameterMessage = (error: unknown) =>
     : undefined;
 
 /** A built-in tool's failure, typed or from the error channel, as the script sees it. */
-export const mapBuiltInFailure = Effect.fnUntraced(function* (
+const mapBuiltInFailure = Effect.fnUntraced(function* (
   tool: string,
   error: unknown,
   origin: Tool.FailureOrigin | undefined,

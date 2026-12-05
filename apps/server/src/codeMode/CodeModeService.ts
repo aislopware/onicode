@@ -42,7 +42,7 @@ export interface CallMeta {
   readonly toolUseId?: string | undefined;
 }
 
-export const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
+const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
   driverKind === "claudeAgent"
     ? "claude"
     : driverKind === "antigravity"

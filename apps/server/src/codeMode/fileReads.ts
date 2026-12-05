@@ -7,9 +7,9 @@ import * as Schema from "effect/Schema";
 
 const isOniError = Schema.is(OniError);
 
-export const ONI_FS_READ_MAX_BYTES = 256 * 1024;
-export const ONI_FS_LINES_DEFAULT = 200;
-export const ONI_FS_LINES_MAX = 2_000;
+const ONI_FS_READ_MAX_BYTES = 256 * 1024;
+const ONI_FS_LINES_DEFAULT = 200;
+const ONI_FS_LINES_MAX = 2_000;
 const BINARY_SNIFF_BYTES = 8 * 1024;
 const LINE_CHUNK_BYTES = 64 * 1024;
 

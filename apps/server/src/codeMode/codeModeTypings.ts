@@ -73,7 +73,7 @@ const range = (low: unknown, high: unknown, unit: string) =>
       : `at most ${String(high)}${unit}`;
 
 /** The limits a schema node carries, one clause each. */
-export const limitsOf = (schema: Json): ReadonlyArray<string> => {
+const limitsOf = (schema: Json): ReadonlyArray<string> => {
   if (!isObject(schema)) return [];
   const out: Array<string> = [];
   if (schema.minLength !== undefined || schema.maxLength !== undefined) {

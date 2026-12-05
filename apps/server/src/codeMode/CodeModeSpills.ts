@@ -22,8 +22,8 @@ import {
   readFileSlice,
 } from "./fileReads.ts";
 
-export const SPILL_REPLY_MAX_BYTES = 12 * 1024 * 1024;
-export const SPILL_THREAD_MAX_BYTES = 64 * 1024 * 1024;
+const SPILL_REPLY_MAX_BYTES = 12 * 1024 * 1024;
+const SPILL_THREAD_MAX_BYTES = 64 * 1024 * 1024;
 const TOMBSTONE_SUFFIX = ".purged";
 const isOniError = Schema.is(OniError);
 

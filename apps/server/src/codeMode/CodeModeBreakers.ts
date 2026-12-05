@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { canonicalJson } from "./codeModeHash.ts";
 
-export const IDENTICAL_CALL_LIMIT = 20;
+const IDENTICAL_CALL_LIMIT = 20;
 
 /** Reads that page through one source, and polling, repeat by design. */
 const IDENTICAL_EXEMPT: ReadonlySet<string> = new Set([

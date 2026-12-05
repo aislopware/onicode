@@ -26,7 +26,7 @@ import { inferImageExtension } from "../imageMime.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
 
-export const IMAGE_BYTES_MAX = 4 * 1024 * 1024;
+const IMAGE_BYTES_MAX = 4 * 1024 * 1024;
 /** Per message, as `chatAttachment.ts` limits a turn's images. */
 const ATTACHED_TOTAL_MAX_BYTES = 80 * 1024 * 1024;
 const MEDIA_TTL_MS = 60 * 60 * 1000;

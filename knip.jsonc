@@ -77,6 +77,8 @@
         "@onicode/web",
         "ffi-rs",
         "transcribe-cpp",
+        // Code mode's type check runs the binary from tsrs's platform package by path.
+        "tsrs",
       ],
     },
     "apps/desktop": {

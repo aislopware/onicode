@@ -263,126 +263,126 @@ const replyFor = (seq: number, exit: Exit.Exit<GateReply, OniError>): HostMessag
   };
 };
 
-const makeRunner = Effect.fnUntraced(function* (spawn: Spawn, prelude: Uint8Array, assets: Assets) {
-  {
-    const deadlines = new Map<ExecId, { endAt: number }>();
+const makeRunner = (spawn: Spawn, prelude: Uint8Array, assets: Assets) => {
+  const deadlines = new Map<ExecId, { endAt: number }>();
 
-    const run = Effect.fn("CodeModeVmRunner.run")(function* (input: VmRunInput) {
-      const parent = yield* Effect.scope;
-      const child = yield* Scope.fork(parent, "sequential");
-      const cell = { endAt: input.limits.endAt };
-      deadlines.set(input.execId, cell);
-      const session = yield* spawn({
-        quickjsEntry: assets.quickjsEntry,
-        wasmModule: assets.wasmModule,
-        extensions: assets.extensions,
-        prelude,
-        source: input.source,
-        limits: {
-          stackBytes: input.limits.stackBytes,
-          heapBytes: input.limits.heapBytes,
-          cpuMs: input.limits.cpuMs,
-        },
-        stop: new SharedArrayBuffer(4),
-      }).pipe(Scope.provide(child));
-      const calls = yield* FiberSet.make<void>().pipe(Scope.provide(child));
-      let sleeper: FiberSet.FiberSet<void> | undefined;
+  const run = Effect.fn("CodeModeVmRunner.run")(function* (input: VmRunInput) {
+    const parent = yield* Effect.scope;
+    const child = yield* Scope.fork(parent, "sequential");
+    const cell = { endAt: input.limits.endAt };
+    deadlines.set(input.execId, cell);
+    const session = yield* spawn({
+      quickjsEntry: assets.quickjsEntry,
+      wasmModule: assets.wasmModule,
+      extensions: assets.extensions,
+      prelude,
+      source: input.source,
+      limits: {
+        stackBytes: input.limits.stackBytes,
+        heapBytes: input.limits.heapBytes,
+        cpuMs: input.limits.cpuMs,
+      },
+      stop: new SharedArrayBuffer(4),
+    }).pipe(Scope.provide(child));
+    const calls = yield* FiberSet.make<void>().pipe(Scope.provide(child));
+    let sleeper: FiberSet.FiberSet<void> | undefined;
 
-      const loop = Effect.gen(function* () {
-        for (;;) {
-          const message = yield* Queue.take(session.messages);
-          switch (message._tag) {
-            case "gate": {
-              const args = yield* decodeJson(message.args).pipe(Effect.orElseSucceed(() => null));
-              yield* input
-                .gate({
-                  execId: input.execId,
-                  seq: message.seq,
-                  op: message.op,
-                  args,
-                  allocated: message.allocated,
-                })
-                .pipe(
-                  Effect.exit,
-                  Effect.flatMap((exit) =>
-                    Effect.sync(() => session.post(replyFor(message.seq, exit))),
-                  ),
-                  FiberSet.run(calls),
-                );
-              break;
-            }
-            case "sleep": {
-              if (sleeper !== undefined) yield* FiberSet.clear(sleeper);
-              const wakeAt = message.wakeAt;
-              if (wakeAt === null) break;
-              sleeper ??= yield* FiberSet.make<void>().pipe(Scope.provide(child));
-              yield* Effect.gen(function* () {
-                const now = yield* Clock.currentTimeMillis;
-                if (wakeAt > now) yield* Effect.sleep(wakeAt - now);
-                const at = yield* Clock.currentTimeMillis;
-                session.post({ _tag: "tick", now: at, wakeAt });
-              }).pipe(FiberSet.run(sleeper));
-              break;
-            }
-            case "done": {
-              if (message.ok) {
-                const value =
-                  message.json === undefined
-                    ? undefined
-                    : yield* decodeJson(message.json).pipe(
-                        Effect.mapError(() =>
-                          oniError("internal", "The script's result could not be read.", {
-                            reason: "worker_crashed",
-                            tool: "run_code",
-                          }),
-                        ),
-                      );
-                return { _tag: "Returned", value, logs: message.logs ?? "" } satisfies VmOutcome;
-              }
-              return yield* sessionError(message.error, input.lineMap);
-            }
-            case "exit":
-              return yield* oniError("internal", "The script's worker crashed.", {
-                reason: "worker_crashed",
-                tool: "run_code",
-                data: { message: message.message },
-              });
+    const loop = Effect.gen(function* () {
+      for (;;) {
+        const message = yield* Queue.take(session.messages);
+        switch (message._tag) {
+          case "gate": {
+            const args = yield* decodeJson(message.args).pipe(Effect.orElseSucceed(() => null));
+            yield* input
+              .gate({
+                execId: input.execId,
+                seq: message.seq,
+                op: message.op,
+                args,
+                allocated: message.allocated,
+              })
+              .pipe(
+                Effect.exit,
+                Effect.flatMap((exit) =>
+                  Effect.sync(() => session.post(replyFor(message.seq, exit))),
+                ),
+                FiberSet.run(calls),
+              );
+            break;
           }
+          case "sleep": {
+            if (sleeper !== undefined) yield* FiberSet.clear(sleeper);
+            const wakeAt = message.wakeAt;
+            if (wakeAt === null) break;
+            sleeper ??= yield* FiberSet.make<void>().pipe(Scope.provide(child));
+            yield* Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              if (wakeAt > now) yield* Effect.sleep(wakeAt - now);
+              const at = yield* Clock.currentTimeMillis;
+              session.post({ _tag: "tick", now: at, wakeAt });
+            }).pipe(FiberSet.run(sleeper));
+            break;
+          }
+          case "done": {
+            if (message.ok) {
+              const value =
+                message.json === undefined
+                  ? undefined
+                  : yield* decodeJson(message.json).pipe(
+                      Effect.mapError(() =>
+                        oniError("internal", "The script's result could not be read.", {
+                          reason: "worker_crashed",
+                          tool: "run_code",
+                        }),
+                      ),
+                    );
+              return { _tag: "Returned", value, logs: message.logs ?? "" } satisfies VmOutcome;
+            }
+            return yield* sessionError(message.error, input.lineMap);
+          }
+          case "exit":
+            return yield* oniError("internal", "The script's worker crashed.", {
+              reason: "worker_crashed",
+              tool: "run_code",
+              data: { message: message.message },
+            });
         }
-      });
-
-      // The host owns the wall deadline, so moving it needs no message to the session.
-      const deadline = Effect.gen(function* () {
-        for (;;) {
-          const now = yield* Clock.currentTimeMillis;
-          if (now >= cell.endAt) break;
-          yield* Effect.sleep(cell.endAt - now);
-        }
-        return yield* oniError("unavailable", "The script ran past its deadline.", {
-          reason: "exec_deadline",
-          tool: "run_code",
-        });
-      });
-
-      return yield* Effect.raceFirst(loop, deadline).pipe(
-        Effect.ensuring(
-          Effect.suspend(() => {
-            deadlines.delete(input.execId);
-            return Scope.close(child, Exit.void);
-          }),
-        ),
-      );
+      }
     });
 
-    return CodeModeVmRunner.of({
-      run,
-      extendDeadline: Effect.fn("CodeModeVmRunner.extendDeadline")(function* (execId, endAt) {
+    // The host owns the wall deadline, so moving it needs no message to the session.
+    const deadline = Effect.gen(function* () {
+      for (;;) {
+        const now = yield* Clock.currentTimeMillis;
+        if (now >= cell.endAt) break;
+        yield* Effect.sleep(cell.endAt - now);
+      }
+      return yield* oniError("unavailable", "The script ran past its deadline.", {
+        reason: "exec_deadline",
+        tool: "run_code",
+      });
+    });
+
+    return yield* Effect.raceFirst(loop, deadline).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          deadlines.delete(input.execId);
+          return Scope.close(child, Exit.void);
+        }),
+      ),
+    );
+  });
+
+  return CodeModeVmRunner.of({
+    run,
+    extendDeadline: Effect.fn("CodeModeVmRunner.extendDeadline")((execId, endAt) =>
+      Effect.sync(() => {
         const cell = deadlines.get(execId);
         if (cell !== undefined) cell.endAt = endAt;
       }),
-    });
-  }
-});
+    ),
+  });
+};
 
 // The server omits DOM types, which carry TypeScript's WebAssembly declarations.
 interface WasmModule {
@@ -457,12 +457,14 @@ const spawnWorker: Spawn = Effect.fnUntraced(function* (data: WorkerData) {
       (started) =>
         Effect.gen(function* () {
           Atomics.store(new Int32Array(data.stop), 0, 1);
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
           yield* Effect.sync(() => started.postMessage({ _tag: "interrupt" }));
           const done = yield* Deferred.await(exited).pipe(Effect.timeoutOption(STOP_GRACE));
           if (Option.isNone(done)) yield* Effect.promise(() => started.terminate());
         }),
     );
     return {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       post: (message: HostMessage) => worker.postMessage(message),
       messages,
     } satisfies Session;
@@ -524,7 +526,7 @@ const spawnInProcess: Spawn = Effect.fnUntraced(function* (data: WorkerData) {
 const make = Effect.fnUntraced(function* (spawn: Spawn, opNames: ReadonlyArray<string>) {
   const assets = yield* loadAssets;
   const prelude = yield* compilePrelude(assets, opNames);
-  return yield* makeRunner(spawn, prelude, assets);
+  return makeRunner(spawn, prelude, assets);
 });
 
 const catalogueOpNames = CODE_MODE_OP_CATALOGUE.map((op) => op.op);
@@ -532,16 +534,6 @@ const catalogueOpNames = CODE_MODE_OP_CATALOGUE.map((op) => op.op);
 /** Production: one `worker_threads` worker per exec, started from inline source. */
 export const layerWorker = Layer.effect(CodeModeVmRunner, make(spawnWorker, catalogueOpNames));
 
-/** Tests: the VM on the calling fiber, under the Effect clock. */
-export const layerInProcess = Layer.effect(
-  CodeModeVmRunner,
-  make(spawnInProcess, catalogueOpNames),
-);
-
-/** Tests that call ops outside the catalogue. */
+/** Tests that call ops outside the catalogue, on the calling fiber under the Effect clock. */
 export const layerInProcessWith = (opNames: ReadonlyArray<string>) =>
   Layer.effect(CodeModeVmRunner, make(spawnInProcess, opNames));
-
-/** Worker tests with ops outside the catalogue. */
-export const layerWorkerWith = (opNames: ReadonlyArray<string>) =>
-  Layer.effect(CodeModeVmRunner, make(spawnWorker, opNames));

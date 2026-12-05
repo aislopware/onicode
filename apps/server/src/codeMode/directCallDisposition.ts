@@ -61,7 +61,7 @@ const ruleHasSpecifier = (rule: string) => rule.includes("(");
  * Whether a rule names a tool: its tool part glob-matched (`*` = any run) against `name`, and a
  * bare server rule `mcp__<s>` matching every tool of that server.
  */
-export const claudeRuleMatches = (rule: Pick<ClaudeRule, "rule" | "notInEffect">, name: string) => {
+const claudeRuleMatches = (rule: Pick<ClaudeRule, "rule" | "notInEffect">, name: string) => {
   if (rule.notInEffect === true) return false;
   const tool = ruleToolPart(rule.rule);
   if (globMatches(tool, name)) return true;
