@@ -6893,3 +6893,4 @@ dd0bf5244c	take	adapted: preserved withoutReferences in liveThoughtLine, added s
 6479125b87	take	fix(web): keep UTF-8 byte-order marks when copying ignored files to another machine (#49193)
 8532924644	take	adapted: ONICODE_ACP_MCP_* & stdioServers preserved in provider-acp, layerApiCors in http.ts, computer/browser MCP servers + dropThreadAttachment revokeCredential in ProviderSessionManager.ts, ONICODE_CLAUDE_MCP_SERVER + announcedMcpSignIns dedup in ClaudeAdapterV2.ts, getLiveThreadRecords in McpSignIn.ts, Onicode branding & GT re-hash 20cce8c8c233870a across 11 web locales
 d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in Onicode
+11ca700528	skip	All 13 files are under apps/marketing/, which does not exist in Onicode
