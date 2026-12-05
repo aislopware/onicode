@@ -112,6 +112,8 @@ export const McpGatewayServer = Schema.Struct({
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+  /** Code mode is on and its threads' scripts reach this server through Onicode. */
+  usedThroughCodeMode: Schema.optionalKey(Schema.Literal(true)),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 

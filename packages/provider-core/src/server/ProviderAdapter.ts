@@ -766,7 +766,8 @@ export interface ProviderAdapterV2McpServers {
   readonly act: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
-    readonly action: ProviderMcpServerAction;
+    /** Onicode answers `revoke-thread-allow` itself; it never reaches a provider. */
+    readonly action: Exclude<ProviderMcpServerAction, "revoke-thread-allow">;
   }) => Effect.Effect<ProviderMcpServerActionResult, ProviderAdapterV2Error>;
   readonly submitOAuthCallback: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

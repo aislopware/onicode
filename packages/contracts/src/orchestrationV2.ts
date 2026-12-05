@@ -4399,6 +4399,27 @@ const OrchestrationV2InternalCommand = Schema.Union([
       }),
     ),
   }),
+  /**
+   * Records or updates the card for an input request an upstream MCP server sent a background
+   * script. The request answers through `hub-exec:<execId>`, never a provider session, so the
+   * script waits on Onicode, not on a turn.
+   */
+  Schema.Struct({
+    type: Schema.Literal("code_exec_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    /** The card's own node, under the exec's item. */
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    execId: TrimmedNonEmptyString,
+    requestId: RuntimeRequestId,
+    status: Schema.Literals(["pending", "resolved", "expired", "cancelled"]),
+    appName: Schema.String,
+    prompt: Schema.String,
+    options: Schema.Array(ProviderApprovalOption),
+    decision: Schema.optional(ProviderApprovalDecision),
+  }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 

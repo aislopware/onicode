@@ -52,6 +52,17 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
         status: "pending",
         responseCapability: { type: "message" },
       },
+      {
+        id: RuntimeRequestId.make("request_background_script"),
+        nodeId: NodeId.make("node_background_script_card"),
+        kind: "mcp-elicitation",
+        status: "pending",
+        responseCapability: {
+          type: "live",
+          providerSessionId: "hub-exec:exec_1",
+          supportsFeedback: false,
+        },
+      },
     ],
     providerSessions: [],
     providerThreads: [],
@@ -59,6 +70,31 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
     nodes: [],
     turnItems: [],
   } as unknown as OrchestrationV2ThreadProjection;
+  // A background script's card hangs in a completed run, outside the runs recovery walks.
+  const scriptCard = {
+    nodes: [
+      {
+        id: NodeId.make("node_background_script_card"),
+        runId: RunId.make("run_completed"),
+        kind: "approval_request",
+        status: "waiting",
+        runtimeRequestId: RuntimeRequestId.make("request_background_script"),
+        completedAt: null,
+      },
+    ],
+    turnItems: [
+      {
+        id: TurnItemId.make("turn-item_background_script_card"),
+        threadId,
+        runId: RunId.make("run_completed"),
+        nodeId: NodeId.make("node_background_script_card"),
+        type: "approval_request",
+        status: "waiting",
+        requestId: RuntimeRequestId.make("request_background_script"),
+        completedAt: null,
+      },
+    ],
+  };
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -66,6 +102,8 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+          getThreadRecords: () =>
+            Effect.succeed({ thread: projection.thread, ...scriptCard } as never),
         }),
         Layer.mock(EventSink.EventSinkV2)({ commitCommand: committed }),
         IdAllocator.layer,
@@ -92,6 +130,18 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
       [
         ["request_orphaned", "expired", "not_resumable"],
         ["request_orphaned_question", "expired", "not_resumable"],
+        ["request_background_script", "expired", "not_resumable"],
+      ],
+    );
+    assert.deepEqual(
+      command.events.flatMap((event) =>
+        event.type === "node.updated" || event.type === "turn-item.updated"
+          ? [[event.type, event.payload.id, event.payload.status]]
+          : [],
+      ),
+      [
+        ["node.updated", "node_background_script_card", "cancelled"],
+        ["turn-item.updated", "turn-item_background_script_card", "cancelled"],
       ],
     );
   }).pipe(Effect.provide(layer));

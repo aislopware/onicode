@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import {
   EnvironmentId,
@@ -23,6 +24,7 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellJson,
@@ -33,6 +35,7 @@ import {
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 import { OniError } from "./codeMode.ts";
+import { ProviderMcpServer } from "./providerSession.ts";
 import { WsRpcGroup } from "./rpc.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -52,6 +55,14 @@ const encodeOrchestrationV2ProviderThreadJson = Schema.encodeSync(
 const decodeOrchestrationV2ProviderThread = Schema.decodeUnknownSync(OrchestrationV2ProviderThread);
 const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
+);
+const decodeRuntimeRequestJson = Schema.decodeSync(
+  Schema.toCodecJson(OrchestrationV2RuntimeRequest),
+);
+const decodeMcpServer = Schema.decodeUnknownSync(ProviderMcpServer);
+// What a client from before code mode reads a server row with.
+const decodeMcpServerBeforeCodeMode = Schema.decodeUnknownSync(
+  ProviderMcpServer.mapFields(Struct.omit(["usedThroughCodeMode", "allowedInThread"])),
 );
 
 describe("orchestration V2 contracts", () => {
@@ -481,6 +492,72 @@ describe("orchestration V2 contracts", () => {
     expect(runtimeThread.pendingBackgroundTasks).toEqual([]);
     expect(runtimeThread.contextUsage).toBeNull();
     expect(runtimeThread.nativeMetadata).toBeNull();
+  });
+
+  it("sends code mode's cards and server rows in shapes older clients already decode", () => {
+    // A background script's upstream input card answers through `hub-exec:`, a plain session id.
+    const request = decodeRuntimeRequestJson({
+      id: "request-1",
+      nodeId: "node-1",
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "mcp-elicitation",
+      status: "pending",
+      responseCapability: {
+        type: "live",
+        providerSessionId: "hub-exec:exec_1",
+        supportsFeedback: false,
+      },
+      createdAt: "2026-04-20T00:00:00.000Z",
+      resolvedAt: null,
+    });
+    expect(request.responseCapability).toMatchObject({ providerSessionId: "hub-exec:exec_1" });
+    // Its card is an approval card older clients already render.
+    const card = decodeOrchestrationV2TurnItemJson({
+      id: "item-1",
+      threadId: "thread-1",
+      runId: "run-1",
+      nodeId: "node-1",
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: "item-exec",
+      ordinal: 2,
+      status: "waiting",
+      title: null,
+      startedAt: "2026-04-20T00:00:00.000Z",
+      completedAt: null,
+      updatedAt: "2026-04-20T00:00:00.000Z",
+      type: "approval_request",
+      requestId: "request-1",
+      requestKind: "mcp-elicitation",
+      appName: "linear",
+      prompt: "linear/create_issue asks: Which team?",
+      options: [
+        { decision: "cancel", label: "Cancel" },
+        { decision: "decline", label: "Decline" },
+        { decision: "accept", label: "Approve" },
+      ],
+    });
+    expect(card.type === "approval_request" ? card.options?.map((o) => o.decision) : []).toEqual([
+      "cancel",
+      "decline",
+      "accept",
+    ]);
+    // A client from before code mode drops the two markers and keeps the rest of the row.
+    const row = {
+      name: "linear",
+      status: "connected",
+      tools: [{ name: "create_issue" }],
+      usedThroughCodeMode: true,
+      allowedInThread: true,
+    };
+    expect(decodeMcpServerBeforeCodeMode(row)).toEqual({
+      name: "linear",
+      status: "connected",
+      tools: [{ name: "create_issue" }],
+    });
+    expect(decodeMcpServer(row)).toEqual(row);
   });
 });
 

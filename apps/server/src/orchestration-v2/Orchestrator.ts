@@ -55,6 +55,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Run,
@@ -139,6 +140,7 @@ import {
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
+import { hubExecIdOf, hubExecSessionId } from "../codeMode/hubExecSession.ts";
 import {
   CommandPolicyV2,
   followUpOwnerRun,
@@ -844,6 +846,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "secret_request.record":
     case "link_request.record":
     case "handoff_request.record":
+    case "code_exec_request.record":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -12970,6 +12973,195 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /**
+   * Opens or closes the card for an upstream server's input request in a background script. The
+   * card hangs under the exec's item in the run that launched it, which has usually completed, so
+   * neither the run's state nor a provider session gates it.
+   */
+  const dispatchCodeExecRequestRecord = Effect.fn("orchestrationV2.dispatch.codeExecRequestRecord")(
+    function* (
+      command: Extract<
+        OrchestrationV2InternalCommand,
+        { readonly type: "code_exec_request.record" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const projection = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "turnItems", "nodes"], {
+          runIds: [command.runId],
+          turnItemRunIds: [command.runId],
+          turnItemTypes: ["dynamic_tool", "approval_request"],
+          nodeIds: [command.nodeId],
+        })
+        .pipe(mapDispatchError(command));
+      if (projection.thread.deletedAt !== null) return;
+      const run = projection.runs.find((candidate) => candidate.id === command.runId);
+      if (run === undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Run ${command.runId} was not found.`,
+        });
+      }
+      if (run.rootNodeId === null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Run ${command.runId} has no root node.`,
+        });
+      }
+      const rootNodeId = run.rootNodeId;
+      const request = yield* projectionStore
+        .getRuntimeRequest(command.threadId, command.requestId)
+        .pipe(mapDispatchError(command));
+      const existingItem = projection.turnItems.find((item) => item.id === command.turnItemId);
+      if (existingItem !== undefined && existingItem.type !== "approval_request") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Turn item ${command.turnItemId} is not an approval request.`,
+        });
+      }
+      const existingNode = projection.nodes.find((node) => node.id === command.nodeId);
+      const now = yield* DateTime.now;
+      const emitEvent = emit(events, command);
+      if (command.status === "pending") {
+        // A retried record finds its card already open.
+        if (request !== undefined) return;
+        const execItem = projection.turnItems.find(
+          (item) =>
+            item.type === "dynamic_tool" &&
+            item.nativeItemRef?.nativeId === `exec:${command.execId}`,
+        );
+        const node: OrchestrationV2ExecutionNode = {
+          id: command.nodeId,
+          threadId: command.threadId,
+          runId: command.runId,
+          parentNodeId: execItem?.nodeId ?? rootNodeId,
+          rootNodeId,
+          kind: "approval_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: command.requestId,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        };
+        const runtimeRequest: OrchestrationV2RuntimeRequest = {
+          id: command.requestId,
+          nodeId: command.nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "mcp-elicitation",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: hubExecSessionId(command.execId),
+            supportsFeedback: false,
+          },
+          createdAt: now,
+          resolvedAt: null,
+        };
+        yield* emitEvent({
+          type: "node.updated",
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId: command.nodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: node,
+        });
+        yield* emitEvent({
+          type: "runtime-request.updated",
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId: command.nodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: runtimeRequest,
+        });
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId: command.nodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: command.turnItemId,
+            threadId: command.threadId,
+            runId: command.runId,
+            nodeId: command.nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: execItem?.id ?? null,
+            ordinal: existingItem?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+            status: "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "approval_request",
+            requestId: command.requestId,
+            requestKind: "mcp-elicitation",
+            prompt: command.prompt,
+            appName: command.appName,
+            options: command.options,
+          },
+        });
+        return;
+      }
+      // An answer already resolved it through runtime-request.respond; nothing is left to close.
+      if (request === undefined || request.status !== "pending") return;
+      const closedStatus =
+        command.status === "resolved" &&
+        command.decision !== "decline" &&
+        command.decision !== "cancel"
+          ? ("completed" as const)
+          : ("cancelled" as const);
+      yield* emitEvent({
+        type: "runtime-request.updated",
+        threadId: command.threadId,
+        runId: command.runId,
+        nodeId: request.nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...request,
+          status: command.status,
+          resolvedAt: now,
+          ...(command.decision === undefined ? {} : { decision: command.decision }),
+        },
+      });
+      if (existingNode !== undefined) {
+        yield* emitEvent({
+          type: "node.updated",
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId: existingNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...existingNode, status: closedStatus, completedAt: now },
+        });
+      }
+      if (existingItem !== undefined) {
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId: command.nodeId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...existingItem, status: closedStatus, completedAt: now, updatedAt: now },
+        });
+      }
+    },
+  );
+
   /** Records or updates the card for a move an agent asked the user to make. */
   const dispatchHandoffRequestRecord = Effect.fn("orchestrationV2.dispatch.handoffRequestRecord")(
     function* (
@@ -13373,7 +13565,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const providerSession = context.session;
-      if (providerSessionId !== null && providerSession === undefined) {
+      // A background script's card answers through HubApprovalRegistry, never a provider session.
+      if (
+        providerSessionId !== null &&
+        providerSession === undefined &&
+        hubExecIdOf(providerSessionId) === undefined
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -18823,6 +19020,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
         break;
+      case "code_exec_request.record":
+        yield* dispatchCodeExecRequestRecord(command, events);
+        break;
       default:
         return yield* dispatchUnsupported(command);
     }
@@ -18987,6 +19187,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.start" ||
           command.type === "thread.stop" ||
           command.type === "subagent.stop" ||
+          // A retried open, or a script's close after the user already answered its card.
+          command.type === "code_exec_request.record" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

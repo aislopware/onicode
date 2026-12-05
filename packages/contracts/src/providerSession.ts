@@ -78,6 +78,10 @@ export const ProviderMcpServer = Schema.Struct({
   ),
   /** Onicode left this server of yours out of the session: these environment variables aren't set. */
   missingVariables: Schema.optional(Schema.Array(Schema.String)),
+  /** Scripts reach it through Onicode's code mode instead of the agent's own config. */
+  usedThroughCodeMode: Schema.optional(Schema.Literal(true)),
+  /** The user allowed scripts to call it in this thread without asking; `revoke-thread-allow` undoes it. */
+  allowedInThread: Schema.optional(Schema.Literal(true)),
 });
 export type ProviderMcpServer = typeof ProviderMcpServer.Type;
 
@@ -92,6 +96,8 @@ export const ProviderMcpServerAction = Schema.Literals([
   "disable",
   "authenticate",
   "clear-auth",
+  /** Only for a server marked `allowedInThread`, which only a server with code mode sends. */
+  "revoke-thread-allow",
 ]);
 export type ProviderMcpServerAction = typeof ProviderMcpServerAction.Type;
 
