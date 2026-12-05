@@ -6836,3 +6836,4 @@ a36b40bdb0	take	Rewrite prefix to oni-acp-can-resume- in AcpAdapterV2.test.ts; c
 2ff0f069b9	take	fix(web): removing an environment clears queued-message edit drafts (#49107)
 7df5c0fcf7	take	Preserve useGT import and onicode/no-unreasoned-state-sync in ThreadRouteView.tsx
 0398b7119d	take	Keep Sidebar.tsx, SidebarThreadRow.tsx, and Sidebar.drag.browser.test.tsx untouched (Onicode already wires ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); port regression test in Sidebar.search.browser.test.tsx without primaryAuth
+4aafcdd220	take	Preserve Effect.flatMap(settle) in ProjectEnrichmentService.ts and clearIdleCaches in PortScanner.ts while applying withoutParentSpan
