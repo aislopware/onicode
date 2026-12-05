@@ -88,4 +88,12 @@ export default Effect.gen(function* () {
       copied_at TEXT NOT NULL
     )
   `;
+  // The last commit order handed out: rollback and clear delete rows, but a base taken before
+  // them must still see every later commit as newer.
+  yield* sql`
+    CREATE TABLE code_mode_commit_seqs (
+      thread_id TEXT PRIMARY KEY,
+      commit_seq INTEGER NOT NULL
+    )
+  `;
 });

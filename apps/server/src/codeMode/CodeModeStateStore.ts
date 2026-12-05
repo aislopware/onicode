@@ -31,7 +31,7 @@ import {
 } from "./codeModeVmLimits.ts";
 import type { NpmPackage } from "./npm/NpmModuleResolver.ts";
 
-export const STATE_THREAD_BLOB_BYTES = 256 * 1024 * 1024;
+const STATE_THREAD_BLOB_BYTES = 256 * 1024 * 1024;
 
 /** One value the worker captured, its bytes in `ValueCodec`'s encoding. */
 export interface CapturedValue {
@@ -250,7 +250,7 @@ interface PlannedValue extends CapturedValue {
  * run's raw budget and history's own cap; the rest keep their preview. A final equal to what the
  * exec hydrated under that name is not written again. Last capture of a name wins.
  */
-export const planCapture = (
+const planCapture = (
   values: ReadonlyArray<CapturedValue>,
   hydrated: Readonly<Record<string, string>>,
   limits: { readonly runBytes: number; readonly historyBytes: number } = {
@@ -531,12 +531,25 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
   const latestCommitSeq = (threadId: ThreadId) =>
     sql<{ readonly seq: number | null }>`
       SELECT MAX(seq) AS seq FROM (
-        SELECT MAX(commit_seq) AS seq FROM code_mode_values WHERE thread_id = ${threadId}
+        SELECT commit_seq AS seq FROM code_mode_commit_seqs WHERE thread_id = ${threadId}
+        UNION ALL SELECT MAX(commit_seq) FROM code_mode_values WHERE thread_id = ${threadId}
         UNION ALL SELECT MAX(commit_seq) FROM code_mode_decls WHERE thread_id = ${threadId}
         UNION ALL SELECT MAX(commit_seq) FROM code_mode_calls WHERE thread_id = ${threadId}
         UNION ALL SELECT MAX(commit_seq) FROM code_mode_packages WHERE thread_id = ${threadId}
       )
     `.pipe(Effect.map(([row]) => row?.seq ?? 0));
+
+  /** The next commit order, recorded so it is never handed out again. Run inside the write. */
+  const nextCommitSeq = (threadId: ThreadId) =>
+    latestCommitSeq(threadId).pipe(
+      Effect.map((latest) => latest + 1),
+      Effect.tap(
+        (next) => sql`
+          INSERT INTO code_mode_commit_seqs (thread_id, commit_seq) VALUES (${threadId}, ${next})
+          ON CONFLICT (thread_id) DO UPDATE SET commit_seq = excluded.commit_seq
+        `,
+      ),
+    );
 
   const execCommitSeq = (threadId: ThreadId, execId: ExecId) =>
     sql<{ readonly seq: number | null }>`
@@ -943,7 +956,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
       const conflicts = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const commitSeq = (yield* latestCommitSeq(input.threadId)) + 1;
+          const commitSeq = yield* nextCommitSeq(input.threadId);
           const names = finals.map((value) => value.name);
           const moved =
             names.length === 0
@@ -1210,7 +1223,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       const usedAt = yield* Clock.currentTimeMillis;
       yield* sql.withTransaction(
         Effect.gen(function* () {
-          const commitSeq = (yield* latestCommitSeq(input.threadId)) + 1;
+          const commitSeq = yield* nextCommitSeq(input.threadId);
           const [lowest] = yield* sql<{ readonly seq: number | null }>`
             SELECT MIN(seq) AS seq FROM code_mode_values
             WHERE thread_id = ${input.threadId} AND exec_id = ${input.execId}
@@ -1419,7 +1432,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 });
 
 /** The store, plus a follower that copies a run fork's state as soon as the fork exists. */
-export const layerWith = (limits?: StateLimits) =>
+const layerWith = (limits?: StateLimits) =>
   Layer.effect(
     CodeModeStateStore,
     Effect.gen(function* () {

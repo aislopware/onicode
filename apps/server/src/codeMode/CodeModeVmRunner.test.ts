@@ -133,6 +133,29 @@ describe.each(runners)("CodeModeVmRunner state mode (%s)", (name, layer) => {
       });
     }).pipe(provide));
 
+  test("a redeclared saved name and two aliases of one object are saved as the script left them", () =>
+    Effect.gen(function* () {
+      const out = built(
+        "let err;\nconst a = { n: 1 };\nconst b = a;\nb.n = 2;\n[typeof err, a === b]",
+        { err: "old" },
+      );
+      const { exit, captures } = yield* runBuilt(out, { hydrated: { err: "old" } });
+      assert.deepEqual(Exit.isSuccess(exit) ? exit.value.value : exit, ["undefined", true]);
+      const values = captures[0]?.values ?? [];
+      assert.deepEqual(
+        values.map((value) => [value.name, value.kind, value.type]),
+        [
+          ["err", "final", "undefined"],
+          ["a", "final", "object"],
+          ["b", "final", "object"],
+        ],
+      );
+      assert.deepEqual(
+        values.slice(1).map((value) => JSON.parse(decoder.decode(value.bytes))),
+        [{ n: 2 }, { n: 2 }],
+      );
+    }).pipe(provide));
+
   test("captures before a throw and maps its position to the user's line", () =>
     Effect.gen(function* () {
       const out = built("let done = 1;\ndone = 2;\nthrow new Error('boom');");

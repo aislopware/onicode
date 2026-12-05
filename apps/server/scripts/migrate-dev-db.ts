@@ -233,6 +233,7 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "code_mode_calls",
   "code_mode_packages",
   "code_mode_forks",
+  "code_mode_commit_seqs",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
