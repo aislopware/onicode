@@ -6910,3 +6910,4 @@ eeb9fe2e81	take	adapted: preserved selectedIssueHost, issueSurfaceTargetFromSear
 0d03fc48fb	take	adapted: kept Onicode multi-subscriber serverConfigSubscribers/publishServerConfig in apps/web/test/fakeEnvironment.ts
 06237b2ab1	skip	Both GuestPage.tsx and GuestPage.browser.test.tsx are removed-surface guest sharing files absent in Onicode
 a9cd824069	take	fix(server): preview_open and preview_status say why a tab is not visible (#49230)
+fcad47a7ae	take	adapted: preserved USAGE_SCAN_CACHE_VERSION=19 (makeScanCacheWriter(transcriptFormats), mx/malformed readers), Onicode tags/ONICODE_HOST_ID, and derived.marked + sameSet in apps/web/src/state/usage.ts
