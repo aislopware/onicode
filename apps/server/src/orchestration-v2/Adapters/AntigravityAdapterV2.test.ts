@@ -6781,7 +6781,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         "default",
       ]);
       assert.deepEqual(
-        yield* modesSetFor("auto_edit", {
+        yield* modesSetFor("accept-edits", {
           runtimeMode: "approval-required",
           maxRuntimeMode: "auto-accept-edits",
         }),
@@ -6789,7 +6789,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       );
       // A narrower mode is still the user's to pick.
       assert.deepEqual(yield* modesSetFor("default", { runtimeMode: "auto-accept-edits" }), [
-        "auto_edit",
+        "accept-edits",
         "default",
       ]);
     }),

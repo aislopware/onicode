@@ -3,8 +3,10 @@ import {
   type AntigravityAuthMethod,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ProviderInteractionMode,
   type ProviderSendTurnInput,
   type RuntimeMode,
+  type ThreadId,
 } from "@onicode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -28,8 +30,11 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
+  acpCanonicalPathForContainment,
+  acpPathIsWithinRoot,
   acpPermissionDisposition,
   unknownRecord,
+  type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@onicode/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
@@ -193,12 +198,12 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });
 
-export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
+function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
   switch (runtimeMode) {
     case "full-access":
       return "yolo";
     case "auto-accept-edits":
-      return "auto_edit";
+      return "accept-edits";
     case "auto":
       return "auto";
     case "approval-required":
@@ -206,21 +211,25 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
   }
 }
 
+/** Plan is agy's own mode; Onicode also refuses Plan's writes itself. */
+export function antigravitySessionModeForPolicy(policy: {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}): string {
+  return policy.interactionMode === "plan" ? "plan" : antigravityPermissionMode(policy.runtimeMode);
+}
+
 /**
- * The agy CLI rejects `yolo` and `auto_edit`, and sessions without native Auto reject `auto`.
- * Those stay in `default`, where it asks before acting and Onicode answers from the live runtime
+ * agy rejects `yolo` and any mode its session does not offer (`auto` without native Auto). Those
+ * stay in `default`, where it asks before acting and Onicode answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
 export function antigravitySessionMode(
   modeId: string,
   modeState: AcpSessionModeState | undefined,
 ): string {
-  if (modeId === "auto") {
-    return modeState?.availableModes.some((mode) => mode.id === "auto") === true
-      ? "auto"
-      : "default";
-  }
-  return modeId === "yolo" || modeId === "auto_edit" ? "default" : modeId;
+  if (modeId === "yolo") return "default";
+  return modeState?.availableModes.some((mode) => mode.id === modeId) === true ? modeId : "default";
 }
 
 // Only calls that name Onicode's server: before agy 1.5.8 "Running <tool>" names no server, so another
@@ -294,10 +303,60 @@ function antigravityOniMcpTool(
   return antigravityOniMcpCall(request)?.tool;
 }
 
+/** Code mode's per-thread directories under the state dir; one thread never reads another's. */
+const CODE_MODE_THREAD_DIRS = ["code-mode-spills", "code-mode-media"] as const;
+
+/** Where an agy read request may reach without asking, and whose code-mode files are its own. */
+export interface AntigravityReadScope {
+  readonly threadId: ThreadId;
+  readonly readRoots: ReadonlyArray<string>;
+  readonly stateDir: string;
+}
+
+/** Every path a read request names: its locations and agy's `rawInput.Path`, canonical. */
+function antigravityReadPaths(request: EffectAcpSchema.RequestPermissionRequest) {
+  const named = [
+    ...(request.toolCall.locations ?? []).map((location) => location.path),
+    unknownRecord(request.toolCall.rawInput)?.Path,
+  ].filter((path): path is string => typeof path === "string" && path.length > 0);
+  return named.map((path) => acpCanonicalPathForContainment(path));
+}
+
+function antigravityReadDisposition(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  scope: AntigravityReadScope,
+): AcpPermissionDisposition | undefined {
+  const paths = antigravityReadPaths(request);
+  if (paths.length === 0) return undefined;
+  // Canonicalizing also normalizes the separators these joins use.
+  const canonical = (paths: ReadonlyArray<string>) =>
+    paths.map((path) => acpCanonicalPathForContainment(path)).filter((path) => path !== undefined);
+  const codeModeDirs = CODE_MODE_THREAD_DIRS.map((dir) => `${scope.stateDir}/${dir}`);
+  const anyThreads = canonical(codeModeDirs);
+  const ownThread = canonical(codeModeDirs.map((dir) => `${dir}/${scope.threadId}`));
+  const anotherThreads = (path: string) =>
+    anyThreads.some((dir) => acpPathIsWithinRoot(path, dir)) &&
+    !ownThread.some((dir) => acpPathIsWithinRoot(path, dir));
+  if (paths.some((path) => path !== undefined && anotherThreads(path))) return "deny";
+  const roots = canonical(scope.readRoots);
+  return paths.every(
+    (path) => path !== undefined && roots.some((root) => acpPathIsWithinRoot(path, root)),
+  )
+    ? "allow"
+    : undefined;
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
-) {
+  readScope?: AntigravityReadScope,
+): AcpPermissionDisposition {
+  // In Auto agy reads without asking, so the client file system's roots are the real boundary.
+  const read =
+    readScope !== undefined && request.toolCall.kind === "read"
+      ? antigravityReadDisposition(request, readScope)
+      : undefined;
+  if (read !== undefined) return read;
   const oniTool = antigravityOniMcpTool(request);
   // Read-only sandboxes such as Plan mode still run Onicode's read-only tools, as Claude does, and
   // tool_search, which deferred ones need to be found.
@@ -327,7 +386,7 @@ export function antigravityRuntimeModeForSessionMode(modeId: string): RuntimeMod
   switch (modeId) {
     case "yolo":
       return "full-access";
-    case "auto_edit":
+    case "accept-edits":
       return "auto-accept-edits";
     case "auto":
       return "auto";

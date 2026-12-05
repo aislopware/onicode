@@ -41,7 +41,7 @@ import {
   antigravityOniMcpCall,
   antigravityModelOptions,
   antigravityPermissionDisposition,
-  antigravityPermissionMode,
+  antigravitySessionModeForPolicy,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
@@ -284,10 +284,7 @@ export function makeAntigravityAcpAdapterFlavor(
       activeModels.set(target, modelId);
     }
   };
-  const antigravityClientFileRoots = (
-    cwd: string | null,
-    extraRoots: ReadonlyArray<string> = [],
-  ) => [
+  const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
     options.host.paths.attachmentsDir,
@@ -633,7 +630,7 @@ export function makeAntigravityAcpAdapterFlavor(
       recordActiveModel(runtime, resolved);
       return resolved;
     }),
-    sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
+    sessionModeForPolicy: antigravitySessionModeForPolicy,
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
       readTextFile: (request, cwd, extraRoots) =>
@@ -655,7 +652,12 @@ export function makeAntigravityAcpAdapterFlavor(
           ? "permission_error"
           : acpDefaultPromptFailureClass(cause),
       }),
-    permissionDisposition: antigravityPermissionDisposition,
+    permissionDisposition: (policy, request, { threadId }) =>
+      antigravityPermissionDisposition(policy, request, {
+        threadId,
+        readRoots: antigravityClientFileRoots(policy.cwd, policy.workspace?.extraRoots ?? []),
+        stateDir: options.host.paths.stateDir,
+      }),
     approvalOptions: antigravityApprovalOptions,
     ...(pushHookServices === undefined
       ? {}

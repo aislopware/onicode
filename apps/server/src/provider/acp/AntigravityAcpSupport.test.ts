@@ -4,6 +4,7 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
+  ThreadId,
 } from "@onicode/contracts";
 import { IMAGE_SIGNATURE_BYTES } from "@onicode/shared/image";
 import * as Deferred from "effect/Deferred";
@@ -24,8 +25,10 @@ import {
   antigravityPermissionDisposition,
   antigravityServesOnicode,
   antigravityServesPluginMcp,
+  antigravityRuntimeModeForSessionMode,
   antigravitySessionMeta,
   antigravitySessionMode,
+  antigravitySessionModeForPolicy,
   buildAntigravityPrompt,
   waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
@@ -151,6 +154,44 @@ describe("antigravityAcpRuntimeProcessOwnership", () => {
   );
 });
 
+describe("Antigravity modes", () => {
+  it.each([
+    ["approval-required", "default", "default"],
+    ["auto-accept-edits", "default", "accept-edits"],
+    ["auto", "default", "auto"],
+    ["full-access", "default", "yolo"],
+    ["auto-accept-edits", "plan", "plan"],
+  ] as const)("a %s %s thread asks agy for %s", (runtimeMode, interactionMode, mode) => {
+    expect(antigravitySessionModeForPolicy({ runtimeMode, interactionMode })).toBe(mode);
+  });
+
+  // agy 1.5.25 without native Auto.
+  const modeState = {
+    currentModeId: "default",
+    availableModes: ["default", "accept-edits", "plan"].map((id) => ({ id, name: id })),
+  };
+  it.each([
+    ["accept-edits", "accept-edits"],
+    ["plan", "plan"],
+    ["default", "default"],
+    ["auto", "default"],
+    ["yolo", "default"],
+    ["auto_edit", "default"],
+  ])("sets %s as %s", (requested, applied) => {
+    expect(antigravitySessionMode(requested, modeState)).toBe(applied);
+  });
+
+  it.each([
+    ["accept-edits", "auto-accept-edits"],
+    ["default", "approval-required"],
+    ["auto", "auto"],
+    ["yolo", "full-access"],
+    ["plan", undefined],
+  ] as const)("%s grants %s", (modeId, runtimeMode) => {
+    expect(antigravityRuntimeModeForSessionMode(modeId)).toBe(runtimeMode);
+  });
+});
+
 describe("Antigravity Auto", () => {
   it.each([
     { offered: ["default", "accept-edits", "auto", "plan"], expected: "auto" },
@@ -173,6 +214,83 @@ describe("Antigravity Auto", () => {
       "ask",
     );
   });
+
+  it.effect(
+    "allows reads under the read roots however the path is spelled, never another thread's spill",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fileSystem.makeTempDirectoryScoped();
+        const readRoot = path.join(stateDir, "antigravity-acp", "mcp", "onicode_onicode");
+        yield* fileSystem.makeDirectory(readRoot, { recursive: true });
+        const scope = {
+          threadId: ThreadId.make("thread-own"),
+          // On macOS the temp dir is under /var, a link to /private/var; spell the root the other way.
+          readRoots: [yield* fileSystem.realPath(readRoot)],
+          stateDir,
+        };
+        const read = (paths: ReadonlyArray<string>, rawPath?: string) =>
+          ({
+            sessionId: "session-1",
+            toolCall: {
+              toolCallId: "call-1",
+              title: "Read",
+              kind: "read",
+              locations: paths.map((location) => ({ path: location })),
+              ...(rawPath === undefined ? {} : { rawInput: { Path: rawPath } }),
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          }) satisfies EffectAcpSchema.RequestPermissionRequest;
+        const policy = { runtimeMode: "auto", cwd: null } as const;
+
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([path.join(readRoot, "delegate_task.json")]),
+            scope,
+          ),
+        ).toBe("allow");
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([], path.join(readRoot, "task_status.json")),
+            scope,
+          ),
+        ).toBe("allow");
+        // One path outside the roots leaves it to the user, as before.
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([path.join(readRoot, "a.json"), path.join(stateDir, "elsewhere.txt")]),
+            scope,
+          ),
+        ).toBe("ask");
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([path.join(stateDir, "code-mode-spills", "thread-other", "result.jsonl")]),
+            scope,
+          ),
+        ).toBe("deny");
+        expect(
+          antigravityPermissionDisposition(
+            { runtimeMode: "full-access", cwd: null },
+            read([path.join(stateDir, "code-mode-media", "thread-other", "image.png")]),
+            scope,
+          ),
+        ).toBe("deny");
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([path.join(stateDir, "code-mode-spills", "thread-own", "result.jsonl")]),
+            scope,
+          ),
+        ).toBe("ask");
+        // A read naming no path keeps today's answer.
+        expect(antigravityPermissionDisposition(policy, read([]), scope)).toBe("ask");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.each([{ type: "readOnly" }, { type: "workspaceWrite", writableRoots: [] }])(
     "keeps the $type sandbox's denials in Auto",
