@@ -80,7 +80,7 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
-const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
+export const layerRuntimePolicy = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(ProjectStore.layer),
 );
@@ -201,7 +201,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
-      layerRuntimePolicyProvided,
+      layerRuntimePolicy,
       TurnItemPositionStore.layer,
       layerThreadWorktreeRestoreProvided,
     ),
@@ -231,7 +231,7 @@ const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.p
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
       ThreadCommandExecutor.layer,
-      layerRuntimePolicyProvided,
+      layerRuntimePolicy,
     ),
   ),
 );
@@ -266,7 +266,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       // Reuse the continuation worker's layer reference so memoization shares one request queue.
       ProviderContinuationRequests.layer,
       layerProviderEventIngestorProvided,
-      layerRuntimePolicyProvided,
+      layerRuntimePolicy,
       layerProviderSessionManagerProvided,
       layerProviderSwitchServiceProvided,
       layerRunExecutionServiceProvided,

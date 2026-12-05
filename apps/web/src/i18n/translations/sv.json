@@ -1247,6 +1247,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde ", ["count"], " skript"],
+        "other": ["Körde ", ["count"], " skript"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte köra ", ["count"], " skript"],
+        "other": ["Försökte köra ", ["count"], " skript"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -18668,7 +18688,20 @@
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " av ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " på"
+  ],
   "f9f538bd9cc68303": "Välj vad sidofältets trådkort visar och var.",
   "333f3ccf5decfe2b": "Återställ sidofältets trådrader till standard",
   "5493cf82a84deb83": [["item"], " borttagen."],
@@ -19854,18 +19887,6 @@
   "fa7d4ad3c25e571f": "Välj vad kortet med tråddetaljer visar. På kortet högerklickar du för den här listan eller drar ett objekt för att flytta det.",
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
   "6376ba05eace0f70": ["Tråddetaljer: ", ["enabled"], " av ", ["total"], " på"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " av ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " på"
-  ],
   "101fae6e491fcc9e": "Läggs till i prompten för nya och omgenererade trådtitlar.",
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
@@ -21979,6 +22000,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

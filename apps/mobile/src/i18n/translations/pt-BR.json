@@ -1249,6 +1249,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Executou ", ["count"], " script"],
+        "other": ["Executou ", ["count"], " scripts"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou executar ", ["count"], " script"],
+        "other": ["Tentou executar ", ["count"], " scripts"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",

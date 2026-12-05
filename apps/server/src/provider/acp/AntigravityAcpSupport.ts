@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderInteractionMode,
   type ProviderSendTurnInput,
+  RUN_CODE_TOOL_NAME,
   type RuntimeMode,
   type ThreadId,
 } from "@onicode/contracts";
@@ -254,7 +255,11 @@ function antigravityOniTool(
   if (ONICODE_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return tool;
   if (tool !== TOOL_CALL) return undefined;
   const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
-  return target !== TOOL_CALL && target !== TOOL_SEARCH && ONICODE_MCP_TOOL_NAMES.has(target)
+  // run_code is never a tool_call target: agy's `auto` would allow it as an Onicode call unasked.
+  return target !== TOOL_CALL &&
+    target !== TOOL_SEARCH &&
+    target !== RUN_CODE_TOOL_NAME &&
+    ONICODE_MCP_TOOL_NAMES.has(target)
     ? target
     : undefined;
 }

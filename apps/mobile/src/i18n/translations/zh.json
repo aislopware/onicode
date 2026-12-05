@@ -1080,6 +1080,24 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已运行 ", ["count"], " 个脚本"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试运行 ", ["count"], " 个脚本"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",

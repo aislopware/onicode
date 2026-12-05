@@ -1104,6 +1104,24 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스크립트 ", ["count"], "개를 실행함"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스크립트 ", ["count"], "개 실행 시도함"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",

@@ -1257,6 +1257,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skript ausgeführt"],
+        "other": [["count"], " Skripte ausgeführt"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skript auszuführen"],
+        "other": ["Versucht, ", ["count"], " Skripte auszuführen"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",

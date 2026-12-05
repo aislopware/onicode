@@ -26,6 +26,8 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   OrchestrationV2LinkedSender,
+  RUN_CODE_TOOL_NAME,
+  RunCodeInput,
   type ThreadId,
 } from "@onicode/contracts";
 
@@ -33,6 +35,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
+import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as ServerConfig from "../config.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1413,6 +1417,73 @@ const layerToolExposure = Layer.effect(
   }),
 );
 
+const decodeRunCodeInput = Schema.decodeUnknownEffect(RunCodeInput);
+
+/**
+ * Registered with `addTool`, not as a toolkit: `registerToolkit` sets `structuredContent` on every
+ * success and cannot mix text and image blocks, and code mode needs neither to change.
+ */
+const registerRunCode = Effect.fn("McpHttpServer.registerRunCode")(function* () {
+  const server = yield* McpServer.McpServer;
+  const codeMode = yield* CodeModeService.CodeModeService;
+  const { index } = yield* CodeModeDocs.CodeModeDocs.use((docs) => docs.ensure());
+  yield* server.addTool({
+    tool: new McpSchema.Tool({
+      name: RUN_CODE_TOOL_NAME,
+      description: index,
+      inputSchema: Tool.getJsonSchemaFromSchema(RunCodeInput),
+      annotations: { readOnlyHint: false, openWorldHint: false },
+      _meta: {
+        "anthropic/alwaysLoad": true,
+        "antigravity/alwaysLoad": true,
+        "anthropic/maxResultSizeChars": 65_536,
+      },
+    }),
+    annotations: Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutCodeMode),
+    handle: (payload) =>
+      Effect.withFiber((fiber) => {
+        const scope = Context.getOrUndefined(
+          fiber.context,
+          McpInvocationContext.McpInvocationContext,
+        );
+        if (scope?.thread === undefined) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({ message: "run_code needs an Onicode thread session." }),
+          );
+        }
+        const threadScope: McpInvocationContext.McpThreadInvocationScope = {
+          ...scope,
+          thread: scope.thread,
+        };
+        // A stateful session's request context holds the `initialize` _meta; the call's own is
+        // on McpServerClient. A stateless request has no client, and its context holds the call's.
+        const client = Context.getOrUndefined(fiber.context, McpSchema.McpServerClient);
+        const metadata =
+          client !== undefined
+            ? client.requestMetadata
+            : Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext)?.requestMetadata;
+        const toolUseId = (metadata as Readonly<Record<string, unknown>> | undefined)?.[
+          "claudecode/toolUseId"
+        ];
+        return decodeRunCodeInput(payload).pipe(
+          Effect.mapError(
+            (error) => new McpSchema.InvalidParams({ message: `run_code: ${error.message}` }),
+          ),
+          Effect.flatMap((input) =>
+            codeMode.run(input, threadScope, {
+              toolUseId: typeof toolUseId === "string" ? toolUseId : undefined,
+            }),
+          ),
+        );
+      }),
+  });
+});
+
+/** Beside `layerTools`: the code-mode services it needs are built only for the server. */
+export const layerRunCode = Layer.effectDiscard(
+  withToolResultCapture(withToolSpans(withClientInput(registerRunCode()))),
+);
+
 const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
@@ -1466,7 +1537,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
-        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
+        if (
+          name === McpToolExposure.TOOL_CALL ||
+          name === McpToolExposure.TOOL_SEARCH ||
+          name === RUN_CODE_TOOL_NAME
+        ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
           );
@@ -1690,5 +1765,5 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerRunCode),
 );

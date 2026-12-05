@@ -141,6 +141,8 @@ export const CodeModeCard = Schema.Struct({
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
 
+export const RUN_CODE_TOOL_NAME = "run_code";
+
 /** Flat, so Gemini accepts the schema. */
 export const RunCodeInput = Schema.Struct({
   code: Schema.String,

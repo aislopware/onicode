@@ -67,6 +67,8 @@ import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
+import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -2851,6 +2853,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       );
       const blockedMeta = yield* proxying.call("tool_call", { name: "tool_call", arguments: {} });
       expect(blockedMeta.error?.message).toContain("Cannot invoke 'tool_call'");
+      // run_code through tool_call would skip the code-mode card on agy's `auto` (canon 14).
+      const blockedRunCode = yield* proxying.call("tool_call", {
+        name: "run_code",
+        arguments: { code: "return 1;" },
+      });
+      expect(blockedRunCode.error?.message).toContain("Cannot invoke 'run_code'");
       const blockedDisabled = yield* proxying.call("tool_call", {
         name: "disabled_secret",
         arguments: {},
@@ -2865,4 +2873,175 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* other.listed).toEqual(everything);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "run_code: listed only with code-mode, takes the call's own toolUseId, never structured, stops on cancel",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scopeFor = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) => ({
+          environmentId,
+          requestNamespace: "provider-session",
+          thread: {
+            threadId,
+            providerSessionId: "provider-session",
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          },
+          client: undefined,
+          capabilities: new Set(capabilities),
+          issuedAt: 1,
+        });
+        const scopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
+          ["codeMode", scopeFor(["code-mode"])],
+          ["plain", scopeFor([])],
+        ]);
+        const seen: Array<string | undefined> = [];
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        const serverLayer = McpHttpServer.layerMcpTransport(McpHttpServer.layerRunCode).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(scopes.get(token)),
+            }),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(CodeModeDocs.CodeModeDocs)({
+                ensure: () => Effect.succeed({ dir: "/docs", index: "Run TypeScript." }),
+              }),
+              Layer.mock(CodeModeService.CodeModeService)({
+                run: (input, _scope, meta) =>
+                  Effect.gen(function* () {
+                    seen.push(meta.toolUseId);
+                    if (input.code === "hang") {
+                      yield* Deferred.succeed(started, undefined);
+                      return yield* Effect.never.pipe(
+                        Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                      );
+                    }
+                    return new McpSchema.CallToolResult({
+                      isError: false,
+                      content: [{ type: "text", text: '{"ok":true,"execId":"exec-1"}' }],
+                    });
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const post = (token: string, headers: Record<string, string>, body: object) =>
+          httpClient
+            .post("/mcp", {
+              headers: {
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${token}`,
+                ...headers,
+              },
+              body: HttpBody.text(JSON.stringify(body), "application/json"),
+            })
+            .pipe(Effect.flatMap((response) => response.text));
+        const initialize = (token: string) =>
+          httpClient
+            .post("/mcp", {
+              headers: {
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${token}`,
+              },
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.0"},"_meta":{"claudecode/toolUseId":"toolu_initialize"}}}`,
+                "application/json",
+              ),
+            })
+            .pipe(Effect.map((response) => response.headers["mcp-session-id"]!));
+        const stateful =
+          (token: string, sessionId: string) => (id: number, method: string, params: object) =>
+            post(
+              token,
+              { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" },
+              { jsonrpc: "2.0", id, method, params },
+            );
+        const sseResult = (text: string) => {
+          const line = text.split("\n").find((entry) => entry.startsWith("data: ")) ?? text;
+          return JSON.parse(line.replace(/^data: /, "")) as {
+            readonly result?: {
+              readonly tools?: ReadonlyArray<{ readonly name: string; readonly _meta?: unknown }>;
+              readonly structuredContent?: unknown;
+              readonly content?: ReadonlyArray<{ readonly text?: string }>;
+            };
+          };
+        };
+
+        const codeModeSession = yield* initialize("codeMode");
+        const codeMode = stateful("codeMode", codeModeSession);
+        const listed = sseResult(yield* codeMode(2, "tools/list", {})).result?.tools ?? [];
+        expect(listed.map((tool) => tool.name)).toEqual(["run_code"]);
+        expect(listed[0]?._meta).toEqual({
+          "anthropic/alwaysLoad": true,
+          "antigravity/alwaysLoad": true,
+          "anthropic/maxResultSizeChars": 65_536,
+        });
+        const plain = stateful("plain", yield* initialize("plain"));
+        expect(sseResult(yield* plain(2, "tools/list", {})).result?.tools).toEqual([]);
+
+        // Stateful: the call's own _meta, not the initialize one.
+        const result = sseResult(
+          yield* codeMode(3, "tools/call", {
+            name: "run_code",
+            arguments: { code: "return 1;" },
+            _meta: { "claudecode/toolUseId": "toolu_stateful" },
+          }),
+        ).result;
+        expect(result?.structuredContent).toBeUndefined();
+        expect(result?.content?.[0]?.text).toBe('{"ok":true,"execId":"exec-1"}');
+
+        // Stateless 2026-07-28: no client session, the request context holds the call's _meta.
+        yield* post(
+          "codeMode",
+          {
+            "mcp-method": "tools/call",
+            "mcp-name": "run_code",
+            "mcp-protocol-version": "2026-07-28",
+          },
+          {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: {
+              name: "run_code",
+              arguments: { code: "return 1;" },
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "2.1.0" },
+                "claudecode/toolUseId": "toolu_stateless",
+              },
+            },
+          },
+        );
+        expect(seen).toEqual(["toolu_stateful", "toolu_stateless"]);
+
+        // Claude's turn interrupt cancels the in-flight call, which interrupts the exec's join.
+        const hanging = yield* codeMode(5, "tools/call", {
+          name: "run_code",
+          arguments: { code: "hang" },
+        }).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(started);
+        yield* post(
+          "codeMode",
+          { "mcp-session-id": codeModeSession, "mcp-protocol-version": "2025-06-18" },
+          {
+            jsonrpc: "2.0",
+            method: "notifications/cancelled",
+            params: { requestId: 5, reason: "interrupted" },
+          },
+        );
+        yield* Deferred.await(interrupted);
+        yield* Fiber.interrupt(hanging);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

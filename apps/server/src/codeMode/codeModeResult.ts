@@ -33,8 +33,7 @@ export type ExecResult =
   | { readonly _tag: "Failed"; readonly error: OniError };
 
 export interface ResultInput {
-  /** Absent only when the call never reached a thread, so it has nothing to spill. */
-  readonly threadId: ThreadId | undefined;
+  readonly threadId: ThreadId;
   readonly execId: ExecId;
   readonly provider: CodeModeProvider;
   readonly result: ExecResult;
@@ -97,7 +96,7 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     const { value, logs } = input.result;
     const text = resultText(value, logs);
     const bytes = byteLength(text);
-    if (bytes <= maxBytes || input.threadId === undefined) {
+    if (bytes <= maxBytes) {
       envelope = {
         ok: true,
         execId: input.execId,

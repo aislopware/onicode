@@ -93,7 +93,6 @@ const make = Effect.gen(function* () {
     execId: ExecId,
   ) {
     const thread = scope.thread;
-    if (thread === undefined) return yield* off("run_code needs an Onicode thread.");
     if (!scope.capabilities.has("code-mode")) {
       return yield* off("Code mode is off for this session. Turn it on in Labs.");
     }
@@ -282,10 +281,7 @@ const make = Effect.gen(function* () {
   ) {
     const execId = ExecId.make(`exec-${NodeCrypto.randomUUID()}`);
     const executed = yield* execute(input, scope, meta, execId).pipe(Effect.result);
-    const instance =
-      scope.thread === undefined
-        ? undefined
-        : yield* registry.getInstance(scope.thread.providerInstanceId);
+    const instance = yield* registry.getInstance(scope.thread.providerInstanceId);
     const provider =
       executed._tag === "Success"
         ? executed.success.entry.provider
@@ -307,14 +303,14 @@ const make = Effect.gen(function* () {
     }
     const images = yield* media.finish(execId);
     const built = yield* buildRunCodeResult({
-      threadId: scope.thread?.threadId,
+      threadId: scope.thread.threadId,
       execId,
       provider,
       result,
       images,
       journal,
     }).pipe(Effect.provide(resultServices));
-    if (scope.thread !== undefined && built.images.length > 0) {
+    if (built.images.length > 0) {
       yield* sessions.recordRunCodeImages(
         scope.thread.threadId,
         provider === "claude" && meta.toolUseId !== undefined

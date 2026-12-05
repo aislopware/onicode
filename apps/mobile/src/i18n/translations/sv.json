@@ -1247,6 +1247,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde ", ["count"], " skript"],
+        "other": ["Körde ", ["count"], " skript"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte köra ", ["count"], " skript"],
+        "other": ["Försökte köra ", ["count"], " skript"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",

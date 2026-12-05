@@ -370,6 +370,13 @@ describe("Antigravity Auto", () => {
         request("Run mcp_onicode_tool_call?", { name: "tool_call", arguments: {} }),
         request("Run mcp_onicode_tool_call?", { name: "tool_search", arguments: {} }),
         request("Run mcp_onicode_tool_call?", { name: "unknown_tool", arguments: {} }),
+        // run_code through tool_call would skip the code-mode card in `auto`.
+        request("Run mcp_onicode_tool_call?", { name: "run_code", arguments: { code: "1" } }),
+        request("MCP Tool tool_call", {
+          ServerName: "onicode",
+          ToolName: "tool_call",
+          Arguments: { name: "run_code", arguments: { code: "1" } },
+        }),
         request("MCP Tool tool_call", {
           ServerName: "onicode",
           ToolName: "tool_call",

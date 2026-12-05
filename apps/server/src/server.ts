@@ -109,6 +109,14 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpBridgeReadiness from "./mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as CodeModeBoundary from "./codeMode/CodeModeBoundary.ts";
+import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
+import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
+import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
+import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
+import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
+import * as HubExecControl from "./codeMode/HubExecControl.ts";
+import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
@@ -867,6 +875,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
       CodeModeGrants.layer,
+      // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
+      CodeModeManifestAnalyser.layer,
+      CodeModeBoundary.layer,
       // Drivers wait on it and the /mcp auth middleware above hydration marks it.
       McpBridgeReadiness.layer,
       // Drivers read push targets and hooks below hydration; GitManager is built above it.
@@ -971,6 +982,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(CodeModeLayer.layerMcpSide),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
@@ -1347,6 +1359,15 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
           Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        ),
+      ),
+      // Below every reader: drivers, rollback and the model context all see one instance.
+      Layer.provideMerge(
+        Layer.mergeAll(
+          CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
+          HubExecControl.layer,
+          CodeModeWithdrawals.layer.pipe(Layer.provide(layerServerSettings)),
+          ClaudeRuleCache.layer,
         ),
       ),
       Layer.provide(layerActivation),

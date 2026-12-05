@@ -1509,6 +1509,30 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uruchomiono ", ["count"], " skrypt"],
+        "few": ["Uruchomiono ", ["count"], " skrypty"],
+        "many": ["Uruchomiono ", ["count"], " skryptów"],
+        "other": ["Uruchomiono ", ["count"], " skryptu"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano uruchomić ", ["count"], " skrypt"],
+        "few": ["Próbowano uruchomić ", ["count"], " skrypty"],
+        "many": ["Próbowano uruchomić ", ["count"], " skryptów"],
+        "other": ["Próbowano uruchomić ", ["count"], " skryptu"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",

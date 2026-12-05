@@ -17,10 +17,11 @@ import {
   mergeAcpChangedPaths,
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
-import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
-  ThreadTokenUsageSnapshot,
-  ToolLifecycleItemType,
+import {
+  type OrchestrationV2ProviderThreadNativeMetadata,
+  RUN_CODE_TOOL_NAME,
+  type ThreadTokenUsageSnapshot,
+  type ToolLifecycleItemType,
 } from "@onicode/contracts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1198,7 +1199,8 @@ function unwrapOniToolCallProxy(
   if (
     delegated.length === 0 ||
     delegated === ONICODE_MCP_TOOL_CALL_PROXY ||
-    delegated === "tool_search"
+    delegated === "tool_search" ||
+    delegated === RUN_CODE_TOOL_NAME
   ) {
     return identity;
   }
