@@ -168,6 +168,13 @@ const reachesShare = (path: Path.Path, target: string, root: string) =>
     ),
   );
 
+// Only a regular file is read: a FIFO with no writer would block the read forever.
+const readRegularFile = (fileSystem: FileSystem.FileSystem, filePath: string) =>
+  fileSystem.stat(filePath).pipe(
+    Effect.filterOrFail((info) => info.type === "File"),
+    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+  );
+
 // Built once per operation: the probes share the caller's file system and path services.
 const folderProbes = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -186,7 +193,7 @@ const folderProbes = Effect.gen(function* () {
       Effect.flatMap((reached) =>
         reached
           ? Effect.succeed("")
-          : fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => "")),
+          : readRegularFile(fileSystem, file).pipe(Effect.orElseSucceed(() => "")),
       ),
     );
 
@@ -268,10 +275,7 @@ const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFo
   const path = yield* Path.Path;
   const filePath = path.join(root, fileName);
   if (yield* reachesShare(path, filePath, root)) return null;
-  // Only a regular file is read: a FIFO with no writer would block the scan.
-  const document = yield* fileSystem.stat(filePath).pipe(
-    Effect.filterOrFail((info) => info.type === "File"),
-    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+  const document = yield* readRegularFile(fileSystem, filePath).pipe(
     Effect.flatMap(decodeCodeWorkspace),
     Effect.option,
   );

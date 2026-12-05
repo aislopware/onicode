@@ -16,11 +16,33 @@ const projectId = ProjectId.make("project-a");
 const otherProjectId = ProjectId.make("project-b");
 const nestedProjectId = ProjectId.make("project-nested");
 const childRepositoryProjectId = ProjectId.make("project-child-repository");
+const trackedProjectId = ProjectId.make("project-tracked");
+const trackedNestedProjectId = ProjectId.make("project-tracked-nested");
+const missingTrackedProjectId = ProjectId.make("project-tracked-missing");
 
-const posixProjects = {
+type ProjectFixture =
+  | string
+  | {
+      readonly workspaceRoot: string;
+      readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+    };
+
+const posixProjects: Readonly<Record<string, ProjectFixture>> = {
   [projectId]: "/repo",
   [nestedProjectId]: "/repo/packages/app",
   [childRepositoryProjectId]: "/repo/child",
+  [trackedProjectId]: {
+    workspaceRoot: "/workspace",
+    trackedFolders: [{ path: "/repo", name: "repo" }],
+  },
+  [trackedNestedProjectId]: {
+    workspaceRoot: "/workspace-nested",
+    trackedFolders: [{ path: "/repo/packages/lib", name: "lib" }],
+  },
+  [missingTrackedProjectId]: {
+    workspaceRoot: "/workspace-missing",
+    trackedFolders: [{ path: "/repo/missing", name: "missing" }],
+  },
   [otherProjectId]: "/other",
 };
 
@@ -36,7 +58,7 @@ const thread = (
 
 const guardLayer = (input: {
   readonly threads: ReadonlyArray<ReturnType<typeof thread>>;
-  readonly projects?: Readonly<Record<string, string>>;
+  readonly projects?: Readonly<Record<string, ProjectFixture>>;
   /** The repository each folder belongs to; "fail" when Git cannot read it. */
   readonly repositoryRoots?: Readonly<Record<string, string | null | "fail">>;
   readonly failThreadLookup?: boolean;
@@ -56,7 +78,15 @@ const guardLayer = (input: {
             Effect.succeed(
               Object.entries(input.projects ?? posixProjects)
                 .filter(([id]) => options?.projectIds?.includes(ProjectId.make(id)) ?? true)
-                .map(([id, workspaceRoot]) => ({ projectId: id, workspaceRoot })) as never,
+                .map(([id, project]) =>
+                  typeof project === "string"
+                    ? { projectId: id, workspaceRoot: project, trackedFolders: [] }
+                    : {
+                        projectId: id,
+                        workspaceRoot: project.workspaceRoot,
+                        trackedFolders: project.trackedFolders ?? [],
+                      },
+                ) as never,
             ),
         }),
         Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
@@ -162,6 +192,56 @@ describe("SharedCheckoutGuard.assertIdle", () => {
       busy: ["nested running"],
     },
     {
+      name: "tracked folders referencing the checkout or a nested folder, not missing or worktree threads",
+      root: "/repo",
+      threads: [
+        thread("tracked running", { projectId: trackedProjectId }),
+        thread("tracked nested running", { projectId: trackedNestedProjectId }),
+        thread("tracked worktree running", {
+          projectId: trackedProjectId,
+          worktreePath: "/worktrees/a",
+        }),
+        thread("tracked missing running", { projectId: missingTrackedProjectId }),
+      ],
+      repositoryRoots: {
+        "/repo/packages/lib": "/repo",
+        "/repo/missing": null,
+      },
+      busy: ["tracked running", "tracked nested running"],
+    },
+    {
+      name: "Windows nested tracked folders without false prefix matches",
+      root: "C:/repo",
+      threads: [
+        thread("win tracked running", { projectId: trackedProjectId }),
+        thread("win nested running", { projectId: trackedNestedProjectId }),
+        thread("win prefix other running", { projectId: otherProjectId }),
+      ],
+      projects: {
+        [trackedProjectId]: {
+          workspaceRoot: "C:\\workspace",
+          trackedFolders: [{ path: "C:\\repo", name: "repo" }],
+        },
+        [trackedNestedProjectId]: {
+          workspaceRoot: "C:\\workspace-nested",
+          trackedFolders: [{ path: "C:\\repo\\packages\\lib", name: "lib" }],
+        },
+        [otherProjectId]: {
+          workspaceRoot: "C:\\workspace-other",
+          trackedFolders: [{ path: "C:\\repo-other", name: "repo-other" }],
+        },
+      },
+      repositoryRoots: { "C:\\repo\\packages\\lib": "C:/repo" },
+      platform: Layer.merge(
+        Layer.succeed(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({ realPath: (target) => Effect.succeed(target) }),
+        ),
+        NodePath.layerWin32,
+      ),
+      busy: ["win tracked running", "win nested running"],
+    },
+    {
       name: "no thread working",
       root: "/repo",
       threads: [],
@@ -214,6 +294,59 @@ describe("SharedCheckoutGuard.assertIdle", () => {
         ),
       );
       expect(error.detail).toMatch(/^'local running' is still working/);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses a switch in a freshly discovered child repo and allows an ignored one", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "onicode-shared-guard-test-",
+      });
+      const workspace = path.join(tempRoot, "workspace");
+      const otherWorkspace = path.join(tempRoot, "other-workspace");
+      const newRepo = path.join(workspace, "new-repo");
+      const newRepoSrc = path.join(newRepo, "src");
+      const ignoredRepo = path.join(workspace, "ignored-repo");
+      for (const dir of [
+        otherWorkspace,
+        newRepoSrc,
+        path.join(newRepo, ".git"),
+        path.join(ignoredRepo, ".git"),
+      ]) {
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+      }
+      yield* fileSystem.writeFileString(
+        path.join(workspace, "onicode.json"),
+        JSON.stringify({ ignoreRepositories: ["ignored-repo"] }),
+      );
+
+      const realWorkspace = yield* fileSystem.realPath(workspace);
+      const realNewRepo = yield* fileSystem.realPath(newRepo);
+      const realIgnoredRepo = yield* fileSystem.realPath(ignoredRepo);
+      const layer = guardLayer({
+        projects: {
+          [trackedProjectId]: { workspaceRoot: workspace, trackedFolders: [] },
+          [otherProjectId]: { workspaceRoot: otherWorkspace, trackedFolders: [] },
+        },
+        repositoryRoots: {
+          [realWorkspace]: null,
+        },
+        threads: [
+          thread("workspace local running", { projectId: trackedProjectId }),
+          thread("sibling local running", { projectId: otherProjectId }),
+        ],
+        platform: NodeServices.layer,
+      });
+
+      const error = yield* assertIdle(realNewRepo, newRepoSrc).pipe(
+        Effect.flip,
+        Effect.provide(layer),
+      );
+      expect(error.detail).toMatch(/^'workspace local running' is still working/);
+
+      yield* assertIdle(realIgnoredRepo).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
