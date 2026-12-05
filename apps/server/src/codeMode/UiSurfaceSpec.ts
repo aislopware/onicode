@@ -1,5 +1,7 @@
 import type { OpMeta } from "./CodeModeRegistry.ts";
 import { BROWSER_SURFACE } from "./ui/browserSurface.ts";
+import { DESKTOP_SURFACE } from "./ui/desktopSurface.ts";
+import { DEVICE_SURFACE } from "./ui/deviceSurface.ts";
 
 export interface UiHandleMethod {
   readonly name: string;
@@ -47,7 +49,11 @@ export interface UiSurfaceSpec {
 }
 
 /** 3.2–3.4 each append one entry. */
-export const UI_SURFACES: ReadonlyArray<UiSurfaceSpec> = [BROWSER_SURFACE];
+export const UI_SURFACES: ReadonlyArray<UiSurfaceSpec> = [
+  BROWSER_SURFACE,
+  DEVICE_SURFACE,
+  DESKTOP_SURFACE,
+];
 
 /**
  * Shared by every surface, emitted once before their classes: the readers of each handle class's

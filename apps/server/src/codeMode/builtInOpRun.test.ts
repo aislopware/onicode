@@ -59,20 +59,7 @@ const SnapshotTool = Tool.make("preview_snapshot", {
   failure: OrchestratorMcpFailure,
   failureMode: "return",
 });
-const DeviceTool = Tool.make("device_screenshot", {
-  parameters: Schema.Struct({}),
-  success: Schema.Struct({
-    deviceId: Schema.String,
-    screenshot: Schema.Struct({
-      mimeType: Schema.Literal("image/png"),
-      data: Schema.String,
-      width: Schema.Number,
-      height: Schema.Number,
-    }),
-  }),
-});
-
-const TestToolkit = Toolkit.make(ReturnTool, ErrorTool, ActionTool, SnapshotTool, DeviceTool);
+const TestToolkit = Toolkit.make(ReturnTool, ErrorTool, ActionTool, SnapshotTool);
 const actions: Array<string> = [];
 
 const handlers = McpToolAccess.toLayer(TestToolkit, {
@@ -111,12 +98,6 @@ const handlers = McpToolAccess.toLayer(TestToolkit, {
       },
     }),
   ),
-  device_screenshot: McpToolAccess.reads(() =>
-    Effect.succeed({
-      deviceId: "device-1",
-      screenshot: { mimeType: "image/png" as const, data: PNG_BASE64, width: 1, height: 1 },
-    }),
-  ),
 });
 
 const row = (
@@ -143,7 +124,6 @@ const ROWS: ReadonlyArray<CodeModeOpRow> = [
   row("oni.test.pin", "t_action", { action: "pin" }),
   row("oni.preview.snapshot", "preview_snapshot", { save: false }),
   row("oni.preview.saveSnapshot", "preview_snapshot", { save: true }),
-  row("oni.device.screenshot", "device_screenshot"),
 ];
 
 const layer = Layer.mergeAll(
@@ -191,7 +171,7 @@ describe("builtInOpRun", () => {
         assert.strictEqual(missing.message, "No such thread.");
         const found = yield* runs["oni.test.return"]!(ctx, { threadId: "t-1" });
         assert.deepEqual(found, { ok: true, threadId: "t-1" });
-        // A row's omitResult keys (device_open's quickStart, the theme guide) never reach the script.
+        // A row's omitResult keys (the theme guide) never reach the script.
         assert.deepEqual(yield* runs["oni.test.returnBare"]!(ctx, { threadId: "t-1" }), {
           ok: true,
         });
@@ -280,14 +260,6 @@ describe("builtInOpRun", () => {
         assert.match(saved.image?.id ?? "", /^img-/);
         assert.isTrue(yield* fs.exists(saved.screenshotPath ?? "/missing"));
         assert.isFalse(containsBase64(saved));
-
-        const device = (yield* runs["oni.device.screenshot"]!(ctx, {})) as {
-          readonly deviceId: string;
-          readonly image?: { readonly id: string };
-        };
-        assert.strictEqual(device.deviceId, "device-1");
-        assert.match(device.image?.id ?? "", /^img-/);
-        assert.isFalse(containsBase64(device));
       }),
     ),
   );

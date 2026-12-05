@@ -1166,9 +1166,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G11-device-shot.ts",
+    "note": "Written for the pre-3.3 device and desktop tools; their names are not members of the root handle, so the unknown key escapes it (R10).",
     "code": "const devices = await device.list();\nconst sim = devices.find((d) => d.platform === \"ios\" && d.booted);\nif (!sim) throw new Error(\"no booted iOS simulator\");\nconst { sessionId } = await device.open({ deviceId: sim.id, app: \"io.onicode.dev\" });\nconst snap = await device.snapshot({ sessionId });\nconst settings = snap.refs.find((r) => r.label === \"Settings\");\nif (settings) await device.tap({ sessionId, ref: settings.ref });\nconst shot = await device.screenshot({ sessionId });\nimage(shot.image);\n`tapped settings: ${Boolean(settings)}`\n",
-    "calls": ["device.list", "device.open", "device.screenshot", "device.snapshot", "device.tap"],
-    "wild": []
+    "calls": ["device.list", "device.open"],
+    "wild": ["device"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G12-groupby.ts",
@@ -1263,9 +1264,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G27-computer.ts",
+    "note": "Written for the pre-3.3 device and desktop tools; their names are not members of the root handle, so the unknown key escapes it (R10).",
     "code": "const wins = await computer.listWindows({ app: \"Finder\" });\nconst w = wins[0];\nif (!w) return \"Finder has no windows\";\nawait computer.click({ pid: w.pid, windowId: w.windowId, x: 40, y: 12 });\nconst { image: img } = await computer.screenshot({ pid: w.pid, windowId: w.windowId });\nimage(img, { detail: \"low\" });\nw.title\n",
-    "calls": ["computer.click", "computer.listWindows", "computer.screenshot"],
-    "wild": []
+    "calls": [],
+    "wild": ["computer"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G28-postgres-unknown-rows.ts",
@@ -1704,9 +1706,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-good/H11.ts",
+    "note": "Written for the pre-3.3 device and desktop tools; their names are not members of the root handle, so the unknown key escapes it (R10).",
     "code": "const sessions = [];\nfor (const d of (await device.list()).filter(x => x.booted)) {\n  const { sessionId } = await device.open({ deviceId: d.id });\n  sessions.push({ d, sessionId });\n}\nconst shots = await Promise.all(sessions.map(s => device.screenshot({ sessionId: s.sessionId })));\nshots.forEach(s => image(s.image));\nawait Promise.all(sessions.map(s => device.close({ sessionId: s.sessionId })));\nsessions.length\n",
-    "calls": ["device.close", "device.list", "device.open", "device.screenshot"],
-    "wild": []
+    "calls": ["device.close", "device.list", "device.open"],
+    "wild": ["device"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-bad/X01.ts",

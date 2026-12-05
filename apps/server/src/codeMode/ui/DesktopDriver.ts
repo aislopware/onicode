@@ -30,7 +30,7 @@ import * as Schema from "effect/Schema";
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeLanes } from "../CodeModeLanes.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
-import type { CuaAccess } from "./cuaTable.ts";
+import { type CuaAccess, desktopPlatformOf } from "./cuaTable.ts";
 import { CuaSessions } from "./CuaSessions.ts";
 
 export type AppRoot = Extract<RootRef, { readonly kind: "app" }>;
@@ -50,9 +50,6 @@ export class DesktopDriver extends Context.Service<
     readonly mainWindow: (ctx: ExecContext, root: AppRoot) => Effect.Effect<CuaWindowRef, OniError>;
   }
 >()("onicode/codeMode/ui/DesktopDriver") {}
-
-export const desktopPlatformOf = (platform: NodeJS.Platform): DesktopPlatform =>
-  platform === "darwin" ? "macos" : platform === "win32" ? "windows" : "linux";
 
 const MAX_ELEMENTS = 1000;
 const MAX_ELEMENTS_TRUNCATED = 5000;
@@ -78,7 +75,7 @@ const textOfResult = (result: McpSchema.CallToolResult) => {
 };
 
 /** cua answers with `structuredContent`; older paths put the same JSON in a text block. */
-const payloadOf = (result: McpSchema.CallToolResult): Payload => {
+export const payloadOf = (result: McpSchema.CallToolResult): Payload => {
   if (isRecord(result.structuredContent)) return result.structuredContent;
   const text = textOfResult(result);
   return text === undefined ? {} : Option.getOrElse(decodeJsonRecord(text), () => ({}));

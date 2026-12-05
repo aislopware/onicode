@@ -13,13 +13,6 @@ import {
   manifestDigest,
   type Manifest,
 } from "./CodeModeManifestAnalyser.ts";
-import type { OpMeta } from "./CodeModeRegistry.ts";
-import {
-  UI_SURFACES,
-  type UiHandleClass,
-  type UiHandleMethod,
-  type UiSurfaceSpec,
-} from "./UiSurfaceSpec.ts";
 
 interface Fixture {
   readonly code: string;
@@ -27,133 +20,6 @@ interface Fixture {
   readonly wild?: ReadonlyArray<string>;
   readonly expect?: string;
 }
-
-const ops = (kind: UiHandleMethod["kind"], prefix: string, names: ReadonlyArray<string>) =>
-  names.map((name): UiHandleMethod => ({ name, kind, op: `${prefix}.${name}` }));
-const builders = (names: ReadonlyArray<string>, returns: string) =>
-  names.map((name): UiHandleMethod => ({ name, kind: "builder", returns }));
-const QUERIES = ["getByRole", "getByText", "getByLabel", "getByTestId"];
-const MATCHERS = [
-  "toBeVisible",
-  "toBeHidden",
-  "toHaveText",
-  "toContainText",
-  "toBeChecked",
-  "toHaveValue",
-  "toHaveCount",
-];
-/** A locator and its assertions on `root`, shaped like the r5 harness's generic locator. */
-const locatorClasses = (root: string, prefix: string): ReadonlyArray<UiHandleClass> => [
-  {
-    name: `${prefix}Locator`,
-    expect: `${prefix}Expect`,
-    methods: [
-      ...builders([...QUERIES, "filter", "or", "and", "first", "last", "nth"], `${prefix}Locator`),
-      ...ops("action", `${root}.locator`, [
-        "click",
-        "fill",
-        "press",
-        "check",
-        "uncheck",
-        "selectOption",
-        "hover",
-        "scrollIntoView",
-      ]),
-      ...ops("read", `${root}.locator`, [
-        "textContent",
-        "inputValue",
-        "isChecked",
-        "isVisible",
-        "count",
-        "boundingBox",
-      ]),
-      { name: "all", kind: "read", op: `${root}.locator.all`, returns: `${prefix}Locator[]` },
-    ],
-  },
-  {
-    name: `${prefix}Expect`,
-    methods: [
-      { name: "not", kind: "builder", returns: `${prefix}Expect`, getter: true },
-      ...ops("expect", `${root}.expect`, MATCHERS),
-    ],
-  },
-];
-/** The analyser reads only handles and op names: the rest of a test surface is inert. */
-const testSurface = (
-  surface: UiSurfaceSpec["surface"],
-  root: UiSurfaceSpec["root"],
-  handles: ReadonlyArray<UiHandleClass>,
-): UiSurfaceSpec => ({
-  surface,
-  root,
-  rootClass: handles[0]!.name,
-  ops: handles.flatMap((handle) =>
-    handle.methods.flatMap((method): ReadonlyArray<OpMeta> =>
-      method.op === undefined
-        ? []
-        : [
-            {
-              op: method.op,
-              tool: method.op,
-              server: "computer",
-              access: method.kind === "action" ? "write" : "read",
-              directOnly: false,
-              inputSchema: Schema.Unknown,
-            },
-          ],
-    ),
-  ),
-  handles,
-  prelude: "",
-  typings: "",
-});
-/** Test-only device surface: `device.screen(id?)` and the r5 device ops. */
-const DEVICE_TEST_SURFACE = testSurface("device", "device", [
-  {
-    name: "DeviceRoot",
-    methods: [
-      { name: "screen", kind: "builder", returns: "DeviceScreen" },
-      ...ops("action", "device", ["open", "launch", "close", "set", "command"]),
-    ],
-  },
-  {
-    name: "DeviceScreen",
-    methods: [
-      ...ops("read", "device.screen", ["screenshot"]),
-      ...builders(QUERIES, "DeviceLocator"),
-    ],
-  },
-  ...locatorClasses("device", "Device"),
-]);
-/** Test-only desktop surface: `computer.app(name)` and its `.window()`/`.modal()`/`.menuBar()` narrowers (R3). */
-const DESKTOP_TEST_SURFACE = testSurface("desktop", "computer", [
-  {
-    name: "DesktopRoot",
-    methods: [
-      { name: "app", kind: "builder", returns: "DesktopApp" },
-      { name: "tools", kind: "builder", returns: "DesktopTools", getter: true },
-    ],
-  },
-  {
-    name: "DesktopTools",
-    methods: ops("action", "computer.tools", [
-      "list_windows",
-      "hotkey",
-      "invoke_menu",
-      "launch_app",
-    ]),
-  },
-  {
-    name: "DesktopApp",
-    methods: [
-      ...builders(["window", "modal", "menuBar"], "DesktopApp"),
-      ...ops("read", "computer.app", ["screenshot"]),
-      ...builders(QUERIES, "DesktopLocator"),
-    ],
-  },
-  ...locatorClasses("computer", "Desktop"),
-]);
-const ALL_TEST_SURFACES = [...UI_SURFACES, DEVICE_TEST_SURFACE, DESKTOP_TEST_SURFACE];
 
 const check = (label: string, fixture: Fixture) => {
   const result = analyseScript(fixture.code);
@@ -235,7 +101,7 @@ describe("CodeModeManifestAnalyser", () => {
     for (const script of uiScripts as ReadonlyArray<
       Fixture & { file: string; runtime: ReadonlyArray<string> }
     >) {
-      const result = analyseScript(script.code, ALL_TEST_SURFACES);
+      const result = analyseScript(script.code);
       expect(result, script.file).not.toBeInstanceOf(OniError);
       const manifest = result as Manifest;
       // A dynamic flag always widens, so no wildcard also means no dynamic flag.

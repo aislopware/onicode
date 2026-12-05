@@ -131,6 +131,9 @@ import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
 import * as ObuDataSessions from "./browserUse/ObuDataSessions.ts";
 import * as BrowserUseSessionReactor from "./browserUse/BrowserUseSessionReactor.ts";
+import * as AgentDeviceClients from "./codeMode/ui/AgentDeviceClients.ts";
+import * as AgentDeviceSdk from "./codeMode/ui/AgentDeviceSdk.ts";
+import * as CuaSessions from "./codeMode/ui/CuaSessions.ts";
 import * as ComputerDriver from "./computer/ComputerDriver.ts";
 import * as ComputerService from "./computer/ComputerService.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -592,6 +595,15 @@ const layerDevice = DeviceService.layer.pipe(
   Layer.provide(NetService.layer),
 );
 
+/**
+ * Code mode's per-thread agent-device clients and cua sessions. Thread cleanup closes the cua
+ * sessions, so they live here, below the orchestration runtime, not beside the registry.
+ */
+const layerCodeModeUiSessions = Layer.mergeAll(
+  AgentDeviceClients.layer.pipe(Layer.provide(layerDevice)),
+  CuaSessions.layer.pipe(Layer.provide(layerComputer)),
+).pipe(Layer.provideMerge(AgentDeviceSdk.layer));
+
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
@@ -846,6 +858,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       layerDevice,
       layerComputer,
       layerBrowserUse,
+      layerCodeModeUiSessions,
       RemoteDesktop.layer,
     ),
   ),

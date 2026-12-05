@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
 import * as Schema from "effect/Schema";
 
+import { CODE_MODE_COVERED_TOOLS } from "./codeModeCatalogue.ts";
 import {
   CODE_MODE_BUILT_IN_TOOLS,
   CODE_MODE_NOT_IN_CODE_MODE,
@@ -54,10 +55,10 @@ const FIXED_ROW_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
 };
 
 describe("code mode op rows", () => {
-  it("covers every Onicode MCP tool with a row or a reason", () => {
-    const covered = new Set(CODE_MODE_OP_ROWS.map((row) => row.tool));
+  it("covers every Onicode MCP tool with an op or a reason", () => {
     const missing = [...ONICODE_MCP_TOOL_NAMES].filter(
-      (tool) => !covered.has(tool) && CODE_MODE_NOT_IN_CODE_MODE[tool] === undefined,
+      (tool) =>
+        !CODE_MODE_COVERED_TOOLS.has(tool) && CODE_MODE_NOT_IN_CODE_MODE[tool] === undefined,
     );
     expect(missing).toEqual([]);
   });
@@ -105,17 +106,17 @@ describe("code mode op rows", () => {
     }
   });
 
-  it.each([
-    ["oni.device.open", "quickStart"],
-    ["oni.theme.read", "guide"],
-  ])("%s types its result without %s, the direct call's guidance", (op, key) => {
-    const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === op)!;
-    expect(row.omitResult).toEqual([key]);
-    expect(jsonKeysOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.successSchema as Schema.Top)).toContain(
-      key,
-    );
-    expect(jsonKeysOf(row.docsResultSchema)).not.toContain(key);
-  });
+  it.each([["oni.theme.read", "guide"]])(
+    "%s types its result without %s, the direct call's guidance",
+    (op, key) => {
+      const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === op)!;
+      expect(row.omitResult).toEqual([key]);
+      expect(jsonKeysOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.successSchema as Schema.Top)).toContain(
+        key,
+      );
+      expect(jsonKeysOf(row.docsResultSchema)).not.toContain(key);
+    },
+  );
 
   it("keeps each kept parameter's own schema, checks included", () => {
     for (const row of CODE_MODE_OP_ROWS) {

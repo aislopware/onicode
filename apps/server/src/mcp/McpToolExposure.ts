@@ -30,16 +30,13 @@ const DRIVEN_PAGE_TOOLS: ReadonlySet<string> = new Set([
 const isWithheldForThread = (capabilities: ReadonlySet<string>, tool: string) =>
   capabilities.has("preview-driver") && DRIVEN_PAGE_TOOLS.has(tool);
 
-type CodeModeUncoveredGroup = "preview" | "device";
+type CodeModeUncoveredGroup = "preview";
 
 /** Groups whose direct tools stay listed beside `run_code` until their surface ops ship. */
-const CODE_MODE_UNCOVERED_GROUPS: ReadonlySet<CodeModeUncoveredGroup> = new Set([
-  "preview",
-  "device",
-]);
+const CODE_MODE_UNCOVERED_GROUPS: ReadonlySet<CodeModeUncoveredGroup> = new Set(["preview"]);
 
 const groupOf = (tool: string): CodeModeUncoveredGroup | undefined =>
-  tool.startsWith("preview_") ? "preview" : tool.startsWith("device_") ? "device" : undefined;
+  tool.startsWith("preview_") ? "preview" : undefined;
 
 const CODE_MODE_DIRECT_ONLY_TOOLS: ReadonlySet<string> = new Set(
   CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly).map((op) => op.tool),
@@ -208,8 +205,12 @@ export const make = (
 /** Whether the thread's exposure hides a code-mode op, checked once per call. */
 export const isOpWithheld = (
   capabilities: ReadonlySet<string>,
-  op: { readonly server: string; readonly tool: string },
-) =>
-  op.server === "browser"
-    ? !capabilities.has("browser-use")
-    : op.server === "onicode" && isWithheldForThread(capabilities, op.tool);
+  op: { readonly op: string; readonly server: string; readonly tool: string },
+) => {
+  if (op.server === "browser") return !capabilities.has("browser-use");
+  // Granted only where the OS's desktop role table is final (ProviderSessionManager).
+  if (op.server === "computer") return !capabilities.has("computer");
+  if (op.op.startsWith("device.")) return !capabilities.has("device");
+  // Not `isWithheld`: an op stays callable when code mode withholds the direct tool it replaces.
+  return op.server === "onicode" && isWithheldForThread(capabilities, op.tool);
+};

@@ -241,9 +241,10 @@
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t4-android-cart/s1",
-    "code": "const s = device.screen();\nconst is = (e: unknown, ...codes: string[]) => e instanceof OniError && codes.includes(e.code);\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\n\nawait device.launch({ app: \"com.example.shop\" });\n\n// Refuse the notification prompt if it appears (it may show up just after the app's first screen).\nconst deny = s.getByRole(\"button\", { name: /^don.?t allow$/i });\nconst cartTab = s\n  .getByRole(\"tab\", { name: /cart/i })\n  .or(s.getByRole(\"button\", { name: /^cart\\b/i }))\n  .or(s.getByText(\"Cart\", { exact: true }))\n  .first();\nawait expect(deny.or(cartTab).first()).toBeVisible({ timeout: 20000 });\ntry {\n  await deny.click({ timeout: 3000 });\n} catch (e) {\n  if (!is(e, \"not_found\")) throw e;\n}\n\nawait cartTab.click();\n\n// The list is long and may be virtualized: swipe until the target is in the tree.\nasync function swipeUntil(loc: Locator, what: string, max = 25) {\n  for (let i = 0; i < max; i++) {\n    if (await loc.isVisible()) return;\n    await device.command({ argv: [\"swipe\", \"up\"] });\n  }\n  if (!(await loc.isVisible())) throw new Error(`${what} not found after ${max} swipes`);\n}\n\nconst promo = s.getByRole(\"textbox\", { name: /promo/i }).or(s.getByLabel(/promo code/i)).first();\nconst totalLabel = s.getByText(\"Total\", { exact: true });\nawait swipeUntil(promo, \"Promo code field\");\nawait swipeUntil(totalLabel, \"Total row\");\n\n// Total value = the € text on the same line as the \"Total\" label, to its right.\nasync function readTotal(): Promise<string> {\n  const lb = await totalLabel.boundingBox();\n  if (!lb) throw new Error(\"Total label not visible\");\n  const cy = lb.y + lb.height / 2;\n  let best: { t: string; d: number } | null = null;\n  for (const v of await s.getByText(/€\\s*-?\\d/).all()) {\n    const b = await v.boundingBox({ timeout: 1000 }).catch(() => null);\n    if (!b || b.x < lb.x + lb.width) continue;\n    const d = Math.abs(b.y + b.height / 2 - cy);\n    if (d <= Math.max(b.height, lb.height) && (!best || d < best.d)) {\n      best = { t: ((await v.textContent()) ?? \"\").trim(), d };\n    }\n  }\n  if (!best) throw new Error(\"Total value not found\");\n  return best.t;\n}\n\nconst before = await readTotal();\n\nawait promo.fill(\"SAVE10\");\nawait s.getByRole(\"button\", { name: /^apply$/i }).click();\n\nconst applied = s.getByText(/discount applied/i);\nconst alert = s.getByRole(\"alertdialog\").or(s.getByRole(\"alert\")).or(s.getByRole(\"dialog\")).first();\nawait expect(applied.or(alert).first()).toBeVisible({ timeout: 12000 });\n\nif (!(await applied.isVisible()) && (await alert.isVisible())) {\n  let error = \"\";\n  const msg = alert.getByText(/invalid|expired/i).first();\n  if (await msg.isVisible()) error = ((await msg.textContent()) ?? \"\").trim();\n  if (!error) error = ((await alert.textContent()) ?? \"\").trim();\n  image(await s.screenshot());\n  // Dismiss the alert and show the cart itself too.\n  try {\n    await alert.getByRole(\"button\", { name: /^(ok|close|dismiss|got it)$/i }).first().click({ timeout: 2000 });\n    await totalLabel.scrollIntoView({ timeout: 2000 }).catch(() => {});\n    image(await s.screenshot());\n  } catch (e) {\n    if (!is(e, \"not_found\", \"conflict\")) throw e;\n  }\n  return { error };\n}\n\n// Discount applied: wait for the Total to change.\nlet total = await readTotal();\nfor (let i = 0; i < 16 && total === before; i++) {\n  await sleep(500);\n  total = await readTotal();\n}\nif (total === before) console.log(`Warning: Total still ${before} after \"Discount applied\"`);\n\nawait totalLabel.scrollIntoView().catch(() => {});\nimage(await s.screenshot());\nreturn { total };\n",
+    "note": "r5 called `device.command({ argv })`; rewritten for the final `device.command.<name>` table (spec-ui §3.4).",
+    "code": "const s = device.screen();\nconst is = (e: unknown, ...codes: string[]) => e instanceof OniError && codes.includes(e.code);\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\n\nawait device.launch({ app: \"com.example.shop\" });\n\n// Refuse the notification prompt if it appears (it may show up just after the app's first screen).\nconst deny = s.getByRole(\"button\", { name: /^don.?t allow$/i });\nconst cartTab = s\n  .getByRole(\"tab\", { name: /cart/i })\n  .or(s.getByRole(\"button\", { name: /^cart\\b/i }))\n  .or(s.getByText(\"Cart\", { exact: true }))\n  .first();\nawait expect(deny.or(cartTab).first()).toBeVisible({ timeout: 20000 });\ntry {\n  await deny.click({ timeout: 3000 });\n} catch (e) {\n  if (!is(e, \"not_found\")) throw e;\n}\n\nawait cartTab.click();\n\n// The list is long and may be virtualized: swipe until the target is in the tree.\nasync function swipeUntil(loc: Locator, what: string, max = 25) {\n  for (let i = 0; i < max; i++) {\n    if (await loc.isVisible()) return;\n    await device.command.swipe({ direction: \"up\" });\n  }\n  if (!(await loc.isVisible())) throw new Error(`${what} not found after ${max} swipes`);\n}\n\nconst promo = s.getByRole(\"textbox\", { name: /promo/i }).or(s.getByLabel(/promo code/i)).first();\nconst totalLabel = s.getByText(\"Total\", { exact: true });\nawait swipeUntil(promo, \"Promo code field\");\nawait swipeUntil(totalLabel, \"Total row\");\n\n// Total value = the € text on the same line as the \"Total\" label, to its right.\nasync function readTotal(): Promise<string> {\n  const lb = await totalLabel.boundingBox();\n  if (!lb) throw new Error(\"Total label not visible\");\n  const cy = lb.y + lb.height / 2;\n  let best: { t: string; d: number } | null = null;\n  for (const v of await s.getByText(/€\\s*-?\\d/).all()) {\n    const b = await v.boundingBox({ timeout: 1000 }).catch(() => null);\n    if (!b || b.x < lb.x + lb.width) continue;\n    const d = Math.abs(b.y + b.height / 2 - cy);\n    if (d <= Math.max(b.height, lb.height) && (!best || d < best.d)) {\n      best = { t: ((await v.textContent()) ?? \"\").trim(), d };\n    }\n  }\n  if (!best) throw new Error(\"Total value not found\");\n  return best.t;\n}\n\nconst before = await readTotal();\n\nawait promo.fill(\"SAVE10\");\nawait s.getByRole(\"button\", { name: /^apply$/i }).click();\n\nconst applied = s.getByText(/discount applied/i);\nconst alert = s.getByRole(\"alertdialog\").or(s.getByRole(\"alert\")).or(s.getByRole(\"dialog\")).first();\nawait expect(applied.or(alert).first()).toBeVisible({ timeout: 12000 });\n\nif (!(await applied.isVisible()) && (await alert.isVisible())) {\n  let error = \"\";\n  const msg = alert.getByText(/invalid|expired/i).first();\n  if (await msg.isVisible()) error = ((await msg.textContent()) ?? \"\").trim();\n  if (!error) error = ((await alert.textContent()) ?? \"\").trim();\n  image(await s.screenshot());\n  // Dismiss the alert and show the cart itself too.\n  try {\n    await alert.getByRole(\"button\", { name: /^(ok|close|dismiss|got it)$/i }).first().click({ timeout: 2000 });\n    await totalLabel.scrollIntoView({ timeout: 2000 }).catch(() => {});\n    image(await s.screenshot());\n  } catch (e) {\n    if (!is(e, \"not_found\", \"conflict\")) throw e;\n  }\n  return { error };\n}\n\n// Discount applied: wait for the Total to change.\nlet total = await readTotal();\nfor (let i = 0; i < 16 && total === before; i++) {\n  await sleep(500);\n  total = await readTotal();\n}\nif (total === before) console.log(`Warning: Total still ${before} after \"Discount applied\"`);\n\nawait totalLabel.scrollIntoView().catch(() => {});\nimage(await s.screenshot());\nreturn { total };\n",
     "runtime": [
-      "device.command",
+      "device.command.swipe",
       "device.expect.toBeVisible",
       "device.launch",
       "device.locator.all",
@@ -252,7 +253,7 @@
       "device.locator.isVisible"
     ],
     "calls": [
-      "device.command",
+      "device.command.swipe",
       "device.expect.toBeVisible",
       "device.launch",
       "device.locator.all",
@@ -267,7 +268,8 @@
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t4-android-cart/s2",
-    "code": "const APP = \"com.example.shop\";\nconst screen = device.screen();\nconst isCode = (e: unknown, ...codes: OniErrorCode[]) =>\n  e instanceof OniError && codes.includes(e.code);\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\n\n// Scroll until the locator is in the tree and in view (long lazy list).\nasync function reveal(loc: Locator, maxSwipes = 25) {\n  for (let i = 0; i <= maxSwipes; i++) {\n    try {\n      await loc.scrollIntoView({ timeout: 1500 });\n      return;\n    } catch (e) {\n      if (!isCode(e, \"not_found\")) throw e;\n      if (i < maxSwipes) await device.command({ argv: [\"swipe\", \"up\"] });\n    }\n  }\n  throw new Error(\"Could not scroll the element into view\");\n}\n\n// 1. Launch, refuse the notification prompt if it appears.\nawait device.launch({ app: APP });\n\nconst dontAllow = screen.getByRole(\"button\", { name: /^don.?t allow$/i });\nconst cartTab = screen\n  .getByRole(\"tab\", { name: /^cart\\b/i })\n  .or(screen.getByRole(\"button\", { name: /^cart\\b/i }))\n  .or(screen.getByText(\"Cart\", { exact: true }))\n  .first();\n\nawait expect(dontAllow.or(cartTab).first()).toBeVisible({ timeout: 20000 });\ntry {\n  // Clicks at once if shown; otherwise gives a late dialog a short grace period.\n  await dontAllow.click({ timeout: 2500 });\n} catch (e) {\n  if (!isCode(e, \"not_found\")) throw e;\n}\n\n// 2. Go to the cart and find the promo field far down the list.\nawait cartTab.click();\n\nconst promo = screen\n  .getByLabel(/promo code/i)\n  .or(screen.getByRole(\"textbox\", { name: /promo/i }))\n  .first();\nawait reveal(promo);\n\n// Total row helpers (\"Total\" but not \"Subtotal\").\nconst totalLabel = screen.getByText(/^total:?$/i);\nconst subLabel = screen.getByText(/^sub-?total/i);\nconst totalRow = screen\n  .getByRole(\"row\")\n  .or(screen.getByRole(\"group\"))\n  .filter({ has: totalLabel, hasNot: subLabel })\n  .last(); // innermost container holding only the Total label\n\nasync function readTotal(): Promise<string | null> {\n  try {\n    await reveal(totalLabel, 5);\n    const t = ((await totalRow.textContent({ timeout: 2000 })) ?? \"\").replace(/\\s+/g, \" \").trim();\n    const m = t.match(/[-−]?\\s*(?:€\\s*[\\d.,]+|[\\d.,]+\\s*€)/);\n    return m ? m[0].trim() : t.replace(/^total:?\\s*/i, \"\").trim() || null;\n  } catch (e) {\n    if (isCode(e, \"not_found\", \"conflict\")) return null;\n    throw e;\n  }\n}\n\nconst oldTotal = await readTotal();\n\n// 3. Apply SAVE10.\nawait promo.fill(\"SAVE10\");\nawait screen.getByRole(\"button\", { name: /^apply$/i }).click();\n\nconst applied = screen.getByText(/discount applied/i);\nconst alert = screen\n  .getByRole(\"alertdialog\")\n  .or(screen.getByRole(\"alert\"))\n  .or(screen.getByRole(\"dialog\"))\n  .first();\n\ntry {\n  await expect(applied.or(alert).first()).toBeVisible({ timeout: 12000 });\n} catch (e) {\n  if (!isCode(e, \"conflict\", \"not_found\")) throw e;\n}\n\nlet result: Record<string, unknown>;\nif (await applied.isVisible()) {\n  let total = await readTotal();\n  for (let i = 0; i < 12 && oldTotal !== null && total === oldTotal; i++) {\n    await sleep(500);\n    total = await readTotal();\n  }\n  result = { total };\n  if (total === oldTotal) result.note = `Total did not change from ${oldTotal}`;\n} else if (await alert.isVisible()) {\n  let text: string | null = null;\n  try {\n    text = await alert.getByText(/invalid|expired/i).first().textContent({ timeout: 1000 });\n  } catch (e) {\n    if (!isCode(e, \"not_found\", \"conflict\")) throw e;\n  }\n  if (!text) text = await alert.textContent();\n  result = { error: (text ?? \"\").replace(/\\s+/g, \" \").trim() };\n} else {\n  result = {\n    error: \"Neither 'Discount applied' nor an alert appeared within 12 s\",\n    total: await readTotal(),\n  };\n}\n\n// 4. Screenshot of the cart (with the alert on top, if any).\nconst shot = await screen.screenshot();\nimage(shot);\n\nreturn { ...result, previousTotal: oldTotal };\n",
+    "note": "r5 called `device.command({ argv })`; rewritten for the final `device.command.<name>` table (spec-ui §3.4).",
+    "code": "const APP = \"com.example.shop\";\nconst screen = device.screen();\nconst isCode = (e: unknown, ...codes: OniErrorCode[]) =>\n  e instanceof OniError && codes.includes(e.code);\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\n\n// Scroll until the locator is in the tree and in view (long lazy list).\nasync function reveal(loc: Locator, maxSwipes = 25) {\n  for (let i = 0; i <= maxSwipes; i++) {\n    try {\n      await loc.scrollIntoView({ timeout: 1500 });\n      return;\n    } catch (e) {\n      if (!isCode(e, \"not_found\")) throw e;\n      if (i < maxSwipes) await device.command.swipe({ direction: \"up\" });\n    }\n  }\n  throw new Error(\"Could not scroll the element into view\");\n}\n\n// 1. Launch, refuse the notification prompt if it appears.\nawait device.launch({ app: APP });\n\nconst dontAllow = screen.getByRole(\"button\", { name: /^don.?t allow$/i });\nconst cartTab = screen\n  .getByRole(\"tab\", { name: /^cart\\b/i })\n  .or(screen.getByRole(\"button\", { name: /^cart\\b/i }))\n  .or(screen.getByText(\"Cart\", { exact: true }))\n  .first();\n\nawait expect(dontAllow.or(cartTab).first()).toBeVisible({ timeout: 20000 });\ntry {\n  // Clicks at once if shown; otherwise gives a late dialog a short grace period.\n  await dontAllow.click({ timeout: 2500 });\n} catch (e) {\n  if (!isCode(e, \"not_found\")) throw e;\n}\n\n// 2. Go to the cart and find the promo field far down the list.\nawait cartTab.click();\n\nconst promo = screen\n  .getByLabel(/promo code/i)\n  .or(screen.getByRole(\"textbox\", { name: /promo/i }))\n  .first();\nawait reveal(promo);\n\n// Total row helpers (\"Total\" but not \"Subtotal\").\nconst totalLabel = screen.getByText(/^total:?$/i);\nconst subLabel = screen.getByText(/^sub-?total/i);\nconst totalRow = screen\n  .getByRole(\"row\")\n  .or(screen.getByRole(\"group\"))\n  .filter({ has: totalLabel, hasNot: subLabel })\n  .last(); // innermost container holding only the Total label\n\nasync function readTotal(): Promise<string | null> {\n  try {\n    await reveal(totalLabel, 5);\n    const t = ((await totalRow.textContent({ timeout: 2000 })) ?? \"\").replace(/\\s+/g, \" \").trim();\n    const m = t.match(/[-−]?\\s*(?:€\\s*[\\d.,]+|[\\d.,]+\\s*€)/);\n    return m ? m[0].trim() : t.replace(/^total:?\\s*/i, \"\").trim() || null;\n  } catch (e) {\n    if (isCode(e, \"not_found\", \"conflict\")) return null;\n    throw e;\n  }\n}\n\nconst oldTotal = await readTotal();\n\n// 3. Apply SAVE10.\nawait promo.fill(\"SAVE10\");\nawait screen.getByRole(\"button\", { name: /^apply$/i }).click();\n\nconst applied = screen.getByText(/discount applied/i);\nconst alert = screen\n  .getByRole(\"alertdialog\")\n  .or(screen.getByRole(\"alert\"))\n  .or(screen.getByRole(\"dialog\"))\n  .first();\n\ntry {\n  await expect(applied.or(alert).first()).toBeVisible({ timeout: 12000 });\n} catch (e) {\n  if (!isCode(e, \"conflict\", \"not_found\")) throw e;\n}\n\nlet result: Record<string, unknown>;\nif (await applied.isVisible()) {\n  let total = await readTotal();\n  for (let i = 0; i < 12 && oldTotal !== null && total === oldTotal; i++) {\n    await sleep(500);\n    total = await readTotal();\n  }\n  result = { total };\n  if (total === oldTotal) result.note = `Total did not change from ${oldTotal}`;\n} else if (await alert.isVisible()) {\n  let text: string | null = null;\n  try {\n    text = await alert.getByText(/invalid|expired/i).first().textContent({ timeout: 1000 });\n  } catch (e) {\n    if (!isCode(e, \"not_found\", \"conflict\")) throw e;\n  }\n  if (!text) text = await alert.textContent();\n  result = { error: (text ?? \"\").replace(/\\s+/g, \" \").trim() };\n} else {\n  result = {\n    error: \"Neither 'Discount applied' nor an alert appeared within 12 s\",\n    total: await readTotal(),\n  };\n}\n\n// 4. Screenshot of the cart (with the alert on top, if any).\nconst shot = await screen.screenshot();\nimage(shot);\n\nreturn { ...result, previousTotal: oldTotal };\n",
     "runtime": [
       "device.expect.toBeVisible",
       "device.launch",
@@ -279,7 +281,7 @@
       "device.screen.screenshot"
     ],
     "calls": [
-      "device.command",
+      "device.command.swipe",
       "device.expect.toBeVisible",
       "device.launch",
       "device.locator.click",
@@ -292,9 +294,10 @@
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t4-android-cart/s3",
-    "code": "const APP = \"com.example.shop\";\nconst screen = device.screen();\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\nconst isCode = (e: unknown, code: string) => e instanceof Error && (e as OniError).code === code;\n\nawait device.launch({ app: APP });\n\n// Refuse the notification permission if the system dialog shows up.\ntry {\n  await screen.getByRole(\"button\", { name: /^don.t allow$/i }).click({ timeout: 4000 });\n} catch (e) {\n  if (!isCode(e, \"not_found\")) throw e;\n}\n\n// Go to the Cart tab.\nawait screen\n  .getByRole(\"tab\", { name: \"Cart\", exact: true })\n  .or(screen.getByRole(\"button\", { name: \"Cart\", exact: true }))\n  .first()\n  .click();\n\nconst promo = screen\n  .getByRole(\"textbox\", { name: /promo code/i })\n  .or(screen.getByLabel(/promo code/i))\n  .first();\nconst apply = screen.getByRole(\"button\", { name: \"Apply\", exact: true });\nconst totalLabel = screen.getByText(\"Total\", { exact: true });\n\nasync function readTotal(): Promise<string | null> {\n  const money = /€\\s?[\\d.,]+|[\\d.,]+\\s?€/;\n  const candidates = [\n    screen.getByRole(\"row\").filter({ has: totalLabel }),\n    screen.getByLabel(\"Total\", { exact: true }),\n  ];\n  for (const loc of candidates) {\n    try {\n      if ((await loc.count()) !== 1) continue;\n      const m = ((await loc.textContent({ timeout: 1000 })) ?? \"\").match(money);\n      if (m) return m[0].trim();\n    } catch {}\n  }\n  return null;\n}\n\n// Scroll the long cart list until the promo field (and ideally Total) are on screen.\nfor (let i = 0; i < 25; i++) {\n  const promoVisible = await promo.isVisible();\n  if (promoVisible && (await totalLabel.isVisible())) break;\n  if (promoVisible && i > 0) {\n    await device.command({ argv: [\"swipe\", \"up\"] });\n    break;\n  }\n  await device.command({ argv: [\"swipe\", \"up\"] });\n}\n\nconst oldTotal = await readTotal();\n\nawait promo.fill(\"SAVE10\");\nawait apply.click();\n\nconst discount = screen.getByText(/discount applied/i);\nconst alert = screen\n  .getByRole(\"alertdialog\")\n  .or(screen.getByRole(\"alert\"))\n  .or(screen.getByRole(\"dialog\"))\n  .first();\n\nawait expect(discount.or(alert).first()).toBeVisible({ timeout: 10000 });\n\nlet result: { total?: string | null; error?: string; oldTotal?: string | null };\n\nif (await discount.isVisible()) {\n  // Wait for the Total to change from its pre-discount value.\n  let total = await readTotal();\n  const deadline = Date.now() + 6000;\n  while (oldTotal && total === oldTotal && Date.now() < deadline) {\n    await sleep(300);\n    total = await readTotal();\n  }\n  try {\n    await totalLabel.scrollIntoView({ timeout: 3000 });\n  } catch {}\n  result = { total, oldTotal };\n} else {\n  let error: string | null = null;\n  try {\n    const msg = screen.getByText(/invalid|expired/i).first();\n    if (await msg.isVisible()) error = await msg.textContent({ timeout: 1000 });\n  } catch {}\n  if (!error) error = await alert.textContent({ timeout: 2000 });\n  result = { error: (error ?? \"\").trim() };\n}\n\nimage(await screen.screenshot(), { detail: \"high\" });\nreturn result;\n",
+    "note": "r5 called `device.command({ argv })`; rewritten for the final `device.command.<name>` table (spec-ui §3.4).",
+    "code": "const APP = \"com.example.shop\";\nconst screen = device.screen();\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\nconst isCode = (e: unknown, code: string) => e instanceof Error && (e as OniError).code === code;\n\nawait device.launch({ app: APP });\n\n// Refuse the notification permission if the system dialog shows up.\ntry {\n  await screen.getByRole(\"button\", { name: /^don.t allow$/i }).click({ timeout: 4000 });\n} catch (e) {\n  if (!isCode(e, \"not_found\")) throw e;\n}\n\n// Go to the Cart tab.\nawait screen\n  .getByRole(\"tab\", { name: \"Cart\", exact: true })\n  .or(screen.getByRole(\"button\", { name: \"Cart\", exact: true }))\n  .first()\n  .click();\n\nconst promo = screen\n  .getByRole(\"textbox\", { name: /promo code/i })\n  .or(screen.getByLabel(/promo code/i))\n  .first();\nconst apply = screen.getByRole(\"button\", { name: \"Apply\", exact: true });\nconst totalLabel = screen.getByText(\"Total\", { exact: true });\n\nasync function readTotal(): Promise<string | null> {\n  const money = /€\\s?[\\d.,]+|[\\d.,]+\\s?€/;\n  const candidates = [\n    screen.getByRole(\"row\").filter({ has: totalLabel }),\n    screen.getByLabel(\"Total\", { exact: true }),\n  ];\n  for (const loc of candidates) {\n    try {\n      if ((await loc.count()) !== 1) continue;\n      const m = ((await loc.textContent({ timeout: 1000 })) ?? \"\").match(money);\n      if (m) return m[0].trim();\n    } catch {}\n  }\n  return null;\n}\n\n// Scroll the long cart list until the promo field (and ideally Total) are on screen.\nfor (let i = 0; i < 25; i++) {\n  const promoVisible = await promo.isVisible();\n  if (promoVisible && (await totalLabel.isVisible())) break;\n  if (promoVisible && i > 0) {\n    await device.command.swipe({ direction: \"up\" });\n    break;\n  }\n  await device.command.swipe({ direction: \"up\" });\n}\n\nconst oldTotal = await readTotal();\n\nawait promo.fill(\"SAVE10\");\nawait apply.click();\n\nconst discount = screen.getByText(/discount applied/i);\nconst alert = screen\n  .getByRole(\"alertdialog\")\n  .or(screen.getByRole(\"alert\"))\n  .or(screen.getByRole(\"dialog\"))\n  .first();\n\nawait expect(discount.or(alert).first()).toBeVisible({ timeout: 10000 });\n\nlet result: { total?: string | null; error?: string; oldTotal?: string | null };\n\nif (await discount.isVisible()) {\n  // Wait for the Total to change from its pre-discount value.\n  let total = await readTotal();\n  const deadline = Date.now() + 6000;\n  while (oldTotal && total === oldTotal && Date.now() < deadline) {\n    await sleep(300);\n    total = await readTotal();\n  }\n  try {\n    await totalLabel.scrollIntoView({ timeout: 3000 });\n  } catch {}\n  result = { total, oldTotal };\n} else {\n  let error: string | null = null;\n  try {\n    const msg = screen.getByText(/invalid|expired/i).first();\n    if (await msg.isVisible()) error = await msg.textContent({ timeout: 1000 });\n  } catch {}\n  if (!error) error = await alert.textContent({ timeout: 2000 });\n  result = { error: (error ?? \"\").trim() };\n}\n\nimage(await screen.screenshot(), { detail: \"high\" });\nreturn result;\n",
     "runtime": [
-      "device.command",
+      "device.command.swipe",
       "device.expect.toBeVisible",
       "device.launch",
       "device.locator.click",
@@ -306,7 +309,7 @@
       "device.screen.screenshot"
     ],
     "calls": [
-      "device.command",
+      "device.command.swipe",
       "device.expect.toBeVisible",
       "device.launch",
       "device.locator.click",
@@ -320,9 +323,10 @@
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t5-calculator/s1",
+    "note": "r5 screenshot a `.window(...)` scope; the final API names that `computer.window.screenshot` (spec-ui §4.6).",
     "code": "const BUNDLE = \"com.apple.calculator\";\nconst sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));\n\n// 1. Find Calculator's window, launching the app if it is not running.\nlet { windows } = await computer.tools.list_windows({ app: \"Calculator\" });\nif (windows.length === 0) {\n  const launched = await computer.tools.launch_app({ bundle_id: BUNDLE });\n  windows = launched.windows;\n  for (let i = 0; i < 40 && windows.length === 0; i++) {\n    await sleep(250);\n    ({ windows } = await computer.tools.list_windows({ pid: launched.pid }));\n  }\n}\nif (windows.length === 0) throw new Error(\"Calculator has no window after launch\");\nconst front = windows.reduce((a, b) => ((b.z_index ?? -1) > (a.z_index ?? -1) ? b : a));\n\n// 2. Make sure it is in Basic mode.\ntry {\n  await computer.tools.invoke_menu({ pid: front.pid, window_id: front.window_id, path: [\"View\", \"Basic\"] });\n} catch (e) {\n  console.log(`Could not switch to Basic mode: ${(e as OniError).reason ?? e}`);\n}\n\nconst win = computer.app(BUNDLE).window(front.window_id);\nconst display = win.getByLabel(\"main display\", { exact: true });\nconst btn = (name: string) => win.getByRole(\"button\", { name, exact: true });\n\nconst parse = (text: string | null): number => {\n  const cleaned = (text ?? \"\")\n    .replace(/\\u2212/g, \"-\")\n    .replace(/[^\\d.\\-]/g, \"\");\n  const n = Number(cleaned);\n  if (cleaned === \"\" || Number.isNaN(n)) throw new Error(`Unreadable display: ${JSON.stringify(text)}`);\n  return n;\n};\n\nlet value: number;\ntry {\n  await expect(display).toBeVisible({ timeout: 10000 });\n\n  // 3. Clear: \"Clear\" clears the entry, then \"All Clear\" resets everything.\n  if (await btn(\"Clear\").isVisible()) await btn(\"Clear\").click();\n  await btn(\"All Clear\").click();\n  const cleared = parse(await display.textContent());\n  if (cleared !== 0) throw new Error(`Display not cleared, shows ${cleared}`);\n\n  // 4. Compute 1234 × 56.\n  for (const k of [\"1\", \"2\", \"3\", \"4\", \"Multiply\", \"5\", \"6\", \"Equals\"]) {\n    await btn(k).click();\n  }\n\n  // 5. Read the result.\n  value = parse(await display.textContent());\n} finally {\n  image(await win.screenshot());\n}\n\nreturn { value };\n",
     "runtime": [
-      "computer.app.screenshot",
+      "computer.window.screenshot",
       "computer.expect.toBeVisible",
       "computer.locator.click",
       "computer.locator.isVisible",
@@ -332,21 +336,22 @@
       "computer.tools.list_windows"
     ],
     "calls": [
-      "computer.app.screenshot",
       "computer.expect.toBeVisible",
       "computer.locator.click",
       "computer.locator.isVisible",
       "computer.locator.textContent",
       "computer.tools.invoke_menu",
       "computer.tools.launch_app",
-      "computer.tools.list_windows"
+      "computer.tools.list_windows",
+      "computer.window.screenshot"
     ]
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t5-calculator/s2",
+    "note": "r5 screenshot a `.window(...)` scope; the final API names that `computer.window.screenshot` (spec-ui §4.6).",
     "code": "const BUNDLE = \"com.apple.calculator\";\n\n// Launch Calculator if it has no window open\nconst { windows } = await computer.tools.list_windows({ app: \"Calculator\", on_screen_only: true });\nif (windows.length === 0) {\n  await computer.tools.launch_app({ bundle_id: BUNDLE });\n}\n\nconst calc = computer.app(BUNDLE);\nconst btn = (name: string) => calc.getByRole(\"button\", { name, exact: true });\n\n// Wait for the UI to be ready\nawait expect(btn(\"Equals\")).toBeVisible({ timeout: 15000 });\n\n// Switch to Basic mode (best effort; the buttons used below exist in every mode)\ntry {\n  const { windows: ws } = await computer.tools.list_windows({ app: \"Calculator\", on_screen_only: true });\n  const front = ws.reduce((a, b) => ((b.z_index ?? -1) > (a.z_index ?? -1) ? b : a), ws[0]);\n  if (front) await computer.tools.invoke_menu({ pid: front.pid, window_id: front.window_id, path: [\"View\", \"Basic\"] });\n} catch (e) {\n  console.log(\"Basic mode menu not applied:\", (e as OniError).reason ?? String(e));\n}\n\n// Clear: \"Clear\" while there's an entry, then \"All Clear\"\nif (await btn(\"Clear\").isVisible()) await btn(\"Clear\").click();\nawait btn(\"All Clear\").click();\n\n// 1234 × 56 =\nfor (const d of \"1234\") await btn(d).click();\nawait btn(\"Multiply\").click();\nfor (const d of \"56\") await btn(d).click();\nawait btn(\"Equals\").click();\n\n// Read the display\nconst display = calc.getByLabel(\"main display\");\nawait expect(display).toHaveText(/\\d/);\nconst text = (await display.textContent()) ?? \"\";\nconst value = Number(text.replace(/\\u2212/g, \"-\").replace(/[^\\d.\\-]/g, \"\"));\nif (!Number.isFinite(value) || text.trim() === \"\") {\n  throw new Error(`Could not parse display text: ${JSON.stringify(text)}`);\n}\n\n// Show the Calculator window\nimage(await calc.window().screenshot());\n\nreturn { value };\n",
     "runtime": [
-      "computer.app.screenshot",
+      "computer.window.screenshot",
       "computer.expect.toBeVisible",
       "computer.expect.toHaveText",
       "computer.locator.click",
@@ -357,7 +362,6 @@
       "computer.tools.list_windows"
     ],
     "calls": [
-      "computer.app.screenshot",
       "computer.expect.toBeVisible",
       "computer.expect.toHaveText",
       "computer.locator.click",
@@ -365,14 +369,16 @@
       "computer.locator.textContent",
       "computer.tools.invoke_menu",
       "computer.tools.launch_app",
-      "computer.tools.list_windows"
+      "computer.tools.list_windows",
+      "computer.window.screenshot"
     ]
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t5-calculator/s3",
+    "note": "r5 screenshot a `.window(...)` scope; the final API names that `computer.window.screenshot` (spec-ui §4.6).",
     "code": "const BUNDLE = \"com.apple.calculator\";\n\n// Find a Calculator window, or launch the app if none exists\nlet { windows } = await computer.tools.list_windows({ app: \"Calculator\" });\nif (windows.length === 0) {\n  const launched = await computer.tools.launch_app({ bundle_id: BUNDLE });\n  windows = launched.windows;\n  for (let i = 0; i < 20 && windows.length === 0; i++) {\n    await new Promise((r) => setTimeout(r, 250));\n    ({ windows } = await computer.tools.list_windows({ pid: launched.pid }));\n  }\n  if (windows.length === 0) throw new Error(\"Calculator launched but no window appeared\");\n}\nconst win = windows.reduce((a, b) => ((b.z_index ?? -1) > (a.z_index ?? -1) ? b : a));\n\n// Make sure it is in Basic mode\ntry {\n  await computer.tools.invoke_menu({ pid: win.pid, window_id: win.window_id, path: [\"View\", \"Basic\"] });\n} catch (e) {\n  console.log(\"Could not switch to Basic mode via menu:\", (e as OniError).reason ?? String(e));\n}\n\nconst calc = computer.app(BUNDLE).window(win.window_id);\nconst btn = (name: string) => calc.getByRole(\"button\", { name, exact: true });\nconst display = calc.getByLabel(\"main display\", { exact: true });\n\n// Clear: \"Clear\" clears the entry, then \"All Clear\" resets everything\nif (await btn(\"Clear\").isVisible()) await btn(\"Clear\").click();\nawait btn(\"All Clear\").click();\nawait expect(display).toHaveText(/^[^\\d]*0[^\\d]*$/);\n\n// 1234 × 56 =\nfor (const d of \"1234\") await btn(d).click();\nawait btn(\"Multiply\").click();\nfor (const d of \"56\") await btn(d).click();\nawait btn(\"Equals\").click();\n\nconst raw = (await display.textContent()) ?? \"\";\nconst value = Number(raw.replace(/[^\\d.\\-]/g, \"\"));\nif (raw.trim() === \"\" || Number.isNaN(value)) throw new Error(`Unreadable display: ${JSON.stringify(raw)}`);\n\nimage(await calc.screenshot());\nreturn { value };\n",
     "runtime": [
-      "computer.app.screenshot",
+      "computer.window.screenshot",
       "computer.expect.toHaveText",
       "computer.locator.click",
       "computer.locator.isVisible",
@@ -382,21 +388,22 @@
       "computer.tools.list_windows"
     ],
     "calls": [
-      "computer.app.screenshot",
       "computer.expect.toHaveText",
       "computer.locator.click",
       "computer.locator.isVisible",
       "computer.locator.textContent",
       "computer.tools.invoke_menu",
       "computer.tools.launch_app",
-      "computer.tools.list_windows"
+      "computer.tools.list_windows",
+      "computer.window.screenshot"
     ]
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t6-textedit/s1",
+    "note": "r5 screenshot a `.window(...)` scope; the final API names that `computer.window.screenshot` (spec-ui §4.6).",
     "code": "const app = computer.app(\"com.apple.TextEdit\");\n\n// Locate the single empty \"Untitled\" document window.\nconst { windows } = await computer.tools.list_windows({ app: \"TextEdit\" });\nconst docs = windows.filter((w) => w.layer === 0 && /Untitled/.test(w.title));\nif (docs.length !== 1) {\n  throw new Error(`Expected one Untitled window, found: ${JSON.stringify(windows.map((w) => w.title))}`);\n}\nconst w = docs[0];\nconst win = app.window(w.window_id);\n\n// Type the text into the document body.\nconst body = win.getByRole(\"textbox\").first();\nawait body.fill(\"Release notes draft\");\nawait expect(body).toHaveValue(\"Release notes draft\");\n\n// Open the save sheet: Cmd+S, falling back to File > Save… from the menu.\nconst saveBtn = win.getByRole(\"button\", { name: \"Save\", exact: true });\nawait computer.tools.hotkey({ keys: [\"cmd\", \"s\"], pid: w.pid, window_id: w.window_id });\ntry {\n  await expect(saveBtn).toBeVisible({ timeout: 5000 });\n} catch (e: any) {\n  if (e?.code !== \"conflict\") throw e;\n  await computer.tools.invoke_menu({ pid: w.pid, window_id: w.window_id, path: [\"File\", \"Save…\"] });\n  await expect(saveBtn).toBeVisible();\n}\n\n// File name. \"Where\" is left at its default location.\nconst nameField = win.getByRole(\"textbox\", { name: /Save As/i }).or(win.getByLabel(/Save As/i)).first();\nawait nameField.fill(\"notes\");\nawait expect(nameField).toHaveValue(/^notes/);\n\n// File format: Rich Text.\nconst fmt = win.getByRole(\"combobox\", { name: /File Format/i }).or(win.getByLabel(/File Format/i)).first();\ntry {\n  await fmt.selectOption(\"Rich Text Document\");\n} catch (e: any) {\n  if (e?.code !== \"not_found\" && e?.code !== \"invalid_arguments\" && e?.code !== \"conflict\") throw e;\n  await fmt.selectOption(\"Rich Text Format (RTF)\");\n}\n\nawait saveBtn.click();\n\n// If a file with that name already exists, replace it.\nconst replace = app.getByRole(\"button\", { name: \"Replace\", exact: true });\ntry {\n  await replace.click({ timeout: 3000 });\n} catch (e: any) {\n  if (e?.code !== \"not_found\") throw e;\n}\n\n// Wait for the sheet to close.\nawait expect(saveBtn).toBeHidden({ timeout: 10000 });\n\n// Read the window title after saving.\nconst after = await computer.tools.list_windows({ app: \"TextEdit\" });\nconst saved = after.windows.find((x) => x.window_id === w.window_id);\nconst title = saved?.title ?? null;\n\n// Show the window.\nconst shot = await win.screenshot();\nimage(shot);\n\nreturn { title };\n",
     "runtime": [
-      "computer.app.screenshot",
+      "computer.window.screenshot",
       "computer.expect.toBeHidden",
       "computer.expect.toBeVisible",
       "computer.expect.toHaveValue",
@@ -407,7 +414,6 @@
       "computer.tools.list_windows"
     ],
     "calls": [
-      "computer.app.screenshot",
       "computer.expect.toBeHidden",
       "computer.expect.toBeVisible",
       "computer.expect.toHaveValue",
@@ -416,14 +422,16 @@
       "computer.locator.selectOption",
       "computer.tools.hotkey",
       "computer.tools.invoke_menu",
-      "computer.tools.list_windows"
+      "computer.tools.list_windows",
+      "computer.window.screenshot"
     ]
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t6-textedit/s2",
+    "note": "r5 screenshot a `.window(...)` scope; the final API names that `computer.window.screenshot` (spec-ui §4.6).",
     "code": "const app = computer.app(\"com.apple.TextEdit\");\n\n// Find the Untitled document window (fall back to the frontmost TextEdit window)\nconst { windows } = await computer.tools.list_windows({ app: \"TextEdit\", on_screen_only: true });\nif (windows.length === 0) throw new Error(\"No on-screen TextEdit window found\");\nconst target =\n  windows.find((w) => w.title.startsWith(\"Untitled\")) ??\n  [...windows].sort((a, b) => (b.z_index ?? -1) - (a.z_index ?? -1))[0];\nconst win = app.window(target.window_id);\n\n// Type the text into the document\nconst doc = win.getByRole(\"textbox\").first();\nawait doc.click();\nawait doc.fill(\"Release notes draft\");\nawait expect(doc).toHaveValue(/Release notes draft/);\n\n// Save (Cmd+S) opens the save sheet\nawait computer.tools.hotkey({ keys: [\"cmd\", \"s\"], pid: target.pid, window_id: target.window_id });\n\nconst nameField = app.getByRole(\"textbox\", { name: /Save As/ });\nawait nameField.fill(\"notes\", { timeout: 10000 });\nawait expect(nameField).toHaveValue(\"notes\");\n\n// File Format: Rich Text\nconst format = app.getByLabel(/File Format/).first();\ntry {\n  await format.selectOption(\"Rich Text Document\");\n} catch (e) {\n  if (!(e instanceof OniError) || e.code === \"unavailable\") throw e;\n  await format.click();\n  await app.getByRole(\"menuitem\", { name: /^Rich Text/ }).first().click();\n}\n\n// Leave \"Where\" at its default and save\nconst saveBtn = app.getByRole(\"button\", { name: \"Save\", exact: true });\nawait saveBtn.click();\n\n// Replace the existing file if macOS asks\nconst replaceBtn = app.getByRole(\"button\", { name: \"Replace\", exact: true });\ntry {\n  await replaceBtn.click({ timeout: 3000 });\n} catch (e) {\n  if (!(e instanceof OniError) || e.code !== \"not_found\") throw e;\n}\n\nawait expect(saveBtn).toBeHidden({ timeout: 10000 });\n\n// Read the updated window title\nlet title = target.title;\nfor (let i = 0; i < 15; i++) {\n  const { windows: ws } = await computer.tools.list_windows({ pid: target.pid });\n  const w = ws.find((x) => x.window_id === target.window_id);\n  if (w) title = w.title;\n  if (w && !w.title.startsWith(\"Untitled\")) break;\n  await new Promise((r) => setTimeout(r, 200));\n}\n\nimage(await win.screenshot());\nreturn { title };\n",
     "runtime": [
-      "computer.app.screenshot",
+      "computer.window.screenshot",
       "computer.expect.toBeHidden",
       "computer.expect.toHaveValue",
       "computer.locator.click",
@@ -433,21 +441,22 @@
       "computer.tools.list_windows"
     ],
     "calls": [
-      "computer.app.screenshot",
       "computer.expect.toBeHidden",
       "computer.expect.toHaveValue",
       "computer.locator.click",
       "computer.locator.fill",
       "computer.locator.selectOption",
       "computer.tools.hotkey",
-      "computer.tools.list_windows"
+      "computer.tools.list_windows",
+      "computer.window.screenshot"
     ]
   },
   {
     "file": "effect-cm/debate/r5/opus/b-eval/gen/t6-textedit/s3",
+    "note": "r5 screenshot a `.window(...)` scope; the final API names that `computer.window.screenshot` (spec-ui §4.6).",
     "code": "const APP = \"com.apple.TextEdit\";\nconst TEXT = \"Release notes draft\";\n\n// 1. Find the Untitled document window and scope everything to it.\nconst { windows } = await computer.tools.list_windows({ app: \"TextEdit\", on_screen_only: true });\nconst docWin = windows\n  .filter((w) => /Untitled/.test(w.title))\n  .sort((a, b) => (b.z_index ?? -1) - (a.z_index ?? -1))[0];\nif (!docWin) {\n  throw new Error(`No \"Untitled\" TextEdit window found. Windows: ${JSON.stringify(windows.map((w) => w.title))}`);\n}\nconst win = computer.app(APP).window(docWin.window_id);\n\n// 2. Type the text into the document and check it landed.\nconst editor = win.getByRole(\"textbox\");\nawait editor.fill(TEXT);\nawait expect(editor).toHaveValue(TEXT);\n\n// 3. Open the save sheet with Cmd+S.\nawait computer.tools.hotkey({ keys: [\"cmd\", \"s\"], pid: docWin.pid, window_id: docWin.window_id });\n\nconst saveAs = win\n  .getByRole(\"textbox\", { name: /Save As/i })\n  .or(win.getByLabel(/Save As/i))\n  .first();\nawait expect(saveAs).toBeVisible({ timeout: 10000 });\nawait saveAs.fill(\"notes\");\n\n// 4. Keep \"Where\" at its default and set File Format to Rich Text.\nconst format = win\n  .getByLabel(/File Format/i)\n  .or(win.getByRole(\"combobox\", { name: /File Format/i }))\n  .or(win.getByRole(\"button\", { name: /File Format/i }))\n  .first();\nconst selected = await format.selectOption(\"Rich Text Document\");\n\n// 5. Click Save.\nawait win.getByRole(\"button\", { name: \"Save\", exact: true }).click();\n\n// 6. If macOS asks to replace an existing file, click Replace.\nlet replaced = false;\ntry {\n  await computer.app(APP).getByRole(\"button\", { name: \"Replace\", exact: true }).click({ timeout: 3000 });\n  replaced = true;\n} catch (e) {\n  if (!(e instanceof OniError) || e.code !== \"not_found\") throw e;\n}\n\n// 7. Wait for the sheet to close, then for the window title to change.\nawait expect(saveAs).toBeHidden({ timeout: 10000 });\n\nlet title = \"\";\nfor (let i = 0; i < 20; i++) {\n  const { windows: ws } = await computer.tools.list_windows({ pid: docWin.pid });\n  title = ws.find((w) => w.window_id === docWin.window_id)?.title ?? \"\";\n  if (title && !/Untitled/.test(title)) break;\n  await new Promise((r) => setTimeout(r, 250));\n}\n\n// 8. Show the window and return the title.\nimage(await win.screenshot());\nconsole.log(JSON.stringify({ selected, replaced }));\nreturn { title };\n",
     "runtime": [
-      "computer.app.screenshot",
+      "computer.window.screenshot",
       "computer.expect.toBeHidden",
       "computer.expect.toBeVisible",
       "computer.expect.toHaveValue",
@@ -458,7 +467,6 @@
       "computer.tools.list_windows"
     ],
     "calls": [
-      "computer.app.screenshot",
       "computer.expect.toBeHidden",
       "computer.expect.toBeVisible",
       "computer.expect.toHaveValue",
@@ -466,7 +474,8 @@
       "computer.locator.fill",
       "computer.locator.selectOption",
       "computer.tools.hotkey",
-      "computer.tools.list_windows"
+      "computer.tools.list_windows",
+      "computer.window.screenshot"
     ]
   },
   {

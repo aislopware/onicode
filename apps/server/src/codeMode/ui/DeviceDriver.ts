@@ -85,7 +85,7 @@ const upstream = (error: AgentDeviceCallError, dispatched?: string) =>
   });
 
 /** An agent-device failure outside a batch. */
-const callError = (error: AgentDeviceCallError): OniError =>
+export const callError = (error: AgentDeviceCallError): OniError =>
   error.code === "SESSION_NOT_FOUND"
     ? appNotLaunched()
     : upstream(

@@ -7,6 +7,9 @@ import * as Schema from "effect/Schema";
 export type CuaOs = "macos" | "windows" | "linux";
 export const CUA_OSES: ReadonlyArray<CuaOs> = ["macos", "windows", "linux"];
 export type CuaAccess = "read" | "write";
+
+export const desktopPlatformOf = (platform: NodeJS.Platform): CuaOs =>
+  platform === "darwin" ? "macos" : platform === "win32" ? "windows" : "linux";
 type CuaClass = "hidden" | CuaAccess;
 
 // Browser tools would make a second driver on obu's personal-lane page; the rest change driver
@@ -96,7 +99,7 @@ const CUA_HOST_WRITE_KEYS: ReadonlyArray<string> = ["screenshot_out_file", "debu
 /** Code mode sets the cua session per thread, so a script never names one. */
 const CUA_SESSION_KEY = "session";
 /** Keys cua reads host files from; their values go through HubPolicy.confineRead. */
-const CUA_HOST_READ_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
+export const CUA_HOST_READ_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
   clipboard_write: ["file_path", "image_path"],
 };
 

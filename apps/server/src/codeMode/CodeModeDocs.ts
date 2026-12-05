@@ -133,11 +133,7 @@ const NON_TOOL_DOCS: Readonly<
   },
 };
 
-const IMAGE_RESULT_TOOLS: ReadonlySet<string> = new Set([
-  "preview_snapshot",
-  "device_screenshot",
-  "html_preview",
-]);
+const IMAGE_RESULT_TOOLS: ReadonlySet<string> = new Set(["preview_snapshot", "html_preview"]);
 
 type JsonObject = { readonly [key: string]: unknown };
 const isObject = (value: unknown): value is JsonObject =>
