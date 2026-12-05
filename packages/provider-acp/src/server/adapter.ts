@@ -26,6 +26,9 @@ import {
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
   type CodeModeCard,
+  RUN_CODE_TOOL_NAME,
+  RunCodeEnvelope,
+  type RunCodeImage,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderDriverKind,
@@ -58,6 +61,7 @@ import {
   htmlRenderFromToolItem,
   mcpToolResultOutput,
   omitToolOutputImageData,
+  readToolOutputImage,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
@@ -732,6 +736,13 @@ export interface AcpAdapterV2Flavor {
     readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
   }) => Effect.Effect<OnicodePermissionDecision>;
+  /** Labs code mode: whether this agent can be given `run_code` now, read at each credential issue. */
+  readonly supportsCodeMode?: Effect.Effect<boolean>;
+  /**
+   * "Send now" for a steer that already went out with the prompt: stops what keeps the agent from
+   * reading it. Never `session/cancel`, and the steer is never sent again.
+   */
+  readonly onSteerNow?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly onSessionEvent?: (
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
     cwd: string,
@@ -2296,6 +2307,55 @@ export interface AcpPromptSteerBoundary {
   readonly onReplyResumed?: () => void;
 }
 
+const decodeRunCodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(RunCodeEnvelope));
+// agy appends this to a long tool result it moved out of the model's context.
+const RESOURCE_OFFLOADED_SUFFIX = /\s*\[Resource offloaded[^\]]*\]\s*$/;
+
+/** The run_code envelope in a reported result: the first text block that decodes as one. */
+function runCodeEnvelopeFromOutput(output: unknown): RunCodeEnvelope | undefined {
+  const blocks = Array.isArray(output)
+    ? output
+    : Predicate.isObject(output) && Array.isArray(output.content)
+      ? output.content
+      : [output];
+  for (const block of blocks) {
+    const text =
+      typeof block === "string"
+        ? block
+        : Predicate.isObject(block) && typeof block.text === "string"
+          ? block.text
+          : undefined;
+    if (text === undefined) continue;
+    const decoded = decodeRunCodeEnvelope(text.replace(RESOURCE_OFFLOADED_SUFFIX, ""));
+    if (Option.isSome(decoded)) return decoded.value;
+  }
+  return undefined;
+}
+
+/** The reported result with its image blocks replaced by every image the script attached. */
+function withRunCodeImages(output: unknown, images: ReadonlyArray<RunCodeImage>): unknown {
+  if (images.length === 0) return output;
+  const imageBlocks = images.map((image) => ({
+    type: "image",
+    mimeType: image.mimeType,
+    attachmentId: image.attachmentId,
+    ...(image.data === undefined ? {} : { data: image.data }),
+  }));
+  const withoutImages = (blocks: ReadonlyArray<unknown>) =>
+    blocks.filter((block) => readToolOutputImage(block) === null);
+  if (Array.isArray(output)) return [...withoutImages(output), ...imageBlocks];
+  if (Predicate.isObject(output)) {
+    return {
+      ...output,
+      content: [
+        ...(Array.isArray(output.content) ? withoutImages(output.content) : []),
+        ...imageBlocks,
+      ],
+    };
+  }
+  return [...(typeof output === "string" ? [{ type: "text", text: output }] : []), ...imageBlocks];
+}
+
 interface PendingPromptSteer {
   readonly messageId: MessageId;
   /** Completes once any attempt of this steer has been dispatched onto the wire. */
@@ -2429,6 +2489,8 @@ interface ActiveAcpTurn {
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
+  /** The images each run_code call's script attached, by tool call, taken once from the server. */
+  readonly runCodeImages: Map<string, ReadonlyArray<RunCodeImage>>;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -3080,13 +3142,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
   const readCapabilities = Effect.gen(function* () {
-    if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
+    const capabilities =
+      flavor.supportsNativeGoals === undefined
+        ? flavor.capabilities
+        : {
+            ...flavor.capabilities,
+            turns: {
+              ...flavor.capabilities.turns,
+              supportsNativeGoals: yield* flavor.supportsNativeGoals,
+            },
+          };
+    if (flavor.supportsCodeMode === undefined) return capabilities;
     return {
-      ...flavor.capabilities,
-      turns: {
-        ...flavor.capabilities.turns,
-        supportsNativeGoals: yield* flavor.supportsNativeGoals,
-      },
+      ...capabilities,
+      tools: { ...capabilities.tools, supportsCodeMode: yield* flavor.supportsCodeMode },
     };
   });
 
@@ -3344,6 +3413,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const publishSessionConfiguration = Effect.fnUntraced(function* (
           targetRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"],
         ) {
+          // A grant-less run_code reads the mode the agent is in, which may differ from policy.
+          const liveModeId = (yield* targetRuntime.getModeState)?.currentModeId;
+          yield* mcpSessions.setLiveSessionMode(
+            input.threadId,
+            liveModeId === undefined ? undefined : acpChoiceId(liveModeId),
+          );
           const onSessionConfigurationUpdate = flavor.onSessionConfigurationUpdate;
           if (onSessionConfigurationUpdate === undefined) return;
           yield* sessionConfigurationPublishPermit.withPermit(
@@ -7360,6 +7435,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
+            if (
+              resolvedOniTool === RUN_CODE_TOOL_NAME &&
+              (status === "completed" || status === "failed")
+            ) {
+              output = yield* withRunCodeResult(context, toolCall.toolCallId, output);
+            }
             turnItem = {
               ...base,
               title: null,
@@ -7408,6 +7489,43 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* reconcileOutlivingSubagents(context);
           }
           yield* rearmDeferredFinalize(context);
+        });
+
+        let unclaimedRunCodeNoticeShown = false;
+        /**
+         * §3.11: a run_code item shows every image its script attached, which the agent drops from
+         * the result it reports, and a script the agent ran unasked or a withdrawal is a notice.
+         */
+        const withRunCodeResult = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          toolCallId: string,
+          output: unknown,
+        ) {
+          const taken = context.runCodeImages.get(toolCallId);
+          if (taken !== undefined) return withRunCodeImages(output, taken);
+          const envelope = runCodeEnvelopeFromOutput(output);
+          if (envelope === undefined) return output;
+          const images = yield* mcpSessions.takeRunCodeImages(context.input.threadId, {
+            execId: envelope.execId,
+          });
+          context.runCodeImages.set(toolCallId, images);
+          const error = envelope.ok ? undefined : envelope.error;
+          if (error?.code === "unavailable" && error.reason === "code_mode_withdrawn") {
+            yield* emitNotice(context, { severity: "error", title: error.message });
+          } else if (
+            error?.reason === "approval_required" &&
+            Predicate.isObject(error.data) &&
+            error.data["unclaimed"] === true &&
+            !unclaimedRunCodeNoticeShown
+          ) {
+            unclaimedRunCodeNoticeShown = true;
+            yield* emitNotice(context, {
+              severity: "warning",
+              title:
+                "Antigravity ran a script that needs approval without asking. Scripts that need approval run in a mode other than auto.",
+            });
+          }
+          return withRunCodeImages(output, images);
         });
 
         /**
@@ -12730,6 +12848,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerReply: null,
+              runCodeImages: new Map(),
             };
             const publishActiveTurn = Effect.gen(function* () {
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
@@ -13576,6 +13695,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }),
               }
             : {}),
+          ...(flavor.onSteerNow === undefined
+            ? {}
+            : {
+                sendSteerNow: Effect.fn("AcpAdapterV2.sendSteerNow")(function* (turnInput: {
+                  readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+                  readonly messageId: MessageId;
+                }) {
+                  const context = yield* Ref.get(activeTurn);
+                  if (
+                    context === null ||
+                    context.finalized ||
+                    context.providerTurnId !== turnInput.providerTurnId ||
+                    !context.pendingPromptSteers.some(
+                      (steer) => steer.messageId === turnInput.messageId,
+                    )
+                  ) {
+                    return;
+                  }
+                  // steerTurn already sent the prompt; sending it again would repeat the message.
+                  yield* flavor.onSteerNow!(context.input.threadId);
+                }),
+              }),
           steerTurn: Effect.fn("AcpAdapterV2.steerTurn")(
             function* (turnInput) {
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);

@@ -48,6 +48,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
@@ -61,6 +62,8 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
+import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
@@ -375,6 +378,248 @@ describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)
         }),
       );
     }).pipe(Effect.provide(CodeModeGrants.layer)),
+  );
+});
+
+describe("AntigravityAdapterV2 run_code", () => {
+  const threadId = ThreadId.make("thread-antigravity-run-code");
+  const READ = "return await oni.threads.read({ threadId: 't' });";
+  const policyIn = (runtimeMode: "auto" | "approval-required") => ({
+    runtimeMode,
+    interactionMode: "default" as const,
+    cwd: "/workspace/repo",
+  });
+  const request = (
+    toolCall: Omit<EffectAcpSchema.ToolCallUpdate, "toolCallId">,
+  ): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: { toolCallId: "call-run-code", ...toolCall },
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "always", name: "Allow always", kind: "allow_always" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  const titled = (code: unknown, title = "Run mcp_onicode_onicode_run_code?") =>
+    request({ kind: "other", title, rawInput: { code, toolSummary: "Read a thread" } });
+  const shapes = [
+    ["the session route's title", titled(READ, "Run mcp_onicode_run_code")],
+    ["the plugin route's title", titled(READ)],
+    ...(["onicode", "onicode_onicode"] as const).map(
+      (ServerName) =>
+        [
+          `call_mcp_tool naming ${ServerName}`,
+          request({
+            kind: "execute",
+            title: "MCP Tool run_code",
+            rawInput: {
+              ServerName,
+              ToolName: "run_code",
+              Arguments: { code: READ, toolSummary: "Read a thread" },
+            },
+          }),
+        ] as const,
+    ),
+  ] as const;
+  const keyFor = (code: string) => ({
+    threadId,
+    codeSha256: runCodeSha256({ code }),
+    inputDigest: runCodeInputDigest({ code }),
+  });
+  const services = Layer.mergeAll(
+    CodeModeGrants.layer,
+    McpProviderSessions.layer,
+    CodeModeBoundary.layer,
+  );
+  const codeModeFlavor = Effect.fnUntraced(function* (
+    decide?: (
+      decision: CodeModeBoundary.BoundaryDecision,
+      input: CodeModeBoundary.BoundaryInput,
+    ) => CodeModeBoundary.BoundaryDecision,
+  ) {
+    const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+    const grants = yield* CodeModeGrants.CodeModeGrants;
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const flavor = makeAntigravityAcpAdapterFlavor({
+      instanceId: ProviderInstanceId.make("antigravity-test"),
+      random: undefined as never,
+      fileSystem: undefined as never,
+      path: undefined as never,
+      host: undefined as never,
+      selfInvocation: undefined as never,
+      makeRuntime: () => Effect.die("not spawned in this test"),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      codeModeGrants: grants,
+      mcpSessions: sessions,
+      codeModeBoundary: {
+        card: boundary.card,
+        decide: (input) =>
+          boundary
+            .decide(input)
+            .pipe(Effect.map((decision) => decide?.(decision, input) ?? decision)),
+      },
+    });
+    return { flavor, grants, sessions };
+  });
+
+  it.effect.each(shapes)(
+    "claims %s, refuses allow_always, and decides on the whole input without toolSummary",
+    ([, shape]) =>
+      Effect.gen(function* () {
+        const { flavor, grants, sessions } = yield* codeModeFlavor();
+        assert.isTrue(flavor.claimsPermission?.(shape));
+        assert.deepEqual(
+          flavor.answerablePermissionOptions?.(shape).map((option) => option.kind),
+          ["allow_once", "reject_once"],
+        );
+        yield* sessions.setLiveSessionMode(threadId, "auto");
+        const decision = yield* flavor.onicodePermission!({
+          threadId,
+          policy: policyIn("auto"),
+          request: shape,
+        });
+        assert.deepEqual(decision, { _tag: "Allow" });
+        const grant = yield* grants.peek(keyFor(READ));
+        assert.strictEqual(grant?.stage, "approved");
+        assert.strictEqual(grant?.source, "parity");
+        assert.isTrue(
+          yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
+        );
+      }).pipe(Effect.provide(services)),
+  );
+
+  it.effect("claims neither run_code inside tool_call nor another Onicode tool", () =>
+    Effect.gen(function* () {
+      const { flavor } = yield* codeModeFlavor();
+      assert.isFalse(
+        flavor.claimsPermission?.(
+          request({
+            kind: "other",
+            title: "Run mcp_onicode_tool_call?",
+            rawInput: { name: "run_code", arguments: { code: READ } },
+          }),
+        ),
+      );
+      assert.isFalse(
+        flavor.claimsPermission?.(
+          request({ kind: "other", title: "Run mcp_onicode_onicode_pull_request_create?" }),
+        ),
+      );
+    }).pipe(Effect.provide(services)),
+  );
+
+  it.effect(
+    "asks on the code-mode card, deciding under the mode agy last reported, else default",
+    () =>
+      Effect.gen(function* () {
+        const liveModes: Array<string> = [];
+        const { flavor, grants, sessions } = yield* codeModeFlavor((decision, input) => {
+          liveModes.push(input.liveMode);
+          return decision;
+        });
+        yield* flavor.onicodePermission!({
+          threadId,
+          policy: policyIn("approval-required"),
+          request: titled("return 1;"),
+        });
+        yield* sessions.setLiveSessionMode(threadId, "accept-edits");
+        const decision = yield* flavor.onicodePermission!({
+          threadId,
+          policy: policyIn("approval-required"),
+          request: titled(READ),
+        });
+        assert.deepEqual(liveModes, ["default", "accept-edits"]);
+        assert.strictEqual(decision?._tag, "Ask");
+        if (decision?._tag !== "Ask") return;
+        assert.strictEqual(decision.card.codeMode?.script, READ);
+        assert.isUndefined(decision.card.pushHooks);
+        assert.isUndefined(yield* grants.peek(keyFor(READ)));
+        yield* decision.onDecision(false);
+        assert.isUndefined(yield* grants.peek(keyFor(READ)));
+        yield* decision.onDecision(true);
+        const grant = yield* grants.peek(keyFor(READ));
+        assert.strictEqual(grant?.stage, "approved");
+        assert.strictEqual(grant?.source, "user_card");
+        assert.isTrue(
+          yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
+        );
+      }).pipe(Effect.provide(services)),
+  );
+
+  it.effect("a Reject or undecodable input answers allow; a deny entry answers reject", () =>
+    Effect.gen(function* () {
+      const forced: { deny: boolean } = { deny: false };
+      const { flavor, grants } = yield* codeModeFlavor((decision) =>
+        forced.deny ? { ...decision, _tag: "Deny" } : decision,
+      );
+      const policy = policyIn("approval-required");
+      const rejected = "eval('x');";
+      // The call goes through with no grant, and the entry's own decide returns the error.
+      assert.deepEqual(
+        yield* flavor.onicodePermission!({ threadId, policy, request: titled(rejected) }),
+        { _tag: "Allow" },
+      );
+      assert.isUndefined(yield* grants.peek(keyFor(rejected)));
+      assert.isTrue(
+        yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: rejected }) }),
+      );
+      assert.deepEqual(
+        yield* flavor.onicodePermission!({ threadId, policy, request: titled(42) }),
+        { _tag: "Allow" },
+      );
+      forced.deny = true;
+      assert.deepEqual(
+        yield* flavor.onicodePermission!({ threadId, policy, request: titled(READ) }),
+        { _tag: "Deny" },
+      );
+      assert.isUndefined(yield* grants.peek(keyFor(READ)));
+    }).pipe(Effect.provide(services)),
+  );
+
+  it.effect("appends the docs index only for a credential that carries code mode", () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const appended: Array<string | undefined> = [];
+      const index = "Code mode docs: /state/code-mode-docs/b1/index.md";
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-test"),
+        random: undefined as never,
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: (input) =>
+          Effect.sync(() => {
+            events.push("spawn");
+            appended.push(input.sessionSystemPromptAppend);
+            return {} as AcpSessionRuntime.AcpSessionRuntime["Service"];
+          }),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        codeModeThread: () =>
+          Effect.sync(() => {
+            events.push("dirs");
+            return { docs: "/state/docs", spills: "/state/spills", media: "/state/media", index };
+          }),
+      });
+      const start = (capabilities: ReadonlyArray<string>) =>
+        flavor.makeRuntime({
+          cwd: "/workspace/repo",
+          mcpServers: [],
+          threadId,
+          mcpCapabilities: new Set(capabilities),
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      yield* start([]);
+      assert.deepEqual(events, ["spawn"]);
+      assert.deepEqual(appended, [PULL_REQUEST_LINKING_INSTRUCTIONS]);
+      yield* start(["code-mode"]);
+      assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
+      assert.strictEqual(
+        appended[1],
+        `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`,
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
 

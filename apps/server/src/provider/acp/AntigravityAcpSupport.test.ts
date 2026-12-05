@@ -18,6 +18,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import {
   antigravityAcceptsUnadvertisedHttpMcp,
   antigravityAcpRuntimeProcessOwnership,
@@ -266,24 +267,34 @@ describe("Antigravity Auto", () => {
             scope,
           ),
         ).toBe("ask");
+        const own = codeModeThreadDirs(stateDir, scope.threadId);
+        const other = codeModeThreadDirs(stateDir, "thread-other");
         expect(
           antigravityPermissionDisposition(
             policy,
-            read([path.join(stateDir, "code-mode-spills", "thread-other", "result.jsonl")]),
+            read([path.join(other.spills, "result.jsonl")]),
             scope,
           ),
         ).toBe("deny");
         expect(
           antigravityPermissionDisposition(
             { runtimeMode: "full-access", cwd: null },
-            read([path.join(stateDir, "code-mode-media", "thread-other", "image.png")]),
+            read([path.join(other.media, "image.png")]),
+            scope,
+          ),
+        ).toBe("deny");
+        // Thread dirs are named by a hashed segment; the bare id is no thread's own.
+        expect(
+          antigravityPermissionDisposition(
+            policy,
+            read([path.join(stateDir, "code-mode-spills", "thread-own", "result.jsonl")]),
             scope,
           ),
         ).toBe("deny");
         expect(
           antigravityPermissionDisposition(
             policy,
-            read([path.join(stateDir, "code-mode-spills", "thread-own", "result.jsonl")]),
+            read([path.join(own.spills, "result.jsonl")]),
             scope,
           ),
         ).toBe("ask");

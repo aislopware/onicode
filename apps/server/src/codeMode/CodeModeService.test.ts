@@ -255,13 +255,29 @@ describe("CodeModeService.run", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("agy in live auto runs a grant-less Allow", () => {
-    const { layer } = setup({ driver: "antigravity", runtimeMode: "auto", liveMode: "auto" });
-    return Effect.gen(function* () {
-      const envelope = yield* run(READ, scopeWith(["code-mode"], "antigravity"));
-      assert.isTrue(envelope.ok);
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect(
+    "agy runs a grant-less Allow only in live auto, not in the default auto degraded to",
+    () =>
+      Effect.gen(function* () {
+        const scope = scopeWith(["code-mode"], "antigravity");
+        const live = setup({ driver: "antigravity", runtimeMode: "auto", liveMode: "auto" });
+        assert.isTrue((yield* run(READ, scope).pipe(Effect.provide(live.layer))).ok);
+
+        const degraded = setup({ driver: "antigravity", runtimeMode: "auto", liveMode: "default" });
+        const error = errorOf(
+          yield* Effect.gen(function* () {
+            const grants = yield* CodeModeGrants.CodeModeGrants;
+            yield* grants.noteClaim({
+              threadId: testThreadId,
+              codeSha256: runCodeSha256({ code: READ }),
+            });
+            return yield* run(READ, scope);
+          }).pipe(Effect.provide(degraded.layer)),
+        );
+        assert.strictEqual(error?.reason, "approval_required");
+        assert.deepEqual(degraded.withdrawn, []);
+      }),
+  );
 
   it.effect("agy Ask: a claim needs approval, live auto is unclaimed, otherwise withdrawn", () =>
     Effect.gen(function* () {

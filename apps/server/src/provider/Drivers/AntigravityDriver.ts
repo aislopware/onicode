@@ -47,6 +47,11 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
+import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
+import * as CodeModeWithdrawals from "../../codeMode/CodeModeWithdrawals.ts";
+import * as HubExecControl from "../../codeMode/HubExecControl.ts";
+import { antigravitySupportsCodeMode } from "../../orchestration-v2/Adapters/AntigravityCodeMode.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
@@ -182,11 +187,15 @@ export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
+  | CodeModeBoundary.CodeModeBoundary
+  | CodeModeDirs.CodeModeDirs
   | CodeModeGrants.CodeModeGrants
+  | CodeModeWithdrawals.CodeModeWithdrawals
   | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
+  | HubExecControl.HubExecControl
   | IdAllocator.IdAllocatorV2
   | McpBridgeReadiness.McpBridgeReadiness
   | McpProviderSessions.McpProviderSessions
@@ -235,6 +244,10 @@ export const AntigravityDriver: ProviderDriver<
     const pushTarget = yield* PullRequestPushTarget.PullRequestPushTarget;
     const gitCore = yield* GitVcsDriver.GitVcsDriver;
     const codeModeGrants = yield* CodeModeGrants.CodeModeGrants;
+    const codeModeBoundary = yield* CodeModeBoundary.CodeModeBoundary;
+    const codeModeDirs = yield* CodeModeDirs.CodeModeDirs;
+    const codeModeWithdrawals = yield* CodeModeWithdrawals.CodeModeWithdrawals;
+    const hubExecControl = yield* HubExecControl.HubExecControl;
     const bridgeReadiness = yield* McpBridgeReadiness.McpBridgeReadiness;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -1021,6 +1034,14 @@ export const AntigravityDriver: ProviderDriver<
       onicodeDelivery,
       bridgeReadiness,
       mcpSessions,
+      codeModeBoundary,
+      hubExecControl,
+      codeModeThread: codeModeDirs.forThread,
+      supportsCodeMode: antigravitySupportsCodeMode({
+        delivery: onicodeDelivery,
+        version: provider.snapshot.getSnapshot.pipe(Effect.map((snapshot) => snapshot.version)),
+        withdrawals: codeModeWithdrawals,
+      }),
       revokeProviderSession: mcpSessionRegistry.revokeProviderSession,
       onSessionStarted: (started, cwd, session) =>
         provider

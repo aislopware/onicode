@@ -46,6 +46,7 @@ import {
   ONICODE_READ_ONLY_MCP_TOOL_NAMES,
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
+import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
@@ -308,9 +309,6 @@ function antigravityOniMcpTool(
   return antigravityOniMcpCall(request)?.tool;
 }
 
-/** Code mode's per-thread directories under the state dir; one thread never reads another's. */
-const CODE_MODE_THREAD_DIRS = ["code-mode-spills", "code-mode-media"] as const;
-
 /** Where an agy read request may reach without asking, and whose code-mode files are its own. */
 export interface AntigravityReadScope {
   readonly threadId: ThreadId;
@@ -336,16 +334,18 @@ function antigravityReadDisposition(
   // Canonicalizing also normalizes the separators these joins use.
   const canonical = (paths: ReadonlyArray<string>) =>
     paths.map((path) => acpCanonicalPathForContainment(path)).filter((path) => path !== undefined);
-  const codeModeDirs = CODE_MODE_THREAD_DIRS.map((dir) => `${scope.stateDir}/${dir}`);
-  const anyThreads = canonical(codeModeDirs);
-  const ownThread = canonical(codeModeDirs.map((dir) => `${dir}/${scope.threadId}`));
+  // Code mode's per-thread directories; one thread never reads another's.
+  const roots = codeModeRoots(scope.stateDir);
+  const own = codeModeThreadDirs(scope.stateDir, scope.threadId);
+  const anyThreads = canonical([roots.spills, roots.media]);
+  const ownThread = canonical([own.spills, own.media]);
   const anotherThreads = (path: string) =>
     anyThreads.some((dir) => acpPathIsWithinRoot(path, dir)) &&
     !ownThread.some((dir) => acpPathIsWithinRoot(path, dir));
   if (paths.some((path) => path !== undefined && anotherThreads(path))) return "deny";
-  const roots = canonical(scope.readRoots);
+  const readRoots = canonical(scope.readRoots);
   return paths.every(
-    (path) => path !== undefined && roots.some((root) => acpPathIsWithinRoot(path, root)),
+    (path) => path !== undefined && readRoots.some((root) => acpPathIsWithinRoot(path, root)),
   )
     ? "allow"
     : undefined;

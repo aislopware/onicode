@@ -4,7 +4,7 @@ import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
@@ -45,7 +45,7 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(CodeModeGrants.layer),
+  Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
   Layer.provideMerge(McpBridgeReadiness.layer),
   Layer.provideMerge(
     Layer.mock(McpSessionRegistry.McpSessionRegistry)({

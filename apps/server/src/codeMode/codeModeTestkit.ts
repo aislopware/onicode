@@ -9,6 +9,7 @@ import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import * as CodeModeDirs from "./CodeModeDirs.ts";
+import * as CodeModeWithdrawals from "./CodeModeWithdrawals.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { analyseScript } from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
@@ -85,9 +86,9 @@ export const permissiveHubPolicyLayer = Layer.succeed(
   HubPolicy.HubPolicy,
   HubPolicy.HubPolicy.of({
     check: Effect.fn("HubPolicy.check")(function* () {}),
-    confineRead: Effect.fn("HubPolicy.confineRead")(function* (_ctx: ExecContext, path: string) {
-      return path;
-    }),
+    confineRead: Effect.fn("HubPolicy.confineRead")((_ctx: ExecContext, path: string) =>
+      Effect.succeed(path),
+    ),
   }),
 );
 
@@ -98,4 +99,5 @@ export const driverServicesLayer = Layer.mergeAll(
   HubExecControl.layer,
   ClaudeRuleCache.layer,
   Layer.mock(CodeModeDirs.CodeModeDirs)({}),
+  Layer.mock(CodeModeWithdrawals.CodeModeWithdrawals)({ isWithdrawn: () => Effect.succeed(false) }),
 );
