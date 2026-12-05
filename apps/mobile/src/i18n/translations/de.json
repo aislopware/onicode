@@ -11501,9 +11501,13 @@
   "7acbbca42cc7672d": "Nachdem du den Zugriff erlaubt hast, öffnet der Browser eine Seite, die nicht lädt. Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "eb84517c95dccad2": "Senden",
   "6d395572447e63c8": ["Anmeldung bei ", ["server"], " konnte nicht abgeschlossen werden"],
+  "548b1bc3d309ba01": "Über den Code-Modus genutzt",
   "3e93242e22a2d838": [["server"], " aktivieren"],
   "f65632b9b8b6d3ac": [["server"], " deaktivieren"],
   "79041c11efe7d5b1": ["Nicht gestartet: Setze ", ["variables"], " dort, wo Onicode läuft."],
+  "60212d4d567e4978": "In diesem Thread erlaubt",
+  "c3634a39f8c033a6": "Widerrufen",
+  "0149e7cd56e46893": [["server"], " in diesem Thread widerrufen"],
   "02af0d53a39cabae": "Anmeldeadresse einfügen",
   "6af68a174ef7fe5e": [
     [

@@ -382,12 +382,17 @@ function McpGatewayServerRow({
         }
         description={server.summary}
         status={
-          lockedReason === undefined ? (
+          lockedReason === undefined && server.usedThroughCodeMode !== true ? (
             <McpGatewayServerStatus server={server} config={config} />
           ) : (
             <div className="grid gap-1">
               <McpGatewayServerStatus server={server} config={config} />
-              <ManagedNotice>{lockedReason}</ManagedNotice>
+              {server.usedThroughCodeMode ? (
+                <span>
+                  <T>Used through code mode: scripts call it through Onicode.</T>
+                </span>
+              ) : null}
+              {lockedReason === undefined ? null : <ManagedNotice>{lockedReason}</ManagedNotice>}
             </div>
           )
         }

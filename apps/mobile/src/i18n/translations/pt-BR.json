@@ -11498,9 +11498,13 @@
   "7acbbca42cc7672d": "Depois de aprovar o acesso, o navegador abre uma página que não carrega. Copie o endereço dessa página e cole aqui.",
   "eb84517c95dccad2": "Enviar",
   "6d395572447e63c8": ["Não foi possível concluir o login em ", ["server"]],
+  "548b1bc3d309ba01": "Usado pelo modo de código",
   "3e93242e22a2d838": ["Ativar ", ["server"]],
   "f65632b9b8b6d3ac": ["Desativar ", ["server"]],
   "79041c11efe7d5b1": ["Não iniciado: defina ", ["variables"], " onde o Onicode é executado."],
+  "60212d4d567e4978": "Permitido nesta thread",
+  "c3634a39f8c033a6": "Revogar",
+  "0149e7cd56e46893": ["Revogar ", ["server"], " nesta thread"],
   "02af0d53a39cabae": "Colar endereço de login",
   "6af68a174ef7fe5e": [
     [

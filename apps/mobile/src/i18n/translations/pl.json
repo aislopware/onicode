@@ -12590,9 +12590,13 @@
   "7acbbca42cc7672d": "Po zatwierdzeniu dostępu przeglądarka otworzy stronę, która się nie wczytuje. Skopiuj adres tej strony i wklej go tutaj.",
   "eb84517c95dccad2": "Prześlij",
   "6d395572447e63c8": ["Nie udało się dokończyć logowania do ", ["server"]],
+  "548b1bc3d309ba01": "Używany przez tryb kodu",
   "3e93242e22a2d838": ["Włącz ", ["server"]],
   "f65632b9b8b6d3ac": ["Wyłącz ", ["server"]],
   "79041c11efe7d5b1": ["Nie uruchomiono: ustaw ", ["variables"], " tam, gdzie działa Onicode."],
+  "60212d4d567e4978": "Dozwolony w tym wątku",
+  "c3634a39f8c033a6": "Cofnij",
+  "0149e7cd56e46893": ["Odwołaj ", ["server"], " w tym wątku"],
   "02af0d53a39cabae": "Wklej adres logowania",
   "6af68a174ef7fe5e": [
     [

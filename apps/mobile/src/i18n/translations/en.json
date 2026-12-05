@@ -11326,9 +11326,13 @@
   "7acbbca42cc7672d": "After you approve access, the browser opens a page that fails to load. Copy that page's address and paste it here.",
   "eb84517c95dccad2": "Submit",
   "6d395572447e63c8": ["Could not finish signing in to ", ["server"]],
+  "548b1bc3d309ba01": "Used through code mode",
   "3e93242e22a2d838": ["Enable ", ["server"]],
   "f65632b9b8b6d3ac": ["Disable ", ["server"]],
   "79041c11efe7d5b1": ["Not started: set ", ["variables"], " where Onicode runs."],
+  "60212d4d567e4978": "Allowed in this thread",
+  "c3634a39f8c033a6": "Revoke",
+  "0149e7cd56e46893": ["Revoke ", ["server"], " in this thread"],
   "02af0d53a39cabae": "Paste sign-in address",
   "6af68a174ef7fe5e": [
     [

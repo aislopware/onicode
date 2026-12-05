@@ -11410,9 +11410,13 @@
   "7acbbca42cc7672d": "När du har godkänt åtkomsten öppnar webbläsaren en sida som inte läses in. Kopiera sidans adress och klistra in den här.",
   "eb84517c95dccad2": "Skicka",
   "6d395572447e63c8": ["Kunde inte slutföra inloggningen på ", ["server"]],
+  "548b1bc3d309ba01": "Används via kodläget",
   "3e93242e22a2d838": ["Aktivera ", ["server"]],
   "f65632b9b8b6d3ac": ["Inaktivera ", ["server"]],
   "79041c11efe7d5b1": ["Inte startad: ange ", ["variables"], " där Onicode körs."],
+  "60212d4d567e4978": "Tillåten i den här tråden",
+  "c3634a39f8c033a6": "Återkalla",
+  "0149e7cd56e46893": ["Återkalla ", ["server"], " i den här tråden"],
   "02af0d53a39cabae": "Klistra in inloggningsadress",
   "6af68a174ef7fe5e": [
     [
