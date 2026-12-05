@@ -4345,6 +4345,12 @@
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
+  "9266950e4a6cc54c": "Zatwierdzenie skryptu",
+  "fa01365a5054cb28": "Uruchomić ten skrypt?",
+  "42d7e49094677979": "Pozostałe wywołania nie są wyświetlane.",
+  "6002aad08203a189": "Odczytuje",
+  "9abcf28cde896569": "Zmienia",
+  "348932aa7cbb0216": "Planuje",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
   "bf542c83b78ca890": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. Onicode nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
@@ -10364,6 +10370,8 @@
     }
   ],
   "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
+  "9f7112bc45024f69": "Pyta",
+  "d01a61c25f20ed3f": "Pokaż cały skrypt",
   "410ca2b79a82f31f": [
     "Nie udało się wczytać wyjścia: ",
     {
@@ -18421,6 +18429,8 @@
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "830cf538cac08412": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego Onicode, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
+  "a5d1a893af7db4ca": "Pozwala agentom Claude i Antigravity łączyć wywołania narzędzi Onicode w jeden skrypt. Każde wywołanie wymaga tego samego zatwierdzenia, co samodzielnie. Działa w nowych sesjach.",
+  "d8511017f9d132dc": "Tryb kodu",
   "bff0033ea41eb38e": [
     "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Włącz to osobno na każdym komputerze, po czym powiąż je w",
     " ",
@@ -22024,6 +22034,7 @@
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
+  "b2800db0433ffcc8": "beta tryb kodu run_code skrypt wywołania narzędzi łączenie claude antigravity agy",
   "7980d0b2268783f3": "wyślij mikrofon audio dyktowanie cel mowa głos stt transkrypcja środowisko maszyna zgoda prywatność chmura OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon wejście urządzenie audio kolejność priorytet preferowany",
   "a2fbf8687257120c": "mowa głos klawiatura skrót przytrzymaj przełącz auto",

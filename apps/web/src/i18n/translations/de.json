@@ -3606,6 +3606,12 @@
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
+  "9266950e4a6cc54c": "Skript-Genehmigung",
+  "fa01365a5054cb28": "Dieses Skript ausführen?",
+  "42d7e49094677979": "Weitere Aufrufe werden nicht angezeigt.",
+  "6002aad08203a189": "Liest",
+  "9abcf28cde896569": "Ändert",
+  "348932aa7cbb0216": "Plant",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
   "bf542c83b78ca890": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. Onicode kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
@@ -9380,6 +9386,8 @@
     }
   ],
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
+  "9f7112bc45024f69": "Fragt nach",
+  "d01a61c25f20ed3f": "Ganzes Skript anzeigen",
   "410ca2b79a82f31f": [
     "Ausgabe konnte nicht geladen werden: ",
     {
@@ -16966,6 +16974,8 @@
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "830cf538cac08412": "Auf einem Mac neue Worktrees aus einem im Onicode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
+  "a5d1a893af7db4ca": "Lässt Claude- und Antigravity-Agents Onicode-Toolaufrufe in einem Skript bündeln. Jeder Aufruf behält die Genehmigung, die er allein bräuchte. Gilt für neue Sitzungen.",
+  "d8511017f9d132dc": "Code-Modus",
   "bff0033ea41eb38e": [
     "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
     " ",
@@ -20479,6 +20489,7 @@
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
+  "b2800db0433ffcc8": "beta code-modus run_code skript toolaufrufe bündeln claude antigravity agy",
   "7980d0b2268783f3": "mikrofon audio senden diktat ziel sprache spracheingabe stt transkription umgebung rechner einwilligung datenschutz cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon eingabe audio gerät reihenfolge priorität bevorzugt",
   "a2fbf8687257120c": "sprache spracheingabe tastatur hotkey halten umschalten auto",

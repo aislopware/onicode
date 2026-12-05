@@ -3560,6 +3560,12 @@
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
+  "9266950e4a6cc54c": "Godkännande av skript",
+  "fa01365a5054cb28": "Köra det här skriptet?",
+  "42d7e49094677979": "Fler anrop visas inte.",
+  "6002aad08203a189": "Läser",
+  "9abcf28cde896569": "Ändrar",
+  "348932aa7cbb0216": "Planerar",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
   "bf542c83b78ca890": "Full åtkomst hoppar över godkännanden, men agenten stannar ändå för några egna säkerhetskontroller som ingen inställning kan hoppa över, till exempel en radering vars sökväg den inte kan verifiera. Onicode kan inte stänga av dem, så kontrollera begäran och godkänn den om den är vad du väntar dig.",
@@ -9289,6 +9295,8 @@
     }
   ],
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
+  "9f7112bc45024f69": "Frågar",
+  "d01a61c25f20ed3f": "Visa hela skriptet",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",
     {
@@ -16846,6 +16854,8 @@
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
+  "a5d1a893af7db4ca": "Låter Claude- och Antigravity-agenter samla Onicodes verktygsanrop i ett skript. Varje anrop behåller det godkännande det skulle behöva på egen hand. Gäller nya sessioner.",
+  "d8511017f9d132dc": "Kodläge",
   "bff0033ea41eb38e": [
     "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
     " ",
@@ -20349,6 +20359,7 @@
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
+  "b2800db0433ffcc8": "beta kodläge run_code skript verktygsanrop samla claude antigravity agy",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon indata ljud enhet ordning prioritet föredragen",
   "a2fbf8687257120c": "tal röst tangentbord snabbtangent håll växla auto",

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@onicode/contracts";
 import type { ChildThreadApproval } from "@onicode/client-runtime/state/thread-requests";
 import {
+  CODE_MODE_APPROVAL_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@onicode/client-runtime/state/thread-requests";
@@ -15,6 +16,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
+import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
@@ -40,6 +42,11 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         <>
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
+        </>
+      ) : approval.codeMode ? (
+        <>
+          <p className="mb-1">{messages(CODE_MODE_APPROVAL_QUESTION)}</p>
+          <CodeModeApprovalDetails card={approval.codeMode} />
         </>
       ) : (
         <ApprovalText text={approval.detail || approval.requestKind} />

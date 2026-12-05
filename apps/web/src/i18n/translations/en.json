@@ -3514,6 +3514,12 @@
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
+  "9266950e4a6cc54c": "Script approval",
+  "fa01365a5054cb28": "Run this script?",
+  "42d7e49094677979": "More calls are not shown.",
+  "6002aad08203a189": "Reads",
+  "9abcf28cde896569": "Changes",
+  "348932aa7cbb0216": "Plans",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
   "bf542c83b78ca890": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Onicode can't turn these off, so check the request and approve it if it's what you expect.",
@@ -9200,6 +9206,8 @@
     }
   ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
+  "9f7112bc45024f69": "Asks",
+  "d01a61c25f20ed3f": "Show the whole script",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",
     {
@@ -16740,6 +16748,8 @@
   "a9a30551ce8c448f": "Simlock device hosts",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
+  "a5d1a893af7db4ca": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own. Takes effect in new sessions.",
+  "d8511017f9d132dc": "Code mode",
   "bff0033ea41eb38e": [
     "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
     " ",
@@ -20213,6 +20223,7 @@
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
+  "b2800db0433ffcc8": "beta code mode run_code script tool calls batch claude antigravity agy",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mic input audio device order priority preferred",
   "a2fbf8687257120c": "speech voice keyboard hotkey hold toggle auto",

@@ -1,4 +1,5 @@
 import type {
+  CodeModeCard,
   EnvironmentId,
   ScopedThreadRef,
   ThreadId,
@@ -62,6 +63,10 @@ export interface ThreadPendingApproval {
   readonly appName?: string;
   /** Set when Onicode itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
+  /** Set when an agent's script asks to run; `detail` holds its summary and script as plain text. */
+  readonly codeMode?: CodeModeCard;
+  /** The push hooks a script's pushes would run, by checkout. */
+  readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>>;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
@@ -336,6 +341,53 @@ export function pushHooksApprovalRows(
   ];
 }
 
+export const CODE_MODE_APPROVAL_LABEL = msg("Script approval");
+export const CODE_MODE_APPROVAL_QUESTION = msg("Run this script?");
+export const CODE_MODE_MANIFEST_TRUNCATED = msg("More calls are not shown.");
+const CODE_MODE_SCRIPT_COLLAPSED_LINES = 20;
+
+export interface CodeModeApprovalRow {
+  readonly op: string;
+  /** Whether the call reads, changes, or only plans. */
+  readonly access: string;
+  /** The checkout or site the call acts on. */
+  readonly target?: string;
+  /** This call is why the script asks. */
+  readonly asks: boolean;
+}
+
+/** The calls a script's manifest names, in the order it lists them. */
+export function codeModeApprovalRows(
+  card: CodeModeCard,
+  resolve: M = mFallback,
+): ReadonlyArray<CodeModeApprovalRow> {
+  const access = {
+    read: resolve(msg({ context: "what a script's call does" })`Reads`),
+    write: resolve(msg({ context: "what a script's call does" })`Changes`),
+    plan_safe: resolve(msg({ context: "what a script's call does" })`Plans`),
+  };
+  return card.manifest.map((entry) => {
+    const target = entry.cwd ?? entry.origin;
+    return {
+      op: entry.op,
+      access: access[entry.access],
+      ...(target === undefined ? {} : { target }),
+      asks: entry.disposition === "ask",
+    };
+  });
+}
+
+/** A long script's first lines, and how many more it has, until the user expands it. */
+export function codeModeScriptPreview(script: string, expanded: boolean) {
+  const lines = script.split("\n");
+  return expanded || lines.length <= CODE_MODE_SCRIPT_COLLAPSED_LINES
+    ? { text: script, hiddenLines: 0 }
+    : {
+        text: lines.slice(0, CODE_MODE_SCRIPT_COLLAPSED_LINES).join("\n"),
+        hiddenLines: lines.length - CODE_MODE_SCRIPT_COLLAPSED_LINES,
+      };
+}
+
 export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
@@ -567,6 +619,10 @@ export function derivePendingThreadRequests(
         : {}),
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.pushHooks ? { pushHooks: item.pushHooks } : {}),
+      ...(item?.type === "approval_request" && item.codeMode ? { codeMode: item.codeMode } : {}),
+      ...(item?.type === "approval_request" && item.pushHooksByCwd
+        ? { pushHooksByCwd: item.pushHooksByCwd }
+        : {}),
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),

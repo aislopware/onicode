@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import type {
+  CodeModeCard,
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
@@ -7,6 +8,10 @@ import type {
 import {
   type ApprovalTextPart,
   approvalTextParts,
+  CODE_MODE_APPROVAL_QUESTION,
+  CODE_MODE_MANIFEST_TRUNCATED,
+  codeModeApprovalRows,
+  codeModeScriptPreview,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -47,9 +52,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
-  const { pushHooks } = props.approval;
+  const { pushHooks, codeMode } = props.approval;
   const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+    !pushHooks && !codeMode && props.approval.detail
+      ? approvalTextParts(props.approval.detail)
+      : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-oni-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
@@ -58,7 +65,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       <Text className="font-oni-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
+          : codeMode
+            ? m(CODE_MODE_APPROVAL_QUESTION)
+            : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
       {pushHooks ? (
         <View className="gap-1.5">
@@ -73,6 +82,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             </View>
           ))}
         </View>
+      ) : codeMode ? (
+        <CodeModeApprovalDetails card={codeMode} />
       ) : detail ? (
         <>
           {detail.hiddenLength > 0 ? (
@@ -141,6 +152,52 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** A script approval's code, collapsed past twenty lines, and the calls it would make. */
+function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const preview = codeModeScriptPreview(props.card.script, expanded);
+  return (
+    <View className="gap-1.5">
+      <ScrollView horizontal nestedScrollEnabled className="rounded-xl bg-card px-3 py-2">
+        <Text selectable className="font-mono text-xs leading-normal text-foreground">
+          {preview.text}
+        </Text>
+      </ScrollView>
+      {preview.hiddenLines > 0 ? (
+        <Pressable accessibilityRole="button" onPress={() => setExpanded(true)}>
+          <Text className="font-oni-bold text-xs text-foreground-secondary underline">
+            <T>Show the whole script</T>
+          </Text>
+        </Pressable>
+      ) : null}
+      {codeModeApprovalRows(props.card, m).map((row, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two calls may read alike
+        <View key={index} className="gap-0.5">
+          <Text
+            className={
+              row.asks
+                ? "font-sans text-xs text-warning-foreground"
+                : "font-sans text-xs text-foreground-muted"
+            }
+          >
+            {row.access}
+          </Text>
+          <Text selectable className="font-sans text-sm leading-normal text-foreground">
+            <Text className="font-mono text-sm text-foreground">{row.op}</Text>
+            {row.target ? `  ${row.target}` : null}
+          </Text>
+        </View>
+      ))}
+      {props.card.manifestTruncated ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {m(CODE_MODE_MANIFEST_TRUNCATED)}
         </Text>
       ) : null}
     </View>

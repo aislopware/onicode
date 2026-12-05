@@ -27,6 +27,8 @@ import {
   declinePendingApprovals,
   sendApprovalFeedback,
   pushHooksApprovalRows,
+  codeModeApprovalRows,
+  codeModeScriptPreview,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -142,7 +144,33 @@ describe("a push hooks approval", () => {
     files: [".husky/pre-push"],
     commands: [{ name: "checks", command: "pnpm run checks" }],
   };
-  const pending = (item: { readonly pushHooks: typeof pushHooks } | { readonly appName: string }) =>
+  const codeMode = {
+    script: "const t = await oni.threads.read({ threadId });",
+    manifest: [
+      {
+        op: "oni.threads.read",
+        tool: "oni_thread_read",
+        access: "read" as const,
+        disposition: "allow" as const,
+      },
+      {
+        op: "oni.git.push",
+        tool: "oni_git_push",
+        access: "write" as const,
+        disposition: "ask" as const,
+        cwd: "/work/app",
+      },
+    ],
+  };
+  const pending = (
+    item:
+      | { readonly pushHooks: typeof pushHooks }
+      | { readonly appName: string }
+      | {
+          readonly codeMode: typeof codeMode;
+          readonly pushHooksByCwd: Record<string, typeof pushHooks>;
+        },
+  ) =>
     derivePendingThreadRequests({
       runtimeRequests: [{ ...projection.runtimeRequests[0]!, kind: "mcp-elicitation" }],
       turnItems: [
@@ -181,6 +209,28 @@ describe("a push hooks approval", () => {
     const other = pending({ appName: "deploys" });
     expect(other.appName).toBe("deploys");
     expect(other).not.toHaveProperty("pushHooks");
+    expect(other).not.toHaveProperty("codeMode");
+
+    const script = pending({ codeMode, pushHooksByCwd: { "/work/app": pushHooks } });
+    expect(script.codeMode).toEqual(codeMode);
+    expect(script.pushHooksByCwd).toEqual({ "/work/app": pushHooks });
+  });
+
+  it("lists a script's calls with what each does and where", () => {
+    expect(codeModeApprovalRows(codeMode)).toEqual([
+      { op: "oni.threads.read", access: "Reads", asks: false },
+      { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
+    ]);
+  });
+
+  it("collapses a script past twenty lines until expanded", () => {
+    const lines = Array.from({ length: 21 }, (_, index) => `line ${index + 1}`);
+    expect(codeModeScriptPreview(lines.slice(0, 20).join("\n"), false).hiddenLines).toBe(0);
+    expect(codeModeScriptPreview(lines.join("\n"), false)).toEqual({
+      text: lines.slice(0, 20).join("\n"),
+      hiddenLines: 1,
+    });
+    expect(codeModeScriptPreview(lines.join("\n"), true).hiddenLines).toBe(0);
   });
 
   it("lists the branch, then each hook file and configured hook", () => {

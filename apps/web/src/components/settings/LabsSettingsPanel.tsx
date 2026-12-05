@@ -37,6 +37,7 @@ export function LabsSettingsPanel() {
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <CodeModeRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -322,6 +323,40 @@ function FastWorktreeCheckoutRow() {
           checked={settings.fastWorktreeCheckout}
           onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
           aria-label={gt`Fast worktree checkout`}
+        />
+      }
+    />
+  );
+}
+
+/** Shows only when every machine in scope runs a server that has code mode. */
+function CodeModeRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.codeMode !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("code-mode")}
+      settingKeys={["codeMode"]}
+      description={gt`Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own. Takes effect in new sessions.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["codeMode"]}
+          checked={settings.codeMode}
+          onCheckedChange={(checked) => updateSettings({ codeMode: Boolean(checked) })}
+          aria-label={gt`Code mode`}
         />
       }
     />

@@ -3585,6 +3585,12 @@
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
+  "9266950e4a6cc54c": "Aprobación de script",
+  "fa01365a5054cb28": "¿Ejecutar este script?",
+  "42d7e49094677979": "No se muestran más llamadas.",
+  "6002aad08203a189": "Lee",
+  "9abcf28cde896569": "Cambia",
+  "348932aa7cbb0216": "Planifica",
   "983f531acc51c3c2": "¿Por qué se me pregunta esto?",
   "2f74dfe54d8347e3": "El acceso completo omite las aprobaciones, pero una regla de preguntar en los ajustes del propio agente coincide con esta acción, así que sigue preguntando. Quita o restringe esa regla para dejar de ver estas solicitudes.",
   "bf542c83b78ca890": "El acceso completo omite las aprobaciones, pero el agente sigue deteniéndose en algunas comprobaciones de seguridad propias que ningún ajuste puede omitir, como una eliminación cuya ruta no puede verificar. Onicode no puede desactivarlas, así que revisa la solicitud y apruébala si es lo que esperas.",
@@ -9323,6 +9329,8 @@
     }
   ],
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
+  "9f7112bc45024f69": "Pide permiso",
+  "d01a61c25f20ed3f": "Mostrar el script completo",
   "410ca2b79a82f31f": [
     "No se pudo cargar la salida: ",
     {
@@ -16929,6 +16937,8 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "830cf538cac08412": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de Onicode en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
+  "a5d1a893af7db4ca": "Permite que los agentes de Claude y Antigravity agrupen llamadas a herramientas de Onicode en un solo script. Cada llamada conserva la aprobación que necesitaría por sí sola. Se aplica a las sesiones nuevas.",
+  "d8511017f9d132dc": "Modo código",
   "bff0033ea41eb38e": [
     "Permite que los agentes de aquí trabajen en tus otras máquinas, y los de ellas aquí. Actívalo en cada máquina y luego vincúlalas en",
     " ",
@@ -20446,6 +20456,7 @@
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack simulador emulador ios android grupo préstamo gateway",
   "53893f6abff70b43": "beta worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
+  "b2800db0433ffcc8": "beta modo código run_code script llamadas herramientas agrupar claude antigravity agy",
   "7980d0b2268783f3": "enviar audio del micrófono dictado destino voz habla stt transcripción entorno máquina consentimiento privacidad nube OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micrófono entrada audio dispositivo orden prioridad preferido",
   "a2fbf8687257120c": "voz habla teclado atajo mantener alternar automático",

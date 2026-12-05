@@ -49,6 +49,12 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
     ) === true;
+  const hasCodeModeEnvironment =
+    environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.codeMode === true,
+    ) === true;
   const hasPublicAccessEnvironment =
     environments.some(
       (environment) => environment.serverConfig?.environment.capabilities.webhookSchedules === true,
@@ -81,6 +87,7 @@ export function useAvailableSettingsSearchItems() {
     hasThreadAutoSettlement,
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
+    hasCodeModeEnvironment,
     hasPublicAccessEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
