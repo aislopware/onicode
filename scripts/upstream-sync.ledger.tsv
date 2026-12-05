@@ -6861,3 +6861,4 @@ a6a6e3ce70	take	use viewedImagePreviewPath in ClaudeAdapterV2 and provider-acp p
 15bea890fe	take	rewrite refs/onicode/test/ordinal/{1,2} in CheckpointDiffQuery.test.ts
 ab3a6219e5	skip	Exact @nodable/entities 3.1.0 packageOverrides notice is already present at third-party-licenses.config.json:265-273
 b341950939	take	preserve steerTarget/sendNowFor in QueuedRunsControl.tsx returning true while editing; adapt new test to Onicode state.sent fixture
+5d707e4522	take	adapted: added withoutParentSpan to all 4 Orchestrator.ts forkScoped reaction streams incl. provider-turn.updated deliverDeferredSteers
