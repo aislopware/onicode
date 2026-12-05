@@ -56,7 +56,7 @@ export interface DaemonEndpoint {
   readonly permissions: Permissions;
 }
 
-const DRIVER_ENVIRONMENT = {
+export const DRIVER_ENVIRONMENT = {
   CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
   CUA_DRIVER_RS_UPDATE_CHECK: "false",
 };
