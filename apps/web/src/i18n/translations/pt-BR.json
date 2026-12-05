@@ -9242,6 +9242,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "tarefa em segundo plano",
   "87d9fff2bd603dde": "Comando",
+  "4dc43b20d105a2d7": "Na fila",
   "014fa4b777e09303": "Aguardando",
   "d3287679a6193a80": "Executando",
   "2188eee8f81b0f51": "Abrir subagente",
@@ -9373,6 +9374,8 @@
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
   "9f7112bc45024f69": "Pede permissão",
   "d01a61c25f20ed3f": "Mostrar o script inteiro",
+  "e8d429770e168b94": "Parar o script em segundo plano",
+  "0be6b2546df12f66": "Parar",
   "410ca2b79a82f31f": [
     "Não foi possível carregar a saída: ",
     {
@@ -10801,6 +10804,18 @@
   "1879b8ed43369156": "Limite de uso atingido.",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
   "e294915783acc627": "Falha na chamada de ferramenta",
+  "cd0af7f2bb84fae5": "Na fila",
+  "642b740546ce4fc4": "Em execução",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Em execução · ", ["count"], " chamada"],
+        "other": ["Em execução · ", ["count"], " chamadas"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir a thread criada",
   "8fb2556815ae2a75": "Abrir a thread do subagente",
@@ -17215,7 +17230,6 @@
   "4da9ab93c5161448": "Pausar gravação",
   "69ec1271f1d3fabd": "Reproduzir gravação",
   "ff2669e4562b9ec4": "Posição de reprodução da gravação",
-  "0be6b2546df12f66": "Parar",
   "7dbd7e8943e8931f": "Abrindo microfone…",
   "efa31f38b611e912": "Não foi possível reproduzir esta gravação. Tente gravar novamente.",
   "2dcba0f5e6947c5a": [

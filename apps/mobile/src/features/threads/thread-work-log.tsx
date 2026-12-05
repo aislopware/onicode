@@ -1,5 +1,7 @@
+import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { CodeExecStopButton } from "./CodeExecStopButton";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -1109,6 +1111,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? notificationChildThreadId(row.projectedItem.item.source)
       : undefined;
   const notice = row.projectedItem.item;
+  const activeExec = activeCodeExecOfTurnItem(row.projectedItem.item);
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
     notice.type === "system_notice" &&
@@ -1383,6 +1386,29 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
         </View>
       </WorkLogPressable>
+      {activeExec ? (
+        // Outside the pressable row, so VoiceOver reaches the button on its own.
+        <View className="ml-7 flex-row items-center gap-2 pb-1">
+          <Text className="text-xs text-foreground-muted">
+            {activeExec.queued
+              ? gt({ context: "state of a background script" })`Queued`
+              : activeExec.callCount === undefined
+                ? gt({ context: "state of a background script" })`Running`
+                : gt`${plural(
+                    { count: activeExec.callCount },
+                    {
+                      one: part`Running · ${{ count: activeExec.callCount }} call`,
+                      other: part`Running · ${{ count: activeExec.callCount }} calls`,
+                    },
+                  )}`}
+          </Text>
+          <CodeExecStopButton
+            environmentId={props.environmentId}
+            threadId={row.projectedItem.item.threadId}
+            execId={activeExec.execId}
+          />
+        </View>
+      ) : null}
       {mcpSignInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet
           environmentId={props.environmentId}

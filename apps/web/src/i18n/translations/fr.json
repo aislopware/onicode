@@ -9240,6 +9240,7 @@
   "b6ef047cb7b6c0dd": "moniteur",
   "c3395b0598ed5d35": "tâche en arrière-plan",
   "87d9fff2bd603dde": "Commande",
+  "4dc43b20d105a2d7": "En file d’attente",
   "014fa4b777e09303": "En attente",
   "d3287679a6193a80": "En cours",
   "2188eee8f81b0f51": "Ouvrir le sous-agent",
@@ -9371,6 +9372,8 @@
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "9f7112bc45024f69": "Demande",
   "d01a61c25f20ed3f": "Afficher tout le script",
+  "e8d429770e168b94": "Arrêter le script en arrière-plan",
+  "0be6b2546df12f66": "Arrêter",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
     {
@@ -10823,6 +10826,18 @@
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
   "e294915783acc627": "Échec de l’appel d’outil",
+  "cd0af7f2bb84fae5": "En file d’attente",
+  "642b740546ce4fc4": "En cours",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En cours · ", ["count"], " appel"],
+        "other": ["En cours · ", ["count"], " appels"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "bbe34284050132a0": "Ouvrir le fil créé",
   "8fb2556815ae2a75": "Ouvrir le fil du sous-agent",
@@ -17254,7 +17269,6 @@
   "4da9ab93c5161448": "Mettre l’enregistrement en pause",
   "69ec1271f1d3fabd": "Lire l’enregistrement",
   "ff2669e4562b9ec4": "Position de lecture de l’enregistrement",
-  "0be6b2546df12f66": "Arrêter",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
   "2dcba0f5e6947c5a": [

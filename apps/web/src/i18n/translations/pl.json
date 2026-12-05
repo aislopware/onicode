@@ -10240,6 +10240,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "zadanie w tle",
   "87d9fff2bd603dde": "Polecenie",
+  "4dc43b20d105a2d7": "W kolejce",
   "014fa4b777e09303": "Oczekiwanie",
   "d3287679a6193a80": "Uruchomione",
   "2188eee8f81b0f51": "Otwórz subagenta",
@@ -10373,6 +10374,8 @@
   "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
   "9f7112bc45024f69": "Pyta",
   "d01a61c25f20ed3f": "Pokaż cały skrypt",
+  "e8d429770e168b94": "Zatrzymaj skrypt w tle",
+  "0be6b2546df12f66": "Zatrzymaj",
   "410ca2b79a82f31f": [
     "Nie udało się wczytać wyjścia: ",
     {
@@ -11839,6 +11842,20 @@
   "1879b8ed43369156": "Osiągnięto limit użycia.",
   "f6d3932712b66fe8": [["label"], ", wywołanie narzędzia nie powiodło się"],
   "e294915783acc627": "Wywołanie narzędzia nie powiodło się",
+  "cd0af7f2bb84fae5": "W kolejce",
+  "642b740546ce4fc4": "Działa",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Działa · ", ["count"], " wywołania"],
+        "many": ["Działa · ", ["count"], " wywołań"],
+        "one": ["Działa · ", ["count"], " wywołanie"],
+        "other": ["Działa · ", ["count"], " wywołania"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "bbe34284050132a0": "Otwórz utworzony wątek",
   "8fb2556815ae2a75": "Otwórz wątek subagenta",
@@ -18691,7 +18708,6 @@
   "4da9ab93c5161448": "Wstrzymaj nagrywanie",
   "69ec1271f1d3fabd": "Odtwórz nagranie",
   "ff2669e4562b9ec4": "Pozycja odtwarzania nagrania",
-  "0be6b2546df12f66": "Zatrzymaj",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
   "2dcba0f5e6947c5a": [

@@ -10971,6 +10971,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Parar",
+  "e8d429770e168b94": "Parar o script em segundo plano",
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
@@ -11616,6 +11618,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarefa em segundo plano",
   "a3a757da09429992": "Trabalho em segundo plano",
+  "5fd3e9d8430ef53c": "Na fila",
   "f23bdd9e60895d3b": ["Abrir subagente ", ["label"]],
   "c3ae82e703d6e80b": "Nada em execução em segundo plano.",
   "ea582287833b8fde": "Enfileirar",
@@ -12301,6 +12304,18 @@
   "ab6c733017464571": "Abre o login. Mantenha pressionado para copiar.",
   "27846e85774afe71": "Toque duas vezes para ocultar os detalhes completos. Mantenha pressionado para copiar.",
   "cb17ac36a6e97019": "Toque duas vezes para mostrar os detalhes completos. Mantenha pressionado para copiar.",
+  "cd0af7f2bb84fae5": "Na fila",
+  "642b740546ce4fc4": "Em execução",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Em execução · ", ["count"], " chamada"],
+        "other": ["Em execução · ", ["count"], " chamadas"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

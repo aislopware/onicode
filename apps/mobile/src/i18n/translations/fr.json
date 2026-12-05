@@ -10989,6 +10989,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Arrêter",
+  "e8d429770e168b94": "Arrêter le script en arrière-plan",
   "43c5fbd02c6f330a": "Afficher moins",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "9291d0f6e8eeb956": "Photothèque",
@@ -11640,6 +11642,7 @@
   "56a4f42d7088ad75": "Surveillance",
   "51501c6c2d5a471e": "Tâche en arrière-plan",
   "a3a757da09429992": "Travail en arrière-plan",
+  "5fd3e9d8430ef53c": "En file d’attente",
   "f23bdd9e60895d3b": ["Ouvrir le sous-agent ", ["label"]],
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "ea582287833b8fde": "Mettre en file d’attente",
@@ -12322,6 +12325,18 @@
   "ab6c733017464571": "Ouvre la connexion. Appuyez longuement pour copier.",
   "27846e85774afe71": "Touchez deux fois pour masquer tous les détails. Appuyez longuement pour copier.",
   "cb17ac36a6e97019": "Touchez deux fois pour afficher tous les détails. Appuyez longuement pour copier.",
+  "cd0af7f2bb84fae5": "En file d’attente",
+  "642b740546ce4fc4": "En cours",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En cours · ", ["count"], " appel"],
+        "other": ["En cours · ", ["count"], " appels"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

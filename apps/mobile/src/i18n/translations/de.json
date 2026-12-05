@@ -10964,6 +10964,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Stoppen",
+  "e8d429770e168b94": "Hintergrundskript stoppen",
   "43c5fbd02c6f330a": "Weniger anzeigen",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
   "9291d0f6e8eeb956": "Fotomediathek",
@@ -11618,6 +11620,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Hintergrundaufgabe",
   "a3a757da09429992": "Hintergrundarbeit",
+  "5fd3e9d8430ef53c": "In der Warteschlange",
   "f23bdd9e60895d3b": ["Subagent ", ["label"], " öffnen"],
   "c3ae82e703d6e80b": "Im Hintergrund läuft nichts.",
   "ea582287833b8fde": "Einreihen",
@@ -12316,6 +12319,18 @@
   "ab6c733017464571": "Öffnet die Anmeldung. Lange drücken zum Kopieren.",
   "27846e85774afe71": "Doppeltippen, um alle Details auszublenden. Lange drücken zum Kopieren.",
   "cb17ac36a6e97019": "Doppeltippen, um alle Details anzuzeigen. Lange drücken zum Kopieren.",
+  "cd0af7f2bb84fae5": "In der Warteschlange",
+  "642b740546ce4fc4": "Läuft",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läuft · ", ["count"], " Aufruf"],
+        "other": ["Läuft · ", ["count"], " Aufrufe"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

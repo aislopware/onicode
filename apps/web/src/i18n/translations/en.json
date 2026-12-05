@@ -9078,6 +9078,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "background task",
   "87d9fff2bd603dde": "Command",
+  "4dc43b20d105a2d7": "Queued",
   "014fa4b777e09303": "Waiting",
   "d3287679a6193a80": "Running",
   "2188eee8f81b0f51": "Open subagent",
@@ -9209,6 +9210,8 @@
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
   "9f7112bc45024f69": "Asks",
   "d01a61c25f20ed3f": "Show the whole script",
+  "e8d429770e168b94": "Stop background script",
+  "0be6b2546df12f66": "Stop",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",
     {
@@ -10619,6 +10622,18 @@
   "1879b8ed43369156": "Usage limit reached.",
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
   "e294915783acc627": "Tool call failed",
+  "cd0af7f2bb84fae5": "Queued",
+  "642b740546ce4fc4": "Running",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Running · ", ["count"], " call"],
+        "other": ["Running · ", ["count"], " calls"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Open ", ["title"]],
   "bbe34284050132a0": "Open created thread",
   "8fb2556815ae2a75": "Open subagent thread",
@@ -16994,7 +17009,6 @@
   "4da9ab93c5161448": "Pause recording",
   "69ec1271f1d3fabd": "Play recording",
   "ff2669e4562b9ec4": "Recording playback position",
-  "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
   "2dcba0f5e6947c5a": [

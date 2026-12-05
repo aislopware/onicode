@@ -9258,6 +9258,7 @@
   "b6ef047cb7b6c0dd": "Monitor",
   "c3395b0598ed5d35": "Hintergrundaufgabe",
   "87d9fff2bd603dde": "Befehl",
+  "4dc43b20d105a2d7": "In der Warteschlange",
   "014fa4b777e09303": "Wartet",
   "d3287679a6193a80": "Läuft",
   "2188eee8f81b0f51": "Subagent öffnen",
@@ -9389,6 +9390,8 @@
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
   "9f7112bc45024f69": "Fragt nach",
   "d01a61c25f20ed3f": "Ganzes Skript anzeigen",
+  "e8d429770e168b94": "Hintergrundskript stoppen",
+  "0be6b2546df12f66": "Stoppen",
   "410ca2b79a82f31f": [
     "Ausgabe konnte nicht geladen werden: ",
     {
@@ -10867,6 +10870,18 @@
   "1879b8ed43369156": "Nutzungslimit erreicht.",
   "f6d3932712b66fe8": [["label"], ", Tool-Aufruf fehlgeschlagen"],
   "e294915783acc627": "Tool-Aufruf fehlgeschlagen",
+  "cd0af7f2bb84fae5": "In der Warteschlange",
+  "642b740546ce4fc4": "Läuft",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läuft · ", ["count"], " Aufruf"],
+        "other": ["Läuft · ", ["count"], " Aufrufe"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": [["title"], " öffnen"],
   "bbe34284050132a0": "Erstellten Thread öffnen",
   "8fb2556815ae2a75": "Subagenten-Thread öffnen",
@@ -17227,7 +17242,6 @@
   "4da9ab93c5161448": "Aufnahme pausieren",
   "69ec1271f1d3fabd": "Aufnahme abspielen",
   "ff2669e4562b9ec4": "Wiedergabeposition der Aufnahme",
-  "0be6b2546df12f66": "Stoppen",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
   "2dcba0f5e6947c5a": [

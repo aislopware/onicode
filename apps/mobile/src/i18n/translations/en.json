@@ -10801,6 +10801,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Stop",
+  "e8d429770e168b94": "Stop background script",
   "43c5fbd02c6f330a": "Show less",
   "918cd5477d0c0e9b": "Show full message",
   "9291d0f6e8eeb956": "Photo Library",
@@ -11440,6 +11442,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Background task",
   "a3a757da09429992": "Background work",
+  "5fd3e9d8430ef53c": "Queued",
   "f23bdd9e60895d3b": ["Open subagent ", ["label"]],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ea582287833b8fde": "Queue",
@@ -12114,6 +12117,18 @@
   "ab6c733017464571": "Opens the sign-in. Long press to copy.",
   "27846e85774afe71": "Double tap to hide full details. Long press to copy.",
   "cb17ac36a6e97019": "Double tap to show full details. Long press to copy.",
+  "cd0af7f2bb84fae5": "Queued",
+  "642b740546ce4fc4": "Running",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Running · ", ["count"], " call"],
+        "other": ["Running · ", ["count"], " calls"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

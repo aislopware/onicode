@@ -9167,6 +9167,7 @@
   "b6ef047cb7b6c0dd": "övervakare",
   "c3395b0598ed5d35": "bakgrundsuppgift",
   "87d9fff2bd603dde": "Kommando",
+  "4dc43b20d105a2d7": "I kö",
   "014fa4b777e09303": "Väntar",
   "d3287679a6193a80": "Körs",
   "2188eee8f81b0f51": "Öppna subagent",
@@ -9298,6 +9299,8 @@
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
   "9f7112bc45024f69": "Frågar",
   "d01a61c25f20ed3f": "Visa hela skriptet",
+  "e8d429770e168b94": "Stoppa bakgrundsskriptet",
+  "0be6b2546df12f66": "Stoppa",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",
     {
@@ -10735,6 +10738,18 @@
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
   "f6d3932712b66fe8": [["label"], ", verktygsanropet misslyckades"],
   "e294915783acc627": "Verktygsanropet misslyckades",
+  "cd0af7f2bb84fae5": "I kö",
+  "642b740546ce4fc4": "Körs",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körs · ", ["count"], " anrop"],
+        "other": ["Körs · ", ["count"], " anrop"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Öppna ", ["title"]],
   "bbe34284050132a0": "Öppna skapad tråd",
   "8fb2556815ae2a75": "Öppna subagenttråd",
@@ -17100,7 +17115,6 @@
   "4da9ab93c5161448": "Pausa inspelningen",
   "69ec1271f1d3fabd": "Spela upp inspelningen",
   "ff2669e4562b9ec4": "Uppspelningsposition för inspelningen",
-  "0be6b2546df12f66": "Stoppa",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",
   "2dcba0f5e6947c5a": [

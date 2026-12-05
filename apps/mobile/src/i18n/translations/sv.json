@@ -10883,6 +10883,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Stoppa",
+  "e8d429770e168b94": "Stoppa bakgrundsskriptet",
   "43c5fbd02c6f330a": "Visa mindre",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
   "9291d0f6e8eeb956": "Bildbibliotek",
@@ -11525,6 +11527,7 @@
   "56a4f42d7088ad75": "Övervakare",
   "51501c6c2d5a471e": "Bakgrundsuppgift",
   "a3a757da09429992": "Bakgrundsarbete",
+  "5fd3e9d8430ef53c": "I kö",
   "f23bdd9e60895d3b": ["Öppna subagenten ", ["label"]],
   "c3ae82e703d6e80b": "Inget körs i bakgrunden.",
   "ea582287833b8fde": "Köa",
@@ -12199,6 +12202,18 @@
   "ab6c733017464571": "Öppnar inloggningen. Tryck länge för att kopiera.",
   "27846e85774afe71": "Dubbeltryck för att dölja alla detaljer. Tryck länge för att kopiera.",
   "cb17ac36a6e97019": "Dubbeltryck för att visa alla detaljer. Tryck länge för att kopiera.",
+  "cd0af7f2bb84fae5": "I kö",
+  "642b740546ce4fc4": "Körs",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körs · ", ["count"], " anrop"],
+        "other": ["Körs · ", ["count"], " anrop"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

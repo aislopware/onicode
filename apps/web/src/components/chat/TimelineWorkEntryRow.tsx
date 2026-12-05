@@ -28,8 +28,9 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "@onicode/client-runtime/work-log/item-detail";
+import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
 import { memo, use, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -40,6 +41,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { CodeExecStopAction } from "./CodeExecStopAction";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
@@ -502,6 +504,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
+  const activeExec =
+    workEntry.projectedItem === undefined
+      ? undefined
+      : activeCodeExecOfTurnItem(workEntry.projectedItem.item);
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -679,6 +685,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   previewText
                 )}
               </span>
+              {activeExec ? (
+                <span className="shrink-0 text-muted-foreground">
+                  {activeExec.queued
+                    ? gt({ context: "state of a background script" })`Queued`
+                    : activeExec.callCount === undefined
+                      ? gt({ context: "state of a background script" })`Running`
+                      : gt`${plural(
+                          { count: activeExec.callCount },
+                          {
+                            one: gtPart`Running · ${{ count: activeExec.callCount }} call`,
+                            other: gtPart`Running · ${{ count: activeExec.callCount }} calls`,
+                          },
+                        )}`}
+                </span>
+              ) : null}
               {answerPreview ? (
                 <span
                   className={cn(
@@ -734,6 +755,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               providerThreadId={payload.providerThreadId}
               server={payload.mcpSignIn.server}
               noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
+            />
+          ) : null}
+          {activeExec && workEntry.projectedItem ? (
+            <CodeExecStopAction
+              environmentId={ctx.activeThreadEnvironmentId}
+              threadId={workEntry.projectedItem.item.threadId}
+              execId={activeExec.execId}
             />
           ) : null}
           {notifiedSubagentThreadId ? (

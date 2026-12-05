@@ -9201,6 +9201,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "tarea en segundo plano",
   "87d9fff2bd603dde": "Comando",
+  "4dc43b20d105a2d7": "En cola",
   "014fa4b777e09303": "Esperando",
   "d3287679a6193a80": "En ejecución",
   "2188eee8f81b0f51": "Abrir subagente",
@@ -9332,6 +9333,8 @@
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
   "9f7112bc45024f69": "Pide permiso",
   "d01a61c25f20ed3f": "Mostrar el script completo",
+  "e8d429770e168b94": "Detener el script en segundo plano",
+  "0be6b2546df12f66": "Detener",
   "410ca2b79a82f31f": [
     "No se pudo cargar la salida: ",
     {
@@ -10773,6 +10776,18 @@
   "1879b8ed43369156": "Se alcanzó el límite de uso.",
   "f6d3932712b66fe8": [["label"], ", falló la llamada a herramienta"],
   "e294915783acc627": "Falló la llamada a herramienta",
+  "cd0af7f2bb84fae5": "En cola",
+  "642b740546ce4fc4": "En ejecución",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En ejecución · ", ["count"], " llamada"],
+        "other": ["En ejecución · ", ["count"], " llamadas"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir el hilo creado",
   "8fb2556815ae2a75": "Abrir el hilo del subagente",
@@ -17195,7 +17210,6 @@
   "4da9ab93c5161448": "Pausar grabación",
   "69ec1271f1d3fabd": "Reproducir grabación",
   "ff2669e4562b9ec4": "Posición de reproducción de la grabación",
-  "0be6b2546df12f66": "Detener",
   "7dbd7e8943e8931f": "Abriendo micrófono…",
   "efa31f38b611e912": "No se pudo reproducir esta grabación. Vuelve a grabar.",
   "2dcba0f5e6947c5a": [

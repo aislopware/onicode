@@ -12054,6 +12054,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Zatrzymaj",
+  "e8d429770e168b94": "Zatrzymaj skrypt w tle",
   "43c5fbd02c6f330a": "Pokaż mniej",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "9291d0f6e8eeb956": "Biblioteka zdjęć",
@@ -12710,6 +12712,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Zadanie w tle",
   "a3a757da09429992": "Praca w tle",
+  "5fd3e9d8430ef53c": "W kolejce",
   "f23bdd9e60895d3b": ["Otwórz subagenta ", ["label"]],
   "c3ae82e703d6e80b": "Nic nie działa w tle.",
   "ea582287833b8fde": "Kolejka",
@@ -13434,6 +13437,20 @@
   "ab6c733017464571": "Otwiera logowanie. Przytrzymaj, aby skopiować.",
   "27846e85774afe71": "Dotknij dwukrotnie, aby ukryć pełne szczegóły. Przytrzymaj, aby skopiować.",
   "cb17ac36a6e97019": "Dotknij dwukrotnie, aby pokazać pełne szczegóły. Przytrzymaj, aby skopiować.",
+  "cd0af7f2bb84fae5": "W kolejce",
+  "642b740546ce4fc4": "Działa",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Działa · ", ["count"], " wywołania"],
+        "many": ["Działa · ", ["count"], " wywołań"],
+        "one": ["Działa · ", ["count"], " wywołanie"],
+        "other": ["Działa · ", ["count"], " wywołania"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",
