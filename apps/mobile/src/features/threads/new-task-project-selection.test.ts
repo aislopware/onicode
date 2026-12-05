@@ -8,6 +8,7 @@ import {
   isSameRepository,
   newTaskDestination,
   newTaskFilteredProject,
+  newTaskListEnvironmentId,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
@@ -156,6 +157,21 @@ describe("newTaskFilteredProject", () => {
       environmentId: "mac",
       projectId: "onicode",
     });
+  });
+});
+
+describe("newTaskListEnvironmentId", () => {
+  it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
+    const disabled = EnvironmentId.make("disabled");
+    const enabled = EnvironmentId.make("enabled");
+    const environments = [
+      { environmentId: disabled, isEnabled: false },
+      { environmentId: enabled, isEnabled: true },
+    ];
+
+    expect(newTaskListEnvironmentId(disabled, environments)).toBeNull();
+    expect(newTaskListEnvironmentId(EnvironmentId.make("removed"), environments)).toBeNull();
+    expect(newTaskListEnvironmentId(enabled, environments)).toBe(enabled);
   });
 });
 
