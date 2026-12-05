@@ -6944,3 +6944,4 @@ b87b8aa91d	take	adapted: omitted absent dev-share.{ts,test.ts}, kept Onicode alr
 7f0d9a7e1a	skip	apps/marketing/ not present in Onicode
 e2c8c7b3e4	skip	apps/marketing/ not present in Onicode
 96ae1c7447	take	Rebranded child-rules permission marker to onicode/child-rules and updated comments for Onicode.
+3ce85a8c3d	take	Adapted IssueDetailPanel.browser.test.tsx update command mock to Onicode's hoisted state.updateCommand pattern.
