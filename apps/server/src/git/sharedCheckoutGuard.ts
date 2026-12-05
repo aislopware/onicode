@@ -1,4 +1,4 @@
-import { GitCommandError, type ProjectId } from "@onicode/contracts";
+import { GitCommandError, type ProjectId, type ProjectTrackedFolder } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { canonicalize, contains } from "../workspace/workspaceLease.ts";
 
 function describeBusyCheckout(titles: ReadonlyArray<string>): string {
@@ -77,44 +78,96 @@ const make = Effect.gen(function* () {
         threads.flatMap((thread) => (thread.worktreePath === null ? [thread.projectId] : [])),
       ),
     ];
-    const projectRoots = new Map<ProjectId, string>(
+    const projectsById = new Map<
+      ProjectId,
+      {
+        readonly workspaceRoot: string;
+        readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+      }
+    >(
       localProjectIds.length === 0
         ? []
         : (yield* projects
             .list({ projectIds: localProjectIds, includeDeleted: true })
             .pipe(Effect.mapError(unverified))).map((project) => [
             project.projectId,
-            project.workspaceRoot,
+            {
+              workspaceRoot: project.workspaceRoot,
+              trackedFolders: project.trackedFolders ?? [],
+            },
           ]),
     );
     const checkout = yield* canonicalize(fileSystem, path, root);
-    // An unreadable repository counts as this one: the switch must not pass on a guess.
-    const sameRepository = (folder: string) =>
-      repositoryRoot(folder).pipe(
+    const isCheckoutOrNestedInCheckout = (
+      folder: string,
+      treatUnresolvedRepositoryAsMatch: boolean,
+    ) => {
+      if (!contains(path, checkout, folder)) return Effect.succeed(false);
+      if (path.relative(checkout, folder) === "") return Effect.succeed(true);
+      // An unreadable repository counts as this one: the switch must not pass on a guess.
+      return repositoryRoot(folder).pipe(
         Effect.map(
-          (folderRoot) => folderRoot === null || path.relative(folderRoot, checkout) === "",
+          (folderRoot) =>
+            (folderRoot === null && treatUnresolvedRepositoryAsMatch) ||
+            (folderRoot !== null && path.relative(folderRoot, checkout) === ""),
         ),
         Effect.orElseSucceed(() => true),
       );
+    };
     const busy = yield* Effect.filter(
       threads,
       (thread) =>
         Effect.gen(function* () {
-          const own = thread.worktreePath ?? projectRoots.get(thread.projectId);
-          if (own === undefined) return false;
-          const folder = yield* canonicalize(fileSystem, path, path.resolve(own));
-          // A project in a subdirectory shares the checkout, unless it is a repository of its own.
-          if (contains(path, checkout, folder)) {
-            return path.relative(checkout, folder) === "" || (yield* sameRepository(folder));
+          if (thread.worktreePath !== null) {
+            const folder = yield* canonicalize(fileSystem, path, path.resolve(thread.worktreePath));
+            // A worktree inside the checkout shares it unless it is its own repository/worktree.
+            if (yield* isCheckoutOrNestedInCheckout(folder, true)) return true;
+            // A task folder reaches the checkouts inside it.
+            return (
+              contains(path, folder, checkout) &&
+              (yield* repositoryRoot(folder).pipe(
+                Effect.map((folderRoot) => folderRoot === null),
+                Effect.orElseSucceed(() => true),
+              ))
+            );
           }
-          // A task folder or a folder of repositories reaches the checkouts inside it.
-          return (
-            contains(path, folder, checkout) &&
-            (yield* repositoryRoot(folder).pipe(
+          const project = projectsById.get(thread.projectId);
+          if (project === undefined) return false;
+          const rootFolder = yield* canonicalize(
+            fileSystem,
+            path,
+            path.resolve(project.workspaceRoot),
+          );
+          // A project in a subdirectory shares the checkout, unless it is a repository of its own.
+          if (yield* isCheckoutOrNestedInCheckout(rootFolder, true)) return true;
+          // Explicit tracked folders share the checkout when they point at it or inside it.
+          for (const tracked of project.trackedFolders) {
+            const trackedFolder = yield* canonicalize(fileSystem, path, path.resolve(tracked.path));
+            if (yield* isCheckoutOrNestedInCheckout(trackedFolder, false)) return true;
+          }
+          // A folder of repositories reaches child checkouts inside it unless onicode.json ignores them.
+          if (
+            contains(path, rootFolder, checkout) &&
+            (yield* repositoryRoot(rootFolder).pipe(
               Effect.map((folderRoot) => folderRoot === null),
               Effect.orElseSucceed(() => true),
             ))
-          );
+          ) {
+            const discovered = yield* WorkspaceFolders.discoverFolders(project.workspaceRoot).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+            if (discovered === null) return true;
+            for (const folder of discovered) {
+              const discoveredFolder = yield* canonicalize(
+                fileSystem,
+                path,
+                path.resolve(folder.path),
+              );
+              if (path.relative(checkout, discoveredFolder) === "") return true;
+            }
+          }
+          return false;
         }),
       { concurrency: "unbounded" },
     );
