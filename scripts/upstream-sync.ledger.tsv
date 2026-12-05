@@ -6950,3 +6950,4 @@ d723828622	take	Clean port of MCP app prefersBorder framing for web and mobile.
 fdd3f0afff	take	Clean port of preview screenshot flattening onto white.
 73005cfb02	skip	apps/mobile-nitro/ only; Onicode mobile uses unified/remarkParse
 855860191b	skip	apps/marketing/ not present in Onicode
+3f6371bcea	take	Rebranded new Tier 2 desktop scenario copied-multiline-heading-stays-one-heading.e2e.ts to ./onicode.ts and onicode fixture.
