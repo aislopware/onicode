@@ -1,4 +1,5 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@onicode/contracts";
+import { projectSearchPathTerm } from "@onicode/shared/paletteSearch";
 import { T, useGT } from "gt-react";
 
 import { useProjectIconFallbacks } from "../hooks/useProjectIconFallbacks";
@@ -95,7 +96,10 @@ export function buildNewThreadInProjectItems(
       const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
       const location = input.locationByEnvironmentId.get(project.environmentId);
       return [
-        ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ?? []),
+        ...(group?.memberProjects.flatMap((member) => {
+          const pathTerm = projectSearchPathTerm(member.workspaceRoot);
+          return pathTerm ? [member.title, pathTerm] : [member.title];
+        }) ?? []),
         ...(location ? [location.label] : []),
       ];
     },

@@ -1,6 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isListedThreadLineage, isWebhookDedupeTemplate } from "@onicode/contracts";
+import { isWebhookDedupeTemplate } from "@onicode/contracts";
+import { filterSearchableThreads } from "@onicode/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   type ProjectId,
@@ -592,14 +593,12 @@ export function scheduledTaskDestinationThreads(
   },
 ): ReadonlyArray<EnvironmentThreadShell> {
   const search = target.query.trim().toLocaleLowerCase();
-  return threads
+  return filterSearchableThreads(threads)
     .filter(
       (thread) =>
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        thread.archivedAt === null &&
-        isListedThreadLineage(thread.lineage) &&
         thread.title.toLocaleLowerCase().includes(search),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
