@@ -971,13 +971,10 @@ export const make = Effect.gen(function* () {
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
     serverSettings.getSettings.pipe(
-      Effect.flatMap(({ projectSettingsOverrides }) =>
-        serverSettings.updateSettings({
-          projectSettingsOverrides: {
-            [projectId]: deletedProjectOverridePatch(projectSettingsOverrides[projectId]),
-          },
-        }),
-      ),
+      Effect.flatMap(({ projectSettingsOverrides }) => {
+        const patch = deletedProjectOverridePatch(projectId, projectSettingsOverrides[projectId]);
+        return patch === null ? Effect.void : serverSettings.updateSettings(patch);
+      }),
       Effect.asVoid,
       Effect.catchCause((cause) =>
         Effect.logWarning(

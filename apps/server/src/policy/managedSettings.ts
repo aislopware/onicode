@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
+import { mcpServerHoldsSecret } from "../mcpServerSecrets.ts";
 import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
@@ -372,7 +373,7 @@ export function makeManagedSettings(
   }
   // The server moves a credential it finds in settings into the user's secret store, where a
   // policy's would outlive the policy. Built-in defaults hold none, so any found is the policy's.
-  let holdsCredential = false;
+  let holdsCredential = mcpServerHoldsSecret(decoded.value);
   mapSettingsSecrets(decoded.value, (secret) => {
     if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;
     return secret;
