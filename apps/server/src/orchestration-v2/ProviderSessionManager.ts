@@ -612,6 +612,13 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      // Labs code mode: unreadable settings keep it off.
+      const codeModeEnabled = Option.isNone(serverSettings)
+        ? Effect.succeed(false)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.codeMode),
+            Effect.orElseSucceed(() => false),
+          );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
           if (Option.isNone(serverSettings)) {
@@ -915,14 +922,26 @@ export const layerWithOptions = (
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (drivesPanel) capabilities.add("preview-driver");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+                const toolCapabilities = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+                  Effect.map((adapter) => adapter.tools),
                   Effect.option,
+                );
+                const backgroundWait = Option.map(
+                  toolCapabilities,
+                  (tools) => tools.supportsBackgroundWait === true,
                 );
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
+                const codeModeSetting = yield* codeModeEnabled;
+                const codeMode = Option.map(
+                  toolCapabilities,
+                  (tools) => codeModeSetting && tools.supportsCodeMode === true,
+                );
+                // A failed read takes code-mode from the credential it replaces (below), so a flaky
+                // read never drops it from a thread that had it.
+                let carriedCodeMode = false;
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -945,6 +964,13 @@ export const layerWithOptions = (
                   if (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
+                    resolved.thread.providerInstanceId === providerInstanceId
+                  ) {
+                    carriedCodeMode = codeModeSetting && resolved.capabilities.has("code-mode");
+                  }
+                  if (
+                    resolved !== undefined &&
+                    resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
@@ -952,6 +978,9 @@ export const layerWithOptions = (
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
+                    // Labs on or off re-issues, which is how run_code appears and goes away.
+                    (Option.isNone(codeMode) ||
+                      resolved.capabilities.has("code-mode") === codeMode.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
@@ -1000,6 +1029,9 @@ export const layerWithOptions = (
                   ),
                   Effect.uninterruptible,
                 );
+                if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
+                  capabilities.add("code-mode");
+                }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,

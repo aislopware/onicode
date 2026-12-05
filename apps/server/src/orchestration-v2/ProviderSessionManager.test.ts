@@ -512,6 +512,8 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    /** While true, `getCapabilities` fails. */
+    readonly capabilityReadFails?: Ref.Ref<boolean>;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -571,7 +573,17 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities: () =>
+      (options.capabilityReadFails === undefined
+        ? Effect.succeed(false)
+        : Ref.get(options.capabilityReadFails)
+      ).pipe(
+        Effect.flatMap((fails) =>
+          fails
+            ? unimplemented("capabilities unreadable")
+            : Effect.succeed(options.capabilities ?? CodexCapabilities),
+        ),
+      ),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -711,6 +723,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly capabilityReadFails?: Ref.Ref<boolean>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -781,6 +794,9 @@ function layerTest(input: {
                 : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
+      ...(input.capabilityReadFails === undefined
+        ? {}
+        : { capabilityReadFails: input.capabilityReadFails }),
       failEventStream: input.failEventStream ?? false,
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
@@ -3623,6 +3639,137 @@ it.effect(
           ),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 issues code-mode with Labs on and adapter support, through flaky reads",
+  () =>
+    Effect.gen(function* () {
+      const scenario = (options: {
+        readonly supportsCodeMode: boolean;
+        readonly steps: (helpers: {
+          readonly open: (threadId: ThreadId) => Effect.Effect<{
+            readonly providerSessionId: ProviderSessionId;
+            readonly credential: string;
+            readonly codeMode: boolean;
+          }>;
+          readonly readFails: Ref.Ref<boolean>;
+          readonly settings: ServerSettings.ServerSettingsService["Service"];
+        }) => Effect.Effect<void>;
+      }) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const readFails = yield* Ref.make(false);
+          const settingsLayer = ServerSettings.layerTest({
+            enableAgentBrowserAccess: true,
+            codeMode: true,
+          }).pipe(Layer.orDie);
+          const effect = Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            const created = new Set<ThreadId>();
+            const open = (threadId: ThreadId) =>
+              Effect.gen(function* () {
+                if (!created.has(threadId)) {
+                  created.add(threadId);
+                  yield* eventSink.write({
+                    events: [
+                      yield* makeThreadCreatedEvent({
+                        idAllocator,
+                        threadId,
+                        now: yield* DateTime.now,
+                      }),
+                    ],
+                  });
+                }
+                const providerSessionId = yield* idAllocator.allocate.providerSession({
+                  providerInstanceId: modelSelection.instanceId,
+                  threadId,
+                });
+                yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+                const config = (yield* mcpSessions.read(threadId))!;
+                const scope = yield* registry.resolve(
+                  config.authorizationHeader.replace(/^Bearer\s+/, ""),
+                );
+                return {
+                  providerSessionId,
+                  credential: config.providerSessionId,
+                  codeMode: scope?.capabilities.has("code-mode") === true,
+                };
+              }).pipe(Effect.orDie);
+            yield* options.steps({ open, readFails, settings });
+          });
+          yield* effect.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilityReadFails: readFails,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: {
+                      ...CodexCapabilities.tools,
+                      supportsCodeMode: options.supportsCodeMode,
+                    },
+                  },
+                  serverSettingsLayer: settingsLayer,
+                }),
+                settingsLayer,
+              ),
+            ),
+          );
+        });
+
+      yield* scenario({
+        supportsCodeMode: true,
+        steps: ({ open, readFails, settings }) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
+            const first = yield* open(threadId);
+            assert.isTrue(first.codeMode);
+            // A failed read cannot tell that the live credential is wrong: no re-issue.
+            yield* Ref.set(readFails, true);
+            const reused = yield* open(threadId);
+            assert.equal(reused.credential, first.credential);
+            // A re-issue for another reason carries code-mode from the credential it replaces.
+            yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+            const carried = yield* open(threadId);
+            assert.notEqual(carried.credential, first.credential);
+            assert.isTrue(carried.codeMode);
+            // A new thread whose read fails gets none.
+            const fresh = yield* open(
+              ThreadId.make("thread-provider-session-manager-code-mode-new"),
+            );
+            assert.isFalse(fresh.codeMode);
+            // Labs off re-issues without it: the way out.
+            yield* Ref.set(readFails, false);
+            yield* settings.updateSettings({ codeMode: false });
+            const off = yield* open(threadId);
+            assert.notEqual(off.credential, carried.credential);
+            assert.isFalse(off.codeMode);
+            // And on again is the way back.
+            yield* settings.updateSettings({ codeMode: true });
+            assert.isTrue((yield* open(threadId)).codeMode);
+          }).pipe(Effect.orDie),
+      });
+
+      // Labs on, but an adapter that does not declare code mode.
+      yield* scenario({
+        supportsCodeMode: false,
+        steps: ({ open }) =>
+          Effect.gen(function* () {
+            const opened = yield* open(
+              ThreadId.make("thread-provider-session-manager-no-code-mode"),
+            );
+            assert.isFalse(opened.codeMode);
+          }),
+      });
     }),
 );
 
