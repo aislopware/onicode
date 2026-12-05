@@ -1,3 +1,4 @@
+import * as CodeExecRecorder from "../codeMode/CodeExecRecorder.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -313,6 +314,10 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
     ),
   ),
 );
+// Background code-mode scripts record their `exec:` items through it; the code-mode graph reads it.
+const layerCodeExecRecorderProvided = CodeExecRecorder.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),
   // Whether a thread came from a linked environment, which skips setup.
@@ -454,6 +459,7 @@ export const layer = Layer.mergeAll(
   layerProviderSessionRequestsProvided,
   layerMcpSignInProvided,
   layerThreadManagementProvided,
+  layerCodeExecRecorderProvided,
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,
   layerProviderAuthServiceProvided,

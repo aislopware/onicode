@@ -1,16 +1,27 @@
 // @effect-diagnostics nodeBuiltinImport:off - exec ids are random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
-import { ExecId, oniError, type ProviderInstanceId, type RunCodeInput } from "@onicode/contracts";
+import {
+  ExecId,
+  oniError,
+  type OniError,
+  type ProviderInstanceId,
+  RunCodeEnvelope,
+  type RunCodeInput,
+  type RunId,
+  type ThreadId,
+} from "@onicode/contracts";
 import { CodeModeGrants, type RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type { McpSchema } from "effect/ai";
+import * as Schema from "effect/Schema";
+import { McpSchema } from "effect/ai";
 
 import * as McpClientInput from "../mcp/McpClientInput.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
@@ -27,19 +38,24 @@ import {
   expansionDigest,
   scriptPushHooks,
 } from "./CodeModeBoundary.ts";
-import type { CodeModeProvider, ExecContext } from "./CodeModeContext.ts";
+import {
+  type CodeModeProvider,
+  cellReaders,
+  type ExecContext,
+  makeCells,
+} from "./CodeModeContext.ts";
+import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import { canonicalJson, runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import type { Manifest } from "./CodeModeManifestAnalyser.ts";
 import { CodeModePushHooks } from "./CodeModePushHooks.ts";
-import { buildRunCodeResult, type ExecResult } from "./codeModeResult.ts";
+import { type BuiltResult, buildRunCodeResult, type ExecResult } from "./codeModeResult.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
 import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
-import { CodeModeWorkers } from "./CodeModeWorkers.ts";
-import { HubExecControl } from "./HubExecControl.ts";
+import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
@@ -49,7 +65,9 @@ export interface CallMeta {
   readonly toolUseId?: string | undefined;
 }
 
-const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
+const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
+
+export const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
   driverKind === "claudeAgent"
     ? "claude"
     : driverKind === "antigravity"
@@ -70,7 +88,12 @@ export class CodeModeService extends Context.Service<
 interface Entry {
   readonly provider: CodeModeProvider;
   readonly providerInstanceId: ProviderInstanceId;
-  readonly ctx: Omit<ExecContext, "manifest" | "admitted" | "grant">;
+  readonly ctx: Omit<
+    ExecContext,
+    "manifest" | "admitted" | "grant" | "isBackground" | "capabilities" | "markTainted"
+  >;
+  /** From the message that started the run: one live background exec per scheduled task. */
+  readonly scheduledTaskId: string | undefined;
   readonly policy: ExecContext["policy"];
   readonly version: string | undefined;
 }
@@ -87,7 +110,7 @@ const make = Effect.gen(function* () {
   const sessions = yield* McpProviderSessions;
   const withdrawals = yield* CodeModeWithdrawals;
   const typeCheck = yield* CodeModeTypeCheck;
-  const hub = yield* HubExecControl;
+  const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
   const workers = yield* CodeModeWorkers;
   const interpreter = yield* CodeModeInterpreter;
   const resultServices = yield* Effect.context<
@@ -99,6 +122,22 @@ const make = Effect.gen(function* () {
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
   const pushHooksUnapproved = (message: string) =>
     oniError("permission_denied", message, { reason: "push_hooks_unapproved", tool: "run_code" });
+
+  const scheduledTaskOf = Effect.fn("CodeMode.scheduledTaskOf")(
+    function* (threadId: ThreadId, runId: RunId) {
+      const { runs } = yield* projection.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+      const messageId = runs[0]?.userMessageId;
+      if (messageId === undefined) return undefined;
+      const { messages } = yield* projection.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+      });
+      const message = messages[0];
+      return message !== undefined && "scheduledTaskId" in message
+        ? message.scheduledTaskId
+        : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
 
   /** §3.8 step 0: the thread, its run, the provider and the policy its turn resolved. */
   const resolveEntry = Effect.fnUntraced(function* (
@@ -136,9 +175,11 @@ const make = Effect.gen(function* () {
         ),
       );
     const snapshot = yield* instance.snapshot.getSnapshot;
+    const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, shell.activeRunId);
     return {
       provider,
       providerInstanceId: thread.providerInstanceId,
+      scheduledTaskId,
       policy,
       version: snapshot.version ?? undefined,
       ctx: {
@@ -304,6 +345,37 @@ const make = Effect.gen(function* () {
     return { manifest, ops };
   });
 
+  /** §5: the reply for an exec's exit, with the images it attached and, after a stop, its journal. */
+  const replyFor = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    provider: CodeModeProvider,
+    exit: Exit.Exit<{ readonly value: unknown; readonly logs: string }, OniError>,
+  ) {
+    let result: ExecResult;
+    let journal: ReturnType<typeof interpreter.journal> | undefined;
+    if (exit._tag === "Success") {
+      result = { _tag: "Returned", value: exit.value.value, logs: exit.value.logs };
+    } else {
+      const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+      const error =
+        failure?._tag === "Fail"
+          ? failure.error
+          : oniError("internal", "The script ended unexpectedly.", { tool: "run_code" });
+      result = { _tag: "Failed", error };
+      // What the model reads before a steer: the calls the stopped script made.
+      if (error.reason === "stopped") journal = interpreter.journal(ctx);
+    }
+    const images = yield* media.finish(ctx.execId);
+    return yield* buildRunCodeResult({
+      threadId: ctx.threadId,
+      execId: ctx.execId,
+      provider,
+      result,
+      images,
+      journal,
+    }).pipe(Effect.provide(resultServices));
+  });
+
   const execute = Effect.fnUntraced(function* (
     input: RunCodeInput,
     scope: McpThreadInvocationScope,
@@ -311,7 +383,8 @@ const make = Effect.gen(function* () {
     execId: ExecId,
   ) {
     const arrivedAt = yield* Clock.currentTimeMillis;
-    const hardEndAt = arrivedAt + HARD_END_MS;
+    const background = input.background === true;
+    const hardEndAt = arrivedAt + (background ? BACKGROUND_WALL_MS : HARD_END_MS);
     const entry = yield* resolveEntry(scope, execId);
     const key = {
       threadId: entry.ctx.threadId,
@@ -341,28 +414,36 @@ const make = Effect.gen(function* () {
         : yield* approvePushHooks(entry, grant, expanded.manifest, hardEndAt);
     yield* typeCheck.check({ code: input.code, extraDts: [] });
     if (grant !== undefined) yield* grants.consume(key);
+    // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
+    const cells = makeCells({ background, capabilities: scope.capabilities });
     const ctx: ExecContext = {
       ...entry.ctx,
+      ...cellReaders(cells),
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
       ...(grant === undefined || approvedPushDigests === undefined
         ? {}
-        : { grant: { source: grant.source, approvedPushDigests } }),
+        : {
+            grant: {
+              source: grant.source,
+              approvedPushDigests,
+              dispositions: grant.dispositions,
+            },
+          }),
     };
-    const join = yield* hub.launch(
-      {
-        execId,
-        threadId: ctx.threadId,
-        runId: ctx.runId,
-        journal: () => interpreter.journal(ctx),
-      },
-      workers.exec({ ctx, source: expanded.manifest.source, hardEndAt }),
-    );
-    const outcome = yield* join.pipe(
-      Effect.onInterrupt(() => hub.stop(execId, "interrupted")),
-      Effect.result,
-    );
-    return { entry, ctx, outcome };
+    const outcome = yield* launcher.run({
+      ctx,
+      cells,
+      code: input.code,
+      arrivedAt,
+      // The VM's own wall deadline is at least this, so the detach comes first.
+      foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
+      scheduledTaskId: entry.scheduledTaskId,
+      exec: workers.exec({ ctx, source: expanded.manifest.source, hardEndAt }),
+      reply: (exit) => replyFor(ctx, entry.provider, exit),
+      envelopeOf: (built: BuiltResult) => built.envelope,
+    });
+    return { entry, outcome };
   });
 
   const run = Effect.fn("CodeMode.run")(function* (
@@ -378,29 +459,24 @@ const make = Effect.gen(function* () {
         ? executed.success.entry.provider
         : (codeModeProviderOf(instance?.driverKind ?? "") ?? "claude");
 
-    let result: ExecResult;
-    let journal: ReturnType<typeof interpreter.journal> | undefined;
+    let built: BuiltResult;
     if (executed._tag === "Failure") {
-      result = { _tag: "Failed", error: executed.failure };
+      built = yield* buildRunCodeResult({
+        threadId: scope.thread.threadId,
+        execId,
+        provider,
+        result: { _tag: "Failed", error: executed.failure },
+        images: yield* media.finish(execId),
+      }).pipe(Effect.provide(resultServices));
+    } else if (executed.success.outcome._tag === "Answered") {
+      // A background launch or a detach: the result arrives later as the wake.
+      const text = yield* encodeEnvelope(executed.success.outcome.envelope).pipe(
+        Effect.orElseSucceed(() => `{"ok":true,"execId":"${execId}"}`),
+      );
+      return new McpSchema.CallToolResult({ isError: false, content: [{ type: "text", text }] });
     } else {
-      const { ctx, outcome } = executed.success;
-      if (outcome._tag === "Success") {
-        result = { _tag: "Returned", value: outcome.success.value, logs: outcome.success.logs };
-      } else {
-        result = { _tag: "Failed", error: outcome.failure };
-        // What the model reads before a steer: the calls the stopped script made.
-        if (outcome.failure.reason === "stopped") journal = interpreter.journal(ctx);
-      }
+      built = executed.success.outcome.reply;
     }
-    const images = yield* media.finish(execId);
-    const built = yield* buildRunCodeResult({
-      threadId: scope.thread.threadId,
-      execId,
-      provider,
-      result,
-      images,
-      journal,
-    }).pipe(Effect.provide(resultServices));
     if (built.images.length > 0) {
       yield* sessions.recordRunCodeImages(
         scope.thread.threadId,

@@ -20,6 +20,7 @@ import * as Scope from "effect/Scope";
 import type * as QuickJsWasi from "quickjs-wasi";
 
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
+import { CODE_MODE_VM_LIMITS } from "./codeModeVmLimits.ts";
 import { makeCodeModePrelude } from "./codeModePrelude.ts";
 import { codeModeVmSessionSource, codeModeWorkerSource } from "./codeModeWorker.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
@@ -32,11 +33,7 @@ export interface VmLimits {
   readonly endAt: number;
 }
 
-export const CODE_MODE_VM_LIMITS = {
-  stackBytes: 384 * 1024,
-  heapBytes: 256 * 1024 * 1024,
-  cpuMs: 60_000,
-} as const;
+export { CODE_MODE_VM_LIMITS };
 
 export interface GateMessage {
   readonly execId: ExecId;

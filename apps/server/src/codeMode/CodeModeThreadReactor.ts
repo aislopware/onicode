@@ -1,33 +1,65 @@
+import {
+  ExecId,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
+} from "@onicode/contracts";
+import { codeExecIdOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
 
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
-/** A thread's scripts end with its stopped run, and when the thread is archived or deleted. */
+/**
+ * What one domain event stops. Archive and delete end every exec of the thread; a run interrupt
+ * ends only the foreground one (thread Stop reaches background execs through their items); an
+ * `exec:` item that turns terminal is the one path from the item's Stop to its exec.
+ */
+const reactTo = (
+  hub: HubExecControl.HubExecControl["Service"],
+  event: OrchestrationV2DomainEvent,
+): Effect.Effect<void> => {
+  switch (event.type) {
+    case "thread.archived":
+      return hub.stopThread(event.threadId, "archive");
+    case "thread.deleted":
+      return hub.stopThread(event.threadId, "delete");
+    case "run.updated":
+      return event.payload.status === "interrupted"
+        ? hub.stopForeground(event.threadId, "stop")
+        : Effect.void;
+    case "turn-item.updated": {
+      const execId = codeExecIdOfTurnItem(event.payload);
+      // An exec that already ended (its own end record) makes this a no-op.
+      return execId === undefined || isOrchestrationV2WorkActive(event.payload.status)
+        ? Effect.void
+        : hub.stop(ExecId.make(execId), "stop");
+    }
+    default:
+      return Effect.void;
+  }
+};
+
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const execs = yield* HubExecControl.HubExecControl;
+  const hub = yield* HubExecControl.HubExecControl;
+  const registry = yield* McpSessionRegistry.McpSessionRegistry;
 
   const start = Effect.fn("CodeModeThreadReactor.start")(function* () {
-    // A stop waits for the script's worker to exit, which must not hold back the event stream.
+    // A stop waits for the exec to end; it must not hold back the event stream.
     const stopping = yield* FiberSet.make<void>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        const cause =
-          event.type === "thread.archived"
-            ? "archive"
-            : event.type === "thread.deleted"
-              ? "delete"
-              : event.type === "run.updated" && event.payload.status === "interrupted"
-                ? "stop"
-                : undefined;
-        return cause === undefined
-          ? Effect.void
-          : execs.stopThread(event.threadId, cause).pipe(FiberSet.run(stopping), Effect.asVoid);
-      }),
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        reactTo(hub, event).pipe(FiberSet.run(stopping), Effect.asVoid),
+      ),
+    );
+    yield* forkParked(
+      Stream.runForEach(registry.issued, ({ threadId, capabilities }) =>
+        hub.narrow(threadId, capabilities).pipe(FiberSet.run(stopping), Effect.asVoid),
+      ),
     );
   });
   return { start };

@@ -7,6 +7,8 @@ import {
   CODE_MODE_NOT_IN_CODE_MODE,
   CODE_MODE_OP_ROW_METAS,
   CODE_MODE_OP_ROWS,
+  CODE_MODE_PUBLISH_SINK_TOOLS,
+  CODE_MODE_TAINT_SOURCE_TOOLS,
 } from "./codeModeOps.ts";
 
 const fieldsOf = (schema: Schema.Top) =>
@@ -127,5 +129,30 @@ describe("code mode op rows", () => {
         expect(schema, `${row.op} ${key}`).toBe(parameters[key]);
       }
     }
+  });
+
+  it("flags exactly the taint sources and publish sinks", () => {
+    const sources = CODE_MODE_OP_ROW_METAS.filter((meta) => meta.taintSource === true);
+    const sinks = CODE_MODE_OP_ROW_METAS.filter((meta) => meta.publishSink === true);
+    expect(sources.map((meta) => meta.op).toSorted()).toEqual([
+      "oni.ci.logs",
+      "oni.issues.list",
+      "oni.issues.read",
+      "oni.pullRequests.list",
+      "oni.pullRequests.read",
+      "oni.threads.read",
+      "oni.threads.readAndAcknowledge",
+      "oni.threads.search",
+    ]);
+    expect(new Set(sinks.map((meta) => meta.tool))).toEqual(CODE_MODE_PUBLISH_SINK_TOOLS);
+    for (const tool of [...CODE_MODE_TAINT_SOURCE_TOOLS, ...CODE_MODE_PUBLISH_SINK_TOOLS]) {
+      expect(CODE_MODE_BUILT_IN_TOOLS[tool], tool).toBeDefined();
+    }
+    // Device, desktop and preview reads show the user's own apps and dev servers.
+    for (const meta of sources) {
+      expect(meta.op.startsWith("oni.preview.") || meta.op.startsWith("oni.device.")).toBe(false);
+    }
+    // A sink always writes, so the plan and approval rows already see it.
+    for (const meta of sinks) expect(meta.access, meta.op).toBe("write");
   });
 });

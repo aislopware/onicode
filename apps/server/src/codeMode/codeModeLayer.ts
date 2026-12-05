@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { layerRuntimePolicy } from "../orchestration-v2/runtimeLayer.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
+import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
@@ -46,7 +47,8 @@ const layerInterpreter = CodeModeInterpreter.layer.pipe(
  */
 export const layerMcpSide = CodeModeService.layer.pipe(
   Layer.provide(
-    CodeModeWorkers.layer.pipe(
+    // One runner: the launcher moves the deadline of the VM the workers started.
+    Layer.mergeAll(CodeModeWorkers.layer, CodeModeExecLauncher.layer).pipe(
       Layer.provideMerge(layerInterpreter),
       Layer.provide(CodeModeVmRunner.layerWorker),
     ),

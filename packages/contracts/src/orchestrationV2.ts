@@ -45,7 +45,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { CodeModeCard } from "./codeMode.ts";
+import { CodeModeCard, ExecId } from "./codeMode.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -3965,6 +3965,13 @@ export const OrchestrationV2Command = Schema.Union([
     runId: RunId,
     subagentId: NodeId,
   }),
+  /** Stops one background script; ends its `exec:` item with no wake. */
+  Schema.Struct({
+    type: Schema.Literal("code-exec.stop"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    execId: TrimmedNonEmptyString,
+  }),
   Schema.Struct({
     type: Schema.Literal("run.interrupt"),
     commandId: CommandId,
@@ -4362,6 +4369,38 @@ const OrchestrationV2InternalCommand = Schema.Union([
     handoffStatus: OrchestrationV2HandoffRequestStatus,
     acceptedEnvironmentId: Schema.optional(EnvironmentId),
     acceptedLabel: Schema.optional(Schema.String),
+  }),
+  /**
+   * Records a background script's `exec:` item: start, state changes, call count and end. Only
+   * the end of a script that completed or failed carries a wake, dispatched in the same commit.
+   */
+  Schema.Struct({
+    type: Schema.Literal("code_exec.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    execId: ExecId,
+    status: Schema.Literals([
+      "pending",
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+      "interrupted",
+    ]),
+    title: Schema.String,
+    input: Schema.Unknown,
+    output: Schema.optional(Schema.Unknown),
+    wake: Schema.optional(
+      Schema.Struct({
+        messageId: MessageId,
+        text: Schema.String,
+        notification: OrchestrationV2Notification,
+        attachments: Schema.optional(Schema.Array(ChatAttachment)),
+      }),
+    ),
   }),
   /**
    * Records or updates a link an agent asked the user to make. Internal so no

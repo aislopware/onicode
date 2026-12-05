@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { CodeModeManifestEntry } from "@onicode/contracts";
+import { type CodeModeManifestEntry, ExecId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
+import { runCodeInputDigest } from "./codeModeHash.ts";
 import { noPushHooksLayer, testThreadId } from "./codeModeTestkit.ts";
 
 const policy = {
@@ -172,6 +173,42 @@ describe("CodeModeBoundary", () => {
       assert.deepEqual(decision.entries, []);
       assert.isUndefined(decision.manifest);
     }),
+  );
+
+  it.effect(
+    "background joins the digest and the card; false hashes as absent; from and fresh join it",
+    () =>
+      Effect.gen(function* () {
+        const code = "return await oni.threads.read({ threadId: 't' });";
+        const plain = yield* decide(baseInput(code));
+        const off = yield* decide({ ...baseInput(code), input: { code, background: false } });
+        const on = yield* decide({ ...baseInput(code), input: { code, background: true } });
+        assert.strictEqual(off.inputDigest, plain.inputDigest);
+        assert.notStrictEqual(on.inputDigest, plain.inputDigest);
+        assert.strictEqual(on.codeSha256, plain.codeSha256);
+        assert.isUndefined((yield* card(plain)).codeMode?.background);
+        const shown = yield* card(on);
+        assert.isTrue(shown.codeMode?.background);
+        assert.include(shown.prompt, `\n${CodeModeBoundary.BACKGROUND_CARD_LINE}\n\n${code}`);
+        const fresh = runCodeInputDigest({ code, fresh: true });
+        const freshOff = runCodeInputDigest({ code, fresh: false });
+        const from = runCodeInputDigest({ code, from: ExecId.make("exec-1") });
+        assert.strictEqual(freshOff, plain.inputDigest);
+        assert.notStrictEqual(fresh, plain.inputDigest);
+        assert.notStrictEqual(from, plain.inputDigest);
+        const hydrated = [{ name: "a", kind: "value", sha: "s1" }];
+        const packages = [{ name: "yaml", version: "2.8.0", integrity: "sha512-x" }];
+        assert.strictEqual(
+          runCodeInputDigest({ code }, { hydrated: [], packages: [] }),
+          plain.inputDigest,
+        );
+        assert.notStrictEqual(runCodeInputDigest({ code }, { hydrated }), plain.inputDigest);
+        assert.notStrictEqual(
+          runCodeInputDigest({ code }, { hydrated }),
+          runCodeInputDigest({ code }, { hydrated: [{ ...hydrated[0]!, sha: "s2" }] }),
+        );
+        assert.notStrictEqual(runCodeInputDigest({ code }, { packages }), plain.inputDigest);
+      }),
   );
 
   it.effect("the card shows at most 200 rows and says how many more", () =>

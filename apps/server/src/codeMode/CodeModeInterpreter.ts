@@ -20,7 +20,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
-import type { ExecContext } from "./CodeModeContext.ts";
+import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import { CODE_MODE_BUILT_IN_TOOLS } from "./codeModeOps.ts";
@@ -29,7 +29,9 @@ import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 
-const CALL_CAP = 1_000;
+export const CALL_CAP = 1_000;
+/** Background scripts poll, so they get a larger cap; a detached exec moves to it at the detach. */
+export const BACKGROUND_CALL_CAP = 10_000;
 const EXEC_JOURNAL_MAX_ROWS = 100;
 const EXEC_JOURNAL_MAX_TEXT = 2_048;
 const isOniError = Schema.is(OniError);
@@ -37,7 +39,11 @@ const decodeImageRef = Schema.decodeUnknownEffect(ImageRef);
 /** The reserved gate op `image(ref)` emits; never in a manifest, counted against the cap. */
 const IMAGE_GATE_OP = "image";
 
-const WAITING_OPS: ReadonlySet<string> = new Set(["oni.threads.wait", "oni.preview.waitFor"]);
+const WAITING_OPS: ReadonlySet<string> = new Set([
+  "oni.threads.wait",
+  "oni.preview.waitFor",
+  "oni.exec.wait",
+]);
 
 const enabledWhenClient = {
   protocolVersion: "2025-06-18",
@@ -51,8 +57,10 @@ interface ExecState {
   dropped: number;
 }
 
-const callCap = (op: string) =>
-  oniError("call_limit", `A script makes at most ${CALL_CAP} calls.`, {
+const capOf = (ctx: ExecContext) => (ctx.isBackground() ? BACKGROUND_CALL_CAP : CALL_CAP);
+
+const callCap = (ctx: ExecContext, op: string) =>
+  oniError("call_limit", `A script makes at most ${capOf(ctx)} calls.`, {
     reason: "call_cap",
     tool: op,
   });
@@ -86,6 +94,8 @@ export class CodeModeInterpreter extends Context.Service<
     readonly gate: (ctx: ExecContext, call: GateMessage) => Effect.Effect<GateReply, OniError>;
     /** What the exec has called so far, newest rows kept. */
     readonly journal: (ctx: ExecContext) => ExecJournal;
+    /** Calls charged so far. */
+    readonly callCount: (ctx: ExecContext) => number;
   }
 >()("onicode/codeMode/CodeModeInterpreter") {}
 
@@ -136,7 +146,7 @@ const make = Effect.gen(function* () {
       Effect.updateContext((context: Context.Context<never>) =>
         Context.omit(McpClientInput.McpClientInput, McpSchema.McpServerClient)(context),
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, ctx.scope),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, innerCallScope(ctx)),
       Effect.provideService(PushHooksPolicy, {
         _tag: "refuse",
         approvedDigests: ctx.grant?.approvedPushDigests ?? {},
@@ -161,7 +171,10 @@ const make = Effect.gen(function* () {
         : Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
     if (enabledWhen === undefined) return Effect.succeed(true);
     return Effect.sync(() => enabledWhen(enabledWhenClient)).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, ctx.scope),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...ctx.scope,
+        capabilities: ctx.capabilities(),
+      }),
     );
   };
 
@@ -202,7 +215,7 @@ const make = Effect.gen(function* () {
   ) {
     // 1. Every call is charged before anything else can refuse it.
     state.charged += 1;
-    if (state.charged > CALL_CAP) return yield* callCap(call.op);
+    if (state.charged > capOf(ctx)) return yield* callCap(ctx, call.op);
     if (call.op === IMAGE_GATE_OP) {
       const ref = yield* decodeImageRef(call.args).pipe(
         Effect.mapError(() => decodeFailed("image", "image() takes an image reference.")),
@@ -224,7 +237,7 @@ const make = Effect.gen(function* () {
     if (op === undefined) {
       return yield* oniError("internal", `${call.op} has no implementation.`, { tool: call.op });
     }
-    if (!(yield* enabledInThread(ctx, op)) || isOpWithheld(ctx.scope.capabilities, op)) {
+    if (!(yield* enabledInThread(ctx, op)) || isOpWithheld(ctx.capabilities(), op)) {
       return yield* hidden(call.op);
     }
     // 3. Decode, then charge the rest of the op's cost.
@@ -233,7 +246,7 @@ const make = Effect.gen(function* () {
       errors: "all",
     }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message)));
     const extra = Math.max(0, (op.callCost?.(decoded) ?? 1) - 1);
-    if (state.charged + extra > CALL_CAP) return yield* callCap(call.op);
+    if (state.charged + extra > capOf(ctx)) return yield* callCap(ctx, call.op);
     state.charged += extra;
     // 4. Policy; a refused write counts toward the write breaker too.
     const breakerCall = { op: call.op, args: decoded, write: op.access === "write" };
@@ -257,6 +270,8 @@ const make = Effect.gen(function* () {
           ),
     );
     const value = yield* exit;
+    // The latch only marks: the background wake of a tainted exec carries no result.
+    if (op.taintSource === true) ctx.markTainted();
     // 9. Bytes go back as bytes; anything too large for the VM is spilled.
     return yield* toReply(ctx, call, value);
   });
@@ -292,6 +307,7 @@ const make = Effect.gen(function* () {
         text: journalText(state.rows, state.dropped),
       };
     },
+    callCount: (ctx) => stateOf(ctx).charged,
   });
 });
 

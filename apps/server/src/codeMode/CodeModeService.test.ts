@@ -30,7 +30,9 @@ import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
+import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
+import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
@@ -71,6 +73,21 @@ const setup = (options: Setup = {}) => {
   const withdrawn: Array<WithdrawalKey & { readonly reason: string }> = [];
   const recorded: Array<unknown> = [];
   let pushes = 0;
+  const execRecords: Array<string> = [];
+  const ended = Deferred.makeUnsafe<CodeExecRecorder.CodeExecEnd>();
+  const recorder = Layer.succeed(
+    CodeExecRecorder.CodeExecRecorder,
+    CodeExecRecorder.CodeExecRecorder.of({
+      started: Effect.fn("test.started")(function* (input) {
+        execRecords.push(input.queued ? "queued" : "started");
+      }),
+      progress: Effect.fn("test.progress")(function* () {}),
+      ended: Effect.fn("test.ended")(function* (_execId, end) {
+        execRecords.push(end.status);
+        yield* Deferred.succeed(ended, end);
+      }),
+    }),
+  );
   const ops = [
     testOp("oni.threads.read", () => options.read ?? Effect.succeed({ title: "T" })),
     // Reports the push-hook policy it ran under.
@@ -96,11 +113,12 @@ const setup = (options: Setup = {}) => {
     Layer.provideMerge(Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer)),
   );
   const runtime = Layer.mergeAll(
-    CodeModeWorkers.layer.pipe(
+    Layer.mergeAll(CodeModeWorkers.layer, CodeModeExecLauncher.layer).pipe(
       Layer.provideMerge(interpreter),
       Layer.provideMerge(CodeModeVmRunner.layerInProcessWith(ops.map((op) => op.op))),
+      Layer.provideMerge(HubExecControl.layer),
+      Layer.provide(recorder),
     ),
-    HubExecControl.layer,
     CodeModeBoundary.layer.pipe(
       Layer.provideMerge(
         options.pushHooks === undefined
@@ -137,6 +155,7 @@ const setup = (options: Setup = {}) => {
             : ({ activeRunId: null } as never),
         ),
       getThread: () => Effect.succeed({ modelSelection: {} } as never),
+      getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
     }),
     Layer.mock(ProviderInstanceRegistry)({
       getInstance: (instanceId) =>
@@ -164,7 +183,7 @@ const setup = (options: Setup = {}) => {
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
-  return { layer, withdrawn, recorded, pushes: () => pushes };
+  return { layer, withdrawn, recorded, pushes: () => pushes, execRecords, ended };
 };
 
 const scopeWith = (
@@ -193,10 +212,10 @@ const errorOf = (envelope: RunCodeEnvelope) => {
   return envelope.ok ? undefined : envelope.error;
 };
 
-const putGrant = (code: string, toolUseId: string, manifestDigest?: string) =>
+const putGrant = (code: string, toolUseId: string, manifestDigest?: string, background?: true) =>
   Effect.gen(function* () {
     const grants = yield* CodeModeGrants.CodeModeGrants;
-    const input = { code };
+    const input = background === undefined ? { code } : { code, background };
     yield* grants.put({
       threadId: testThreadId,
       toolUseId,
@@ -227,6 +246,21 @@ describe("CodeModeService.run", () => {
         inputDigest: runCodeInputDigest(input),
       });
       assert.isUndefined(left);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a background script answers running at once; its end is recorded, not replied", () => {
+    const { layer, execRecords, ended } = setup();
+    return Effect.gen(function* () {
+      yield* putGrant(READ, "toolu_bg", undefined, true);
+      const envelope = yield* CodeModeService.CodeModeService.use((service) =>
+        service.run({ code: READ, background: true }, scopeWith(), { toolUseId: "toolu_bg" }),
+      ).pipe(Effect.map(envelopeOf));
+      assert.deepEqual(envelope, { ok: true, execId: envelope.execId, status: "running" });
+      const end = yield* Deferred.await(ended);
+      assert.strictEqual(end.status, "completed");
+      assert.strictEqual(end.envelope?.text, '{\n  "title": "T"\n}');
+      assert.deepEqual(execRecords, ["started", "completed"]);
     }).pipe(Effect.provide(layer));
   });
 

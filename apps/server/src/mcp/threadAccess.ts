@@ -204,36 +204,45 @@ export const assertTargetWithinLimits = (
     ),
   );
 
-/** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
+/**
+ * Background subagents retain credentials until provider exit; archived threads and other instances
+ * cannot act. A code-mode exec is Onicode's own: Stop, archive and delete end it, so it only needs
+ * an unarchived thread, whichever provider instance runs now.
+ */
 export const isLiveCallerShell = (
   shell: Pick<
     OrchestrationV2ThreadShell,
     "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
   > | null,
   providerInstanceId: ProviderInstanceId | undefined,
+  codeExec?: McpInvocationContext.McpInvocationScope["codeExec"],
 ) =>
   shell !== null &&
   shell.archivedAt === null &&
-  shell.providerInstanceId === providerInstanceId &&
-  (shell.activeRunId !== null ||
-    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId));
+  (codeExec !== undefined ||
+    (shell.providerInstanceId === providerInstanceId &&
+      (shell.activeRunId !== null ||
+        hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId))));
 
-/** The settled latest run a live background subagent still works, and delegates, under. */
+/** The settled latest run a live background subagent or code-mode exec still works, and delegates, under. */
 export const backgroundSubagentRunId = (
   shell: Pick<
     OrchestrationV2ThreadShell,
     "archivedAt" | "activeRunId" | "latestRunId" | "providerInstanceId" | "pendingBackgroundTasks"
   > | null,
   providerInstanceId: ProviderInstanceId | undefined,
+  codeExec?: McpInvocationContext.McpInvocationScope["codeExec"],
 ) =>
-  shell !== null && shell.activeRunId === null && isLiveCallerShell(shell, providerInstanceId)
+  shell !== null &&
+  shell.activeRunId === null &&
+  isLiveCallerShell(shell, providerInstanceId, codeExec)
     ? (shell.latestRunId ?? undefined)
     : undefined;
 
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
 export function assertLiveCaller({ caller, scope }: Caller) {
   if (caller === undefined) return Effect.void;
-  return isLiveCallerShell(caller, scope.thread?.providerInstanceId)
+  return isLiveCallerShell(caller, scope.thread?.providerInstanceId, scope.codeExec)
     ? Effect.void
     : Effect.fail(
         new OrchestratorMcpFailure({

@@ -1749,7 +1749,7 @@ const make = Effect.gen(function* () {
       return threadManagement.getThreadShell(parent.thread.id).pipe(
         Effect.mapError(threadManagementFailure),
         Effect.flatMap((shell) =>
-          isLiveCallerShell(shell, scope.thread?.providerInstanceId)
+          isLiveCallerShell(shell, scope.thread?.providerInstanceId, scope.codeExec)
             ? Effect.void
             : Effect.fail(notActive),
         ),
@@ -1757,7 +1757,8 @@ const make = Effect.gen(function* () {
     }
     return parent.thread.archivedAt !== null ||
       activeRun === undefined ||
-      activeRun.providerInstanceId !== scope.thread?.providerInstanceId
+      (scope.codeExec === undefined &&
+        activeRun.providerInstanceId !== scope.thread?.providerInstanceId)
       ? Effect.fail(notActive)
       : Effect.void;
   };
@@ -1769,7 +1770,11 @@ const make = Effect.gen(function* () {
       const shell = yield* threadManagement
         .getThreadShell(threadId)
         .pipe(Effect.mapError(threadManagementFailure));
-      const runId = backgroundSubagentRunId(shell, scope.thread?.providerInstanceId);
+      const runId = backgroundSubagentRunId(
+        shell,
+        scope.thread?.providerInstanceId,
+        scope.codeExec,
+      );
       if (runId === undefined) return undefined;
       const { runs } = yield* loadThreadRecords(threadId, ["runs"], { runIds: [runId] });
       return runs[0];
@@ -3235,7 +3240,8 @@ const make = Effect.gen(function* () {
       if (
         parentRun === undefined ||
         parentRun.rootNodeId === null ||
-        parentRun.providerInstanceId !== scope.thread.providerInstanceId
+        (scope.codeExec === undefined &&
+          parentRun.providerInstanceId !== scope.thread.providerInstanceId)
       ) {
         return yield* failure(
           "parent_not_active",
@@ -3731,11 +3737,17 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        const parentRun = ThreadManagementService.latestActiveRun(parent);
+        // A code-mode exec outlives its run: threads it creates join the latest run.
+        const parentRun =
+          ThreadManagementService.latestActiveRun(parent) ??
+          (scope.codeExec === undefined
+            ? undefined
+            : yield* backgroundSubagentRun(scope, parent.thread.id));
         if (
           parentRun === undefined ||
           parentRun.rootNodeId === null ||
-          parentRun.providerInstanceId !== scope.thread.providerInstanceId
+          (scope.codeExec === undefined &&
+            parentRun.providerInstanceId !== scope.thread.providerInstanceId)
         ) {
           return yield* failure(
             "parent_not_active",

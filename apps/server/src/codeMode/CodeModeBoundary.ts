@@ -30,6 +30,8 @@ import {
 export const CODE_MODE_CARD_MAX_ENTRIES = 200;
 /** Read by the boundary's callers, never by the policy. */
 export const CODE_MODE_WRITES_ENABLED = true;
+/** The card line old clients show for a `background: true` run. */
+export const BACKGROUND_CARD_LINE = "Runs in the background for up to 6 h after this turn.";
 
 export interface BoundaryInput {
   readonly threadId: ThreadId;
@@ -59,6 +61,8 @@ export interface BoundaryDecision {
   /** Beside `pushHooksByCwd`: what an approval of the card writes into the grant, by cwd. */
   readonly pushDigests?: Readonly<Record<string, string>> | undefined;
   readonly error?: OniError | undefined;
+  /** `run_code({ background: true })`: the card says the script outlives the turn. */
+  readonly background?: true | undefined;
 }
 
 /**
@@ -133,9 +137,11 @@ const make = Effect.gen(function* () {
     const inputDigest = runCodeInputDigest(input.input);
     const codeSha256 = runCodeSha256(input.input);
     const script = input.input.code;
+    const background = input.input.background === true ? { background: true as const } : {};
     const reject = (error: OniError): BoundaryDecision => ({
       _tag: "Reject",
       script,
+      ...background,
       entries: [],
       inputDigest,
       codeSha256,
@@ -169,6 +175,7 @@ const make = Effect.gen(function* () {
     const decided = {
       _tag: decisionTag(scriptDisposition(entries)),
       script,
+      ...background,
       manifest,
       entries,
       inputDigest,
@@ -210,12 +217,14 @@ const make = Effect.gen(function* () {
         `- ${cwd}: ${pushHooksQuestion(named, { ...named, cwd, digest: decision.pushDigests?.[cwd] ?? "" })}`,
     );
     const pushes = hooks.length === 0 ? "" : `\n\nIts pushes run these hooks:\n${hooks.join("\n")}`;
+    const background = decision.background === true ? `\n${BACKGROUND_CARD_LINE}` : "";
     return {
-      prompt: `${summary}${pushes}\n\n${script}`,
+      prompt: `${summary}${background}${pushes}\n\n${script}`,
       codeMode: {
         script,
         manifest: shown,
         ...(truncated ? { manifestTruncated: true } : {}),
+        ...(background ? { background: true } : {}),
       },
       ...(decision.pushHooksByCwd === undefined ? {} : { pushHooksByCwd: decision.pushHooksByCwd }),
     };

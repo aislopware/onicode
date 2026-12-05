@@ -1,3 +1,4 @@
+import { CODE_MODE_OP_SHIMS } from "./codeModeOpShims.ts";
 import { type UiSurfaceSpec, uiSurfacePrelude } from "./UiSurfaceSpec.ts";
 
 /** A tree of op names under each root, leaves calling the gate with their full name. */
@@ -282,14 +283,23 @@ const leaf = (name) => {
   defineProperty(fn, "name", { value: segment });
   return freeze(fn);
 };
-const tree = (node) => {
+const shims = {
+${Object.entries(CODE_MODE_OP_SHIMS)
+  .map(([path, source]) => `  ${JSON.stringify(path)}: ${source},`)
+  .join("\n")}
+};
+const tree = (node, path) => {
   const out = {};
-  for (const key of Object.keys(node)) out[key] = typeof node[key] === "string" ? leaf(node[key]) : tree(node[key]);
+  for (const key of Object.keys(node)) {
+    const at = path + "." + key;
+    const shim = shims[at];
+    out[key] = shim !== undefined ? freeze(shim(call)) : typeof node[key] === "string" ? leaf(node[key]) : tree(node[key], at);
+  }
   return freeze(out);
 };
 const fixed = (key, value) => defineProperty(g, key, { value, writable: false, configurable: false, enumerable: false });
 const roots = ${JSON.stringify(trees)};
-for (const root of Object.keys(roots)) fixed(root, tree(roots[root]));
+for (const root of Object.keys(roots)) fixed(root, tree(roots[root], root));
 fixed("image", image);
 fixed("OniError", OniError);
 fixed("console", consoleObject);

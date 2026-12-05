@@ -1341,7 +1341,7 @@ it.effect(
 );
 
 it.effect(
-  "terminalizes a leftover nonpersistent dynamic_tool on a settled run after process loss",
+  "terminalizes leftover nonpersistent dynamic_tools, background scripts included, on a settled run after process loss",
   () => {
     const threadId = ThreadId.make("thread_recovery_orphan_wait");
     const settledRunId = RunId.make("run_recovery_orphan_wait_settled");
@@ -1354,6 +1354,9 @@ it.effect(
     );
     const orphanWaitNodeId = NodeId.make("node_recovery_orphan_wait");
     const persistentMonitorNodeId = NodeId.make("node_recovery_persistent_monitor");
+    // A background script's item has no provider thread; execs are not revived after a restart.
+    const codeExecItemId = TurnItemId.make("turn-item:code-exec:exec-recovery");
+    const codeExecNodeId = NodeId.make("node_recovery_code_exec");
     const codexInstanceId = ProviderInstanceId.make("codex");
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
@@ -1381,6 +1384,7 @@ it.effect(
           status: "running",
           kind: "tool_call",
         },
+        { id: codeExecNodeId, runId: settledRunId, status: "running", kind: "tool_call" },
       ],
       subagents: [],
       messages: [],
@@ -1408,6 +1412,17 @@ it.effect(
           status: "running",
           toolName: "grok.monitor",
           input: { persistent: true, command: "tail -f" },
+        },
+        {
+          id: codeExecItemId,
+          runId: settledRunId,
+          nodeId: codeExecNodeId,
+          providerThreadId: null,
+          nativeItemRef: { driver: "codex", nativeId: "exec:exec-recovery", strength: "strong" },
+          type: "dynamic_tool",
+          status: "running",
+          toolName: "run_code",
+          input: { code: "// poll CI", background: true },
         },
       ],
     } as unknown as OrchestrationV2ThreadProjection;
@@ -1445,20 +1460,18 @@ it.effect(
         (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
       );
 
-      assert.equal(turnItemCancels.length, 2);
       assert.deepEqual(
         turnItemCancels
           .map((event) => event.type === "turn-item.updated" && event.payload.id)
           .sort(),
-        [orphanWaitItemId, persistentMonitorItemId].sort(),
+        [orphanWaitItemId, persistentMonitorItemId, codeExecItemId].sort(),
       );
       const nodeCancels = (committedInput?.events ?? []).filter(
         (event) => event.type === "node.updated" && event.payload.status === "cancelled",
       );
-      assert.equal(nodeCancels.length, 2);
       assert.deepEqual(
         nodeCancels.map((event) => event.type === "node.updated" && event.payload.id).sort(),
-        [orphanWaitNodeId, persistentMonitorNodeId].sort(),
+        [orphanWaitNodeId, persistentMonitorNodeId, codeExecNodeId].sort(),
       );
     }).pipe(Effect.provide(layer));
   },
