@@ -60,8 +60,8 @@ widgets do not have an Onicode equivalent.
 Onicode applies the composer permission mode through Pi's blocking tool hook:
 
 - **Supervised** asks before commands, file changes, and extension tools. Read-only tools continue.
-- **Auto-accept edits** allows Pi's edit and write tools, but asks before commands and extension
-  tools.
+- **Auto-accept edits** allows verified workspace edits by Pi's built-in edit and write tools.
+  Other edits, commands, and extension tools ask for approval.
 - **Full access** allows tools without Onicode approval prompts.
 
 The **Auto** option is not shown for Pi because Pi does not expose an AI approval reviewer.
