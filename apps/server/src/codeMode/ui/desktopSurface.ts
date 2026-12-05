@@ -3,8 +3,7 @@ import { DESKTOP_ROLE_TABLES } from "@onicode/locator-engine/roles/desktop";
 import * as Schema from "effect/Schema";
 
 import type { OpMeta } from "../CodeModeRegistry.ts";
-import type { UiHandleClass, UiHandleMethod, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
-import { EXPECT_INPUTS, LOCATOR_ACTION_INPUTS, LOCATOR_READ_INPUTS } from "./browserSurface.ts";
+import type { UiHandleClass, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
 import {
   CUA_TOOL_INPUT_SCHEMA,
   type CuaOs,
@@ -15,6 +14,15 @@ import {
   runStepsCallCost,
 } from "./cuaTable.ts";
 import { CUA_TABLE } from "./cuaTable.generated.ts";
+import {
+  builders,
+  EXPECT_INPUTS,
+  LOCATOR_ACTION_INPUTS,
+  LOCATOR_BUILDERS,
+  LOCATOR_READ_INPUTS,
+  locatorHandles,
+  opMethods,
+} from "./uiShared.ts";
 
 // The catalogue is static per process (canon 36), so the OS's cua table is chosen at module load.
 // oxlint-disable-next-line onicode/no-global-process-runtime -- module constant, no Effect graph yet
@@ -107,26 +115,6 @@ const DESKTOP_OPS: ReadonlyArray<OpMeta> = [
   ),
 ];
 
-const LOCATOR_BUILDERS = [
-  "getByRole",
-  "getByText",
-  "getByLabel",
-  "getByPlaceholder",
-  "getByAltText",
-  "getByTitle",
-  "getByTestId",
-  "locator",
-] as const;
-
-const builders = (names: ReadonlyArray<string>, returns: string): Array<UiHandleMethod> =>
-  names.map((name) => ({ name, kind: "builder", returns }));
-
-const ops = (
-  kind: UiHandleMethod["kind"],
-  prefix: string,
-  names: ReadonlyArray<string>,
-): Array<UiHandleMethod> => names.map((name) => ({ name, kind, op: `${prefix}.${name}` }));
-
 const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "ComputerRoot",
@@ -146,8 +134,8 @@ const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "ComputerApp",
     methods: [
-      ...ops("action", "computer.app", ["launch", "press", "menu"]),
-      ...ops("read", "computer.app", ["isRunning", "screenshot"]),
+      ...opMethods("action", "computer.app", ["launch", "press", "menu"]),
+      ...opMethods("read", "computer.app", ["isRunning", "screenshot"]),
       ...builders(["window", "modal", "menuBar"], "ComputerWindow"),
       ...builders(LOCATOR_BUILDERS, "ComputerLocator"),
     ],
@@ -155,34 +143,11 @@ const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "ComputerWindow",
     methods: [
-      ...ops("read", "computer.window", ["title", "screenshot"]),
+      ...opMethods("read", "computer.window", ["title", "screenshot"]),
       ...builders(LOCATOR_BUILDERS, "ComputerLocator"),
     ],
   },
-  {
-    name: "ComputerLocator",
-    expect: "ComputerExpect",
-    methods: [
-      ...builders(
-        [...LOCATOR_BUILDERS, "filter", "or", "and", "first", "last", "nth"],
-        "ComputerLocator",
-      ),
-      ...ops("action", "computer.locator", Object.keys(LOCATOR_ACTION_INPUTS)),
-      ...ops(
-        "read",
-        "computer.locator",
-        Object.keys(LOCATOR_READ_INPUTS).filter((name) => name !== "all"),
-      ),
-      { name: "all", kind: "read", op: "computer.locator.all", returns: "ComputerLocator[]" },
-    ],
-  },
-  {
-    name: "ComputerExpect",
-    methods: [
-      { name: "not", kind: "builder", returns: "ComputerExpect", getter: true },
-      ...ops("expect", "computer.expect", Object.keys(EXPECT_INPUTS)),
-    ],
-  },
+  ...locatorHandles("computer", "Computer"),
 ];
 
 /**
@@ -194,7 +159,7 @@ const DESKTOP_PRELUDE = `
 const computerTitle = (options, what) => {
   if (options === undefined || options === null) return {};
   if (typeof options !== "object") throw new TypeErrorC(what + " takes { title? }.");
-  return options.title === undefined ? {} : { window: browserText(options.title, what + "'s title") };
+  return options.title === undefined ? {} : { window: uiText(options.title, what + "'s title") };
 };
 const computer$ = {
   build(state, key, args) {
@@ -211,40 +176,24 @@ const computer$ = {
     if (key === "ComputerApp.modal") return { root: { ...state.root, modal: true } };
     if (key === "ComputerApp.menuBar") return { root: { ...state.root, menuBar: true } };
     if (owner === "ComputerApp" || owner === "ComputerWindow") {
-      return { expr: { surface: "desktop", root: state.root, steps: browserQuery(name, args) } };
+      return { expr: { surface: "desktop", root: state.root, steps: uiQuery(name, args) } };
     }
-    const query = browserQuery(name, args);
-    if (query !== undefined) return browserLocatorFrom(state.expr, query);
-    switch (name) {
-      case "filter": return browserLocatorFrom(state.expr, [browserFilter(args[0])]);
-      case "or": return browserLocatorFrom(state.expr, [{ k: "or", other: browserNested(args[0], "or") }]);
-      case "and": return browserLocatorFrom(state.expr, [{ k: "and", other: browserNested(args[0], "and") }]);
-      case "first": return browserLocatorFrom(state.expr, [{ k: "nth", n: 0 }]);
-      case "last": return browserLocatorFrom(state.expr, [{ k: "nth", n: -1 }]);
-      case "nth": {
-        const n = args[0];
-        if (typeof n !== "number" || n !== Math.trunc(n)) throw new TypeErrorC("nth takes an integer.");
-        return browserLocatorFrom(state.expr, [{ k: "nth", n }]);
-      }
-    }
+    const built = uiLocatorBuild(state.expr, name, args);
+    if (built !== undefined) return built;
     throw new TypeErrorC("Unknown builder " + key + ".");
   },
   call(op, key, state, args) {
     if (key.startsWith("ComputerTools.")) {
-      const input = args[0] === undefined ? {} : browserArg(args[0]);
+      const input = args[0] === undefined ? {} : uiArg(args[0]);
       if (input === null || typeof input !== "object" || Array.isArray(input)) {
         throw new TypeErrorC(key.slice(14) + " takes one argument object.");
       }
       return call(op, input);
     }
-    const sent = browserArgs(args);
-    const input = state.expr !== undefined
-      ? (state.not !== undefined ? { expr: state.expr, not: state.not, args: sent } : { expr: state.expr, args: sent })
-      : { root: state.root, args: sent };
-    return promiseThen.call(call(op, input), (result) => {
+    return promiseThen.call(call(op, uiInput(state, args)), (result) => {
       if (op !== "computer.locator.all") return result;
       const out = [];
-      for (let n = 0; n < result.count; n++) out.push(new ComputerLocator(browserLocatorFrom(state.expr, [{ k: "nth", n }])));
+      for (let n = 0; n < result.count; n++) out.push(new ComputerLocator(uiLocatorFrom(state.expr, [{ k: "nth", n }])));
       return out;
     });
   },

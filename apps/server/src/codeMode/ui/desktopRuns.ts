@@ -11,7 +11,6 @@ import { CodeModeLanes } from "../CodeModeLanes.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import { HubPolicy } from "../HubPolicy.ts";
-import { EXPECT_INPUTS, LOCATOR_ACTION_INPUTS, LOCATOR_READ_INPUTS } from "./browserSurface.ts";
 import {
   CUA_HOST_READ_KEYS,
   checkRunSteps,
@@ -31,7 +30,14 @@ import {
   payloadOf,
 } from "./DesktopDriver.ts";
 import { DESKTOP_INPUTS, DESKTOP_TOOLS } from "./desktopSurface.ts";
-import { predicateOf, timeoutOf } from "./uiRunArgs.ts";
+import {
+  actionWaitOf,
+  EXPECT_INPUTS,
+  LOCATOR_ACTION_INPUTS,
+  LOCATOR_READ_INPUTS,
+  predicateOf,
+  waitOf,
+} from "./uiShared.ts";
 import * as UiRootPins from "./UiRootPins.ts";
 
 const isOniError = Schema.is(OniError);
@@ -159,7 +165,7 @@ export const makeRuns = Effect.gen(function* () {
       Effect.fn(`desktopRuns.${verb}`)(function* (ctx: ExecContext, args: unknown) {
         const input = args as Input<(typeof LOCATOR_ACTION_INPUTS)[typeof verb]>;
         const { expr, driver } = yield* located(ctx, input.expr);
-        yield* engine.act(driver, expr, verb, input.args, timeoutOf(input.args));
+        yield* engine.act(driver, expr, verb, input.args, actionWaitOf(input.args));
         return null;
       }),
     ]),
@@ -184,8 +190,9 @@ export const makeRuns = Effect.gen(function* () {
       Effect.fn(`desktopRuns.${matcher}`)(function* (ctx: ExecContext, args: unknown) {
         const input = args as Input<(typeof EXPECT_INPUTS)[typeof matcher]>;
         const { expr, driver } = yield* located(ctx, input.expr);
-        yield* engine.expect(driver, expr, predicateOf(matcher, input.args), {
-          ...timeoutOf(input.args),
+        const { predicate, options } = predicateOf(matcher, input.args);
+        yield* engine.expect(driver, expr, predicate, {
+          ...waitOf(options),
           not: input.not,
         });
         return null;

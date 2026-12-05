@@ -1,4 +1,5 @@
-import { UI_SHARED_PRELUDE, type UiSurfaceSpec, uiSurfacePrelude } from "./UiSurfaceSpec.ts";
+import { UI_SHARED_PRELUDE } from "./ui/uiShared.ts";
+import { type UiSurfaceSpec, uiSurfacePrelude } from "./UiSurfaceSpec.ts";
 
 /** A tree of op names under each root, leaves calling the gate with their full name. */
 const rootTrees = (opNames: ReadonlyArray<string>) => {

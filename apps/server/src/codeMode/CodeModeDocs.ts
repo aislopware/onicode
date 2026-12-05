@@ -13,7 +13,8 @@ import { sha256Hex } from "./codeModeHash.ts";
 import { codeModeRoots } from "./codeModePaths.ts";
 import { CODE_MODE_BUILT_IN_TOOLS, CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import { docRewriter, emitNamespaceFile, type TypingOp } from "./codeModeTypings.ts";
-import { UI_SHARED_TYPINGS, UI_SURFACES } from "./UiSurfaceSpec.ts";
+import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
+import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 export const CODE_MODE_INDEX_MAX_CHARS = 4_000;
 

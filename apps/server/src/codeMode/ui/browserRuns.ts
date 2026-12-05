@@ -12,22 +12,20 @@ import type * as CodeModeMedia from "../CodeModeMedia.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import type * as HubPolicy from "../HubPolicy.ts";
 import * as BrowserDriver from "./BrowserDriver.ts";
+import { KEYBOARD_INPUTS, OBU_INPUTS, PAGE_INPUTS, ROOT_INPUTS } from "./browserSurface.ts";
+import * as UiRootPins from "./UiRootPins.ts";
 import {
   EXPECT_INPUTS,
-  KEYBOARD_INPUTS,
   LOCATOR_ACTION_INPUTS,
   LOCATOR_READ_INPUTS,
-  OBU_INPUTS,
-  PAGE_INPUTS,
-  ROOT_INPUTS,
+  predicateOf,
   toTextMatch,
-} from "./browserSurface.ts";
-import * as UiRootPins from "./UiRootPins.ts";
+  waitOf,
+} from "./uiShared.ts";
 
 type Input<T extends { readonly Type: unknown }> = T["Type"];
 type ActionVerb = keyof typeof LOCATOR_ACTION_INPUTS;
 type ReadVerb = keyof typeof LOCATOR_READ_INPUTS;
-type Matcher = keyof typeof EXPECT_INPUTS;
 
 const browserOff = oniError("permission_denied", "Browser use is off for this thread.", {
   reason: "hidden_in_thread",
@@ -81,38 +79,6 @@ const performArgs = (
     default:
       return withTimeout({}, first);
   }
-};
-
-const predicateOf = (
-  matcher: Matcher,
-  args: ReadonlyArray<unknown>,
-): { readonly predicate: LocatorEngine.ExpectPredicate; readonly options: unknown } => {
-  const [first, second] = args;
-  switch (matcher) {
-    case "toBeChecked": {
-      const checked = (first as { readonly checked?: boolean } | null | undefined)?.checked;
-      return {
-        predicate: checked === undefined ? { kind: matcher } : { kind: matcher, checked },
-        options: first,
-      };
-    }
-    case "toHaveText":
-    case "toContainText":
-    case "toHaveValue":
-      return {
-        predicate: { kind: matcher, m: toTextMatch(first as Parameters<typeof toTextMatch>[0]) },
-        options: second,
-      };
-    case "toHaveCount":
-      return { predicate: { kind: matcher, n: first as number }, options: second };
-    default:
-      return { predicate: { kind: matcher }, options: first };
-  }
-};
-
-const timeoutOf = (options: unknown): LocatorEngine.WaitOptions => {
-  const timeout = (options as { readonly timeout?: number } | null | undefined)?.timeout;
-  return timeout === undefined ? {} : { timeoutMs: timeout };
 };
 
 const entries = <T extends Record<string, unknown>>(table: T) =>
@@ -270,7 +236,7 @@ export const makeRuns = Effect.gen(function* () {
             const expr = yield* locator(ctx, driver, input.expr);
             const { predicate, options } = predicateOf(matcher, input.args);
             yield* engine.expect(driver.ui(), expr, predicate, {
-              ...timeoutOf(options),
+              ...waitOf(options),
               not: input.not,
             });
             return null;

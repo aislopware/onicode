@@ -1,99 +1,28 @@
-import { ScriptLocatorExpr, ScriptRootRef, TextMatch } from "@onicode/locator-engine/expression";
+import { ScriptRootRef } from "@onicode/locator-engine/expression";
 import * as Schema from "effect/Schema";
 
 import type { OpMeta } from "../CodeModeRegistry.ts";
-import type { UiHandleClass, UiHandleMethod, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
+import type { UiHandleClass, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
+import {
+  builders,
+  EXPECT_INPUTS,
+  LOCATOR_ACTION_INPUTS,
+  LOCATOR_BUILDERS,
+  LOCATOR_READ_INPUTS,
+  locatorHandles,
+  Opt,
+  opMethods,
+  ScreenshotOptions,
+} from "./uiShared.ts";
 
-/** A script's text argument: a string, or a RegExp the prelude sent as `{ re, flags }`. */
-export const TextMatchInput = Schema.Union([Schema.String, TextMatch]);
-export type TextMatchInput = typeof TextMatchInput.Type;
-
-export const toTextMatch = (input: TextMatchInput): TextMatch =>
-  typeof input === "string" ? { s: input } : input;
-
-const Timeout = { timeout: Schema.optionalKey(Schema.Finite) };
-export const WaitOptions = Schema.Struct(Timeout);
-export const ClickOptions = Schema.Struct({
-  ...Timeout,
-  button: Schema.optionalKey(Schema.Literals(["left", "right", "middle"])),
-  modifiers: Schema.optionalKey(
-    Schema.Array(Schema.Literals(["Alt", "Control", "Meta", "Shift", "ControlOrMeta"])),
-  ),
-});
-export const PressSequentiallyOptions = Schema.Struct({
-  ...Timeout,
-  delay: Schema.optionalKey(Schema.Finite),
-});
-export const CheckedOptions = Schema.Struct({
-  ...Timeout,
-  checked: Schema.optionalKey(Schema.Boolean),
-});
-export const ScreenshotOptions = Schema.Struct({
-  fullPage: Schema.optionalKey(Schema.Boolean),
-  type: Schema.optionalKey(Schema.Literals(["png", "jpeg"])),
-  quality: Schema.optionalKey(Schema.Int),
-});
 export const GotoOptions = Schema.Struct({
   waitUntil: Schema.optionalKey(Schema.Literals(["load", "domcontentloaded", "commit"])),
 });
-const SelectValues = Schema.Union([TextMatchInput, Schema.Array(TextMatchInput)]);
-const Files = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
 /** obu's own tool arguments, checked per op in its run. */
 export const ObuArgs = Schema.Record(Schema.String, Schema.Unknown);
 
-const Opt = <S extends Schema.Top>(schema: S) => Schema.optionalKey(schema);
-
-/** `{ expr, args }`: a locator op's gate input. */
-const locatorInput = <const E extends ReadonlyArray<Schema.Top>>(args: Schema.Tuple<E>) =>
-  Schema.Struct({ expr: ScriptLocatorExpr, args });
-const PageRoot = ScriptRootRef;
-
-export const LOCATOR_ACTION_INPUTS = {
-  click: locatorInput(Schema.Tuple([Opt(ClickOptions)])),
-  dblclick: locatorInput(Schema.Tuple([Opt(ClickOptions)])),
-  hover: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
-  fill: locatorInput(Schema.Tuple([Schema.String, Opt(WaitOptions)])),
-  pressSequentially: locatorInput(Schema.Tuple([Schema.String, Opt(PressSequentiallyOptions)])),
-  press: locatorInput(Schema.Tuple([Schema.String, Opt(WaitOptions)])),
-  check: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
-  uncheck: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
-  selectOption: locatorInput(Schema.Tuple([SelectValues, Opt(WaitOptions)])),
-  setInputFiles: locatorInput(Schema.Tuple([Files, Opt(WaitOptions)])),
-  scrollIntoView: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
-  scrollUntilVisible: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
-} as const;
-
-/** Reads look once (spec-ui §1.5): they take no timeout. */
-export const LOCATOR_READ_INPUTS = {
-  textContent: locatorInput(Schema.Tuple([])),
-  innerText: locatorInput(Schema.Tuple([])),
-  allTextContents: locatorInput(Schema.Tuple([])),
-  inputValue: locatorInput(Schema.Tuple([])),
-  isChecked: locatorInput(Schema.Tuple([])),
-  isEnabled: locatorInput(Schema.Tuple([])),
-  isVisible: locatorInput(Schema.Tuple([])),
-  count: locatorInput(Schema.Tuple([])),
-  all: locatorInput(Schema.Tuple([])),
-  boundingBox: locatorInput(Schema.Tuple([])),
-  screenshot: locatorInput(Schema.Tuple([Opt(ScreenshotOptions)])),
-} as const;
-
-const expectInput = <const E extends ReadonlyArray<Schema.Top>>(args: Schema.Tuple<E>) =>
-  Schema.Struct({ expr: ScriptLocatorExpr, not: Schema.Boolean, args });
-
-export const EXPECT_INPUTS = {
-  toBeVisible: expectInput(Schema.Tuple([Opt(WaitOptions)])),
-  toBeHidden: expectInput(Schema.Tuple([Opt(WaitOptions)])),
-  toBeEnabled: expectInput(Schema.Tuple([Opt(WaitOptions)])),
-  toBeChecked: expectInput(Schema.Tuple([Opt(CheckedOptions)])),
-  toHaveText: expectInput(Schema.Tuple([TextMatchInput, Opt(WaitOptions)])),
-  toContainText: expectInput(Schema.Tuple([TextMatchInput, Opt(WaitOptions)])),
-  toHaveValue: expectInput(Schema.Tuple([TextMatchInput, Opt(WaitOptions)])),
-  toHaveCount: expectInput(Schema.Tuple([Schema.Int, Opt(WaitOptions)])),
-} as const;
-
 const pageInput = <const E extends ReadonlyArray<Schema.Top>>(args: Schema.Tuple<E>) =>
-  Schema.Struct({ root: PageRoot, args });
+  Schema.Struct({ root: ScriptRootRef, args });
 
 export const PAGE_INPUTS = {
   goto: pageInput(Schema.Tuple([Schema.String, Opt(GotoOptions)])),
@@ -189,26 +118,6 @@ export const BROWSER_OPS: ReadonlyArray<OpMeta> = [
   row("browser.obu.evaluate", "write", ACT, OBU_INPUTS.evaluate),
 ];
 
-const LOCATOR_BUILDERS = [
-  "getByRole",
-  "getByText",
-  "getByLabel",
-  "getByPlaceholder",
-  "getByAltText",
-  "getByTitle",
-  "getByTestId",
-  "locator",
-] as const;
-
-const builders = (names: ReadonlyArray<string>, returns: string): Array<UiHandleMethod> =>
-  names.map((name) => ({ name, kind: "builder", returns }));
-
-const ops = (
-  kind: UiHandleMethod["kind"],
-  prefix: string,
-  names: ReadonlyArray<string>,
-): Array<UiHandleMethod> => names.map((name) => ({ name, kind, op: `${prefix}.${name}` }));
-
 const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "BrowserRoot",
@@ -223,14 +132,14 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "BrowserObu",
     methods: [
-      ...ops("read", "browser.obu", ["see", "state", "vision"]),
-      ...ops("action", "browser.obu", ["setState", "evaluate"]),
+      ...opMethods("read", "browser.obu", ["see", "state", "vision"]),
+      ...opMethods("action", "browser.obu", ["setState", "evaluate"]),
     ],
   },
   {
     name: "BrowserPage",
     methods: [
-      ...ops("action", "browser.page", [
+      ...opMethods("action", "browser.page", [
         "goto",
         "reload",
         "goBack",
@@ -238,7 +147,7 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
         "close",
         "setDialogPolicy",
       ]),
-      ...ops("read", "browser.page", ["url", "title", "screenshot"]),
+      ...opMethods("read", "browser.page", ["url", "title", "screenshot"]),
       { name: "lastDialog", kind: "local" },
       { name: "keyboard", kind: "builder", returns: "BrowserKeyboard", getter: true },
       ...builders(LOCATOR_BUILDERS, "BrowserLocator"),
@@ -246,32 +155,9 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
   },
   {
     name: "BrowserKeyboard",
-    methods: ops("action", "browser.page.keyboard", ["press", "type", "down", "up"]),
+    methods: opMethods("action", "browser.page.keyboard", ["press", "type", "down", "up"]),
   },
-  {
-    name: "BrowserLocator",
-    expect: "BrowserExpect",
-    methods: [
-      ...builders(
-        [...LOCATOR_BUILDERS, "filter", "or", "and", "first", "last", "nth"],
-        "BrowserLocator",
-      ),
-      ...ops("action", "browser.locator", Object.keys(LOCATOR_ACTION_INPUTS)),
-      ...ops(
-        "read",
-        "browser.locator",
-        Object.keys(LOCATOR_READ_INPUTS).filter((name) => name !== "all"),
-      ),
-      { name: "all", kind: "read", op: "browser.locator.all", returns: "BrowserLocator[]" },
-    ],
-  },
-  {
-    name: "BrowserExpect",
-    methods: [
-      { name: "not", kind: "builder", returns: "BrowserExpect", getter: true },
-      ...ops("expect", "browser.expect", Object.keys(EXPECT_INPUTS)),
-    ],
-  },
+  ...locatorHandles("browser", "Browser"),
 ];
 
 /**
@@ -281,79 +167,6 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
  */
 const BROWSER_PRELUDE = `
 const browserDialogs = new MapC();
-const browserText = (v, what) => {
-  if (typeof v === "string") return { s: v };
-  if (v instanceof RegExp) return { re: v.source, flags: v.flags };
-  throw new TypeErrorC(what + " takes a string or a RegExp.");
-};
-const browserArg = (v) => {
-  if (v instanceof RegExp) return { re: v.source, flags: v.flags };
-  if (Array.isArray(v)) return v.map(browserArg);
-  if (v !== null && typeof v === "object") {
-    const out = {};
-    for (const key of Object.keys(v)) out[key] = browserArg(v[key]);
-    return out;
-  }
-  return v;
-};
-const browserArgs = (args) => {
-  let end = args.length;
-  while (end > 0 && args[end - 1] === undefined) end--;
-  const out = [];
-  for (let i = 0; i < end; i++) out.push(args[i] === undefined ? null : browserArg(args[i]));
-  return out;
-};
-const browserTextOptions = (options) => {
-  const out = {};
-  if (options !== undefined && options !== null && options.exact !== undefined) out.exact = !!options.exact;
-  return out;
-};
-const ROLE_FLAGS = ["checked", "disabled", "expanded", "selected", "pressed", "includeHidden"];
-const browserQuery = (key, args) => {
-  const [a, options] = args;
-  switch (key) {
-    case "getByRole": {
-      if (typeof a !== "string") throw new TypeErrorC("getByRole takes an ARIA role name.");
-      const step = { k: "role", role: a };
-      if (options !== undefined && options !== null) {
-        if (options.name !== undefined) step.name = browserText(options.name, "getByRole's name");
-        if (options.exact !== undefined) step.exact = !!options.exact;
-        for (const flag of ROLE_FLAGS) if (options[flag] !== undefined) step[flag] = !!options[flag];
-        if (options.level !== undefined) step.level = options.level;
-      }
-      return [step];
-    }
-    case "getByText": return [{ k: "text", m: browserText(a, "getByText"), ...browserTextOptions(options) }];
-    case "getByLabel": return [{ k: "label", m: browserText(a, "getByLabel"), ...browserTextOptions(options) }];
-    case "getByPlaceholder": return [{ k: "placeholder", m: browserText(a, "getByPlaceholder"), ...browserTextOptions(options) }];
-    case "getByAltText": return [{ k: "altText", m: browserText(a, "getByAltText"), ...browserTextOptions(options) }];
-    case "getByTitle": return [{ k: "title", m: browserText(a, "getByTitle"), ...browserTextOptions(options) }];
-    case "getByTestId": return [{ k: "testId", m: browserText(a, "getByTestId") }];
-    case "locator": {
-      if (typeof a !== "string") throw new TypeErrorC("locator takes a CSS selector.");
-      const steps = [{ k: "css", selector: a }];
-      if (options !== undefined && options !== null) steps.push(browserFilter(options));
-      return steps;
-    }
-  }
-  return undefined;
-};
-const browserNested = (v, what) => {
-  const state = uiState(v);
-  if (state.expr === undefined) throw new TypeErrorC(what + " takes a locator.");
-  return state.expr;
-};
-const browserFilter = (options) => {
-  if (options === null || typeof options !== "object") throw new TypeErrorC("filter takes an options object.");
-  const step = { k: "filter" };
-  if (options.hasText !== undefined) step.hasText = browserText(options.hasText, "filter's hasText");
-  if (options.hasNotText !== undefined) step.hasNotText = browserText(options.hasNotText, "filter's hasNotText");
-  if (options.has !== undefined) step.has = browserNested(options.has, "filter's has");
-  if (options.hasNot !== undefined) step.hasNot = browserNested(options.hasNot, "filter's hasNot");
-  if (options.visible !== undefined) step.visible = !!options.visible;
-  return step;
-};
-const browserLocatorFrom = (expr, steps) => ({ expr: { surface: expr.surface, root: expr.root, steps: [...expr.steps, ...steps] } });
 const browser$ = {
   build(state, key, args) {
     const dot = key.indexOf(".");
@@ -368,22 +181,10 @@ const browser$ = {
     if (key === "BrowserRoot.obu") return {};
     if (key === "BrowserPage.keyboard") return { root: state.root };
     if (owner === "BrowserPage") {
-      return { expr: { surface: "browser", root: state.root, steps: browserQuery(name, args) } };
+      return { expr: { surface: "browser", root: state.root, steps: uiQuery(name, args) } };
     }
-    const query = browserQuery(name, args);
-    if (query !== undefined) return browserLocatorFrom(state.expr, query);
-    switch (name) {
-      case "filter": return browserLocatorFrom(state.expr, [browserFilter(args[0])]);
-      case "or": return browserLocatorFrom(state.expr, [{ k: "or", other: browserNested(args[0], "or") }]);
-      case "and": return browserLocatorFrom(state.expr, [{ k: "and", other: browserNested(args[0], "and") }]);
-      case "first": return browserLocatorFrom(state.expr, [{ k: "nth", n: 0 }]);
-      case "last": return browserLocatorFrom(state.expr, [{ k: "nth", n: -1 }]);
-      case "nth": {
-        const n = args[0];
-        if (typeof n !== "number" || n !== Math.trunc(n)) throw new TypeErrorC("nth takes an integer.");
-        return browserLocatorFrom(state.expr, [{ k: "nth", n }]);
-      }
-    }
+    const built = uiLocatorBuild(state.expr, name, args);
+    if (built !== undefined) return built;
     throw new TypeErrorC("Unknown builder " + key + ".");
   },
   call(op, key, state, args) {
@@ -391,16 +192,13 @@ const browser$ = {
       const dialog = browserDialogs.get(state.root.pin);
       return dialog === undefined ? null : dialog;
     }
-    const sent = browserArgs(args);
-    const input = state.expr !== undefined
-      ? (state.not !== undefined ? { expr: state.expr, not: state.not, args: sent } : { expr: state.expr, args: sent })
-      : state.root !== undefined ? { root: state.root, args: sent } : { args: sent };
+    const input = uiInput(state, args);
     const pin = state.expr !== undefined ? state.expr.root.pin : state.root !== undefined ? state.root.pin : undefined;
     return promiseThen.call(call(op, input), (result) => {
       if (op === "browser.newPage") return new BrowserPage({ root: { kind: "page", pin: uiPin(), tab: result.tab } });
       if (op === "browser.locator.all") {
         const out = [];
-        for (let n = 0; n < result.count; n++) out.push(new BrowserLocator(browserLocatorFrom(state.expr, [{ k: "nth", n }])));
+        for (let n = 0; n < result.count; n++) out.push(new BrowserLocator(uiLocatorFrom(state.expr, [{ k: "nth", n }])));
         return out;
       }
       if (result !== null && typeof result === "object" && "dialog" in result) {
@@ -483,92 +281,6 @@ interface Page {
   locator(css: string, options?: FilterOptions): Locator;
 }
 
-/**
- * An immutable query; building one makes no call. Actions, single-element reads and assertions need exactly one
- * match: more fail at once with conflict LOCATOR_AMBIGUOUS and its candidates (add \`.first()\` if both can match).
- * Actions wait (default 10 s) for a visible, enabled, stable match that receives the event, else conflict
- * NOT_ACTIONABLE (\`data.why\`) or not_found LOCATOR_NOT_FOUND (\`data.nearest\`).
- */
-interface Locator {
-  getByRole(role: AriaRole, options?: RoleOptions): Locator;
-  getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByLabel(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByAltText(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByTitle(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByTestId(id: string | RegExp): Locator;
-  locator(css: string, options?: FilterOptions): Locator;
-  filter(options: FilterOptions): Locator;
-  or(other: Locator): Locator;
-  and(other: Locator): Locator;
-  first(): Locator;
-  last(): Locator;
-  /** Zero-based; -1 is the last. */
-  nth(index: number): Locator;
-
-  click(options?: ClickOptions): Promise<void>;
-  dblclick(options?: ClickOptions): Promise<void>;
-  hover(options?: { timeout?: number }): Promise<void>;
-  /** Replaces the value of an input, textarea or contenteditable. */
-  fill(value: string, options?: { timeout?: number }): Promise<void>;
-  /** Types one key at a time. */
-  pressSequentially(text: string, options?: { delay?: number; timeout?: number }): Promise<void>;
-  /** Focuses the element, then presses a key or chord, such as "Enter" or "Control+A". */
-  press(key: string, options?: { timeout?: number }): Promise<void>;
-  check(options?: { timeout?: number }): Promise<void>;
-  uncheck(options?: { timeout?: number }): Promise<void>;
-  /** By value or label. Returns the selected values. */
-  selectOption(values: string | RegExp | ReadonlyArray<string | RegExp>, options?: { timeout?: number }): Promise<string[]>;
-  /** Absolute paths, or paths relative to the working directory, readable under this thread's rules. A label targets its input. */
-  setInputFiles(files: string | ReadonlyArray<string>, options?: { timeout?: number }): Promise<void>;
-  scrollIntoView(options?: { timeout?: number }): Promise<void>;
-  scrollUntilVisible(options?: { timeout?: number }): Promise<void>;
-
-  /** Reads look once and do not wait: to wait for content, use \`expect\`. */
-  textContent(): Promise<string>;
-  innerText(): Promise<string>;
-  /** Not strict: every match. */
-  allTextContents(): Promise<string[]>;
-  inputValue(): Promise<string>;
-  isChecked(): Promise<boolean>;
-  /** False when nothing matches now. */
-  isEnabled(): Promise<boolean>;
-  /** False when nothing matches now. */
-  isVisible(): Promise<boolean>;
-  /** Not strict. */
-  count(): Promise<number>;
-  /** One locator per current match, as \`nth(i)\`. */
-  all(): Promise<Locator[]>;
-  boundingBox(): Promise<{ x: number; y: number; width: number; height: number }>;
-  screenshot(options?: { type?: "png" | "jpeg"; quality?: number }): Promise<ImageRef>;
-}
-
-interface RoleOptions {
-  name?: string | RegExp;
-  exact?: boolean;
-  checked?: boolean;
-  disabled?: boolean;
-  expanded?: boolean;
-  selected?: boolean;
-  pressed?: boolean;
-  level?: number;
-  /** Also match elements hidden from the accessibility tree. */
-  includeHidden?: boolean;
-}
-interface FilterOptions {
-  hasText?: string | RegExp;
-  hasNotText?: string | RegExp;
-  /** Keeps elements with a descendant matching this locator, which must be on the same page. */
-  has?: Locator;
-  hasNot?: Locator;
-  /** true: visible only; false: hidden only. */
-  visible?: boolean;
-}
-interface ClickOptions {
-  button?: "left" | "right" | "middle";
-  modifiers?: ReadonlyArray<"Alt" | "Control" | "Meta" | "Shift" | "ControlOrMeta">;
-  timeout?: number;
-}
 `;
 
 export const BROWSER_SURFACE: UiSurfaceSpec = {

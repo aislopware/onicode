@@ -2,10 +2,17 @@ import { ScriptRootRef } from "@onicode/locator-engine/expression";
 import * as Schema from "effect/Schema";
 
 import type { OpMeta } from "../CodeModeRegistry.ts";
-import type { UiHandleClass, UiHandleMethod, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
-import { EXPECT_INPUTS, LOCATOR_ACTION_INPUTS, LOCATOR_READ_INPUTS } from "./browserSurface.ts";
-
-const Opt = <S extends Schema.Top>(schema: S) => Schema.optionalKey(schema);
+import type { UiHandleClass, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
+import {
+  builders,
+  EXPECT_INPUTS,
+  LOCATOR_ACTION_INPUTS,
+  LOCATOR_BUILDERS,
+  LOCATOR_READ_INPUTS,
+  locatorHandles,
+  Opt,
+  opMethods,
+} from "./uiShared.ts";
 
 /** Picks one of the thread's open devices; both may be left out when exactly one is open. */
 export const On = Schema.Struct({ deviceId: Opt(Schema.String), hostId: Opt(Schema.String) });
@@ -158,32 +165,12 @@ const DEVICE_OPS: ReadonlyArray<OpMeta> = [
   ),
 ];
 
-const LOCATOR_BUILDERS = [
-  "getByRole",
-  "getByText",
-  "getByLabel",
-  "getByPlaceholder",
-  "getByAltText",
-  "getByTitle",
-  "getByTestId",
-  "locator",
-] as const;
-
-const builders = (names: ReadonlyArray<string>, returns: string): Array<UiHandleMethod> =>
-  names.map((name) => ({ name, kind: "builder", returns }));
-
-const ops = (
-  kind: UiHandleMethod["kind"],
-  prefix: string,
-  names: ReadonlyArray<string>,
-): Array<UiHandleMethod> => names.map((name) => ({ name, kind, op: `${prefix}.${name}` }));
-
 const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "DeviceRoot",
     methods: [
       { name: "list", kind: "read", op: "device.list" },
-      ...ops("action", "device", ["open", "launch", "close", "set"]),
+      ...opMethods("action", "device", ["open", "launch", "close", "set"]),
       { name: "screen", kind: "builder", returns: "DeviceScreen" },
       { name: "command", kind: "builder", returns: "DeviceCommand", getter: true },
     ],
@@ -203,35 +190,12 @@ const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
       ...builders(LOCATOR_BUILDERS, "DeviceLocator"),
     ],
   },
-  {
-    name: "DeviceLocator",
-    expect: "DeviceExpect",
-    methods: [
-      ...builders(
-        [...LOCATOR_BUILDERS, "filter", "or", "and", "first", "last", "nth"],
-        "DeviceLocator",
-      ),
-      ...ops("action", "device.locator", Object.keys(LOCATOR_ACTION_INPUTS)),
-      ...ops(
-        "read",
-        "device.locator",
-        Object.keys(LOCATOR_READ_INPUTS).filter((name) => name !== "all"),
-      ),
-      { name: "all", kind: "read", op: "device.locator.all", returns: "DeviceLocator[]" },
-    ],
-  },
-  {
-    name: "DeviceExpect",
-    methods: [
-      { name: "not", kind: "builder", returns: "DeviceExpect", getter: true },
-      ...ops("expect", "device.expect", Object.keys(EXPECT_INPUTS)),
-    ],
-  },
+  ...locatorHandles("device", "Device"),
 ];
 
 /**
- * Builders and result shaping for the device handles. Locator steps come from the browser
- * prelude's builders, which make surface-free steps; screen states carry `root`
+ * Builders and result shaping for the device handles. Locator steps come from the shared
+ * builders (`uiShared.ts`); screen states carry `root`
  * (`{ kind: "screen", pin, deviceId?, hostId? }`, the pin fresh per `device.screen()`).
  */
 const DEVICE_PRELUDE = `
@@ -251,32 +215,16 @@ const device$ = {
     if (key === "DeviceExpect.not") return { expr: state.expr, not: !state.not };
     if (key === "DeviceRoot.screen") return { root: { kind: "screen", pin: uiPin(), ...deviceOn(args[0]) } };
     if (key === "DeviceRoot.command") return {};
-    if (owner === "DeviceScreen") return { expr: { surface: "device", root: state.root, steps: browserQuery(name, args) } };
-    const query = browserQuery(name, args);
-    if (query !== undefined) return browserLocatorFrom(state.expr, query);
-    switch (name) {
-      case "filter": return browserLocatorFrom(state.expr, [browserFilter(args[0])]);
-      case "or": return browserLocatorFrom(state.expr, [{ k: "or", other: browserNested(args[0], "or") }]);
-      case "and": return browserLocatorFrom(state.expr, [{ k: "and", other: browserNested(args[0], "and") }]);
-      case "first": return browserLocatorFrom(state.expr, [{ k: "nth", n: 0 }]);
-      case "last": return browserLocatorFrom(state.expr, [{ k: "nth", n: -1 }]);
-      case "nth": {
-        const n = args[0];
-        if (typeof n !== "number" || n !== Math.trunc(n)) throw new TypeErrorC("nth takes an integer.");
-        return browserLocatorFrom(state.expr, [{ k: "nth", n }]);
-      }
-    }
+    if (owner === "DeviceScreen") return { expr: { surface: "device", root: state.root, steps: uiQuery(name, args) } };
+    const built = uiLocatorBuild(state.expr, name, args);
+    if (built !== undefined) return built;
     throw new TypeErrorC("Unknown builder " + key + ".");
   },
   call(op, key, state, args) {
-    const sent = browserArgs(args);
-    const input = state.expr !== undefined
-      ? (state.not !== undefined ? { expr: state.expr, not: state.not, args: sent } : { expr: state.expr, args: sent })
-      : state.root !== undefined ? { root: state.root, args: sent } : { args: sent };
-    return promiseThen.call(call(op, input), (result) => {
+    return promiseThen.call(call(op, uiInput(state, args)), (result) => {
       if (op !== "device.locator.all") return result;
       const out = [];
-      for (let n = 0; n < result.count; n++) out.push(new DeviceLocator(browserLocatorFrom(state.expr, [{ k: "nth", n }])));
+      for (let n = 0; n < result.count; n++) out.push(new DeviceLocator(uiLocatorFrom(state.expr, [{ k: "nth", n }])));
       return out;
     });
   },
