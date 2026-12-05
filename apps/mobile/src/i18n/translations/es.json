@@ -3592,6 +3592,14 @@
   "6002aad08203a189": "Lee",
   "9abcf28cde896569": "Cambia",
   "348932aa7cbb0216": "Planifica",
+  "1629e29d244649dd": "Valores guardados",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "657f2f28c5b9b9ae": "Funciones guardadas",
+  "198717d445e6cbf1": "Paquetes de npm",
+  "c809d64f6ec58833": "Contenido no fiable",
+  "3a7db4b8920a8a11": ["Lee ", ["sources"], " y luego publica con ", ["sinks"], "."],
+  "7def8392bc9d90a3": "En segundo plano",
+  "0976c71cb6c8778d": "Sigue ejecutándose hasta 6 horas después de este turno.",
   "983f531acc51c3c2": "¿Por qué se me pregunta esto?",
   "2f74dfe54d8347e3": "El acceso completo omite las aprobaciones, pero una regla de preguntar en los ajustes del propio agente coincide con esta acción, así que sigue preguntando. Quita o restringe esa regla para dejar de ver estas solicitudes.",
   "bf542c83b78ca890": "El acceso completo omite las aprobaciones, pero el agente sigue deteniéndose en algunas comprobaciones de seguridad propias que ningún ajuste puede omitir, como una eliminación cuya ruta no puede verificar. Onicode no puede desactivarlas, así que revisa la solicitud y apruébala si es lo que esperas.",
@@ -8011,6 +8019,7 @@
   "d06b4f34bb41ab30": "Copiar enlace de la PR o hilo",
   "37217296b2d03faf": "Mover a un proyecto…",
   "338147cdb95ab166": "Continuar en otra máquina",
+  "369efa3060356fc6": "Borrar el estado de los scripts…",
   "4e5476e3ca5fb3ab": ["Nuevo hilo · ", ["environment"]],
   "f101ed3586e8039c": "Cerrar paleta de comandos",
   "fc080539514cc277": "Buscar comandos, proyectos e hilos",
@@ -10973,6 +10982,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Detener",
+  "e8d429770e168b94": "Detener el script en segundo plano",
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar el mensaje completo",
   "9291d0f6e8eeb956": "Fototeca",
@@ -11627,6 +11638,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarea en segundo plano",
   "a3a757da09429992": "Trabajo en segundo plano",
+  "5fd3e9d8430ef53c": "En cola",
   "f23bdd9e60895d3b": ["Abrir el subagente ", ["label"]],
   "c3ae82e703d6e80b": "No hay nada ejecutándose en segundo plano.",
   "ea582287833b8fde": "Poner en cola",
@@ -12090,6 +12102,10 @@
   "10521545b6e92148": "El proyecto seleccionado no está disponible. Vuelve a conectarte e inténtalo de nuevo.",
   "d34728de093178e2": "El servidor no indicó si este proyecto está en la raíz del repositorio, así que no se puede reutilizar este worktree de forma segura. Actualiza el servidor o elige otra rama.",
   "19884bc2089327b0": "Este proyecto es un subdirectorio del repositorio. Elige otra rama o añade la raíz del repositorio como proyecto para reutilizar este worktree.",
+  "056c43c2cb2c46c6": "¿Borrar el estado de los scripts de este hilo?",
+  "78ad7b9b879112c6": "Los scripts posteriores de este hilo empiezan sin los valores, funciones y paquetes que guardaron los anteriores.",
+  "6dc0b766fcf1afbd": "Borrar",
+  "af45ec83ba959d2e": "No se pudo borrar el estado de los scripts",
   "f79e35cb72c72980": "Poner en cola",
   "106be1e8dc6f2be8": "Redirigir",
   "c09ec4b564598a2f": "Reiniciar",
@@ -12310,6 +12326,18 @@
   "ab6c733017464571": "Abre el inicio de sesión. Mantén pulsado para copiar.",
   "27846e85774afe71": "Toca dos veces para ocultar los detalles completos. Mantén pulsado para copiar.",
   "cb17ac36a6e97019": "Toca dos veces para mostrar los detalles completos. Mantén pulsado para copiar.",
+  "cd0af7f2bb84fae5": "En cola",
+  "642b740546ce4fc4": "En ejecución",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En ejecución · ", ["count"], " llamada"],
+        "other": ["En ejecución · ", ["count"], " llamadas"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

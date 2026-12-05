@@ -116,6 +116,12 @@ import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
 import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
 import * as CodeModePushHooks from "./codeMode/CodeModePushHooks.ts";
 import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
+import * as CodeModeStateStore from "./codeMode/CodeModeStateStore.ts";
+import * as NpmModuleResolver from "./codeMode/npm/NpmModuleResolver.ts";
+import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
+import * as CodeModeServerAllows from "./codeMode/upstream/CodeModeServerAllows.ts";
+import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
+import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
 import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
 import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
@@ -886,8 +892,20 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       CodeModeManifestAnalyser.layer,
       // Drivers wait on it and the /mcp auth middleware above hydration marks it.
       McpBridgeReadiness.layer,
-      // Drivers read push targets and hooks below hydration; GitManager is built above it.
+      // Drivers read push targets and hooks below hydration; GitManager is built above it. The
+      // boundary also hydrates saved state and resolves npm imports before the card.
       CodeModeBoundary.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            CodeModeStateStore.layer.pipe(
+              Layer.provide(RuntimeLayer.layerEventSink),
+              Layer.provide(SqlitePersistence.layerConfig),
+            ),
+            NpmModuleResolver.layer.pipe(Layer.provide(SafeHttpFetch.layer)),
+            // "Allow <server> in this thread": the boundary, drivers and the runtime read it.
+            CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+          ),
+        ),
         Layer.provideMerge(CodeModePushHooks.layer),
         Layer.provideMerge(
           PullRequestPushTarget.layer.pipe(
@@ -951,6 +969,12 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerMcpSignInNotices = McpSignInNotices.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+  ),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -981,19 +1005,12 @@ const layerMakeRoutes = Layer.mergeAll(
     speechStreamRouteLayer,
   ),
   McpGatewayHttp.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStoreV2.layer,
-        McpSignInNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
-          ),
-        ),
-      ),
-    ),
+    Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, layerMcpSignInNotices)),
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(CodeModeLayer.layerMcpSide),
+    // A script's 401 from the user's server shows the same Sign in notice the gateway does.
+    Layer.provide(layerMcpSignInNotices),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
@@ -1359,6 +1376,14 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(layerTailscaleFunnel),
       Layer.provideMerge(layerRuntimeServices),
+      // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
+      // sign in with the gateway's OAuth below.
+      Layer.provideMerge(
+        UpstreamMcpPool.layer.pipe(
+          Layer.provideMerge(UpstreamMcpTypings.layer),
+          Layer.provide(SafeHttpFetch.layer),
+        ),
+      ),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(

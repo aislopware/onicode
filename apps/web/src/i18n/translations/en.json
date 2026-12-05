@@ -3521,6 +3521,14 @@
   "6002aad08203a189": "Reads",
   "9abcf28cde896569": "Changes",
   "348932aa7cbb0216": "Plans",
+  "1629e29d244649dd": "Saved values",
+  "d02b63ef65ca79ac": ["from ", ["exec"]],
+  "657f2f28c5b9b9ae": "Saved functions",
+  "198717d445e6cbf1": "npm packages",
+  "c809d64f6ec58833": "Untrusted content",
+  "3a7db4b8920a8a11": ["Reads ", ["sources"], ", then publishes with ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Background",
+  "0976c71cb6c8778d": "Runs for up to 6 hours after this turn.",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
   "bf542c83b78ca890": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Onicode can't turn these off, so check the request and approve it if it's what you expect.",
@@ -8440,6 +8448,7 @@
   "c3f232dde5df8094": "Show all projects",
   "67e4f470a455ad23": ["Filter by ", ["project"]],
   "be9c6f9e4e9bd781": "Turn into project",
+  "369efa3060356fc6": "Clear script state…",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "8f769eaef1b7d7e8": "Never",
@@ -9078,6 +9087,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "background task",
   "87d9fff2bd603dde": "Command",
+  "4dc43b20d105a2d7": "Queued",
   "014fa4b777e09303": "Waiting",
   "d3287679a6193a80": "Running",
   "2188eee8f81b0f51": "Open subagent",
@@ -9207,6 +9217,8 @@
     }
   ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
+  "e8d429770e168b94": "Stop background script",
+  "0be6b2546df12f66": "Stop",
   "9f7112bc45024f69": "Asks",
   "d01a61c25f20ed3f": "Show the whole script",
   "410ca2b79a82f31f": [
@@ -10519,6 +10531,12 @@
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "e89974d6fdbe5552": "Remove from this thread",
   "562eeedc0de805fe": "No other repositories",
+  "d553ec2f1eab7fcc": ["Script state · ", ["size"]],
+  "21a1c280094144b5": "Clear script state",
+  "5d951bbad16901a1": "Pinned",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Clear script state",
+  "d28e35bba0d23a5f": "declaration",
   "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "b59db11faa0ed7ac": "Unable to open preview",
   "db2ab9179ba7afa9": "Could not stop server",
@@ -10623,6 +10641,18 @@
   "1879b8ed43369156": "Usage limit reached.",
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
   "e294915783acc627": "Tool call failed",
+  "cd0af7f2bb84fae5": "Queued",
+  "642b740546ce4fc4": "Running",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Running · ", ["count"], " call"],
+        "other": ["Running · ", ["count"], " calls"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Open ", ["title"]],
   "bbe34284050132a0": "Open created thread",
   "8fb2556815ae2a75": "Open subagent thread",
@@ -10935,6 +10965,10 @@
   "908cb49cd4195300": "It may have been removed. The selected text is still saved in your citation.",
   "93df0db4a795b0c2": "The citation does not refer to an assistant response",
   "8b12cec191057d09": "The selected text is still saved in your citation.",
+  "056c43c2cb2c46c6": "Clear this thread's script state?",
+  "78ad7b9b879112c6": "Later scripts in this thread start without the values, functions and packages earlier ones saved.",
+  "80d607b7d1551dbf": "Script state cleared",
+  "af45ec83ba959d2e": "Could not clear script state",
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "Context compacts automatically when needed.",
   "599230b637e5b1a8": "Waiting for the server before file attachments can send",
@@ -10989,6 +11023,7 @@
   "4a5b2fa42b4f00e5": "Branch and pull request",
   "aa3c0b142e86e0b7": "Changes",
   "89b47ad6c14843e3": "Servers",
+  "9491b58daea8d982": "Script state",
   "bc3eb65b3b8e1dd9": "Lineage",
   "ae019410a77801db": "Agent tasks",
   "8adb8d5bf0dd8021": "Machine load",
@@ -16997,7 +17032,6 @@
   "4da9ab93c5161448": "Pause recording",
   "69ec1271f1d3fabd": "Play recording",
   "ff2669e4562b9ec4": "Recording playback position",
-  "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
   "2dcba0f5e6947c5a": [
@@ -19272,6 +19306,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotated logs",
   "d2ec244eb75fd586": "Browser artifacts",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          ": what scripts saved in ",
+          ["count"],
+          " thread. An archived thread's goes after 7 days."
+        ],
+        "other": [
+          ["environment"],
+          ": what scripts saved in ",
+          ["count"],
+          " threads. An archived thread's goes after 7 days."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -20542,7 +20596,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Pinned",
   "3c63a2b469ed60dc": [
     [
       "count",

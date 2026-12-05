@@ -20,6 +20,12 @@ import * as Scope from "effect/Scope";
 import type * as QuickJsWasi from "quickjs-wasi";
 
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
+import type { CapturedValue } from "./CodeModeStateStore.ts";
+import {
+  CODE_MODE_VM_LIMITS,
+  STATE_HISTORY_RAW_BYTES,
+  STATE_RUN_RAW_BYTES,
+} from "./codeModeVmLimits.ts";
 import { makeCodeModePrelude } from "./codeModePrelude.ts";
 import { codeModeVmSessionSource, codeModeWorkerSource } from "./codeModeWorker.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
@@ -32,11 +38,7 @@ export interface VmLimits {
   readonly endAt: number;
 }
 
-export const CODE_MODE_VM_LIMITS = {
-  stackBytes: 384 * 1024,
-  heapBytes: 256 * 1024 * 1024,
-  cpuMs: 60_000,
-} as const;
+export { CODE_MODE_VM_LIMITS };
 
 export interface GateMessage {
   readonly execId: ExecId;
@@ -49,7 +51,9 @@ export interface GateMessage {
 
 export type GateReply =
   | { readonly _tag: "Json"; readonly value: unknown }
-  | { readonly _tag: "Bytes"; readonly value: Uint8Array };
+  | { readonly _tag: "Bytes"; readonly value: Uint8Array }
+  /** A saved value in `ValueCodec`'s encoding, rebuilt in the VM (`oni.vars.get`). */
+  | { readonly _tag: "Codec"; readonly value: string };
 
 export interface VmOutcome {
   readonly _tag: "Returned";
@@ -59,6 +63,12 @@ export interface VmOutcome {
   readonly logs: string;
 }
 
+/** What the worker read from the script's bindings when it ended (spec §2.4 capture). */
+export interface VmCapture {
+  readonly values: ReadonlyArray<CapturedValue>;
+  readonly notPersisted: Readonly<Record<string, string>>;
+}
+
 export interface VmRunInput {
   readonly execId: ExecId;
   readonly source: string;
@@ -66,6 +76,15 @@ export interface VmRunInput {
   readonly gate: (message: GateMessage) => Effect.Effect<GateReply, OniError>;
   /** `source` line (index + 1) → the user's line, for positions in errors. */
   readonly lineMap?: ReadonlyArray<number> | undefined;
+  /**
+   * 3b: `source` is a module (`CodeModeStateTransform`'s `vm` text) and these are the modules it
+   * imports besides the built-in `oni:capture`: `oni:thread` and the npm bundles.
+   */
+  readonly modules?: ReadonlyArray<{ readonly name: string; readonly source: string }> | undefined;
+  /** Saved values, set on `globalThis` before the module evaluates. */
+  readonly hydrated?: ReadonlyArray<{ readonly name: string; readonly text: string }> | undefined;
+  /** Runs once with the capture, before `run` ends, or inside its release on Stop. */
+  readonly onCapture?: ((capture: VmCapture) => Effect.Effect<void>) | undefined;
 }
 
 export class CodeModeVmRunner extends Context.Service<
@@ -116,6 +135,19 @@ type SessionMessage =
       readonly logs?: string;
       readonly error?: SessionError;
     }
+  | {
+      readonly _tag: "capture";
+      readonly values: ReadonlyArray<{
+        readonly name: string;
+        readonly kind: "final" | "overwritten";
+        readonly line?: number;
+        readonly col?: number;
+        readonly type: string;
+        readonly preview: string;
+        readonly text: string;
+      }>;
+      readonly notPersisted: Readonly<Record<string, string>>;
+    }
   | { readonly _tag: "exit"; readonly message: string };
 
 type HostMessage =
@@ -125,6 +157,7 @@ type HostMessage =
       readonly ok: boolean;
       readonly json?: string;
       readonly bytes?: Uint8Array;
+      readonly codec?: string;
       readonly error?: string;
     }
   | { readonly _tag: "tick"; readonly now: number; readonly wakeAt: number }
@@ -138,6 +171,15 @@ interface WorkerData {
   readonly source: string;
   readonly limits: Omit<VmLimits, "endAt">;
   readonly stop: SharedArrayBuffer;
+  readonly state?: {
+    readonly modules: ReadonlyArray<{ readonly name: string; readonly source: string }>;
+    readonly hydrated: ReadonlyArray<{ readonly name: string; readonly text: string }>;
+    readonly capture: {
+      readonly finalMaxBytes: number;
+      readonly totalMaxBytes: number;
+      readonly historyMaxBytes: number;
+    };
+  };
 }
 
 interface Session {
@@ -149,6 +191,22 @@ type Spawn = (data: WorkerData) => Effect.Effect<Session, never, Scope.Scope>;
 
 const EXTENSIONS = ["url", "encoding", "headers", "crypto", "structured-clone"] as const;
 const STOP_GRACE = "2 seconds";
+/** Encoded finals per exec in the worker; the store keeps the 32 MiB that fit, smallest first. */
+const CAPTURE_TOTAL_MAX_BYTES = 2 * STATE_RUN_RAW_BYTES;
+const textEncoder = new TextEncoder();
+
+const toCapture = (message: Extract<SessionMessage, { readonly _tag: "capture" }>): VmCapture => ({
+  values: message.values.map((value) => ({
+    name: value.name,
+    kind: value.kind,
+    line: value.line,
+    col: value.col,
+    type: value.type,
+    preview: value.preview,
+    bytes: textEncoder.encode(value.text),
+  })),
+  notPersisted: message.notPersisted,
+});
 
 // quickjs-wasi is a CLI runtime external; the worker loads it by absolute path from the unpacked dir.
 const requireQuickJs = NodeModule.createRequire(import.meta.url);
@@ -239,9 +297,14 @@ const sessionError = (
 
 const replyFor = (seq: number, exit: Exit.Exit<GateReply, OniError>): HostMessage => {
   if (Exit.isSuccess(exit)) {
-    return exit.value._tag === "Bytes"
-      ? { _tag: "reply", seq, ok: true, bytes: exit.value.value }
-      : { _tag: "reply", seq, ok: true, json: JSON.stringify(exit.value.value ?? null) };
+    switch (exit.value._tag) {
+      case "Bytes":
+        return { _tag: "reply", seq, ok: true, bytes: exit.value.value };
+      case "Codec":
+        return { _tag: "reply", seq, ok: true, codec: exit.value.value };
+      case "Json":
+        return { _tag: "reply", seq, ok: true, json: JSON.stringify(exit.value.value ?? null) };
+    }
   }
   const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
   const error =
@@ -283,7 +346,26 @@ const makeRunner = (spawn: Spawn, prelude: Uint8Array, assets: Assets) => {
         cpuMs: input.limits.cpuMs,
       },
       stop: new SharedArrayBuffer(4),
+      ...(input.modules === undefined
+        ? {}
+        : {
+            state: {
+              modules: input.modules,
+              hydrated: input.hydrated ?? [],
+              capture: {
+                finalMaxBytes: STATE_RUN_RAW_BYTES,
+                totalMaxBytes: CAPTURE_TOTAL_MAX_BYTES,
+                historyMaxBytes: STATE_HISTORY_RAW_BYTES,
+              },
+            },
+          }),
     }).pipe(Scope.provide(child));
+    let captured = false;
+    const commitCapture = (message: Extract<SessionMessage, { readonly _tag: "capture" }>) => {
+      if (captured || input.onCapture === undefined) return Effect.void;
+      captured = true;
+      return input.onCapture(toCapture(message)).pipe(Effect.uninterruptible);
+    };
     const calls = yield* FiberSet.make<void>().pipe(Scope.provide(child));
     let sleeper: FiberSet.FiberSet<void> | undefined;
 
@@ -340,6 +422,9 @@ const makeRunner = (spawn: Spawn, prelude: Uint8Array, assets: Assets) => {
             }
             return yield* sessionError(message.error, input.lineMap);
           }
+          case "capture":
+            yield* commitCapture(message);
+            break;
           case "exit":
             return yield* oniError("internal", "The script's worker crashed.", {
               reason: "worker_crashed",
@@ -363,11 +448,19 @@ const makeRunner = (spawn: Spawn, prelude: Uint8Array, assets: Assets) => {
       });
     });
 
+    // On Stop the release posts `interrupt` and waits out the grace, so a capture the worker sent
+    // meanwhile is already queued when the scope has closed.
+    const drainCapture = Effect.gen(function* () {
+      if (captured || input.onCapture === undefined) return;
+      const rest = yield* Queue.clear(session.messages);
+      for (const message of rest) if (message._tag === "capture") yield* commitCapture(message);
+    });
+
     return yield* Effect.raceFirst(loop, deadline).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
           deadlines.delete(input.execId);
-          return Scope.close(child, Exit.void);
+          return Scope.close(child, Exit.void).pipe(Effect.andThen(drainCapture));
         }),
       ),
     );

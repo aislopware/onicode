@@ -49,6 +49,8 @@ describe("shouldBundleCliDependency", () => {
       "@oxc-transform/binding-win32-x64-msvc",
       "tsrs",
       "@tsrs/linux-x64-gnu",
+      "rolldown",
+      "@rolldown/binding-linux-x64-gnu",
     ]) {
       assert.strictEqual(shouldBundleCliDependency(id), false, id);
     }

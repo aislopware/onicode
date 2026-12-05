@@ -1,6 +1,7 @@
 import {
   CODE_MODE_MANIFEST_TRUNCATED,
   codeModeApprovalRows,
+  codeModeCardNotes,
   codeModeScriptPreview,
 } from "@onicode/client-runtime/state/thread-requests";
 import type { CodeModeCard } from "@onicode/contracts";
@@ -15,6 +16,7 @@ export function CodeModeApprovalDetails({ card }: { card: CodeModeCard }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const preview = codeModeScriptPreview(card.script, expanded);
+  const notes = codeModeCardNotes(card, m);
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-approval-detail="code-mode">
       <pre className="max-w-full overflow-x-auto rounded-md bg-muted/50 px-2 py-1.5 font-mono text-xs text-foreground select-text">
@@ -43,6 +45,23 @@ export function CodeModeApprovalDetails({ card }: { card: CodeModeCard }) {
         ))}
       </dl>
       {card.manifestTruncated ? <p className="text-xs">{m(CODE_MODE_MANIFEST_TRUNCATED)}</p> : null}
+      {notes.length > 0 ? (
+        <dl className="grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+          {notes.map((note) => (
+            <div key={note.label} className="contents">
+              <dt className="text-foreground/80">{note.label}</dt>
+              <dd className="min-w-0 select-text wrap-anywhere">
+                {note.items.length > 0 ? (
+                  <code className="font-mono text-foreground">{note.items.join(", ")}</code>
+                ) : null}
+                {note.detail ? (
+                  <span className={note.items.length > 0 ? "ms-2" : undefined}>{note.detail}</span>
+                ) : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
     </div>
   );
 }

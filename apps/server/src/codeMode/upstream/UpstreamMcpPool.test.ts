@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -24,6 +25,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import * as SafeHttpFetch from "../SafeHttpFetch.ts";
 import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
 
@@ -207,8 +209,21 @@ const setup = Effect.fnUntraced(function* (options: {
     UpstreamMcpPool.layer.pipe(
       Layer.provideMerge(UpstreamMcpTypings.layer),
       Layer.provide(tokenOAuth(options.oauth ?? (() => undefined))),
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
+      // The fake upstreams answer in place of the network; SafeHttpFetch's own rules have their tests.
+      Layer.provide(
+        Layer.effect(
+          SafeHttpFetch.SafeHttpFetch,
+          Effect.map(HttpClient.HttpClient, (client) =>
+            SafeHttpFetch.SafeHttpFetch.of({
+              fetch: () => Effect.die("unused"),
+              httpClient: () => client,
+            }),
+          ),
+        ).pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
+        ),
+      ),
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, stdio.spawner)),
       Layer.provideMerge(
         ServerConfig.layerTest(process.cwd(), { prefix: "oni-upstream-pool-test-" }),

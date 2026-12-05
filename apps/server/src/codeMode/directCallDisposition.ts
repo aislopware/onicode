@@ -3,6 +3,7 @@ import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/serv
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import type { OpSpec } from "./CodeModeRegistry.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP, isLoopbackLiteralUrl } from "./taint.ts";
 
 export interface ClaudeRule {
   readonly behavior: "allow" | "deny" | "ask";
@@ -155,6 +156,21 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return "allow";
     }
     return input.acpBase ?? "ask";
+  }
+  // Row 7b: oni.fetch stands in for the provider's own curl, so the Onicode pre-allow is not its
+  // consent. Only a loopback-literal origin stays an Onicode read or write (rows 8–9).
+  if (
+    code &&
+    (op.op === FETCH_READ_OP || op.op === FETCH_WRITE_OP) &&
+    (input.origin === undefined || !isLoopbackLiteralUrl(input.origin))
+  ) {
+    if (provider === "claude") {
+      if (input.liveMode === "bypassPermissions") return "allow";
+      return input.liveMode === "dontAsk" || never ? "deny" : "ask";
+    }
+    if (input.acpBase === "deny") return "deny";
+    if (policy.runtimeMode === "full-access") return "allow";
+    return askOrDeny;
   }
   // Row 8
   if (provider === "claude") {

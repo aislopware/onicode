@@ -47,7 +47,11 @@ import {
   type AntigravityCodeMode,
 } from "./AntigravityCodeMode.ts";
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import { ensureOnicodePlugin, lazySchemasDir } from "../../provider/acp/AntigravityPluginMcp.ts";
+import {
+  ensureOnicodePlugin,
+  lazySchemasDir,
+  removeOnicodePlugin,
+} from "../../provider/acp/AntigravityPluginMcp.ts";
 import {
   antigravityAppendsSystemPrompt,
   antigravityOniMcpCall,
@@ -396,6 +400,18 @@ export function makeAntigravityAcpAdapterFlavor(
             readiness.forget(input.threadId, pluginRoute.generation),
           );
         }
+      } else if (profileDirectory !== undefined) {
+        // The bridge already refuses this process, so a plugin left behind only costs a failed start.
+        yield* removeOnicodePlugin({ profileDirectory }).pipe(
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not remove Onicode's plugin from the Antigravity profile", {
+              threadId: input.threadId,
+              message: error.message,
+            }),
+          ),
+        );
       }
       const runtime = yield* options
         .withProcess(

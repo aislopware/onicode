@@ -882,22 +882,20 @@ export const layerWithOptions = (
           );
       /**
        * A pinned credential serves its live process until the process restarts and lists its
-       * tools, or until the grace ends. An intermediate credential no process holds ends now.
+       * tools, or until the grace ends. An intermediate credential no process holds ends now. A
+       * restarted process that has not listed yet keeps its credential through a grace of its own.
        */
       const revokeReplacedCredentials = Effect.fn(
         "ProviderSessionManagerV2.revokeReplacedCredentials",
       )(function* (threadId: ThreadId, replacedId: string | undefined) {
         const pinned = yield* mcpSessions.pinnedCredential(threadId);
         if (pinned === undefined) return yield* mcpSessionRegistry.revokeThread(threadId);
-        if ((yield* mcpSessions.rotationState(threadId)) !== "none") {
-          if (replacedId !== undefined && replacedId !== pinned) {
-            yield* revokeCredential(replacedId);
-          }
-          return;
+        if (replacedId !== undefined && replacedId !== pinned) {
+          yield* revokeCredential(replacedId);
         }
         const deadline =
           (yield* Clock.currentTimeMillis) + Duration.toMillis(PINNED_CREDENTIAL_GRACE);
-        yield* mcpSessions.deferRevocation(threadId, pinned, deadline);
+        if (!(yield* mcpSessions.deferRevocation(threadId, pinned, deadline))) return;
         yield* Effect.sleep(PINNED_CREDENTIAL_GRACE).pipe(
           Effect.andThen(revokeCredential(pinned)),
           Effect.forkIn(layerScope),
@@ -1121,8 +1119,17 @@ export const layerWithOptions = (
               ),
               Effect.tap(() =>
                 Effect.gen(function* () {
-                  if ((yield* mcpSessions.read(threadId))?.providerSessionId === mcpCredentialId) {
-                    yield* mcpSessions.clear(threadId);
+                  if ((yield* mcpSessions.read(threadId))?.providerSessionId !== mcpCredentialId) {
+                    return;
+                  }
+                  // The released session's process was the last to hold a pinned or rotated-out one.
+                  const held = new Set([
+                    yield* mcpSessions.pinnedCredential(threadId),
+                    yield* mcpSessions.pendingRevocation(threadId),
+                  ]);
+                  yield* mcpSessions.clear(threadId);
+                  for (const id of held) {
+                    if (id !== undefined && id !== mcpCredentialId) yield* revokeCredential(id);
                   }
                 }),
               ),

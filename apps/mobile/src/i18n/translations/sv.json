@@ -3567,6 +3567,14 @@
   "6002aad08203a189": "Läser",
   "9abcf28cde896569": "Ändrar",
   "348932aa7cbb0216": "Planerar",
+  "1629e29d244649dd": "Sparade värden",
+  "d02b63ef65ca79ac": ["från ", ["exec"]],
+  "657f2f28c5b9b9ae": "Sparade funktioner",
+  "198717d445e6cbf1": "npm-paket",
+  "c809d64f6ec58833": "Opålitligt innehåll",
+  "3a7db4b8920a8a11": ["Läser ", ["sources"], " och publicerar sedan med ", ["sinks"], "."],
+  "7def8392bc9d90a3": "I bakgrunden",
+  "0976c71cb6c8778d": "Fortsätter i upp till 6 timmar efter den här turen.",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
   "bf542c83b78ca890": "Full åtkomst hoppar över godkännanden, men agenten stannar ändå för några egna säkerhetskontroller som ingen inställning kan hoppa över, till exempel en radering vars sökväg den inte kan verifiera. Onicode kan inte stänga av dem, så kontrollera begäran och godkänn den om den är vad du väntar dig.",
@@ -7957,6 +7965,7 @@
   "d06b4f34bb41ab30": "Kopiera PR-länk eller tråd",
   "37217296b2d03faf": "Flytta till projekt…",
   "338147cdb95ab166": "Fortsätt på en annan dator",
+  "369efa3060356fc6": "Rensa skriptens tillstånd…",
   "4e5476e3ca5fb3ab": ["Ny tråd · ", ["environment"]],
   "f101ed3586e8039c": "Stäng kommandopaletten",
   "fc080539514cc277": "Sök kommandon, projekt och trådar",
@@ -10883,6 +10892,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Stoppa",
+  "e8d429770e168b94": "Stoppa bakgrundsskriptet",
   "43c5fbd02c6f330a": "Visa mindre",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
   "9291d0f6e8eeb956": "Bildbibliotek",
@@ -11529,6 +11540,7 @@
   "56a4f42d7088ad75": "Övervakare",
   "51501c6c2d5a471e": "Bakgrundsuppgift",
   "a3a757da09429992": "Bakgrundsarbete",
+  "5fd3e9d8430ef53c": "I kö",
   "f23bdd9e60895d3b": ["Öppna subagenten ", ["label"]],
   "c3ae82e703d6e80b": "Inget körs i bakgrunden.",
   "ea582287833b8fde": "Köa",
@@ -11992,6 +12004,10 @@
   "10521545b6e92148": "Det valda projektet är inte tillgängligt. Återanslut och försök igen.",
   "d34728de093178e2": "Servern rapporterade inte om projektet ligger i repots rot, så den här worktree kan inte återanvändas säkert. Uppdatera servern eller välj en annan gren.",
   "19884bc2089327b0": "Projektet är en underkatalog i ett repo. Välj en annan gren eller lägg till repots rot som projekt för att återanvända den här worktree.",
+  "056c43c2cb2c46c6": "Rensa skriptens tillstånd i den här tråden?",
+  "78ad7b9b879112c6": "Senare skript i den här tråden startar utan de värden, funktioner och paket som tidigare skript sparade.",
+  "6dc0b766fcf1afbd": "Rensa",
+  "af45ec83ba959d2e": "Det gick inte att rensa skriptens tillstånd",
   "f79e35cb72c72980": "Köa",
   "106be1e8dc6f2be8": "Styr om",
   "c09ec4b564598a2f": "Starta om",
@@ -12203,6 +12219,18 @@
   "ab6c733017464571": "Öppnar inloggningen. Tryck länge för att kopiera.",
   "27846e85774afe71": "Dubbeltryck för att dölja alla detaljer. Tryck länge för att kopiera.",
   "cb17ac36a6e97019": "Dubbeltryck för att visa alla detaljer. Tryck länge för att kopiera.",
+  "cd0af7f2bb84fae5": "I kö",
+  "642b740546ce4fc4": "Körs",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körs · ", ["count"], " anrop"],
+        "other": ["Körs · ", ["count"], " anrop"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

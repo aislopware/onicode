@@ -22,7 +22,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -33,6 +32,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import { SafeHttpFetch } from "../SafeHttpFetch.ts";
 import { parseCredentialDestination } from "../../mcp/mcpUpstreamDestination.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
 
@@ -208,7 +208,8 @@ export class UpstreamMcpPool extends Context.Service<
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const typings = yield* UpstreamMcpTypings.UpstreamMcpTypings;
-  const baseHttp = yield* HttpClient.HttpClient;
+  // Pinned DNS, no redirects, and a credential only where Onicode may send one.
+  const baseHttp = (yield* SafeHttpFetch).httpClient("mcp");
   const spawner = yield* ChildProcessSpawner;
   const poolScope = yield* Effect.scope;
 
@@ -276,8 +277,6 @@ const make = Effect.gen(function* () {
     const signsIn = parseCredentialDestination(server.transport.url) !== undefined;
     const send = (request: HttpClientRequest.HttpClientRequest) =>
       baseHttp.execute(request).pipe(
-        // A redirect would carry the token to an address nobody configured.
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         // The address and the token are the user's; neither goes into traces.
         Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),

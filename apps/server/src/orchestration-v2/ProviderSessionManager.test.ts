@@ -3561,7 +3561,7 @@ it.effect.each([
 );
 
 it.effect(
-  "ProviderSessionManagerV2 keeps a pinned credential through a re-issue until its 65 min grace",
+  "ProviderSessionManagerV2 keeps a pinned credential through a re-issue until its 65 min grace or the release",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -3620,10 +3620,27 @@ it.effect(
         assert.equal(yield* mcpSessions.rotationState(threadId), "expired");
         assert.isTrue(yield* resolves(latest.config));
 
-        // The thread's last session ends with its credential, pin and rotation record.
-        for (const opened of [first, second, latest]) {
+        // A re-issue before the restarted process lists puts that process's credential on a deadline.
+        yield* mcpSessions.pinCredentialToProcess(threadId, latest.config.providerSessionId);
+        yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+        const restarted = yield* open;
+        assert.equal(yield* mcpSessions.rotationState(threadId), "rotate");
+        assert.isTrue(yield* resolves(latest.config));
+        yield* TestClock.adjust("65 minutes");
+        assert.isFalse(yield* resolves(latest.config));
+        assert.isTrue(yield* resolves(restarted.config));
+
+        yield* mcpSessions.pinCredentialToProcess(threadId, restarted.config.providerSessionId);
+        yield* settings.updateSettings({ enableAgentBrowserAccess: true });
+        const last = yield* open;
+        assert.isTrue(yield* resolves(restarted.config));
+
+        // The thread's last session ends with every credential, pin and rotation record at once.
+        for (const opened of [first, second, latest, restarted, last]) {
           yield* manager.close(opened.providerSessionId);
         }
+        assert.isFalse(yield* resolves(restarted.config));
+        assert.isFalse(yield* resolves(last.config));
         assert.equal(yield* mcpSessions.rotationState(threadId), "none");
         assert.isUndefined(yield* mcpSessions.pinnedCredential(threadId));
       });

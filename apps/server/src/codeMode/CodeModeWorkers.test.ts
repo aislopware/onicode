@@ -17,7 +17,11 @@ import * as CodeModeWorkers from "./CodeModeWorkers.ts";
 const isOniError = Schema.is(OniError);
 
 const ctx = (name: string) =>
-  ({ execId: ExecId.make(`exec-${name}`), manifest: { lineMap: [] } }) as unknown as ExecContext;
+  ({
+    execId: ExecId.make(`exec-${name}`),
+    manifest: { lineMap: [] },
+    isBackground: () => false,
+  }) as unknown as ExecContext;
 
 const reasonOf = (exit: Exit.Exit<unknown, unknown>) => {
   const failure = Exit.isFailure(exit)
@@ -39,6 +43,8 @@ describe("CodeModeWorkers", () => {
             }),
             Layer.mock(CodeModeInterpreter.CodeModeInterpreter)({
               journal: (ctx) => ({ execId: ctx.execId, rows: [], text: "" }),
+              callCount: () => 0,
+              calls: () => [],
             }),
           ),
         ),

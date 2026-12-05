@@ -62,6 +62,7 @@ import {
   settleThread,
   snoozeThread,
   startThreadTurn,
+  stopCodeExec,
   stopThreadSession,
   unarchiveThread,
   unlinkThreadPullRequest,
@@ -469,6 +470,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     stopSession: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:stop-session",
       execute: stopThreadSession,
+      scheduler,
+      concurrency,
+    }),
+    stopCodeExec: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:stop-code-exec",
+      execute: stopCodeExec,
       scheduler,
       concurrency,
     }),

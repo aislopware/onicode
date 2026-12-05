@@ -15,6 +15,8 @@ export interface TypingOp {
   readonly input: JsonObject;
   /** The result's JSON Schema with its `$defs`, or a TypeScript type written by hand. */
   readonly output?: JsonObject | { readonly ts: string } | undefined;
+  /** Written by hand for an op the prelude shims: replaces the generated function. */
+  readonly declaration?: string | undefined;
 }
 
 const isObject = (value: Json): value is JsonObject =>
@@ -342,6 +344,7 @@ export const emitNamespaceFile = (
     let defs: JsonObject = {};
     const block = new Block(escapeDoc, () => defs);
     const functions = members.map((member) => {
+      if (member.declaration !== undefined) return member.declaration;
       const method = methodOf(member.op);
       defs = isObject(member.input.$defs) ? member.input.$defs : {};
       const inputName = hasProperties(member.input)

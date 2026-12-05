@@ -300,7 +300,9 @@ const make = Effect.gen(function* () {
       const backgroundRunId = parent.runs.some(ThreadManagement.isActiveRun)
         ? undefined
         : yield* threads.getThreadShell(scope.thread.threadId).pipe(
-            Effect.map((shell) => backgroundSubagentRunId(shell, scope.thread.providerInstanceId)),
+            Effect.map((shell) =>
+              backgroundSubagentRunId(shell, scope.thread.providerInstanceId, scope.codeExec),
+            ),
             Effect.orElseSucceed(() => undefined),
           );
       const parentRun =
@@ -312,7 +314,8 @@ const make = Effect.gen(function* () {
       if (
         parentRun === undefined ||
         parentRun.rootNodeId === null ||
-        parentRun.providerInstanceId !== scope.thread.providerInstanceId
+        (scope.codeExec === undefined &&
+          parentRun.providerInstanceId !== scope.thread.providerInstanceId)
       ) {
         return yield* new OrchestratorMcpFailure({
           code: "parent_not_active",

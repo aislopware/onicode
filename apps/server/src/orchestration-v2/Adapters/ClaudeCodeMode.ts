@@ -31,7 +31,7 @@ export const CLAUDE_RUN_CODE_TOOL = `mcp__onicode__${RUN_CODE_TOOL_NAME}`;
 export interface ClaudeCodeMode {
   /** The CLI honours `onFailure: "block"`, so the PreToolUse hook can guard `run_code`. */
   readonly supported: Effect.Effect<boolean>;
-  readonly boundary: CodeModeBoundary["Service"];
+  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card">;
   readonly grants: CodeModeGrants["Service"];
   readonly hub: HubExecControl["Service"];
   readonly rules: ClaudeRuleCache["Service"];

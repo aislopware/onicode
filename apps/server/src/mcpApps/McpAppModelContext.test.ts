@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeCells } from "../codeMode/CodeModeContext.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -209,6 +210,7 @@ layer("McpAppModelContext", (it) => {
           execId,
           threadId,
           runId,
+          cells: makeCells({ background: false, capabilities: new Set() }),
           journal: () => ({ execId, rows: [], text: "1 oni.fs.read ok 3ms" }),
         },
         Effect.never,

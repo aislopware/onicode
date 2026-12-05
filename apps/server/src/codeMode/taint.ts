@@ -1,0 +1,78 @@
+import type { CodeModeDisposition, OpAccess } from "@onicode/contracts";
+import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
+
+export const FETCH_READ_OP = "oni.fetch.read";
+export const FETCH_WRITE_OP = "oni.fetch.write";
+
+/** `localhost`, `127.x` or `[::1]` as written in the URL: the only hosts that may reach loopback. */
+export const isLoopbackLiteralUrl = (url: string): boolean =>
+  URL.canParse(url) && isLocalLoopbackHost(new URL(url).hostname);
+
+export interface TaintOp {
+  readonly op: string;
+  readonly access: OpAccess;
+  /** Reads content someone other than the user wrote. */
+  readonly taintSource?: boolean | undefined;
+  /** Publishes where someone other than the user reads it. */
+  readonly publishSink?: boolean | undefined;
+}
+
+export interface TaintEntry {
+  readonly op: TaintOp;
+  /** `oni.fetch.*` only: the constant-folded URL origin; absent means any origin. */
+  readonly origin?: string | undefined;
+  readonly disposition: CodeModeDisposition;
+}
+
+export interface TaintSummary {
+  readonly sources: ReadonlyArray<string>;
+  readonly sinks: ReadonlyArray<string>;
+}
+
+const offLoopback = (entry: TaintEntry) =>
+  entry.origin === undefined || !isLoopbackLiteralUrl(entry.origin);
+
+const isSource = (entry: TaintEntry) =>
+  entry.op.taintSource === true || (entry.op.op === FETCH_READ_OP && offLoopback(entry));
+
+const isSink = (entry: TaintEntry) =>
+  entry.op.publishSink === true || (entry.op.op === FETCH_WRITE_OP && offLoopback(entry));
+
+const labels = (entries: ReadonlyArray<TaintEntry>) =>
+  [
+    ...new Set(
+      entries.map((entry) =>
+        entry.origin === undefined ? entry.op.op : `${entry.op.op} ${entry.origin}`,
+      ),
+    ),
+  ].toSorted();
+
+/**
+ * The static same-script rule: a script that both reads untrusted content and publishes asks
+ * before each publish, unless the thread runs with full access or bypass. `deny` stays `deny`;
+ * under `approvalPolicy: "never"` the raised sink is refused, as every other ask is there.
+ */
+export const applyTaint = <E extends TaintEntry>(input: {
+  readonly entries: ReadonlyArray<E>;
+  readonly unrestricted: boolean;
+  readonly approvalNever: boolean;
+}): { readonly entries: ReadonlyArray<E>; readonly taint?: TaintSummary } => {
+  const sources = input.entries.filter(isSource);
+  const sinks = input.entries.filter(isSink);
+  if (sources.length === 0 || sinks.length === 0 || input.unrestricted) {
+    return { entries: input.entries };
+  }
+  const raised: CodeModeDisposition = input.approvalNever ? "deny" : "ask";
+  return {
+    entries: input.entries.map((entry) =>
+      isSink(entry) && entry.disposition === "allow" ? { ...entry, disposition: raised } : entry,
+    ),
+    taint: { sources: labels(sources), sinks: labels(sinks) },
+  };
+};
+
+/** Full access on agy, bypass on Claude: the modes the taint rule leaves alone. */
+export const taintUnrestricted = (input: {
+  readonly runtimeMode: string;
+  readonly liveMode: string;
+}): boolean => input.runtimeMode === "full-access" || input.liveMode === "bypassPermissions";

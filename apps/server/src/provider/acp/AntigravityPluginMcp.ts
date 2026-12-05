@@ -16,6 +16,9 @@ const PLUGIN_NAME = "onicode";
 /** The longest Onicode tool call, so agy never cuts one short. */
 const PLUGIN_MCP_TIMEOUT_SECONDS = 3900;
 
+const pluginDirectory = (path: Path.Path, profileDirectory: string) =>
+  path.join(profileDirectory, "config", "plugins", PLUGIN_NAME);
+
 /** Where agy keeps the tool list it read from the plugin server, which reads must reach. */
 export const lazySchemasDir = (path: Path.Path, profileDirectory: string) =>
   path.join(profileDirectory, "antigravity-acp", "mcp", ONICODE_PLUGIN_SERVER_NAME);
@@ -49,7 +52,7 @@ export const ensureOnicodePlugin = Effect.fn("AntigravityPluginMcp.ensure")(func
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = path.join(input.profileDirectory, "config", "plugins", PLUGIN_NAME);
+  const dir = pluginDirectory(path, input.profileDirectory);
   yield* fileSystem.makeDirectory(dir, { recursive: true });
   for (const [name, contents] of Object.entries(pluginFiles(input.self))) {
     const target = path.join(dir, name);
@@ -64,4 +67,19 @@ export const ensureOnicodePlugin = Effect.fn("AntigravityPluginMcp.ensure")(func
       .rename(temp, target)
       .pipe(Effect.onError(() => fileSystem.remove(temp).pipe(Effect.ignore)));
   }
+});
+
+/**
+ * Removes Onicode's plugin from a profile an agy before `PLUGIN_MCP_RELEASE` runs, which gets
+ * Onicode through the session. The plugin route writes it back on its next spawn.
+ */
+export const removeOnicodePlugin = Effect.fn("AntigravityPluginMcp.remove")(function* (input: {
+  readonly profileDirectory: string;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fileSystem.remove(pluginDirectory(path, input.profileDirectory), {
+    recursive: true,
+    force: true,
+  });
 });

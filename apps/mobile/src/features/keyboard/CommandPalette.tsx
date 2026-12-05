@@ -61,6 +61,8 @@ import {
 } from "../../state/project-icon-fallbacks";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanMoveThreads } from "../../state/threadHandoff";
+import { useCanClearScriptState } from "../../state/scriptState";
+import { clearThreadScriptState } from "../threads/clearThreadScriptState";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@onicode/client-runtime/state/models";
@@ -316,6 +318,7 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canClearScriptState = useCanClearScriptState(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -483,6 +486,15 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
         });
       }
+      if (canClearScriptState) {
+        actions.push({
+          key: "clearScriptState",
+          kind: "action",
+          title: gt`Clear script state…`,
+          searchTerms: ["script", "state", "saved values", "code mode", "reset"],
+          run: () => clearThreadScriptState(activeThreadRef),
+        });
+      }
     }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
       .filter((project) => project.archivedAt == null)
@@ -552,6 +564,7 @@ export function CommandPalette(props: {
     activeThreadRef,
     environments.length,
     canTriage,
+    canClearScriptState,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

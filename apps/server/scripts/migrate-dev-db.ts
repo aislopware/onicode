@@ -227,6 +227,13 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "peer_environment_links",
   // Task folders hold real worktree paths; storage cleanup would remove them.
   "task_folders",
+  // Script state rows name blobs that are not copied.
+  "code_mode_values",
+  "code_mode_decls",
+  "code_mode_calls",
+  "code_mode_packages",
+  "code_mode_forks",
+  "code_mode_commit_seqs",
   // Consents the developer gave in their own threads.
   "code_mode_server_allows",
 ];

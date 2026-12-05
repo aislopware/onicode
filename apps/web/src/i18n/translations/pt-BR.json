@@ -3594,6 +3594,14 @@
   "6002aad08203a189": "Lê",
   "9abcf28cde896569": "Altera",
   "348932aa7cbb0216": "Planeja",
+  "1629e29d244649dd": "Valores salvos",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "657f2f28c5b9b9ae": "Funções salvas",
+  "198717d445e6cbf1": "Pacotes npm",
+  "c809d64f6ec58833": "Conteúdo não confiável",
+  "3a7db4b8920a8a11": ["Lê ", ["sources"], " e depois publica com ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Em segundo plano",
+  "0976c71cb6c8778d": "Continua por até 6 horas depois deste turno.",
   "983f531acc51c3c2": "Por que estou recebendo esta pergunta?",
   "2f74dfe54d8347e3": "O acesso total ignora as aprovações, mas uma regra de pergunta nas configurações do próprio agente corresponde a esta ação, então ele ainda pergunta. Remova ou restrinja essa regra para parar esses pedidos.",
   "bf542c83b78ca890": "O acesso total ignora as aprovações, mas o agente ainda para em algumas verificações de segurança próprias que nenhuma configuração ignora, como uma exclusão cujo caminho ele não consegue verificar. O Onicode não consegue desativá-las, então confira a solicitação e aprove se for o que você espera.",
@@ -8599,6 +8607,7 @@
   "c3f232dde5df8094": "Mostrar todos os projetos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Transformar em projeto",
+  "369efa3060356fc6": "Limpar o estado dos scripts…",
   "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "8f769eaef1b7d7e8": "Nunca",
@@ -9242,6 +9251,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "tarefa em segundo plano",
   "87d9fff2bd603dde": "Comando",
+  "4dc43b20d105a2d7": "Na fila",
   "014fa4b777e09303": "Aguardando",
   "d3287679a6193a80": "Executando",
   "2188eee8f81b0f51": "Abrir subagente",
@@ -9371,6 +9381,8 @@
     }
   ],
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
+  "e8d429770e168b94": "Parar o script em segundo plano",
+  "0be6b2546df12f66": "Parar",
   "9f7112bc45024f69": "Pede permissão",
   "d01a61c25f20ed3f": "Mostrar o script inteiro",
   "410ca2b79a82f31f": [
@@ -10701,6 +10713,12 @@
   "81b1680c7d256484": ["Adicionando um worktree de ", ["name"], "…"],
   "e89974d6fdbe5552": "Remover desta thread",
   "562eeedc0de805fe": "Nenhum outro repositório",
+  "d553ec2f1eab7fcc": ["Estado dos scripts · ", ["size"]],
+  "21a1c280094144b5": "Limpar o estado dos scripts",
+  "5d951bbad16901a1": "Fixadas",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Limpar o estado dos scripts",
+  "d28e35bba0d23a5f": "declaração",
   "261dc1d79b08bab9": ["Não foi possível encaminhar a porta ", ["port"]],
   "b59db11faa0ed7ac": "Não foi possível abrir a pré-visualização",
   "db2ab9179ba7afa9": "Não foi possível parar o servidor",
@@ -10805,6 +10823,18 @@
   "1879b8ed43369156": "Limite de uso atingido.",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
   "e294915783acc627": "Falha na chamada de ferramenta",
+  "cd0af7f2bb84fae5": "Na fila",
+  "642b740546ce4fc4": "Em execução",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Em execução · ", ["count"], " chamada"],
+        "other": ["Em execução · ", ["count"], " chamadas"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir a thread criada",
   "8fb2556815ae2a75": "Abrir a thread do subagente",
@@ -11117,6 +11147,10 @@
   "908cb49cd4195300": "Ela pode ter sido removida. O texto selecionado continua salvo na sua citação.",
   "93df0db4a795b0c2": "A citação não se refere a uma resposta do assistente",
   "8b12cec191057d09": "O texto selecionado continua salvo na sua citação.",
+  "056c43c2cb2c46c6": "Limpar o estado dos scripts desta conversa?",
+  "78ad7b9b879112c6": "Os próximos scripts desta conversa começam sem os valores, funções e pacotes que os anteriores salvaram.",
+  "80d607b7d1551dbf": "Estado dos scripts limpo",
+  "af45ec83ba959d2e": "Não foi possível limpar o estado dos scripts",
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "O contexto é compactado automaticamente quando necessário.",
   "599230b637e5b1a8": "Aguardando o servidor para poder enviar anexos de arquivo",
@@ -11171,6 +11205,7 @@
   "4a5b2fa42b4f00e5": "Branch e pull request",
   "aa3c0b142e86e0b7": "Alterações",
   "89b47ad6c14843e3": "Servidores",
+  "9491b58daea8d982": "Estado dos scripts",
   "bc3eb65b3b8e1dd9": "Linhagem",
   "ae019410a77801db": "Tarefas do agente",
   "8adb8d5bf0dd8021": "Carga da máquina",
@@ -17218,7 +17253,6 @@
   "4da9ab93c5161448": "Pausar gravação",
   "69ec1271f1d3fabd": "Reproduzir gravação",
   "ff2669e4562b9ec4": "Posição de reprodução da gravação",
-  "0be6b2546df12f66": "Parar",
   "7dbd7e8943e8931f": "Abrindo microfone…",
   "efa31f38b611e912": "Não foi possível reproduzir esta gravação. Tente gravar novamente.",
   "2dcba0f5e6947c5a": [
@@ -19498,6 +19532,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Logs rotacionados",
   "d2ec244eb75fd586": "Artefatos do navegador",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          ": o que os scripts salvaram em ",
+          ["count"],
+          " conversa. O de uma conversa arquivada é removido após 7 dias."
+        ],
+        "other": [
+          ["environment"],
+          ": o que os scripts salvaram em ",
+          ["count"],
+          " conversas. O de uma conversa arquivada é removido após 7 dias."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -20797,7 +20851,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Fixadas",
   "3c63a2b469ed60dc": [
     [
       "count",

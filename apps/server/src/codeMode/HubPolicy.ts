@@ -2,7 +2,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 
-import { oniError, type OniError } from "@onicode/contracts";
+import { type CodeModeDisposition, oniError, type OniError } from "@onicode/contracts";
+import { acpClientExecuteDisposition } from "@onicode/provider-acp/server/clientPolicy";
+import type { RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,12 +14,16 @@ import * as Path from "effect/Path";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ServerConfig from "../config.ts";
+import { permissionModeForClaudeRuntimePolicy } from "../orchestration-v2/Adapters/claudePermissionMode.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { codeModeRoots, codeModeThreadDirs } from "./codeModePaths.ts";
 import type { OpMeta } from "./CodeModeRegistry.ts";
-import { claudePathRuleMatches } from "./directCallDisposition.ts";
+import { claudePathRuleMatches, directCallDisposition } from "./directCallDisposition.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
 
 const READ_RULE_TOOLS: ReadonlySet<string> = new Set(["Read"]);
 /** Claude applies Edit rules to every file-editing tool, and a Read deny also blocks writes there. */
@@ -71,6 +77,55 @@ export class HubPolicy extends Context.Service<
   }
 >()("onicode/codeMode/HubPolicy") {}
 
+type GrantDispositions = Pick<RunCodeGrant, "source" | "dispositions">;
+
+/**
+ * The launch disposition of a call's manifest entry: the one for its op and, for `oni.fetch.*`,
+ * its origin, else the op's origin-less one. The agy guard path has no grant: every entry it ran
+ * was `allow`.
+ */
+export const launchDisposition = (
+  grant: GrantDispositions | undefined,
+  op: string,
+  origin: string | undefined,
+): "allow" | "ask" => {
+  if (grant === undefined) return "allow";
+  const entry =
+    grant.dispositions.find((candidate) => candidate.op === op && candidate.origin === origin) ??
+    grant.dispositions.find((candidate) => candidate.op === op && candidate.origin === undefined);
+  return entry?.disposition ?? "allow";
+};
+
+/**
+ * Whether a background call may run under the live mode (canon 43). A live `ask` is covered only
+ * when the entry already asked at launch and the grant still holds: a person's card always, an
+ * `auto` grant only while Claude is still in `auto`, a parity grant or none never.
+ */
+export const liveCallCovered = (input: {
+  readonly live: CodeModeDisposition;
+  readonly launch: "allow" | "ask";
+  readonly source: GrantDispositions["source"] | undefined;
+  readonly liveMode: string;
+}): boolean => {
+  if (input.live === "allow") return true;
+  if (input.live === "deny" || input.launch !== "ask") return false;
+  return input.source === "user_card" || (input.source === "auto" && input.liveMode === "auto");
+};
+
+const fetchOrigin = (op: OpMeta, args: unknown) => {
+  if (op.op !== FETCH_READ_OP && op.op !== FETCH_WRITE_OP) return undefined;
+  const url =
+    typeof args === "object" && args !== null ? (args as { url?: unknown }).url : undefined;
+  return typeof url === "string" && URL.canParse(url) ? new URL(url).origin : undefined;
+};
+
+const modeChanged = (op: string) =>
+  oniError(
+    "permission_denied",
+    `${op} is no longer allowed: the thread's mode or rules changed after this background script started.`,
+    { reason: "mode_changed", tool: op },
+  );
+
 const pathArgument = (args: unknown) =>
   typeof args === "object" && args !== null && typeof (args as { path?: unknown }).path === "string"
     ? (args as { path: string }).path
@@ -82,6 +137,8 @@ const make = Effect.gen(function* () {
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const rules = yield* Effect.serviceOption(ClaudeRuleCache.ClaudeRuleCache);
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
   const roots = codeModeRoots(config.stateDir);
   const home = NodeOS.homedir();
 
@@ -242,11 +299,57 @@ const make = Effect.gen(function* () {
     return real;
   });
 
+  /** A background exec has no turn: every call is judged against the thread as it is now. */
+  const checkLive = Effect.fnUntraced(function* (ctx: ExecContext, op: OpMeta, args: unknown) {
+    const thread = yield* projections
+      .getThread(ctx.threadId)
+      .pipe(
+        Effect.mapError(() =>
+          oniError("internal", "The thread could not be read.", { tool: op.op }),
+        ),
+      );
+    const policy = yield* runtimePolicy
+      .resolve({ thread, modelSelection: thread.modelSelection })
+      .pipe(Effect.mapError(() => modeChanged(op.op)));
+    const liveMode =
+      ctx.provider === "claude" ? permissionModeForClaudeRuntimePolicy(policy) : policy.runtimeMode;
+    const origin = fetchOrigin(op, args);
+    const live = directCallDisposition({
+      caller: "code",
+      provider: ctx.provider,
+      policy,
+      liveMode,
+      rules:
+        ctx.provider === "claude" && Option.isSome(rules) ? rules.value.get(ctx.threadId) : "none",
+      writesEnabled: true,
+      op,
+      origin,
+      ...(ctx.provider === "antigravity"
+        ? {
+            acpBase: acpClientExecuteDisposition({
+              runtimeMode: policy.runtimeMode,
+              cwd: policy.cwd ?? null,
+              approvalPolicy: policy.approvalPolicy,
+              sandboxPolicy: policy.sandboxPolicy,
+            }),
+          }
+        : {}),
+    });
+    const covered = liveCallCovered({
+      live,
+      launch: launchDisposition(ctx.grant, op.op, origin),
+      source: ctx.grant?.source,
+      liveMode,
+    });
+    if (!covered) return yield* modeChanged(op.op);
+  });
+
   const check = Effect.fn("HubPolicy.check")(function* (
     ctx: ExecContext,
     op: OpMeta,
     args: unknown,
   ) {
+    if (ctx.isBackground()) yield* checkLive(ctx, op, args);
     if (
       op.access === "write" &&
       ctx.policy.interactionMode === "plan" &&

@@ -12,6 +12,9 @@ import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as MediaOps from "./mediaOps.ts";
 import * as OniAttachmentOps from "./oniAttachmentOps.ts";
 import * as OniFsOps from "./oniFsOps.ts";
+import * as ExecOpRuns from "./ops/execOpRuns.ts";
+import * as FetchOpRuns from "./ops/fetchOpRuns.ts";
+import * as StateOpRuns from "./ops/stateOpRuns.ts";
 import { UpstreamMcpAdapter } from "./upstream/UpstreamMcpAdapter.ts";
 
 /** `upstream`: a tool of the user's own MCP server, resolved per thread from the pool's list. */
@@ -31,6 +34,10 @@ export interface OpSpec {
   readonly inputSchema: Schema.Top;
   /** Call-cap charge for the decoded arguments; default 1. */
   readonly callCost?: ((args: unknown) => number) | undefined;
+  /** Returns untrusted content: a success sets the exec's taint latch, and taints the script. */
+  readonly taintSource?: boolean | undefined;
+  /** Publishes where others read: a sink in a script that also reads a source asks. */
+  readonly publishSink?: boolean | undefined;
   readonly run: (ctx: ExecContext, args: unknown) => Effect.Effect<unknown, OniError>;
 }
 
@@ -124,6 +131,9 @@ export const layer = Layer.effect(
       OniFsOps.makeRuns,
       OniAttachmentOps.makeRuns,
       MediaOps.makeRuns,
+      ExecOpRuns.makeRuns,
+      FetchOpRuns.makeRuns,
+      StateOpRuns.makeRuns,
     ]),
   ),
 ).pipe(Layer.provide(BUILT_IN_HANDLERS), Layer.provide(BUILT_IN_DEPS));

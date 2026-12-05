@@ -72,7 +72,7 @@ for (const [network, prefix] of [
 const privateOrTailnetV6 = new NodeNet.BlockList();
 privateOrTailnetV6.addSubnet("fc00::", 7, "ipv6");
 
-const isGloballyRoutable = (address: string): boolean => {
+export const isGloballyRoutable = (address: string): boolean => {
   const family = NodeNet.isIP(address);
   if (family === 4) return !notGlobalV4.check(address, "ipv4");
   return (

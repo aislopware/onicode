@@ -16,8 +16,9 @@ import { McpSchema } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as McpClientInput from "../mcp/McpClientInput.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpSessionRegistryTest from "../mcp/McpSessionRegistry.testkit.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
-import type { ExecContext } from "./CodeModeContext.ts";
+import { cellReaders, type ExecContext, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
@@ -32,6 +33,7 @@ import {
 } from "./codeModeTestkit.ts";
 import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
 import * as CodeModeWorkers from "./CodeModeWorkers.ts";
+import { BACKGROUND_WALL_MS } from "./CodeModeWorkers.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 const HARD_END_AT = 10 * 60 * 60 * 1000;
@@ -58,7 +60,7 @@ const layerFor = (ops: ReadonlyArray<OpSpec>) => {
       Layer.provideMerge(interpreter),
       Layer.provideMerge(CodeModeVmRunner.layerInProcessWith(ops.map((op) => op.op))),
     ),
-    HubExecControl.layer,
+    HubExecControl.layer.pipe(Layer.provide(McpSessionRegistryTest.layer)),
   ).pipe(Layer.provideMerge(base));
 };
 
@@ -306,7 +308,12 @@ describe("CodeModeInterpreter", () => {
       const workers = yield* CodeModeWorkers.CodeModeWorkers;
       const ctx = testExecContext(`await oni.test.hang({}); return "never";`);
       const join = yield* control.launch(
-        { execId: ctx.execId, threadId: ctx.threadId, runId: ctx.runId },
+        {
+          execId: ctx.execId,
+          threadId: ctx.threadId,
+          runId: ctx.runId,
+          cells: makeCells({ background: false, capabilities: ctx.capabilities() }),
+        },
         workers.exec({ ctx, source: ctx.manifest.source, hardEndAt: HARD_END_AT }),
       );
       yield* Deferred.await(started);
@@ -414,6 +421,99 @@ describe("CodeModeInterpreter", () => {
         );
         assert.deepEqual(order, expected);
         assert.deepEqual(fired, [["second", 1700]]);
+      }).pipe(Effect.provide(layerFor(ops)));
+    }),
+  );
+
+  it.effect(
+    "canon 50 R5: a successful taint source sets the latch; a failed one or a plain read does not",
+    () => {
+      const ops = [
+        testOp("oni.test.issue", () => Effect.succeed("untrusted"), { taintSource: true }),
+        testOp("oni.test.missing", () => Effect.fail(oniError("not_found", "No such issue.")), {
+          taintSource: true,
+        }),
+        testOp("oni.test.plain", () => Effect.succeed("ours")),
+      ];
+      const run = (code: string) => {
+        const cells = makeCells({ background: false, capabilities: new Set() });
+        return exec(testExecContext(code, cellReaders(cells))).pipe(
+          Effect.map(() => cells.tainted.value),
+        );
+      };
+      return Effect.gen(function* () {
+        assert.isFalse(yield* run(`return await oni.test.plain({});`));
+        assert.isFalse(
+          yield* run(
+            `try { await oni.test.missing({}); } catch {} return await oni.test.plain({});`,
+          ),
+        );
+        assert.isTrue(yield* run(`await oni.test.issue({}); return 1;`));
+      }).pipe(Effect.provide(layerFor(ops)));
+    },
+  );
+
+  it.effect("inner calls run under the exec's live capabilities and its codeExec id", () => {
+    const seen: Array<{ readonly capabilities: Array<string>; readonly execId: unknown }> = [];
+    const cells = makeCells({ background: true, capabilities: new Set(["code-mode", "preview"]) });
+    const ops = [
+      testOp("oni.test.scope", () =>
+        Effect.gen(function* () {
+          const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+          if (scope._tag === "Some") {
+            seen.push({
+              capabilities: [...scope.value.capabilities],
+              execId: scope.value.codeExec?.execId,
+            });
+          }
+          // A newer credential narrowed the exec between its calls.
+          cells.capabilities.value = new Set(["code-mode"]);
+        }),
+      ),
+    ];
+    return Effect.gen(function* () {
+      const ctx = testExecContext(
+        `await oni.test.scope({}); await oni.test.scope({}); return 1;`,
+        cellReaders(cells),
+      );
+      yield* exec(ctx);
+      assert.deepEqual(seen, [
+        { capabilities: ["code-mode", "preview"], execId: ctx.execId },
+        { capabilities: ["code-mode"], execId: ctx.execId },
+      ]);
+    }).pipe(Effect.provide(layerFor(ops)));
+  });
+
+  it.effect("a background exec gets the 10,000-call cap and runs until its 6 h deadline", () =>
+    Effect.gen(function* () {
+      const started = yield* Queue.unbounded<ExecId>();
+      const ops = [
+        testOp("oni.test.echo", (_ctx, args) => Effect.succeed(args), { inputSchema: EchoInput }),
+        testOp("oni.test.wait", (ctx) =>
+          Queue.offer(started, ctx.execId).pipe(Effect.andThen(Effect.never)),
+        ),
+      ];
+      const background = (code: string) =>
+        testExecContext(
+          code,
+          cellReaders(makeCells({ background: true, capabilities: new Set(["code-mode"]) })),
+        );
+      yield* Effect.gen(function* () {
+        const many = yield* exec(
+          background(
+            `let n = 0; for (let i = 0; i < 1001; i++) { await oni.test.echo({ n: i }); n++; } return n;`,
+          ),
+        );
+        assert.strictEqual(many.value, 1001);
+        const long = yield* exec(
+          background(`return await oni.test.wait({});`),
+          BACKGROUND_WALL_MS,
+        ).pipe(Effect.exit, Effect.forkChild);
+        yield* Queue.take(started);
+        yield* TestClock.adjust("61 minutes");
+        assert.isUndefined(long.pollUnsafe());
+        yield* TestClock.adjust(BACKGROUND_WALL_MS - 61 * 60_000);
+        assert.strictEqual(failureOf(yield* Fiber.join(long)).reason, "exec_deadline");
       }).pipe(Effect.provide(layerFor(ops)));
     }),
   );

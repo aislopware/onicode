@@ -694,6 +694,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "oxc-parser": "0.161.0",
       "oxc-transform": "0.161.1",
       tsrs: "7.1.0-beta.tsrs7",
+      rolldown: "1.4.0",
     };
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
@@ -724,13 +725,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@oxc-parser/binding-darwin-arm64": "0.161.0",
         "@oxc-transform/binding-darwin-arm64": "0.161.1",
         "@tsrs/darwin-arm64": "7.1.0-beta.tsrs7",
+        "@rolldown/binding-darwin-arm64": "1.4.0",
       },
     );
 
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
         platform: "linux",
-        serverDependencies: { "@ff-labs/fff-node": "0.9.4", "node-pty": "1.1.0", effect: "4.0.0" },
+        serverDependencies: {
+          "@ff-labs/fff-node": "0.9.4",
+          "node-pty": "1.1.0",
+          effect: "4.0.0",
+          rolldown: "1.4.0",
+        },
         desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
         arch: "x64",
         fffNodeVersion: "0.9.4",
@@ -739,11 +746,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       {
         "@ff-labs/fff-node": "0.9.4",
         "node-pty": "1.1.0",
+        rolldown: "1.4.0",
         "@crowecawcaw/xa11y": "0.13.0",
         "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
         "@oxc-parser/binding-linux-x64-gnu": "0.161.0",
         "@oxc-transform/binding-linux-x64-gnu": "0.161.1",
         "@tsrs/linux-x64-gnu": "7.1.0-beta.tsrs7",
+        "@rolldown/binding-linux-x64-gnu": "1.4.0",
       },
     );
 
@@ -760,6 +769,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@oxc-parser/binding-win32-x64-msvc": "0.161.0",
         "@oxc-transform/binding-win32-x64-msvc": "0.161.1",
         "@tsrs/win32-x64": "7.1.0-beta.tsrs7",
+        "@rolldown/binding-win32-x64-msvc": "1.4.0",
       },
     );
   });

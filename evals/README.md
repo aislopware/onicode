@@ -11,6 +11,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.                    |
 | [voice-cleanup](voice-cleanup/)           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                  |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `oni-workflows` skill alone.                      |
+| [code-mode-state](code-mode-state/)       | Whether saved script state lets agents skip repeating run 1's reads and writes, against a fresh-only arm. |
 
 ## Run an eval
 

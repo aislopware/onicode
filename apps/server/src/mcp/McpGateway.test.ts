@@ -20,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -228,6 +229,7 @@ const registry = Layer.succeed(
   McpSessionRegistry.McpSessionRegistry,
   McpSessionRegistry.McpSessionRegistry.of({
     issue: () => Effect.die("unused"),
+    issued: Stream.empty,
     resolve: (token) => Effect.succeed(sessions.get(token)),
     touch: () => Effect.void,
     revokeProviderSession: () => Effect.void,

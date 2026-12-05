@@ -3605,6 +3605,14 @@
   "6002aad08203a189": "Lit",
   "9abcf28cde896569": "Modifie",
   "348932aa7cbb0216": "Planifie",
+  "1629e29d244649dd": "Valeurs enregistrées",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "657f2f28c5b9b9ae": "Fonctions enregistrées",
+  "198717d445e6cbf1": "Paquets npm",
+  "c809d64f6ec58833": "Contenu non fiable",
+  "3a7db4b8920a8a11": ["Lit ", ["sources"], ", puis publie avec ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Arrière-plan",
+  "0976c71cb6c8778d": "Continue jusqu’à 6 heures après ce tour.",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
   "bf542c83b78ca890": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. Onicode ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
@@ -8027,6 +8035,7 @@
   "d06b4f34bb41ab30": "Copier le lien de la PR ou le fil",
   "37217296b2d03faf": "Déplacer vers un projet…",
   "338147cdb95ab166": "Continuer sur une autre machine",
+  "369efa3060356fc6": "Effacer l’état des scripts…",
   "4e5476e3ca5fb3ab": ["Nouveau fil · ", ["environment"]],
   "f101ed3586e8039c": "Fermer la palette de commandes",
   "fc080539514cc277": "Rechercher des commandes, des projets et des fils",
@@ -10989,6 +10998,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Arrêter",
+  "e8d429770e168b94": "Arrêter le script en arrière-plan",
   "43c5fbd02c6f330a": "Afficher moins",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "9291d0f6e8eeb956": "Photothèque",
@@ -11644,6 +11655,7 @@
   "56a4f42d7088ad75": "Surveillance",
   "51501c6c2d5a471e": "Tâche en arrière-plan",
   "a3a757da09429992": "Travail en arrière-plan",
+  "5fd3e9d8430ef53c": "En file d’attente",
   "f23bdd9e60895d3b": ["Ouvrir le sous-agent ", ["label"]],
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "ea582287833b8fde": "Mettre en file d’attente",
@@ -12107,6 +12119,10 @@
   "10521545b6e92148": "Le projet sélectionné n’est pas disponible. Reconnectez-vous et réessayez.",
   "d34728de093178e2": "Le serveur n’a pas indiqué si ce projet est à la racine du dépôt, ce worktree ne peut donc pas être réutilisé en toute sécurité. Mettez à jour le serveur ou choisissez une autre branche.",
   "19884bc2089327b0": "Ce projet est un sous-répertoire du dépôt. Choisissez une autre branche ou ajoutez la racine du dépôt comme projet pour réutiliser ce worktree.",
+  "056c43c2cb2c46c6": "Effacer l’état des scripts de ce fil ?",
+  "78ad7b9b879112c6": "Les scripts suivants de ce fil démarrent sans les valeurs, fonctions et paquets que les précédents ont enregistrés.",
+  "6dc0b766fcf1afbd": "Effacer",
+  "af45ec83ba959d2e": "Impossible d’effacer l’état des scripts",
   "f79e35cb72c72980": "Mettre en file d’attente",
   "106be1e8dc6f2be8": "Réorienter",
   "c09ec4b564598a2f": "Redémarrer",
@@ -12326,6 +12342,18 @@
   "ab6c733017464571": "Ouvre la connexion. Appuyez longuement pour copier.",
   "27846e85774afe71": "Touchez deux fois pour masquer tous les détails. Appuyez longuement pour copier.",
   "cb17ac36a6e97019": "Touchez deux fois pour afficher tous les détails. Appuyez longuement pour copier.",
+  "cd0af7f2bb84fae5": "En file d’attente",
+  "642b740546ce4fc4": "En cours",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En cours · ", ["count"], " appel"],
+        "other": ["En cours · ", ["count"], " appels"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

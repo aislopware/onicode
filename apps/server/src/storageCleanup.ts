@@ -41,6 +41,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
 import { codeModeRoots, codeModeThreadSegment } from "./codeMode/codeModePaths.ts";
+import {
+  archivedThreadsWithState,
+  cleanupThreadState,
+  codeModeStateUsage,
+  sweepOrphanBlobs,
+} from "./codeMode/CodeModeStateStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -106,6 +112,8 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+// An archived thread keeps its script state this long, so unarchiving soon after loses nothing.
+const ARCHIVED_SCRIPT_STATE_DAYS = 7;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -343,6 +351,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const orphanSizes = new Map<string, number | null>();
+  const stateContext = yield* Effect.context<
+    SqlClient.SqlClient | FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
+  >();
 
   const isWindows = yield* HostProcess.isWindows;
   const pathKey = (target: string) => {
@@ -2232,6 +2243,17 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
+  const sweepScriptState = Effect.fn("StorageCleanup.sweepScriptState")(function* (now: number) {
+    const archivedBefore = DateTime.formatIso(
+      DateTime.makeUnsafe(now - ARCHIVED_SCRIPT_STATE_DAYS * DAY_MS),
+    );
+    for (const threadId of yield* archivedThreadsWithState(archivedBefore)) {
+      yield* cleanupThreadState(threadId);
+    }
+    yield* sweepOrphanBlobs();
+    return yield* codeModeStateUsage();
+  });
+
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
   ) {
@@ -2343,6 +2365,13 @@ const make = Effect.gen(function* () {
         Effect.logWarning("code mode file cleanup failed", { error }).pipe(Effect.as(undefined)),
       ),
     );
+    const codeModeState = yield* sweepScriptState(now).pipe(
+      Effect.provide(stateContext),
+      Effect.map((usage) => ({ codeModeState: usage })),
+      Effect.catch((error) =>
+        Effect.logWarning("script state cleanup failed", { error }).pipe(Effect.as({})),
+      ),
+    );
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed = codeModeSpills?.bytes ?? 0;
     for (const entry of entries) {
@@ -2366,6 +2395,7 @@ const make = Effect.gen(function* () {
       bytesFreed,
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
       ...(codeModeSpills === undefined ? {} : { codeModeSpills }),
+      ...codeModeState,
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
     return latestReport;

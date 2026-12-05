@@ -75,6 +75,7 @@ import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as CodeModeDirs from "../codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
 import { codeModeThreadDirs } from "../codeMode/codeModePaths.ts";
+import { makeCells } from "../codeMode/CodeModeContext.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -723,6 +724,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             execId: ExecId.make(`exec:${lifecycle}`),
             threadId,
             runId: RunId.make(`run:${lifecycle}`),
+            cells: makeCells({ background: false, capabilities: new Set() }),
           },
           Effect.never,
         );

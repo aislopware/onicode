@@ -39,18 +39,29 @@ export const OniErrorReason = Schema.Literals([
   "denied_by_rule",
   "push_target_unresolved",
   "push_hooks_unapproved",
+  "mode_changed",
+  "fetch_blocked_address",
+  "fetch_scheme",
+  "fetch_own_server",
   // invalid_arguments
   "compile_error",
   "type_error",
   "manifest_rejected",
   "decode_failed",
   "binary_file",
+  "package_needs_node",
+  "package_too_large",
+  "dynamic_import",
   // not_found
   "spill_purged",
+  "exec_not_found",
+  "state_evicted",
+  "not_recorded",
   // conflict
   "retry_in_flight",
   "edit_mismatch",
   "state_changed",
+  "scheduled_exec_running",
   // unavailable
   "exec_deadline",
   "stopped",
@@ -65,6 +76,7 @@ export const OniErrorReason = Schema.Literals([
   "upstream_timeout",
   "upstream_unreachable",
   "background_full",
+  "package_unavailable",
   // result_too_large
   "spilled",
   "image_too_large",
@@ -140,18 +152,71 @@ export const CodeModeManifestEntry = Schema.Struct({
 });
 export type CodeModeManifestEntry = typeof CodeModeManifestEntry.Type;
 
+export const CodeModeCardDeclaration = Schema.Struct({ name: Schema.String, execId: ExecId });
+export type CodeModeCardDeclaration = typeof CodeModeCardDeclaration.Type;
+
+export const CodeModePackage = Schema.Struct({
+  name: Schema.String,
+  version: Schema.String,
+  integrity: Schema.String,
+});
+export type CodeModePackage = typeof CodeModePackage.Type;
+
 export const CodeModeCard = Schema.Struct({
   script: Schema.String,
   manifest: Schema.Array(CodeModeManifestEntry),
   manifestTruncated: Schema.optional(Schema.Boolean),
+  /** Runs past this turn; the prompt says so for older clients. */
+  background: Schema.optional(Schema.Literal(true)),
+  /** Saved values and declarations the script reads from earlier execs. */
+  hydrated: Schema.optional(
+    Schema.Struct({
+      from: Schema.optional(ExecId),
+      names: Schema.Array(Schema.String),
+      declarations: Schema.Array(CodeModeCardDeclaration),
+    }),
+  ),
+  packages: Schema.optional(Schema.Array(CodeModePackage)),
+  /** Set when the script reads untrusted content and then publishes. */
+  taint: Schema.optional(
+    Schema.Struct({ sources: Schema.Array(Schema.String), sinks: Schema.Array(Schema.String) }),
+  ),
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
+
+/** What a thread's scripts saved, for Thread details. */
+export const ThreadScriptState = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      type: Schema.String,
+      size: NonNegativeInt,
+      exec: ExecId,
+      pinned: Schema.Boolean,
+    }),
+  ),
+  declarations: Schema.Array(Schema.Struct({ name: Schema.String, exec: ExecId })),
+  packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
+  totalBytes: NonNegativeInt,
+});
+export type ThreadScriptState = typeof ThreadScriptState.Type;
+
+export class ThreadScriptStateError extends Schema.TaggedError<ThreadScriptStateError>()(
+  "ThreadScriptStateError",
+  { message: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
+) {}
 
 export const RUN_CODE_TOOL_NAME = "run_code";
 
 /** Flat, so Gemini accepts the schema. */
 export const RunCodeInput = Schema.Struct({
   code: Schema.String,
+  /** Returns at once; the result wakes the thread when the script ends. */
+  background: Schema.optional(Schema.Boolean),
+  /** Restores saved values as that exec committed them. */
+  from: Schema.optional(ExecId),
+  /** Starts with no saved values or declarations. */
+  fresh: Schema.optional(Schema.Boolean),
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
 
@@ -188,6 +253,15 @@ export const RunCodeSpill = Schema.Struct({
 });
 export type RunCodeSpill = typeof RunCodeSpill.Type;
 
+export const RunCodeState = Schema.Struct({
+  hydrated: Schema.Record(Schema.String, ExecId),
+  saved: Schema.Array(Schema.String),
+  notPersisted: Schema.Record(Schema.String, Schema.String),
+  conflicts: Schema.optional(Schema.Array(Schema.String)),
+  failedAt: Schema.optional(Schema.Struct({ line: NonNegativeInt, col: NonNegativeInt })),
+});
+export type RunCodeState = typeof RunCodeState.Type;
+
 export const RunCodeEnvelope = Schema.Struct({
   ok: Schema.Boolean,
   execId: ExecId,
@@ -196,5 +270,34 @@ export const RunCodeEnvelope = Schema.Struct({
   images: Schema.optional(Schema.Array(RunCodeImage)),
   journal: Schema.optional(ExecJournal),
   spilled: Schema.optional(RunCodeSpill),
+  /** A foreground script that ran into its deadline and kept running in the background. */
+  detached: Schema.optional(Schema.Literal(true)),
+  /** Set for a background launch. */
+  status: Schema.optional(Schema.Literals(["running", "queued"])),
+  state: Schema.optional(RunCodeState),
+  packages: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
+  ),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
+
+export const ExecStatusKind = Schema.Literals([
+  "queued",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type ExecStatusKind = typeof ExecStatusKind.Type;
+
+/** What `oni.exec.status` and `oni.exec.wait` return. */
+export const ExecStatus = Schema.Struct({
+  execId: ExecId,
+  status: ExecStatusKind,
+  callCount: NonNegativeInt,
+  startedAt: NonNegativeInt,
+  endedAt: Schema.optional(NonNegativeInt),
+  result: Schema.optional(RunCodeEnvelope),
+});
+export type ExecStatus = typeof ExecStatus.Type;
