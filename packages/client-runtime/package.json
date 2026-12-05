@@ -391,6 +391,10 @@
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
     },
+    "./state/scriptState": {
+      "types": "./src/state/scriptState.ts",
+      "default": "./src/state/scriptState.ts"
+    },
     "./state/tailnet": {
       "types": "./src/state/tailnet.ts",
       "default": "./src/state/tailnet.ts"

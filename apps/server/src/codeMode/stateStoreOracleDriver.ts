@@ -195,8 +195,7 @@ const runHistory = Effect.fn("stateStoreOracle.runHistory")(
     }
     return { steps, blobs };
   },
-  Effect.provide(storeLayer),
-  Effect.provide(TestClock.layer()),
+  Effect.provide(storeLayer.pipe(Layer.provideMerge(TestClock.layer()))),
   Effect.scoped,
 );
 

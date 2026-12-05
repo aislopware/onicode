@@ -179,6 +179,28 @@ export const CodeModeCard = Schema.Struct({
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
 
+/** What a thread's scripts saved, for Thread details. */
+export const ThreadScriptState = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      type: Schema.String,
+      size: NonNegativeInt,
+      exec: ExecId,
+      pinned: Schema.Boolean,
+    }),
+  ),
+  declarations: Schema.Array(Schema.Struct({ name: Schema.String, exec: ExecId })),
+  packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
+  totalBytes: NonNegativeInt,
+});
+export type ThreadScriptState = typeof ThreadScriptState.Type;
+
+export class ThreadScriptStateError extends Schema.TaggedError<ThreadScriptStateError>()(
+  "ThreadScriptStateError",
+  { message: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
+) {}
+
 export const RUN_CODE_TOOL_NAME = "run_code";
 
 /** Flat, so Gemini accepts the schema. */

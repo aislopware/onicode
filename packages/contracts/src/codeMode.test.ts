@@ -1,8 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import { CodeModeCard, CodeModeManifestEntry, ExecStatus, RunCodeEnvelope } from "./codeMode.ts";
 import { OrchestrationV2TurnItem } from "./orchestrationV2.ts";
+import { StorageCleanupReport } from "./settings.ts";
 
 /** The card as a 3.0 client decodes it. */
 const CodeModeCardV30 = Schema.Struct({
@@ -16,6 +18,11 @@ const decodeCard = Schema.decodeUnknownSync(CodeModeCard);
 const decodeTurnItem = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2TurnItem));
 const decodeEnvelope = Schema.decodeUnknownSync(RunCodeEnvelope);
 const decodeStatus = Schema.decodeUnknownSync(ExecStatus);
+/** The storage report as a client from before script state decodes it. */
+const decodeOldReport = Schema.decodeUnknownSync(
+  StorageCleanupReport.mapFields(Struct.omit(["codeModeState", "codeModeSpills"])),
+);
+const decodeReport = Schema.decodeUnknownSync(StorageCleanupReport);
 
 const card = {
   script: "return 1;",
@@ -46,6 +53,25 @@ describe("code mode wire", () => {
     assert.deepEqual(decodeCard({ script: "return 1;", manifest: [] }), {
       script: "return 1;",
       manifest: [],
+    });
+  });
+
+  it("an older client decodes a storage report that counts script state", () => {
+    const report = {
+      trigger: "automatic",
+      startedAt: "2026-12-06T00:00:00.000Z",
+      finishedAt: "2026-12-06T00:00:01.000Z",
+      entries: [],
+      counts: { removed: 0, kept: 0, failed: 0 },
+      omittedCount: 0,
+      bytesFreed: 0,
+      codeModeState: { bytes: 4096, threads: 2, blobs: 3 },
+    };
+    assert.strictEqual(decodeOldReport(report).trigger, "automatic");
+    assert.deepEqual(decodeReport(report).codeModeState, {
+      bytes: 4096,
+      threads: 2,
+      blobs: 3,
     });
   });
 
