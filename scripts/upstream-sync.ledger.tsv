@@ -6894,3 +6894,4 @@ dd0bf5244c	take	adapted: preserved withoutReferences in liveThoughtLine, added s
 8532924644	take	adapted: ONICODE_ACP_MCP_* & stdioServers preserved in provider-acp, layerApiCors in http.ts, computer/browser MCP servers + dropThreadAttachment revokeCredential in ProviderSessionManager.ts, ONICODE_CLAUDE_MCP_SERVER + announcedMcpSignIns dedup in ClaudeAdapterV2.ts, getLiveThreadRecords in McpSignIn.ts, Onicode branding & GT re-hash 20cce8c8c233870a across 11 web locales
 d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in Onicode
 11ca700528	skip	All 13 files are under apps/marketing/, which does not exist in Onicode
+2181403607	take	adapted: preserved Command Code CLI binary description and 0b2d3252aa29b5ad across all 11 web locales while removing retired Grok CLI 402ea76cc48ce536
