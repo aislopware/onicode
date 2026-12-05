@@ -6848,3 +6848,4 @@ d795bc1a48	take	omit removed adoptPrivateObjects; gate background refreshRemoteH
 ba7703727a	take	clean take; regenerated and populated 11 web locales for cd4d7b3556bc9fdf
 128f7ff596	take	preserve ~/icons import; clean removal of 7bae8ad099c8ab34 across 11 web locales
 f00e76751c	take	applied to relocated apps/server/src/service/bootService.{ts,test.ts} keeping ONICODE_INSTALL_BIN_DIR
+45474e80f0	take	add required width: 280 to resolveThreadDetailsCardLayout call in new chatCanvasLayout.test.ts case
