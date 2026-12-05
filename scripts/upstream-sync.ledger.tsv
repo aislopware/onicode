@@ -6828,3 +6828,4 @@ cb844842fb	take	fix(server): oni_thread_list titleContains finds accented titles
 c20f77934f	take	fix(web): keep vowel signs and accents in dropped thread attachment names (#49090)
 c4681866fb	take	fix(mobile): keep per-block counts correct for Git file type changes (#49080)
 232530d303	take	Add launch named /compact case in Onicode tuple order in ThreadTitleRegenerationService.test.ts
+276d1ee5fa	skip	Onicode derives apps/mobile/app.config.ts version from serverPackageJson.version rather than T3CODE_MOBILE_VERSION
