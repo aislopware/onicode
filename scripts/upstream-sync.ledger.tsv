@@ -6965,3 +6965,4 @@ c58ce1b30f	take	Remapped apps/server/src/cloud/pinnedRuntime.{ts,test.ts} to app
 b030642511	skip	apps/mobile-nitro/ not present in Onicode
 8e622fca1a	take	Adapted tracked-folder & discovered-repo guard to Onicode's SharedCheckoutGuard service (no ws.ts change needed; GitWorkflowService already invokes checkoutGuard.assertIdle), added readRegularFile inside WorkspaceFolders readWithin/readCodeWorkspaceFolders while keeping reachesShare + ONICODE_PROJECT_FILE_NAME/parseOniProjectFile.
 511a1e264b	take	Clean port of blockquote depth check for closing code fences.
+25281fba6b	take	Remapped apps/server/src/cloud/bootService.{ts,test.ts} to apps/server/src/service/bootService.{ts,test.ts} (span service.boot_service.projectRoot), omitted absent ConnectReachability.{ts,test.ts}, preserved Onicode cliproxyApi Claude usage, OrchestratorMcpService cancelQueued/oni_* tools, and both Onicode+upstream tests in UsageService and instanceEnvironment.
