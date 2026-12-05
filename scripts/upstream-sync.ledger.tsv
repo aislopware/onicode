@@ -6925,3 +6925,4 @@ fc49d97b2b	take	adapted: preserved #486 tokens (var(--contrast-border-2) on glas
 72ecde1849	take	fix(server): pull a configured upstream whose tracking ref is missing (#49250)
 c77c2ea234	skip	Onicode has no web-app mode startup browser auto-open (maybeOpenBrowser, resolveStartupBrowserTarget, announceStartupPairingUrl, ExternalLauncher.launchBrowser are all absent)
 8d8a742e6d	take	adapted: preserved refs/onicode/test/... checkpoint ref prefix in CheckpointDiffQuery.test.ts
+5b639a69fc	take	adapted: preserved displayedPlanMarkdown while splitting lineCount on /\r\n?|\n/ in ProposedPlanCard.tsx

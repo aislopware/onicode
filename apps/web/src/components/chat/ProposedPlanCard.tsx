@@ -98,7 +98,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   });
   const displayedPlan = displayedPlanMarkdown(planMarkdown);
   const title = displayedPlan.title ?? gt`Proposed plan`;
-  const lineCount = planMarkdown.split("\n").length;
+  const lineCount = planMarkdown.split(/\r\n?|\n/).length;
   const canCollapse = planMarkdown.length > 900 || lineCount > 20;
   const collapsedPreview = canCollapse
     ? buildCollapsedProposedPlanPreviewMarkdown(displayedPlan, { maxLines: 10 }, messages)
