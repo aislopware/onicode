@@ -109,7 +109,8 @@ export function makeTestAdapter(input: {
   /** Like ACP: opening resumes the initial native id, and forcing a new thread restarts the runtime. */
   readonly runtimeStarts?: Ref.Ref<ReadonlyArray<string>>;
   // ACP cannot truncate, so its rollback answers with a fresh, empty native session.
-  readonly rollback?: "truncates" | "replaces_native_thread";
+  // Claude answers a rewind to the start of a thread with a new provider thread on an empty session.
+  readonly rollback?: "truncates" | "replaces_native_thread" | "replaces_provider_thread";
   readonly holdRollback?: {
     readonly held: Deferred.Deferred<void>;
     readonly release: Deferred.Deferred<void>;
@@ -545,6 +546,13 @@ export function makeTestAdapter(input: {
                         ? providerThread
                         : {
                             ...providerThread,
+                            ...(input.rollback === "replaces_provider_thread"
+                              ? {
+                                  id: ProviderThreadId.make(`${providerThread.id}:after-rollback`),
+                                  firstRunOrdinal: null,
+                                  lastRunOrdinal: null,
+                                }
+                              : {}),
                             nativeThreadRef: {
                               ...providerThread.nativeThreadRef,
                               nativeId: `${providerThread.nativeThreadRef.nativeId}:after-rollback`,
