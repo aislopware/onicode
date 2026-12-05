@@ -10,6 +10,7 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
+  cancel: () => void;
   flush: () => void;
 }
 
@@ -55,17 +56,22 @@ export function createDeferredStorage<TValue>(
     { wait: debounceMs },
   );
 
+  const cancel = () => {
+    debouncedSetItem.cancel();
+    // cancel() leaves the captured value in Pacer's lastArgs.
+    debouncedSetItem.reset();
+  };
+
   return {
     getItem: (name) => resolvedStorage.getItem(name),
     setItem: (name, value) => {
       debouncedSetItem.maybeExecute(name, value);
     },
     removeItem: (name) => {
-      debouncedSetItem.cancel();
-      // cancel() leaves the captured value in Pacer's lastArgs.
-      debouncedSetItem.reset();
+      cancel();
       resolvedStorage.removeItem(name);
     },
+    cancel,
     flush: () => {
       debouncedSetItem.flush();
     },

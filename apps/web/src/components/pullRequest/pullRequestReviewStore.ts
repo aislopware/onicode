@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { persist, type StorageValue } from "zustand/middleware";
 
+import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { createDeferredStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
@@ -156,6 +157,15 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
     },
   ),
 );
+
+const storageKey = usePullRequestReviewStore.persist?.getOptions().name;
+if (typeof window !== "undefined" && storageKey) {
+  const unsubscribe = subscribeLocalStorageKey(storageKey, () => {
+    reviewDraftStorage.cancel();
+    void usePullRequestReviewStore.persist?.rehydrate();
+  });
+  import.meta.hot?.dispose(unsubscribe);
+}
 
 export function usePendingReviewComments(
   reference: PullRequestRef,
