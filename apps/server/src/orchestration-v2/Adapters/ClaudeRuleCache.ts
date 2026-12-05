@@ -39,8 +39,8 @@ const make = Effect.sync(() => {
       entries.set(threadId, entry);
       return entry;
     }),
-    clear: Effect.fn("ClaudeRuleCache.clear")(function* (threadId: ThreadId) {
-      entries.delete(threadId);
+    clear: Effect.fn("ClaudeRuleCache.clear")(function (threadId: ThreadId) {
+      return Effect.sync(() => void entries.delete(threadId));
     }),
   });
 });
