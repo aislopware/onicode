@@ -1,5 +1,6 @@
 import type { CodeModeDisposition } from "@onicode/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
+import { claudeMcpToolPrefix } from "@onicode/shared/mcpApp";
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import type { OpSpec } from "./CodeModeRegistry.ts";
@@ -90,7 +91,7 @@ const ruleMatchesOp = (rule: ClaudeRule, op: DispositionOp, behavior: "deny" | "
   return behavior === "ask" || !ruleHasSpecifier(rule.rule);
 };
 
-const isReadOnlySandbox = (sandboxPolicy: unknown) =>
+export const isReadOnlySandbox = (sandboxPolicy: unknown) =>
   typeof sandboxPolicy === "object" &&
   sandboxPolicy !== null &&
   (sandboxPolicy as { readonly type?: unknown }).type === "readOnly";
@@ -213,6 +214,28 @@ export const claudeHookMayDefer = (input: {
     (rule) => rule.behavior === "allow" && claudeRuleMatches(rule, RUN_CODE_RULE_NAME),
   );
   return !innerAsk && !allowsRunCode;
+};
+
+/**
+ * Canon 45: the thread's server allows as the user's own `mcp__<s>__*` allow rules. On agy they are
+ * the whole list; on Claude they join the CLI's rules, except under `managedOnly`, where only
+ * managed rules hold, and except when the rules could not be read.
+ */
+export const withServerAllows = (input: {
+  readonly provider: CodeModeProvider;
+  readonly rules: ClaudeRules | "unreadable" | "none";
+  readonly servers: ReadonlyArray<string>;
+  readonly managedOnly?: boolean | undefined;
+}): ClaudeRules | "unreadable" | "none" => {
+  const allows = input.servers.map((server): ClaudeRule => ({
+    behavior: "allow",
+    rule: `${claudeMcpToolPrefix(server)}*`,
+  }));
+  if (input.provider === "antigravity") return allows.length === 0 ? "none" : allows;
+  if (input.rules === "unreadable" || input.managedOnly === true || allows.length === 0) {
+    return input.rules;
+  }
+  return [...(input.rules === "none" ? [] : input.rules), ...allows];
 };
 
 export const scriptDisposition = (

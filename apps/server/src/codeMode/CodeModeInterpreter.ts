@@ -31,7 +31,7 @@ import { STATE_CALL_RESULT_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import { CodecValue } from "./ValueCodec.ts";
 import * as HubPolicy from "./HubPolicy.ts";
-import { parseUpstreamOp } from "./upstream/UpstreamMcpAdapter.ts";
+import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
 const CALL_CAP = 1_000;
 /** Background scripts poll, so they get a larger cap; a detached exec moves to it at the detach. */

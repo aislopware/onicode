@@ -455,6 +455,7 @@ describe("AntigravityAdapterV2 run_code", () => {
       mcpSessions: sessions,
       codeModeBoundary: {
         card: boundary.card,
+        allowServers: boundary.allowServers,
         decide: (input) =>
           boundary
             .decide(input)

@@ -34,7 +34,6 @@ import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.t
 import {
   CODE_MODE_WRITES_ENABLED,
   CodeModeBoundary,
-  expandManifest,
   expansionDigest,
   scriptPushHooks,
   type PreparedRun,
@@ -61,6 +60,8 @@ import {
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CodeModeStateStore, type CommitResult } from "./CodeModeStateStore.ts";
 import { preparedAnalysis, stateTypings, THREAD_MODULE } from "./CodeModeStateTransform.ts";
+import { UpstreamMcpTypings } from "./upstream/UpstreamMcpTypings.ts";
+import { isUpstreamName } from "./upstream/upstreamOps.ts";
 import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
 import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
@@ -176,6 +177,7 @@ const make = Effect.gen(function* () {
   const media = yield* CodeModeMedia.CodeModeMedia;
   const store = yield* CodeModeStateStore;
   const npm = yield* NpmModuleResolver;
+  const upstreamTypings = yield* Effect.serviceOption(UpstreamMcpTypings);
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
@@ -273,6 +275,7 @@ const make = Effect.gen(function* () {
       policy: entry.policy,
       liveMode,
       rules: entry.provider === "claude" ? rules.get(threadId) : "none",
+      managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
       writesEnabled: CODE_MODE_WRITES_ENABLED,
       fullAccess: entry.policy.runtimeMode === "full-access",
     });
@@ -399,15 +402,23 @@ const make = Effect.gen(function* () {
     grant: RunCodeGrant,
     prepared: PreparedRun,
   ) {
-    const manifest = yield* analyser.analyse(input.code, preparedAnalysis(prepared.built));
-    const ops = yield* expandManifest(manifest, entry.ctx.threadId);
-    if (expansionDigest(ops) !== grant.manifestDigest) {
+    const analysed = yield* analyser.analyse(input.code, preparedAnalysis(prepared.built));
+    const expanded = yield* boundary.expand(entry.ctx.threadId, analysed);
+    if (expansionDigest(expanded.ops) !== grant.manifestDigest) {
+      // The grant matched the code and analysis is deterministic: only a tool list can have moved.
+      if (analysed.wild.some(isUpstreamName)) {
+        return yield* oniError(
+          "conflict",
+          "An MCP server's tools changed after the script was approved. Run it again.",
+          { reason: "state_changed", tool: "run_code" },
+        );
+      }
       return yield* oniError("internal", "The script no longer matches what was approved.", {
         reason: "manifest_mismatch",
         tool: "run_code",
       });
     }
-    return { manifest, ops };
+    return expanded;
   });
 
   /** §5: the reply for an exec's exit, with the images it attached and, after a stop, its journal. */
@@ -488,12 +499,18 @@ const make = Effect.gen(function* () {
       code: built.check,
       wrapped: true,
       sourceMap: built.checkLineMap,
-      extraDts: stateTypings({
-        hydratedNames: hydration.values.map((value) => value.name),
-        declarationNames: hydration.declarations.map((declaration) => declaration.name),
-        dtsFiles: loaded?.dtsFiles,
-        untyped: loaded?.untyped,
-      }),
+      extraDts: [
+        ...stateTypings({
+          hydratedNames: hydration.values.map((value) => value.name),
+          declarationNames: hydration.declarations.map((declaration) => declaration.name),
+          dtsFiles: loaded?.dtsFiles,
+          untyped: loaded?.untyped,
+        }),
+        // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
+        ...(Option.isSome(upstreamTypings)
+          ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
+          : []),
+      ],
     });
     if (grant !== undefined) yield* grants.consume(key);
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.

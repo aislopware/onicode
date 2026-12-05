@@ -56,7 +56,7 @@ const withFs = <A, E>(
     );
     return yield* Effect.gen(function* () {
       yield* ClaudeRuleCache.ClaudeRuleCache.use((cache) =>
-        cache.refresh(testThreadId, Effect.succeed(rules)),
+        cache.refresh(testThreadId, Effect.succeed({ rules: rules })),
       );
       const fs = yield* OniFs.OniFs;
       const config = yield* ServerConfig.ServerConfig;

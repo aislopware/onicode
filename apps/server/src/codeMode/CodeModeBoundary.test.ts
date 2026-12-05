@@ -2,7 +2,9 @@ import { assert, describe, it } from "@effect/vitest";
 import { type CodeModeManifestEntry, ExecId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { McpClientError, McpSchema } from "effect/ai";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import { runCodeInputDigest } from "./codeModeHash.ts";
 import { CodeModeStateStore } from "./CodeModeStateStore.ts";
@@ -10,9 +12,14 @@ import {
   emptyHydration,
   noPushHooksLayer,
   testBoundaryLayer,
+  testStateLayer,
   testThreadId,
 } from "./codeModeTestkit.ts";
+import type { ClaudeRules } from "./directCallDisposition.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
+import * as CodeModeServerAllows from "./upstream/CodeModeServerAllows.ts";
+import { UpstreamMcpPool } from "./upstream/UpstreamMcpPool.ts";
+import type { UpstreamListing } from "./upstream/UpstreamMcpTypings.ts";
 
 const policy = {
   runtimeMode: "full-access",
@@ -412,5 +419,320 @@ describe("CodeModeBoundary", () => {
       assert.include(shown.prompt, "- oni.test.op000 (write, ask)");
       assert.include(shown.prompt, "- and 5 more\n\nreturn 1;");
     }),
+  );
+});
+
+const tool = (name: string, annotations?: McpSchema.Tool["annotations"]) =>
+  new McpSchema.Tool({
+    name,
+    inputSchema: { type: "object" },
+    ...(annotations === undefined ? {} : { annotations }),
+  });
+
+const READ = { readOnlyHint: true } as const;
+
+interface FakeServer {
+  readonly tools: ReadonlyArray<McpSchema.Tool>;
+  readonly fail?: McpClientError.McpClientErrorReason;
+}
+
+/**
+ * The pool as the boundary sees it: `cached` lists are what the last listing gave; `servers` is
+ * what a listing returns now. `seen` records each listing the boundary asked for.
+ */
+const fakePool = (
+  servers: Readonly<Record<string, FakeServer>>,
+  cached: Readonly<Record<string, ReadonlyArray<McpSchema.Tool>>> = {},
+) => {
+  const listings = new Map<string, UpstreamListing>(
+    Object.entries(cached).map(([server, tools]) => [server, { tools, resources: false }]),
+  );
+  const seen: Array<string> = [];
+  const layer = Layer.mock(UpstreamMcpPool)({
+    serversForThread: () => Effect.succeed(Object.keys(servers)),
+    listed: () => new Map(listings),
+    tools: (_threadId, server, options) =>
+      Effect.suspend(() => {
+        seen.push(`${options?.refresh === true ? "refresh" : "list"} ${server}`);
+        const entry = servers[server]!;
+        if (entry.fail !== undefined) {
+          return Effect.fail(new McpClientError.McpClientError({ reason: entry.fail }));
+        }
+        const current = listings.get(server);
+        if (current !== undefined && options?.refresh !== true)
+          return Effect.succeed(current.tools);
+        const listing = { tools: [...entry.tools], resources: false };
+        listings.set(server, listing);
+        return Effect.succeed(listing.tools);
+      }),
+  });
+  return { layer, seen };
+};
+
+const upstreamLayer = (pool: Layer.Layer<UpstreamMcpPool>) =>
+  CodeModeBoundary.layer.pipe(
+    Layer.provideMerge(testStateLayer),
+    Layer.provide(noPushHooksLayer),
+    Layer.provide(pool),
+    Layer.provideMerge(
+      CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+    ),
+  );
+
+const LINEAR = {
+  tools: [
+    tool("list_issues", READ),
+    tool("create_issue"),
+    tool("delete_issue"),
+    tool("archive", { openWorldHint: false }),
+  ],
+};
+
+const claudeDefault = (code: string, rules: ClaudeRules | "unreadable" = []) => ({
+  ...baseInput(code),
+  policy: { ...policy, runtimeMode: "approval-required" as const },
+  rules,
+  writesEnabled: true,
+  fullAccess: false,
+});
+
+const reasonOf = (decision: CodeModeBoundary.BoundaryDecision) =>
+  [decision._tag, decision.error?.code, decision.error?.reason] as const;
+
+describe("CodeModeBoundary upstream servers", () => {
+  it.effect(
+    "a literal call lists its server, names the user's server and offers the thread allow",
+    () => {
+      const pool = fakePool({ linear: LINEAR, github: { tools: [tool("search", READ)] } });
+      return Effect.gen(function* () {
+        const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+        const code = "return await mcp.linear.list_issues({});";
+        const decision = yield* boundary.decide(claudeDefault(code));
+        assert.deepEqual(pool.seen, ["list linear"]);
+        assert.strictEqual(decision._tag, "Ask");
+        assert.deepEqual(decision.entries, [
+          {
+            op: "mcp.linear.list_issues",
+            tool: "list_issues",
+            access: "read",
+            server: "linear",
+            disposition: "ask",
+          },
+        ]);
+        assert.deepEqual(decision.manifest?.calls, ["mcp.linear.list_issues"]);
+        assert.deepEqual(decision.offerServers, ["linear"]);
+        const shown = boundary.card(decision);
+        assert.include(shown.prompt, "- linear/list_issues (read, ask)");
+        assert.deepEqual(shown.extraOptions, [
+          { decision: "acceptForSession", label: "Allow linear in this thread" },
+        ]);
+      }).pipe(Effect.provide(upstreamLayer(pool.layer)));
+    },
+  );
+
+  it.effect("a tool added since the cached list re-lists once; unknown names are rejected", () => {
+    const pool = fakePool(
+      { linear: LINEAR, cold: { tools: [tool("ping", READ)] } },
+      { linear: [tool("list_issues", READ)] },
+    );
+    return Effect.gen(function* () {
+      const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+      const added = yield* boundary.decide(
+        claudeDefault("return await mcp.linear.create_issue({});"),
+      );
+      assert.deepEqual(pool.seen, ["list linear", "refresh linear"]);
+      assert.deepEqual(
+        added.entries.map((entry) => entry.op),
+        ["mcp.linear.create_issue"],
+      );
+
+      pool.seen.length = 0;
+      const unknown = yield* boundary.decide(claudeDefault("return await mcp.linear.nope({});"));
+      assert.deepEqual(reasonOf(unknown), ["Reject", "invalid_arguments", "manifest_rejected"]);
+      // The list was cached, so it re-listed once more before giving up.
+      assert.deepEqual(pool.seen, ["list linear", "refresh linear"]);
+
+      pool.seen.length = 0;
+      const coldUnknown = yield* boundary.decide(claudeDefault("return await mcp.cold.nope({});"));
+      assert.deepEqual(reasonOf(coldUnknown), ["Reject", "invalid_arguments", "manifest_rejected"]);
+      // This warm fetched the list itself: no second listing.
+      assert.deepEqual(pool.seen, ["list cold"]);
+
+      const unrouted = yield* boundary.decide(claudeDefault("return await mcp.github.search({});"));
+      assert.deepEqual(reasonOf(unrouted), ["Reject", "invalid_arguments", "manifest_rejected"]);
+      assert.include(String(unrouted.error?.data && JSON.stringify(unrouted.error.data)), "github");
+    }).pipe(Effect.provide(upstreamLayer(pool.layer)));
+  });
+
+  it.effect.each([
+    {
+      case: "sign-in",
+      fail: new McpClientError.HttpError({ status: 401 }),
+      reason: "sign_in_required",
+    },
+    {
+      case: "timeout",
+      fail: new McpClientError.TimeoutError({ operation: "tools/list" }),
+      reason: "upstream_timeout",
+    },
+    {
+      case: "transport",
+      fail: new McpClientError.TransportError({ description: "refused" }),
+      reason: "upstream_unreachable",
+    },
+  ])("a server that cannot be listed rejects before the script runs: $case", (testCase) => {
+    const pool = fakePool({ linear: { tools: [], fail: testCase.fail } });
+    return Effect.gen(function* () {
+      const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+      const decision = yield* boundary.decide(
+        claudeDefault("return await mcp.linear.list_issues({});"),
+      );
+      assert.deepEqual(reasonOf(decision), ["Reject", "unavailable", testCase.reason]);
+    }).pipe(Effect.provide(upstreamLayer(pool.layer)));
+  });
+
+  it.effect("a wild key reaches every listed tool, each judged by the rules", () => {
+    const pool = fakePool({ linear: LINEAR, github: { tools: [tool("search", READ)] } });
+    return Effect.gen(function* () {
+      const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+      const serverWild =
+        "const k = await oni.fs.read({ path: 'k' }); return await mcp.linear[k]({});";
+      const rootWild =
+        "const k = await oni.fs.read({ path: 'k' }); return await mcp[k].search({});";
+      const denyOne: ClaudeRules = [
+        { behavior: "allow", rule: "mcp__linear__*" },
+        { behavior: "deny", rule: "mcp__linear__delete_issue" },
+      ];
+      for (const code of [serverWild, rootWild]) {
+        const decision = yield* boundary.decide(claudeDefault(code, denyOne));
+        assert.strictEqual(decision._tag, "Deny", code);
+        assert.include(decision.manifest?.calls, "mcp.linear.delete_issue");
+        assert.deepEqual(
+          decision.manifest?.wild.filter((entry) => entry.startsWith("mcp")),
+          [],
+        );
+        assert.strictEqual(
+          decision.entries.find((entry) => entry.op === "mcp.linear.delete_issue")?.disposition,
+          "deny",
+        );
+      }
+      const rooted = yield* boundary.decide(claudeDefault(rootWild, denyOne));
+      assert.include(
+        rooted.entries.map((entry) => entry.op),
+        "mcp.github.search",
+      );
+      const askOne = yield* boundary.decide(
+        claudeDefault(serverWild, [
+          { behavior: "allow", rule: "mcp__linear__*" },
+          { behavior: "ask", rule: "mcp__linear__list_issues" },
+        ]),
+      );
+      assert.strictEqual(askOne._tag, "Ask");
+      assert.isUndefined(askOne.offerServers);
+      // The digest names exactly the expanded ops, so a new tool changes it.
+      assert.strictEqual(askOne.manifestDigest, CodeModeBoundary.expansionDigest(askOne.ops ?? []));
+    }).pipe(Effect.provide(upstreamLayer(pool.layer)));
+  });
+
+  it.effect("the thread's server allows decide allow, except where the mode must ask", () => {
+    const pool = fakePool({ linear: LINEAR });
+    return Effect.gen(function* () {
+      const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+      const allows = yield* CodeModeServerAllows.CodeModeServerAllows;
+      yield* allows.add(testThreadId, ["linear"]);
+      const write = "return await mcp.linear.create_issue({});";
+      const agy = (overrides: Partial<CodeModeBoundary.BoundaryInput["policy"]>) =>
+        boundary.decide({
+          ...claudeDefault(write),
+          provider: "antigravity",
+          rules: "none",
+          policy: { ...policy, runtimeMode: "approval-required", ...overrides },
+          liveMode: "default",
+        });
+      assert.strictEqual((yield* boundary.decide(claudeDefault(write)))._tag, "Allow");
+      assert.strictEqual((yield* agy({}))._tag, "Allow");
+      assert.strictEqual((yield* agy({ interactionMode: "plan" }))._tag, "Ask");
+      assert.strictEqual((yield* agy({ sandboxPolicy: { type: "readOnly" } }))._tag, "Ask");
+      assert.strictEqual(
+        (yield* boundary.decide({ ...claudeDefault(write), managedOnly: true }))._tag,
+        "Ask",
+      );
+      assert.strictEqual((yield* boundary.decide(claudeDefault(write, "unreadable")))._tag, "Ask");
+      // A session rule is not an allow: it would be lost when the CLI restarts.
+      yield* allows.revoke(testThreadId, "linear");
+      const session = yield* boundary.decide(
+        claudeDefault(write, [{ behavior: "allow", rule: "mcp__linear__*", source: "session" }]),
+      );
+      assert.strictEqual(session._tag, "Ask");
+    }).pipe(Effect.provide(upstreamLayer(pool.layer)));
+  });
+
+  it.effect.each([
+    { case: "an upstream read", code: "return await mcp.linear.list_issues({});", offered: true },
+    {
+      case: "a closed-world write after an issue read",
+      code: "await oni.issues.read({ number: 1 }); return await mcp.linear.archive({});",
+      offered: true,
+    },
+    {
+      case: "an open-world write after an issue read",
+      code: "await oni.issues.read({ number: 1 }); return await mcp.linear.create_issue({});",
+      offered: false,
+    },
+    {
+      case: "an ask rule on the tool",
+      code: "return await mcp.linear.list_issues({});",
+      rules: [{ behavior: "ask", rule: "mcp__linear__list_issues" }] satisfies ClaudeRules,
+      offered: false,
+    },
+    {
+      case: "a write in plan",
+      code: "return await mcp.linear.create_issue({});",
+      interactionMode: "plan",
+      offered: false,
+    },
+    {
+      case: "an Onicode op that asks",
+      code: "await oni.fetch('https://example.com'); return await mcp.linear.list_issues({});",
+      offered: false,
+    },
+    {
+      case: "managed settings only",
+      code: "return await mcp.linear.list_issues({});",
+      managedOnly: true,
+      offered: false,
+    },
+  ] as const)(
+    "the thread allow is offered only when it leaves nothing to ask: $case",
+    (testCase) => {
+      const pool = fakePool({ linear: LINEAR });
+      return Effect.gen(function* () {
+        const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+        const allows = yield* CodeModeServerAllows.CodeModeServerAllows;
+        const decision = yield* boundary.decide({
+          ...claudeDefault(testCase.code, "rules" in testCase ? testCase.rules : []),
+          policy: {
+            ...policy,
+            runtimeMode: "approval-required",
+            ...("interactionMode" in testCase ? { interactionMode: testCase.interactionMode } : {}),
+          },
+          ...("managedOnly" in testCase ? { managedOnly: testCase.managedOnly } : {}),
+        });
+        assert.strictEqual(decision._tag, "Ask");
+        assert.deepEqual(decision.offerServers, testCase.offered ? ["linear"] : undefined);
+        assert.strictEqual(boundary.card(decision).extraOptions !== undefined, testCase.offered);
+        yield* boundary.allowServers(testThreadId, decision);
+        assert.deepEqual(yield* allows.list(testThreadId), testCase.offered ? ["linear"] : []);
+        if (testCase.offered) {
+          assert.strictEqual(
+            (yield* boundary.decide({
+              ...claudeDefault(testCase.code),
+              ...("managedOnly" in testCase ? { managedOnly: testCase.managedOnly } : {}),
+            }))._tag,
+            "Allow",
+          );
+        }
+      }).pipe(Effect.provide(upstreamLayer(pool.layer)));
+    },
   );
 });

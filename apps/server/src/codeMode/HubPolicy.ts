@@ -22,8 +22,14 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { codeModeRoots, codeModeThreadDirs } from "./codeModePaths.ts";
 import type { OpMeta } from "./CodeModeRegistry.ts";
-import { claudePathRuleMatches, directCallDisposition } from "./directCallDisposition.ts";
+import {
+  claudePathRuleMatches,
+  directCallDisposition,
+  isReadOnlySandbox,
+  withServerAllows,
+} from "./directCallDisposition.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
+import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
 
 const READ_RULE_TOOLS: ReadonlySet<string> = new Set(["Read"]);
 /** Claude applies Edit rules to every file-editing tool, and a Read deny also blocks writes there. */
@@ -136,6 +142,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const rules = yield* Effect.serviceOption(ClaudeRuleCache.ClaudeRuleCache);
+  const serverAllows = yield* Effect.serviceOption(CodeModeServerAllows);
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -166,13 +173,24 @@ const make = Effect.gen(function* () {
     const logical = path.resolve(ctx.cwd, raw);
     const real = yield* realPath(logical);
     const own = codeModeThreadDirs(config.stateDir, ctx.threadId);
-    const [stateDir, spillsRoot, mediaRoot, docsRoot, ownSpills, ownMedia] = yield* Effect.forEach(
-      [config.stateDir, roots.spills, roots.media, roots.docs, own.spills, own.media],
+    const [stateDir, docsRoot, ...perThread] = yield* Effect.forEach(
+      [
+        config.stateDir,
+        roots.docs,
+        roots.spills,
+        roots.media,
+        roots.mcpDocs,
+        own.spills,
+        own.media,
+        own.mcpDocs,
+      ],
       realPath,
     );
     const within = (root: string) => isWithinRoot(path, real, root);
-    const codeModeOwn = within(ownSpills!) || within(ownMedia!) || within(docsRoot!);
-    if (!codeModeOwn && (within(spillsRoot!) || within(mediaRoot!))) {
+    const anyThread = perThread.slice(0, 3);
+    const ownThread = perThread.slice(3);
+    const codeModeOwn = ownThread.some(within) || within(docsRoot!);
+    if (!codeModeOwn && anyThread.some(within)) {
       return yield* refuse("other_thread_path", `${raw} belongs to another thread.`);
     }
     if (!codeModeOwn) {
@@ -271,11 +289,11 @@ const make = Effect.gen(function* () {
         ? path.join(yield* realPath(path.dirname(logical)), path.basename(logical))
         : yield* realPath(logical);
     const within = (root: string) => isWithinRoot(path, real, root);
-    const [stateDir, spillsRoot, mediaRoot, docsRoot] = yield* Effect.forEach(
-      [config.stateDir, roots.spills, roots.media, roots.docs],
+    const [stateDir, ...readOnlyRoots] = yield* Effect.forEach(
+      [config.stateDir, roots.spills, roots.media, roots.docs, roots.mcpDocs],
       realPath,
     );
-    if (within(spillsRoot!) || within(mediaRoot!) || within(docsRoot!)) {
+    if (readOnlyRoots.some(within)) {
       return yield* refuse("read_only_root", `${raw} is in code mode's read-only files.`);
     }
     if ((yield* isServerInternalPath(real)) || within(stateDir!)) {
@@ -314,13 +332,23 @@ const make = Effect.gen(function* () {
     const liveMode =
       ctx.provider === "claude" ? permissionModeForClaudeRuntimePolicy(policy) : policy.runtimeMode;
     const origin = fetchOrigin(op, args);
+    // A revoked server allow fails the next call of a script launched under it (canon 45).
+    const allowed =
+      op.server === "upstream" && Option.isSome(serverAllows)
+        ? yield* serverAllows.value.list(ctx.threadId)
+        : [];
+    const claude = ctx.provider === "claude" && Option.isSome(rules) ? rules.value : undefined;
     const live = directCallDisposition({
       caller: "code",
       provider: ctx.provider,
       policy,
       liveMode,
-      rules:
-        ctx.provider === "claude" && Option.isSome(rules) ? rules.value.get(ctx.threadId) : "none",
+      rules: withServerAllows({
+        provider: ctx.provider,
+        rules: claude === undefined ? "none" : claude.get(ctx.threadId),
+        servers: allowed,
+        managedOnly: claude?.managedOnly(ctx.threadId),
+      }),
       writesEnabled: true,
       op,
       origin,
@@ -350,14 +378,20 @@ const make = Effect.gen(function* () {
     args: unknown,
   ) {
     if (ctx.isBackground()) yield* checkLive(ctx, op, args);
+    // Canon 26: agy has no user rules, so in plan or a read-only sandbox an upstream read asks too.
+    const agyUpstreamReadOnly =
+      ctx.provider === "antigravity" &&
+      op.server === "upstream" &&
+      (ctx.policy.interactionMode === "plan" || isReadOnlySandbox(ctx.policy.sandboxPolicy));
     if (
-      op.access === "write" &&
-      ctx.policy.interactionMode === "plan" &&
+      (agyUpstreamReadOnly || (op.access === "write" && ctx.policy.interactionMode === "plan")) &&
       ctx.grant?.source !== "user_card"
     ) {
       return yield* oniError(
         "permission_denied",
-        `${op.op} writes, and plan mode needs the user's approval for that.`,
+        agyUpstreamReadOnly
+          ? `${op.op} calls the user's own MCP server, and in this mode that needs the user's approval.`
+          : `${op.op} writes, and plan mode needs the user's approval for that.`,
         {
           reason: "plan_write_unapproved",
           tool: op.op,

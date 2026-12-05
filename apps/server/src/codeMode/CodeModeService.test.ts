@@ -199,7 +199,7 @@ const setup = (options: Setup = {}) => {
       resolve: () =>
         Effect.succeed({ runtimeMode, interactionMode: "default", cwd: "/workspace" } as const),
     }),
-    Layer.mock(ClaudeRuleCache)({ get: () => [] }),
+    Layer.mock(ClaudeRuleCache)({ get: () => [], managedOnly: () => false }),
     Layer.mock(McpProviderSessions)({
       liveSessionMode: () => Effect.succeed(options.liveMode),
       recordRunCodeImages: (_threadId, key, images) =>

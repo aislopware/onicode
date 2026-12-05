@@ -74,7 +74,7 @@ const withStage = <A, E>(
     );
     return yield* Effect.gen(function* () {
       yield* ClaudeRuleCache.ClaudeRuleCache.use((cache) =>
-        cache.refresh(testThreadId, Effect.succeed([])),
+        cache.refresh(testThreadId, Effect.succeed({ rules: [] })),
       );
       const { stage } = yield* OniAttachments.OniAttachments;
       const owners = yield* PendingUploadOwners.PendingUploadOwners;

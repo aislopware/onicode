@@ -860,7 +860,10 @@ export interface ClaudeAgentSdkQuerySession {
     readonly arguments: Record<string, unknown>;
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   readonly listPermissionRules: Effect.Effect<
-    ReadonlyArray<ClaudePermissionRule>,
+    {
+      readonly rules: ReadonlyArray<ClaudePermissionRule>;
+      readonly managedOnly?: boolean | undefined;
+    },
     ClaudeAgentSdkQueryRunnerError
   >;
   readonly getContextUsage: Effect.Effect<
@@ -1142,6 +1145,7 @@ const ClaudePermissionRules = Schema.Struct({
       }),
     ),
     errors: Schema.optional(Schema.Array(Schema.Unknown)),
+    managedOnly: Schema.optional(Schema.Boolean),
   }),
 });
 export type ClaudePermissionRule = (typeof ClaudePermissionRules.Type)["state"]["rules"][number];
@@ -2469,7 +2473,7 @@ export const layerQueryRunner: Layer.Layer<
             ({ state }) => (state.errors ?? []).length === 0,
             ({ state }) => new Error(`Claude skipped ${state.errors?.length} settings file(s)`),
           ),
-          Effect.map(({ state }) => state.rules),
+          Effect.map(({ state }) => ({ rules: state.rules, managedOnly: state.managedOnly })),
           Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
         ),
         getContextUsage: Effect.tryPromise({
@@ -14802,7 +14806,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeRequestId: toolUseID,
             requestKind: "permission",
             prompt: card.prompt,
-            options: CLAUDE_NO_STANDING_GRANT_OPTIONS,
+            options: [...CLAUDE_NO_STANDING_GRANT_OPTIONS, ...(card.extraOptions ?? [])],
             ...(card.codeMode === undefined ? {} : { codeMode: card.codeMode }),
             ...(card.pushHooksByCwd === undefined ? {} : { pushHooksByCwd: card.pushHooksByCwd }),
           });
@@ -14811,11 +14815,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             "permission",
             callbackOptions.signal,
           );
-          // A stale "Always allow" answer approves this call only: run_code never gets a session rule.
+          // run_code never gets a session rule; "this thread" is honoured only where the card offered it.
           const approved =
             !callbackOptions.signal.aborted &&
             (resolved.decision === "accept" || resolved.decision === "acceptForSession");
-          yield* claudeRunCodeAnswer(codeMode, call, verdict.decision, approved);
+          yield* claudeRunCodeAnswer(
+            codeMode,
+            call,
+            verdict.decision,
+            approved,
+            resolved.decision === "acceptForSession" && card.extraOptions !== undefined,
+          );
           if (approved) {
             return {
               behavior: "allow",
@@ -17459,6 +17469,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const { liveQuery, statuses } = yield* mcpAppServerStatuses(providerThread, server);
               const status = statuses.find((candidate) => candidate.name === server);
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
+                Effect.map((state) => state.rules),
                 Effect.orElseSucceed(() => null),
               );
               return (status?.tools ?? []).map((tool) => claudeMcpToolForApps(tool, rules));
@@ -17481,6 +17492,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               // mcp_call skips Claude's permission check, so its deny rules are applied here.
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
+                Effect.map((state) => state.rules),
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterProtocolError({

@@ -590,6 +590,7 @@ it.effect("reopens a stalled MCP registration before delivering the resumed prom
 
 it.effect.each([
   { case: "a readable rule list", errors: undefined, readable: true },
+  { case: "managed settings only", errors: undefined, managedOnly: true, readable: true },
   { case: "a settings file Claude skipped", errors: [{ file: "settings.json" }], readable: false },
   { case: "a reply without a rule list", response: {}, readable: false },
 ])("reads Claude's permission rules only when no settings file was skipped: $case", (testCase) =>
@@ -603,7 +604,13 @@ it.effect.each([
             response:
               "response" in testCase
                 ? testCase.response
-                : { state: { rules, errors: testCase.errors } },
+                : {
+                    state: {
+                      rules,
+                      errors: testCase.errors,
+                      ...("managedOnly" in testCase ? { managedOnly: testCase.managedOnly } : {}),
+                    },
+                  },
           }),
         }) as unknown as ClaudeSdk.Query,
     );
@@ -613,8 +620,15 @@ it.effect.each([
     const session = yield* runner.open({ ...resumedMcpQueryInput, options });
     yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
     const exit = yield* Effect.exit(session.listPermissionRules);
-    if (testCase.readable) assert.deepEqual(exit, Exit.succeed(rules));
-    else assert.isTrue(Exit.isFailure(exit));
+    if (testCase.readable) {
+      assert.deepEqual(
+        exit,
+        Exit.succeed({
+          rules,
+          managedOnly: "managedOnly" in testCase ? testCase.managedOnly : undefined,
+        }),
+      );
+    } else assert.isTrue(Exit.isFailure(exit));
   }).pipe(Effect.provide(realQueryRunner)),
 );
 

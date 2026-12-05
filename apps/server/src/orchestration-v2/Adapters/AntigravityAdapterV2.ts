@@ -172,7 +172,7 @@ export interface AntigravityAdapterV2Options {
   readonly mcpSessions?: McpProviderSessions.McpProviderSessions["Service"];
   readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
   /** Labs code mode decides a claimed `run_code` request; without it agy decides as for any tool. */
-  readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card">;
+  readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly hubExecControl?: Pick<HubExecControl["Service"], "hasForegroundExec" | "stopForeground">;
   /** Whether agy can be given `run_code` now: the plugin route on a version code mode still trusts. */
   readonly supportsCodeMode?: Effect.Effect<boolean>;

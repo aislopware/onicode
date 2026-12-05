@@ -1,5 +1,4 @@
 import { type ImageRef, oniError, type OniError, type ThreadId } from "@onicode/contracts";
-import { claudeMcpToolName, claudeMcpToolPrefix } from "@onicode/shared/mcpApp";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,98 +15,19 @@ import type { OpMeta, OpSpec } from "../CodeModeRegistry.ts";
 import { HubApprovalRegistry } from "../HubApprovalRegistry.ts";
 import { HubPolicy } from "../HubPolicy.ts";
 import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
-import type { UpstreamListing } from "./UpstreamMcpTypings.ts";
+import {
+  parseUpstreamOp,
+  RESOURCES_LIST,
+  RESOURCES_READ,
+  type ReadArgs,
+  upstreamOpMeta,
+  upstreamOpMetas,
+} from "./upstreamOps.ts";
 
-const RESOURCES_LIST = "$resources.list";
-const RESOURCES_READ = "$resources.read";
 const ERROR_TEXT_MAX = 4_096;
 /** A server that answers every retry with another input request is broken, not slow. */
 const INPUT_ROUNDS_MAX = 16;
-
-const ToolArgs = Schema.Record(Schema.String, Schema.Unknown);
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-const ListArgs = Schema.Struct({});
-const ReadArgs = Schema.Struct({ uri: Schema.String });
-
-/** `mcp.<server>.<tool>`: server names hold no dot, so the first dot after the root ends the server. */
-export const parseUpstreamOp = (
-  name: string,
-): { readonly server: string; readonly tool: string } | undefined => {
-  if (!name.startsWith("mcp.")) return undefined;
-  const rest = name.slice(4);
-  const dot = rest.indexOf(".");
-  if (dot <= 0 || dot === rest.length - 1) return undefined;
-  return { server: rest.slice(0, dot), tool: rest.slice(dot + 1) };
-};
-
-const toolMeta = (server: string, tool: McpSchema.Tool): OpMeta => ({
-  op: `mcp.${server}.${tool.name}`,
-  tool: tool.name,
-  server: "upstream",
-  access: tool.annotations?.readOnlyHint === true ? "read" : "write",
-  directOnly: false,
-  directEquivalent: claudeMcpToolName(server, tool.name),
-  inputSchema: ToolArgs,
-});
-
-const resourceMetas = (server: string): ReadonlyArray<OpMeta> => [
-  {
-    op: `mcp.${server}.${RESOURCES_LIST}`,
-    tool: RESOURCES_LIST,
-    server: "upstream",
-    access: "read",
-    directOnly: false,
-    directEquivalent: `${claudeMcpToolPrefix(server)}$resources_list`,
-    inputSchema: ListArgs,
-  },
-  {
-    op: `mcp.${server}.${RESOURCES_READ}`,
-    tool: RESOURCES_READ,
-    server: "upstream",
-    access: "read",
-    directOnly: false,
-    directEquivalent: `${claudeMcpToolPrefix(server)}$resources_read`,
-    inputSchema: ReadArgs,
-  },
-];
-
-/**
- * The ops the thread's last listings give, sorted: one per tool (a name starting with `$` is
- * Onicode's and left out) and `$resources` for a server that declared resources.
- */
-const upstreamOpMetas = (
-  listed: ReadonlyMap<string, UpstreamListing>,
-  server?: string,
-): ReadonlyArray<OpMeta> => {
-  const metas: Array<OpMeta> = [];
-  for (const [name, listing] of listed) {
-    if (server !== undefined && name !== server) continue;
-    for (const tool of listing.tools) {
-      if (!tool.name.startsWith("$")) metas.push(toolMeta(name, tool));
-    }
-    if (listing.resources) metas.push(...resourceMetas(name));
-  }
-  return metas.toSorted((a, b) => (a.op < b.op ? -1 : a.op > b.op ? 1 : 0));
-};
-
-/** One op by name from the listings, or undefined when the list no longer has it. */
-const upstreamOpMeta = (
-  listed: ReadonlyMap<string, UpstreamListing>,
-  name: string,
-): OpMeta | undefined => {
-  const parsed = parseUpstreamOp(name);
-  if (parsed === undefined) return undefined;
-  const listing = listed.get(parsed.server);
-  if (listing === undefined) return undefined;
-  if (parsed.tool === RESOURCES_LIST || parsed.tool === RESOURCES_READ) {
-    return listing.resources
-      ? resourceMetas(parsed.server).find((meta) => meta.tool === parsed.tool)
-      : undefined;
-  }
-  if (parsed.tool.startsWith("$")) return undefined;
-  const tool = listing.tools.find((candidate) => candidate.name === parsed.tool);
-  return tool === undefined ? undefined : toolMeta(parsed.server, tool);
-};
 
 const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) =>
   content

@@ -32,6 +32,7 @@ const makeCodeMode = (forced: { current: Forced }) =>
       supported: Effect.succeed(true),
       boundary: {
         card: boundary.card,
+        allowServers: boundary.allowServers,
         decide: (input) =>
           boundary.decide(input).pipe(
             Effect.map((decision): CodeModeBoundary.BoundaryDecision => {
@@ -87,7 +88,7 @@ const grantFor = (codeMode: ClaudeCodeMode.ClaudeCodeMode, toolUseId = "toolu_1"
 const withRules = (codeMode: ClaudeCodeMode.ClaudeCodeMode, rules: ClaudeRules | "unreadable") =>
   codeMode.rules.refresh(
     testThreadId,
-    rules === "unreadable" ? Effect.fail("unreadable" as const) : Effect.succeed(rules),
+    rules === "unreadable" ? Effect.fail("unreadable" as const) : Effect.succeed({ rules }),
   );
 
 describe("claudeRunCodePreToolUse", () => {

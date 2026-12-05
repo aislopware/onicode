@@ -4668,7 +4668,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   (() => Effect.die("unexpected MCP resource read")),
                 callMcpTool:
                   options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
-                listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
+                listPermissionRules:
+                  options?.mcp?.listPermissionRules ?? Effect.succeed({ rules: [] }),
                 getContextUsage:
                   options?.mcp?.getContextUsage ?? Effect.die("unexpected context usage read"),
                 sessionDialog:
@@ -7212,6 +7213,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           supported: Effect.succeed(true),
           boundary: {
             card: boundary.card,
+            allowServers: boundary.allowServers,
             decide: (input) =>
               boundary.decide(input).pipe(
                 Effect.map((decision): CodeModeBoundary.BoundaryDecision =>
@@ -7263,7 +7265,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           callMcpTool: () => Effect.die("unexpected MCP tool call"),
           listPermissionRules: Effect.sync(() => {
             if (input.rulesRead !== undefined) input.rulesRead.count += 1;
-            return [{ behavior: "deny" as const, rule: "Bash(rm:*)", source: "userSettings" }];
+            return {
+              rules: [{ behavior: "deny" as const, rule: "Bash(rm:*)", source: "userSettings" }],
+            };
           }),
         },
       });
@@ -9439,7 +9443,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   cause: new Error("Unsupported control request subtype"),
                 }),
               )
-            : Effect.succeed(testCase.rules),
+            : Effect.succeed({ rules: testCase.rules }),
       });
       const mcpApps = harness.runtime.mcpApps!;
       const target = { providerThread: harness.providerThread, server };

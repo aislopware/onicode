@@ -16,7 +16,6 @@ import {
   type BoundaryDecision,
   CODE_MODE_WRITES_ENABLED,
   type CodeModeBoundary,
-  expandManifest,
 } from "../../codeMode/CodeModeBoundary.ts";
 import type { CodeModeDirs, CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import { claudeHookMayDefer } from "../../codeMode/directCallDisposition.ts";
@@ -31,7 +30,7 @@ export const CLAUDE_RUN_CODE_TOOL = `mcp__onicode__${RUN_CODE_TOOL_NAME}`;
 export interface ClaudeCodeMode {
   /** The CLI honours `onFailure: "block"`, so the PreToolUse hook can guard `run_code`. */
   readonly supported: Effect.Effect<boolean>;
-  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card">;
+  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly grants: CodeModeGrants["Service"];
   readonly hub: HubExecControl["Service"];
   readonly rules: ClaudeRuleCache["Service"];
@@ -101,6 +100,7 @@ const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: 
     policy: call.policy,
     liveMode: call.liveMode,
     rules,
+    managedOnly: codeMode.rules.managedOnly(call.threadId),
     writesEnabled: CODE_MODE_WRITES_ENABLED,
     fullAccess: call.policy.runtimeMode === "full-access",
   });
@@ -156,13 +156,7 @@ export const claudeRunCodePreToolUse = Effect.fn("ClaudeCodeMode.preToolUse")(fu
       });
       return { _tag: "Allow" } satisfies ClaudeRunCodeVerdict;
     case "Ask": {
-      const ops =
-        decision.manifest === undefined
-          ? []
-          : yield* expandManifest(decision.manifest, call.threadId).pipe(
-              Effect.orElseSucceed(() => []),
-            );
-      if (claudeHookMayDefer({ liveMode: call.liveMode, rules, ops })) {
+      if (claudeHookMayDefer({ liveMode: call.liveMode, rules, ops: decision.ops ?? [] })) {
         yield* codeMode.grants.put({
           ...grantOf(call, decision),
           stage: "provisional",
@@ -214,12 +208,16 @@ export const claudeRunCodeCanUseTool = Effect.fn("ClaudeCodeMode.canUseTool")(fu
   }
 });
 
-/** The card's answer: approval replaces a provisional grant; anything else leaves none. */
+/**
+ * The card's answer: approval replaces a provisional grant; anything else leaves none. A thread
+ * allow joins Onicode's own list and never reaches the CLI as a rule (canon 50 R6).
+ */
 export const claudeRunCodeAnswer = Effect.fn("ClaudeCodeMode.answer")(function* (
   codeMode: ClaudeCodeMode,
   call: ClaudeRunCodeCall,
   decision: BoundaryDecision,
   approved: boolean,
+  forThread = false,
 ) {
   if (approved) {
     yield* codeMode.grants.upsert({
@@ -227,6 +225,7 @@ export const claudeRunCodeAnswer = Effect.fn("ClaudeCodeMode.answer")(function* 
       stage: "approved",
       source: "user_card",
     });
+    if (forThread) yield* codeMode.boundary.allowServers(call.threadId, decision);
   } else {
     yield* codeMode.grants.remove({ threadId: call.threadId, toolUseId: call.toolUseId });
   }
