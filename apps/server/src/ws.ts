@@ -364,7 +364,7 @@ export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
-  remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
+  remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   options?: { readonly editorUpdates?: boolean },
 ) => {
@@ -3841,14 +3841,12 @@ export const layerWsRpc = (
                 initialConfig,
                 liveUpdates,
                 {
-                  // The snapshot may hold stale editors from an expired cache; deliver its refresh.
+                  // The snapshot may hold stale editors or targets from an expired cache; deliver its refresh.
                   resolveAvailableEditors: () => externalLauncher.resolveSettledAvailableEditors(),
                   resolveFileManagerRevealKind: () =>
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
-                {
-                  resolveTargets: () => Fiber.join(remoteTargets),
-                },
+                { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => Fiber.join(directResult) },
                 { editorUpdates: input.editorUpdates === true },
               );
