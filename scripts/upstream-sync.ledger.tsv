@@ -6856,3 +6856,4 @@ c16c547bfa	take	clean take
 8816644c57	take	clean take
 6a00740f73	take	clean take
 5851765add	take	preserve reviewDraftStorage, recordEntries guard, and Onicode store tests
+8182e5301c	take	adapt diagonal-hover-keeps-popups.e2e.ts for Electron desktop (keep hover card glide + try/finally pointer reset; omit browser-only fallback submenu covered by contextMenuFallback.keyboard.browser.test.ts)
