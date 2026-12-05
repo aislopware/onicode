@@ -2234,6 +2234,56 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("a kept MCP secret is dropped when the server's address changes", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project-app");
+      const linear = (url: string, secret: { value: string; valueRedacted?: true }) => ({
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url,
+          headers: [{ name: "X-Api-Key", sensitive: true, ...secret }],
+          oauth: { clientId: "c", clientSecret: { sensitive: true, ...secret } },
+        },
+      });
+      const kept = { value: "", valueRedacted: true } as const;
+      const where = [
+        {
+          patch: (server: ReturnType<typeof linear>) => ({ mcpServers: { linear: server } }),
+          read: (settings: ServerSettings) => settings.mcpServers.linear?.transport,
+        },
+        {
+          patch: (server: ReturnType<typeof linear>) => ({
+            projectSettingsOverrides: { [project]: { mcpServers: { linear: server } } },
+          }),
+          read: (settings: ServerSettings) =>
+            settings.projectSettingsOverrides[project]?.mcpServers?.linear?.transport,
+        },
+      ];
+      for (const { patch, read } of where) {
+        const secrets = (settings: ServerSettings) => {
+          const transport = read(settings);
+          return transport?.type === "http"
+            ? [transport.headers[0]?.value, transport.oauth?.clientSecret?.value]
+            : [];
+        };
+        const save = (url: string, secret: { value: string; valueRedacted?: true }) =>
+          service.updateSettings(patch(linear(url, secret)));
+        yield* save("https://mcp.linear.app/mcp", { value: "k" });
+        assert.deepEqual(secrets(yield* save("https://MCP.linear.app/mcp/", kept)), ["k", "k"]);
+        assert.deepEqual(secrets(yield* save("https://elsewhere.test/mcp", kept)), ["", ""]);
+        // Moving back finds nothing: the secret was forgotten, not hidden.
+        assert.deepEqual(secrets(yield* save("https://mcp.linear.app/mcp", kept)), ["", ""]);
+        // A value typed with the new address is the user's choice for it.
+        assert.deepEqual(secrets(yield* save("https://elsewhere.test/mcp", { value: "n" })), [
+          "n",
+          "n",
+        ]);
+      }
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

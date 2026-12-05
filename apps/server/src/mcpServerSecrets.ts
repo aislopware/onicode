@@ -12,6 +12,8 @@ import type {
   ServerSettings,
 } from "@onicode/contracts";
 
+import { destination } from "./settingsSecrets.ts";
+
 /** Where a server lives: the environment, or one project's overrides. */
 type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };
 
@@ -37,6 +39,8 @@ interface VariableSite {
   readonly server: string;
   readonly variableKind: VariableKind;
   readonly variable: McpServerVariable;
+  /** Where an HTTP server's headers and OAuth client secret are sent. */
+  readonly url: string | undefined;
 }
 
 type OAuthClientSecret = NonNullable<McpServerOAuth["clientSecret"]>;
@@ -59,6 +63,9 @@ const oauthSecretOf = (variable: McpServerVariable): OAuthClientSecret => ({
   ...(variable.storedAs === undefined ? {} : { storedAs: { server: variable.storedAs.server } }),
 });
 
+const urlOf = (entry: ServerEntry) =>
+  entry.transport?.type === "http" ? entry.transport.url : undefined;
+
 function variablesOf(
   entry: ServerEntry,
 ): ReadonlyArray<{ readonly kind: VariableKind; readonly variable: McpServerVariable }> {
@@ -79,13 +86,25 @@ function variablesOf(
 function* variableSites(settings: ServerSettings): Generator<VariableSite> {
   for (const [server, entry] of Object.entries(settings.mcpServers)) {
     for (const { kind, variable } of variablesOf(entry)) {
-      yield { owner: { kind: "environment" }, server, variableKind: kind, variable };
+      yield {
+        owner: { kind: "environment" },
+        server,
+        variableKind: kind,
+        variable,
+        url: urlOf(entry),
+      };
     }
   }
   for (const [id, overrides] of Object.entries(settings.projectSettingsOverrides)) {
     for (const [server, entry] of Object.entries(overrides.mcpServers ?? {})) {
       for (const { kind, variable } of variablesOf(entry)) {
-        yield { owner: { kind: "project", id }, server, variableKind: kind, variable };
+        yield {
+          owner: { kind: "project", id },
+          server,
+          variableKind: kind,
+          variable,
+          url: urlOf(entry),
+        };
       }
     }
   }
@@ -121,7 +140,7 @@ function mapVariables(
         transport: {
           ...transport,
           env: transport.env.map((variable) =>
-            map({ owner, server, variableKind: "env", variable }),
+            map({ owner, server, variableKind: "env", variable, url: undefined }),
           ),
         },
       };
@@ -133,7 +152,7 @@ function mapVariables(
       transport: {
         ...transport,
         headers: transport.headers.map((variable) =>
-          map({ owner, server, variableKind: "header", variable }),
+          map({ owner, server, variableKind: "header", variable, url: transport.url }),
         ),
         ...(transport.oauth === undefined || secret === undefined
           ? {}
@@ -146,6 +165,7 @@ function mapVariables(
                     server,
                     variableKind: "oauth",
                     variable: oauthSecretVariable(secret),
+                    url: transport.url,
                   }),
                 ),
               },
@@ -202,14 +222,15 @@ export type McpSecretChange =
  * The secret-store changes from `current` to `next`, and the redacted settings to persist.
  * A redacted variable keeps its secret (moved when `storedAs` names a rename, or taken from
  * a hand-edited inline value); a typed value replaces it; empty or non-sensitive removes it.
+ * A kept secret goes only to the address it was saved for: a moved HTTP server loses it.
  */
 export function planMcpServerSecrets(
   current: ServerSettings,
   next: ServerSettings,
 ): { readonly settings: ServerSettings; readonly changes: ReadonlyArray<McpSecretChange> } {
-  const stored = new Map<string, McpServerVariable>();
+  const stored = new Map<string, VariableSite>();
   for (const site of variableSites(current)) {
-    if (site.variable.sensitive) stored.set(siteSecretName(site), site.variable);
+    if (site.variable.sensitive) stored.set(siteSecretName(site), site);
   }
   const changes: McpSecretChange[] = [];
   const kept = new Set<string>();
@@ -232,8 +253,11 @@ export function planMcpServerSecrets(
             server: storedAs.server,
             variable: { ...plain, name: storedAs.variable },
           });
-    const previous = stored.get(from);
-    if (previous === undefined) return plain;
+    const previousSite = stored.get(from);
+    if (previousSite === undefined || destination(previousSite.url) !== destination(site.url)) {
+      return plain;
+    }
+    const previous = previousSite.variable;
     kept.add(secretName);
     if (!previous.valueRedacted && previous.value.length > 0) {
       changes.push({ kind: "write", secretName, value: previous.value });

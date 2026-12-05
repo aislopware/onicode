@@ -297,7 +297,7 @@ export function withoutRemovedSecretProviderReferences(
 }
 
 /** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
-const destination = (url: unknown) => {
+export const destination = (url: unknown) => {
   if (typeof url !== "string" || !URL.canParse(url)) return url;
   const parsed = new URL(url);
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
