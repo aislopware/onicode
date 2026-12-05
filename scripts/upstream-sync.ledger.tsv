@@ -6983,3 +6983,4 @@ e91e6274aa	skip	apps/mobile-nitro/ not present in Onicode
 2fefecdc50	take	adopted upstream stricter host/segment whitespace regex in repositoryPathFromRemoteUrl
 fb8873cea7	take	kept useLocation in ReopenClosedViewShortcut.tsx and rebranded new desktop scenario (onicode:connection-runtime, ONICODE_HOME)
 824d685ade	take	adapted remote-only mode directly into resolveArtifact without Blacksmith; uses ~/.config/oni-task-cache/remote-only and ONICODE_NATIVE_CLIENT_BUILD
+03f1f7a45c	take	kept 5-arg visit(line, start, false, !paragraph || heading, heading) in markdownLinks.ts
