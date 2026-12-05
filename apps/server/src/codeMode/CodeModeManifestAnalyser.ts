@@ -571,7 +571,10 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     node.type === "FunctionExpression" ||
     node.type === "ArrowFunctionExpression";
   const topFunctions = new Set<AstNode>();
-  for (const statement of children(program, "body")) {
+  for (const top of children(program, "body")) {
+    // 3b runs the wrapper as a module's default export.
+    const statement =
+      top?.type === "ExportDefaultDeclaration" ? (child(top, "declaration") ?? null) : top;
     if (
       statement?.type === "FunctionDeclaration" &&
       text(child(statement, "id") ?? statement, "name") === "__oniMain"
