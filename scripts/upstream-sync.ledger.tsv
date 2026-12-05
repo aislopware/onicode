@@ -6917,3 +6917,4 @@ be12c40832	take	adapted: added jsonc-parser/smol-toml keeping tldts@7.6.4 + vp i
 cd001a3d1e	take	adapted: used await using _settings = setup() for Onicode AsyncDisposable setup in FilePreviewPanel.browser.test.tsx
 49eaf3928f	take	fix(server): content search count shows "+" when a file has over 100 matches (#49231)
 7ef24f9fc3	take	fix(web): reject usage price entries that silently round to free (#49236)
+f9785f114f	take	adapted: omitted absent AgentAwarenessRelay.test.ts, rebranded t3_thread_list to oni_thread_list, kept optional undefined on origin/subagentId in orchestrationV2PendingBackgroundWork.ts
