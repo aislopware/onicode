@@ -6929,3 +6929,4 @@ c77c2ea234	skip	Onicode has no web-app mode startup browser auto-open (maybeOpen
 786a2df37f	take	fix(server): validate existing Git worktree roots (#49035)
 78f3c7da6d	take	adapted: used onicode/assets/PendingUploadOwners service tag and preserved oni_attachment_* names
 fdab0bf122	take	fix(web): EPUB chapter picker keeps names given through aria-label (#48897)
+314b013673	take	fix(web): thread details drag handles line up with compact rows (#48717)
