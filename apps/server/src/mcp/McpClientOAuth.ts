@@ -594,11 +594,20 @@ const make = Effect.gen(function* () {
         "That isn't an address. Paste the whole address from your browser.",
       );
     }
+    // At most one of each: a redirect URI with a query of its own can carry a second `iss` or code,
+    // and the first one read would win (RFC 9207 §2.1, RFC 6749 §3.1).
+    const single = (name: string) => {
+      const values = callback.searchParams.getAll(name);
+      return values.length > 1 ? undefined : (values[0] ?? null);
+    };
     // RFC 9207: a response another issuer sent would hand its code to this issuer's token endpoint.
-    const iss = callback.searchParams.get("iss");
+    const iss = single("iss");
+    const code = single("code");
     if (
       `${callback.origin}${callback.pathname}` !== attempt.redirectUri ||
-      callback.searchParams.get("state") !== attempt.state ||
+      single("state") !== attempt.state ||
+      code === undefined ||
+      iss === undefined ||
       (iss === null
         ? attempt.discovery.issParameterSupported
         : iss !== attempt.discovery.issuerIdentifier)
@@ -608,8 +617,7 @@ const make = Effect.gen(function* () {
         "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
       );
     }
-    const code = callback.searchParams.get("code");
-    if (code === null) {
+    if (code === null || code === "") {
       return yield* fail(
         server,
         callback.searchParams.get("error") === "access_denied"

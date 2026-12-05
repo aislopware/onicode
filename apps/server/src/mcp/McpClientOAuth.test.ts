@@ -519,10 +519,25 @@ it.effect("refuses an authorization response another issuer sent (RFC 9207)", ()
         transport: { type: "http", url: mock.url, headers: [] },
       };
       const callback = approve((yield* oauth.start(server)).authorizationUrl);
-      const forged = new URL(callback);
-      forged.searchParams.set("iss", "https://honest-as.example");
-      // A server that promised `iss` sends it every time; one without it isn't from that server.
-      for (const pasted of issSupported ? [forged, callback] : [forged]) {
+      const withParams = (...pairs: ReadonlyArray<readonly [string, string]>) => {
+        const pasted = new URL(callback);
+        for (const [name, value] of pairs) pasted.searchParams.append(name, value);
+        return pasted;
+      };
+      const other = "https://honest-as.example";
+      const refusedCallbacks = [
+        withParams(["iss", other]),
+        // A redirect URI with its own query adds a second value; neither is taken.
+        withParams(["iss", mock.base], ["iss", other]),
+        withParams(["iss", other], ["iss", mock.base]),
+        withParams(["iss", mock.base], ["state", callback.searchParams.get("state")!]),
+        withParams(["iss", mock.base], ["code", "other"]),
+        withParams(["iss", `${mock.base}/`]),
+        withParams(["iss", ""]),
+        // A server that promised `iss` sends it every time; one without it isn't from that server.
+        ...(issSupported ? [callback] : []),
+      ];
+      for (const pasted of refusedCallbacks) {
         const refused = yield* Effect.flip(oauth.complete(server, pasted.toString()));
         assert.include(refused.detail, "isn't from this sign-in", pasted.toString());
       }
