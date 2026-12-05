@@ -33,9 +33,12 @@ const valueCodecUnbase64 = (text) => {
   return out;
 };
 
-/** Captures the intrinsics the walk calls; run it before any script code. */
-const captureValueCodecIntrinsics = (vm) => {
-  const handle = vm.evalCode(VALUE_CODEC_INTRINSICS, "intrinsics.js");
+/**
+ * Captures the intrinsics the walk calls; run it before any script code. A VM without eval passes
+ * evaluated: VALUE_CODEC_INTRINSICS compiled elsewhere and run as bytecode.
+ */
+const captureValueCodecIntrinsics = (vm, evaluated) => {
+  const handle = evaluated === undefined ? vm.evalCode(VALUE_CODEC_INTRINSICS, "intrinsics.js") : evaluated;
   const take = (name) => handle.getProp(name);
   const group = (key, names) => {
     const groupHandle = handle.getProp(key);

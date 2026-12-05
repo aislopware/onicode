@@ -9,15 +9,12 @@ import * as Schema from "effect/Schema";
 import type * as QuickJsWasi from "quickjs-wasi";
 
 import {
-  build,
   CAPTURE_BIND_GLOBAL,
   CAPTURE_MODULE,
   CAPTURE_MODULE_SOURCE,
   CAPTURE_WAS_GLOBAL,
-  scan,
-  type StateBuild,
-  THREAD_MODULE,
-} from "./CodeModeStateTransform.ts";
+} from "./codeModeWorker.ts";
+import { build, scan, type StateBuild, THREAD_MODULE } from "./CodeModeStateTransform.ts";
 
 const requireQuickJs = NodeModule.createRequire(import.meta.url);
 const { QuickJS, EvalFlags } = requireQuickJs("quickjs-wasi") as typeof QuickJsWasi;

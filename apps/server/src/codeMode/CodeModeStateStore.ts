@@ -24,10 +24,9 @@ import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../config.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
+import { STATE_HISTORY_RAW_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits.ts";
 import type { NpmPackage } from "./npm/NpmModuleResolver.ts";
 
-export const STATE_RUN_RAW_BYTES = 32 * 1024 * 1024;
-export const STATE_HISTORY_RAW_BYTES = 16 * 1024 * 1024;
 export const STATE_THREAD_BLOB_BYTES = 256 * 1024 * 1024;
 export const STATE_CALL_RESULT_BYTES = 2 * 1024 * 1024;
 

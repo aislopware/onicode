@@ -7,8 +7,9 @@ import { KEYS } from "eslint-visitor-keys";
 import type * as OxcParser from "oxc-parser";
 import type * as OxcTransform from "oxc-transform";
 
+import { CAPTURE_MODULE } from "./codeModeWorker.ts";
+
 export const THREAD_MODULE = "oni:thread";
-export const CAPTURE_MODULE = "oni:capture";
 const MAIN = "__oniMain";
 const isOniError = Schema.is(OniError);
 const TOP_LEVEL_RETURN = "A 'return' statement can only be used within a function body.";
@@ -38,26 +39,6 @@ const VM_GLOBALS: ReadonlySet<string> = new Set(
     "OniError oni browser computer device mcp arguments"
   ).split(" "),
 );
-
-export const CAPTURE_BIND_GLOBAL = "__oniCaptureBind";
-export const CAPTURE_WAS_GLOBAL = "__oniCaptureWas";
-
-/**
- * The `oni:capture` module the VM serves: it takes the host's two callbacks off `globalThis` on
- * first import, so the script cannot reach them, and reads an overwritten value only when the
- * read cannot throw (a TDZ binding is skipped).
- */
-export const CAPTURE_MODULE_SOURCE = `const hostBind = globalThis.${CAPTURE_BIND_GLOBAL};
-const hostWas = globalThis.${CAPTURE_WAS_GLOBAL};
-delete globalThis.${CAPTURE_BIND_GLOBAL};
-delete globalThis.${CAPTURE_WAS_GLOBAL};
-export function bind(name, thunk) { hostBind(name, thunk); }
-export function was(name, thunk, line, column) {
-  let value;
-  try { value = thunk(); } catch { return; }
-  hostWas(name, value, line, column);
-}
-`;
 
 interface AstNode {
   readonly type: string;

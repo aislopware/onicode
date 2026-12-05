@@ -185,11 +185,12 @@ const call = (op, input) => {
   const id = gate(op, json === undefined ? "{}" : json);
   return new PromiseC((resolve, reject) => { calls.set(id, { resolve, reject }); });
 };
-const settle = (id, ok, payload) => {
+const settle = (id, ok, payload, decoded) => {
   const c = calls.get(id);
   if (c === undefined) return;
   calls.delete(id);
   if (!ok) c.reject(new OniError(parse(payload)));
+  else if (decoded === true) c.resolve(payload);
   else if (typeof payload === "string") c.resolve(parse(payload));
   else c.resolve(new Uint8ArrayC(payload));
 };

@@ -1,3 +1,26 @@
+import { valueCodecSource } from "./ValueCodec.ts";
+
+export const CAPTURE_MODULE = "oni:capture";
+export const CAPTURE_BIND_GLOBAL = "__oniCaptureBind";
+export const CAPTURE_WAS_GLOBAL = "__oniCaptureWas";
+
+/**
+ * The `oni:capture` module: it takes the host's two callbacks off `globalThis` when it evaluates,
+ * so the script cannot reach them, and reads an overwritten value only when the read cannot throw
+ * (a binding in its temporal dead zone is skipped).
+ */
+export const CAPTURE_MODULE_SOURCE = `const hostBind = globalThis.${CAPTURE_BIND_GLOBAL};
+const hostWas = globalThis.${CAPTURE_WAS_GLOBAL};
+delete globalThis.${CAPTURE_BIND_GLOBAL};
+delete globalThis.${CAPTURE_WAS_GLOBAL};
+export function bind(name, thunk) { hostBind(name, thunk); }
+export function was(name, thunk, line, column) {
+  let value;
+  try { value = thunk(); } catch { return; }
+  hostWas(name, value, line, column);
+}
+`;
+
 /**
  * One exec's VM session as source text, run with `eval: true` so bundles, asar archives and single
  * executables need no module file. It may use only `(require, workerData, port, now)`, globals and
@@ -5,7 +28,18 @@
  */
 export const codeModeVmSessionSource = String.raw`
 "use strict";
+${valueCodecSource}
 const { QuickJS, Intrinsics, EvalFlags } = require(workerData.quickjsEntry);
+const state = workerData.state;
+const CAPTURE_MODULE = ${JSON.stringify(CAPTURE_MODULE)};
+const CAPTURE_MODULE_SOURCE = ${JSON.stringify(CAPTURE_MODULE_SOURCE)};
+const CAPTURE_MS = 2000;
+let codec;
+const bound = new Map();
+const history = [];
+let historyBytes = 0;
+let captureDeadline;
+let captured = false;
 const stopBits = new Int32Array(workerData.stop);
 const limits = workerData.limits;
 const SOURCE_CAP = 2 * 1024 * 1024;
@@ -23,9 +57,87 @@ let interruptReason;
 let seq = 0;
 const intlCache = new Map();
 
+const isOom = (error) => /out of memory/i.test(String(error && error.message !== undefined ? error.message : error));
+
+/** Encodes a value the script held; true when it was kept. */
+const keepFinal = (values, notPersisted, name, handle, budget) => {
+  const out = codec.encode(handle, Math.min(state.capture.finalMaxBytes, budget.left));
+  if (!out.ok) {
+    notPersisted[name] = out.reason;
+    return;
+  }
+  budget.left -= out.text.length;
+  values.push({ name, kind: "final", type: out.type, preview: out.preview, text: out.text });
+};
+
+/**
+ * Spec §2.4 capture: each bound thunk (a dead-zone read throws and is skipped), then each hydrated
+ * global the script did not shadow, read by descriptor so a getter never runs. Runs once, before
+ * the outcome, with the interrupt handler on the capture deadline alone.
+ */
+const captureState = () => {
+  if (state === undefined || captured || vm === undefined || codec === undefined) return;
+  captured = true;
+  captureDeadline = performance.now() + CAPTURE_MS;
+  const values = history.slice();
+  const notPersisted = {};
+  const budget = { left: state.capture.totalMaxBytes };
+  let stuck;
+  for (const [name, thunk] of bound) {
+    if (stuck !== undefined) {
+      notPersisted[name] = stuck;
+      continue;
+    }
+    let handle;
+    try {
+      handle = vm.callFunction(thunk, vm.undefined);
+    } catch (error) {
+      if (isOom(error)) stuck = notPersisted[name] = "oom";
+      else if (performance.now() > captureDeadline) stuck = notPersisted[name] = "interrupted";
+      continue;
+    }
+    try {
+      keepFinal(values, notPersisted, name, handle, budget);
+    } catch (error) {
+      stuck = notPersisted[name] = isOom(error) ? "oom" : "interrupted";
+    } finally {
+      handle.dispose();
+    }
+  }
+  for (const entry of state.hydrated) {
+    const name = entry.name;
+    if (bound.has(name)) continue;
+    if (stuck !== undefined) {
+      notPersisted[name] = stuck;
+      continue;
+    }
+    let descriptor;
+    try {
+      descriptor = vm.global.getOwnPropertyDescriptor(name);
+    } catch (error) {
+      stuck = notPersisted[name] = isOom(error) ? "oom" : "interrupted";
+      continue;
+    }
+    if (descriptor === undefined) continue;
+    try {
+      if (descriptor.value === undefined) notPersisted[name] = "getter";
+      else keepFinal(values, notPersisted, name, descriptor.value, budget);
+    } catch (error) {
+      stuck = notPersisted[name] = isOom(error) ? "oom" : "interrupted";
+    } finally {
+      for (const key of ["value", "get", "set"]) if (descriptor[key] !== undefined) descriptor[key].dispose();
+    }
+  }
+  captureDeadline = undefined;
+  port.postMessage({ _tag: "capture", values, notPersisted });
+};
+
 const finish = (message) => {
   if (done) return;
   done = true;
+  try {
+    captureState();
+  } catch {}
   port.postMessage(Object.assign({ _tag: "done" }, message));
   try {
     if (vm !== undefined) vm.dispose();
@@ -36,6 +148,7 @@ const finish = (message) => {
 
 const interruptHandler = () => {
   if ((++ticks & 63) !== 0) return false;
+  if (captureDeadline !== undefined) return performance.now() > captureDeadline;
   if (Atomics.load(stopBits, 0) !== 0) {
     interruptReason = "stopped";
     return true;
@@ -149,19 +262,93 @@ const compileScript = (compiler, source) => {
   }
 };
 
+// The runtime VM has no eval, so its loader cannot compile a module from source: every module is
+// compiled here and run as bytecode into the VM's module cache before the script links against it.
+const compileModules = (compiler) => {
+  if (workerData.source.length > SOURCE_CAP) {
+    finish({ ok: false, error: { kind: "compile", message: "The script is larger than 2 MiB." } });
+    return undefined;
+  }
+  const modules = [];
+  for (const entry of [{ name: CAPTURE_MODULE, source: CAPTURE_MODULE_SOURCE }, ...state.modules]) {
+    try {
+      modules.push(compiler.compile(entry.source, entry.name, EvalFlags.TYPE_MODULE));
+    } catch (error) {
+      const message = String(error && error.message !== undefined ? error.message : error);
+      finish({ ok: false, error: { kind: "compile", message: entry.name + ": " + message } });
+      return undefined;
+    }
+  }
+  try {
+    modules.push(compiler.compile(workerData.source, "script.js", EvalFlags.TYPE_MODULE));
+  } catch (error) {
+    let detail = { message: String(error && error.message !== undefined ? error.message : error) };
+    try {
+      compiler.evalCode(workerData.source, "script.js", EvalFlags.TYPE_MODULE | EvalFlags.COMPILE_ONLY).dispose();
+    } catch (exception) {
+      detail = Object.assign(
+        { message: String(exception && exception.message !== undefined ? exception.message : exception) },
+        position(exception && exception.stack),
+      );
+    }
+    finish({ ok: false, error: Object.assign({ kind: "compile" }, detail) });
+    return undefined;
+  }
+  return { modules, intrinsics: compiler.compile(VALUE_CODEC_INTRINSICS, "intrinsics.js", 0) };
+};
+
+const moduleSources = () => {
+  const sources = new Map([[CAPTURE_MODULE, CAPTURE_MODULE_SOURCE]]);
+  for (const entry of state.modules) sources.set(entry.name, entry.source);
+  return sources;
+};
+
+/** Runs module bytecode; its namespace, or a throw with the module's rejection. */
+const evaluateModule = async (bytecode) => {
+  const promise = enter(() => vm.evalBytecode(bytecode));
+  enter(() => vm.executePendingJobs());
+  if (promise.promiseState === 0) {
+    promise.dispose();
+    throw new Error("A module's top-level await is not supported.");
+  }
+  const result = await vm.resolvePromise(promise);
+  promise.dispose();
+  if ("value" in result) return result.value;
+  const reason = result.error.consume((h) => vm.dump(h));
+  if (reason instanceof Error) throw reason;
+  const error = new Error(String(reason && reason.message !== undefined ? reason.message : reason));
+  if (reason && typeof reason.name === "string") error.name = reason.name;
+  if (reason && typeof reason.stack === "string") error.stack = reason.stack;
+  throw error;
+};
+
 const start = async () => {
+  const sources = state === undefined ? undefined : moduleSources();
   const compiler = await QuickJS.create({
     wasm: workerData.wasmModule,
     memoryLimit: COMPILER_HEAP,
     maxStackSize: limits.stackBytes,
+    ...(sources === undefined
+      ? {}
+      : {
+          moduleLoader: {
+            load: (name) => {
+              const source = sources.get(name);
+              if (source === undefined) throw new Error("Cannot find module '" + name + "'.");
+              return source;
+            },
+          },
+        }),
   });
   let bytecode;
+  let compiled;
   try {
-    bytecode = compileScript(compiler, workerData.source);
+    if (state === undefined) bytecode = compileScript(compiler, workerData.source);
+    else compiled = compileModules(compiler);
   } finally {
     compiler.dispose();
   }
-  if (bytecode === undefined || done) return;
+  if ((bytecode === undefined && compiled === undefined) || done) return;
   vm = await QuickJS.create({
     wasm: workerData.wasmModule,
     extensions: workerData.extensions,
@@ -216,6 +403,34 @@ const start = async () => {
       return vm.undefined;
     },
   };
+  if (state !== undefined) {
+    codec = makeValueCodec(vm, captureValueCodecIntrinsics(vm, vm.evalBytecode(compiled.intrinsics)));
+    host[${JSON.stringify(CAPTURE_BIND_GLOBAL)}] = (nameH, thunkH) => {
+      const name = nameH.toString();
+      const previous = bound.get(name);
+      if (previous !== undefined) previous.dispose();
+      bound.set(name, thunkH.dup());
+      return vm.undefined;
+    };
+    host[${JSON.stringify(CAPTURE_WAS_GLOBAL)}] = (nameH, valueH, lineH, columnH) => {
+      const left = state.capture.historyMaxBytes - historyBytes;
+      if (left <= 0) return vm.undefined;
+      const out = codec.encode(valueH, left);
+      if (out.ok) {
+        historyBytes += out.text.length;
+        history.push({
+          name: nameH.toString(),
+          kind: "overwritten",
+          line: lineH.toNumber(),
+          col: columnH.toNumber(),
+          type: out.type,
+          preview: out.preview,
+          text: out.text,
+        });
+      }
+      return vm.undefined;
+    };
+  }
   for (const name of Object.keys(host)) {
     const fn = vm.newFunction(name, host[name]);
     vm.setProp(vm.global, name, fn);
@@ -223,8 +438,25 @@ const start = async () => {
   }
   try {
     enter(() => vm.evalBytecode(workerData.prelude).dispose());
-    enter(() => vm.evalBytecode(bytecode).dispose());
-    const main = vm.global.getProp("__oniMain");
+    let main;
+    if (state === undefined) {
+      enter(() => vm.evalBytecode(bytecode).dispose());
+      main = vm.global.getProp("__oniMain");
+    } else {
+      for (const entry of state.hydrated) {
+        const value = codec.decode(entry.text);
+        vm.defineProp(vm.global, entry.name, value, { writable: true, enumerable: true, configurable: true });
+        value.dispose();
+      }
+      let namespace;
+      for (const code of compiled.modules) {
+        if (namespace !== undefined) namespace.dispose();
+        namespace = await evaluateModule(code);
+        if (done) return;
+      }
+      main = namespace.getProp("default");
+      namespace.dispose();
+    }
     enter(() => vm.callFunction(fns.start, vm.undefined, main).dispose());
     main.dispose();
   } catch (error) {
@@ -243,13 +475,17 @@ port.on("message", (message) => {
   try {
     if (message._tag === "reply") {
       if (!pending.delete(message.seq)) return;
-      const payload =
-        message.bytes !== undefined
+      const decoded = message.ok && message.codec !== undefined && codec !== undefined;
+      const payload = decoded
+        ? enter(() => codec.decode(message.codec))
+        : message.bytes !== undefined
           ? vm.newArrayBuffer(message.bytes)
           : vm.newString(message.ok ? message.json : message.error);
       const id = vm.newNumber(message.seq);
       enter(() =>
-        vm.callFunction(fns.settle, vm.undefined, id, message.ok ? vm.true : vm.false, payload).dispose(),
+        vm
+          .callFunction(fns.settle, vm.undefined, id, message.ok ? vm.true : vm.false, payload, decoded ? vm.true : vm.false)
+          .dispose(),
       );
       id.dispose();
       payload.dispose();
