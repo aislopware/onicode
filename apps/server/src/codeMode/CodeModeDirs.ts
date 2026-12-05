@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type { PlatformError } from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
 import * as CodeModeDocs from "./CodeModeDocs.ts";
@@ -23,7 +24,7 @@ export class CodeModeDirs extends Context.Service<
   CodeModeDirs,
   {
     readonly forThread: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
-    readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void, PlatformError>;
   }
 >()("onicode/codeMode/CodeModeDirs") {}
 
@@ -51,7 +52,7 @@ const make = Effect.gen(function* () {
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       yield* Effect.forEach([dirs.spills, dirs.media], (path) =>
-        fs.remove(path, { recursive: true, force: true }).pipe(Effect.ignore),
+        fs.remove(path, { recursive: true, force: true }),
       );
     }),
   });

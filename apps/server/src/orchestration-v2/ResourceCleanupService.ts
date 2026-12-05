@@ -1,12 +1,16 @@
 import { ThreadId } from "@onicode/contracts";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as CodeModeDirs from "../codeMode/CodeModeDirs.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -17,7 +21,14 @@ import * as TerminalManager from "../terminal/Manager.ts";
 export class ResourceCleanupError extends Schema.TaggedError<ResourceCleanupError>()(
   "ResourceCleanupError",
   {
-    operation: Schema.Literals(["terminal", "preview", "device", "attachment", "scheduled-tasks"]),
+    operation: Schema.Literals([
+      "terminal",
+      "preview",
+      "device",
+      "attachment",
+      "scheduled-tasks",
+      "code-mode",
+    ]),
     threadId: Schema.optional(Schema.String),
     attachmentId: Schema.optional(Schema.String),
     cause: Schema.Defect(),
@@ -33,6 +44,8 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
+  /** Ends the thread's scripts and drops their spills, media, grants and journal. */
+  readonly cleanupCodeMode: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
 }>("onicode/orchestration-v2/ResourceCleanupService", {
   defaultValue: () => ({
     cleanupScheduledTasks: () => Effect.void,
@@ -40,6 +53,7 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupPreviews: () => Effect.void,
     cleanupDevices: () => Effect.void,
     cleanupAttachments: () => Effect.void,
+    cleanupCodeMode: () => Effect.void,
   }),
 }) {}
 
@@ -52,6 +66,10 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    // Code mode's services sit below the whole server; graphs without them have nothing to clean.
+    const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+    const codeModeDirs = yield* Effect.serviceOption(CodeModeDirs.CodeModeDirs);
+    const codeModeGrants = yield* Effect.serviceOption(CodeModeGrants.CodeModeGrants);
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -101,6 +119,27 @@ export const layer = Layer.effect(
         const [failure] = failures;
         if (failure !== undefined)
           return yield* new ResourceCleanupError({ operation: "device", threadId, cause: failure });
+      }),
+      cleanupCodeMode: Effect.fn("ResourceCleanupService.cleanupCodeMode")(function* (
+        threadId: ThreadId,
+      ) {
+        if (Option.isSome(execs)) {
+          // The thread's archive or delete event has usually stopped them already.
+          if (yield* execs.value.hasActiveExec(threadId)) {
+            yield* execs.value.stopThread(threadId, "archive");
+          }
+          yield* execs.value.clearJournal(threadId);
+        }
+        if (Option.isSome(codeModeGrants)) yield* codeModeGrants.value.endTurn(threadId);
+        if (Option.isSome(codeModeDirs)) {
+          yield* codeModeDirs.value
+            .cleanupThread(threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new ResourceCleanupError({ operation: "code-mode", threadId, cause }),
+              ),
+            );
+        }
       }),
       cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
         attachmentIds: ReadonlyArray<string>,

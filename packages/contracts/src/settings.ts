@@ -1412,6 +1412,10 @@ export const StorageCleanupReport = Schema.Struct({
   counts: Schema.Struct({ removed: Schema.Number, kept: Schema.Number, failed: Schema.Number }),
   omittedCount: Schema.Number,
   bytesFreed: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  /** Code-mode files of deleted threads that their thread's own cleanup left behind. */
+  codeModeSpills: Schema.optional(
+    Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, files: Schema.Number }),
+  ),
 });
 export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 

@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
+import { codeModeRoots, codeModeThreadSegment } from "./codeMode/codeModePaths.ts";
 import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -2186,6 +2187,44 @@ const make = Effect.gen(function* () {
     return removed;
   });
 
+  const measureFiles = Effect.fn("StorageCleanup.measureFiles")(function* (
+    target: string,
+    total: { files: number; bytes: number },
+  ): Effect.fn.Return<void, PlatformError> {
+    const stat = yield* fs.lstat(target);
+    if (stat.type === "Directory") {
+      for (const name of yield* fs.readDirectory(target)) {
+        yield* measureFiles(path.join(target, name), total);
+      }
+    } else if (stat.type === "File") {
+      total.files++;
+      total.bytes += Number(stat.size);
+    }
+  });
+
+  // A thread's code-mode files go with its archive or delete; this sweeps what a failed cleanup left.
+  const cleanCodeModeOrphans = Effect.fn("StorageCleanup.cleanCodeModeOrphans")(function* () {
+    const rows = yield* sql<{ threadId: string }>`
+      SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    const live = new Set(rows.map((row) => codeModeThreadSegment(row.threadId)));
+    const roots = codeModeRoots(config.stateDir);
+    const threads = new Set<string>();
+    const total = { files: 0, bytes: 0 };
+    for (const root of [roots.spills, roots.media]) {
+      if (!(yield* fs.exists(root))) continue;
+      for (const name of yield* fs.readDirectory(root)) {
+        if (live.has(name)) continue;
+        const target = path.join(root, name);
+        yield* measureFiles(target, total);
+        yield* fs.remove(target, { recursive: true, force: true });
+        threads.add(name);
+      }
+    }
+    return threads.size === 0 ? undefined : { ...total, threads: threads.size };
+  });
+
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
@@ -2299,8 +2338,13 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    const codeModeSpills = yield* cleanCodeModeOrphans().pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("code mode file cleanup failed", { error }).pipe(Effect.as(undefined)),
+      ),
+    );
     const counts = { removed: 0, kept: 0, failed: 0 };
-    let bytesFreed = 0;
+    let bytesFreed = codeModeSpills?.bytes ?? 0;
     for (const entry of entries) {
       counts[entry.outcome]++;
       if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;
@@ -2321,6 +2365,7 @@ const make = Effect.gen(function* () {
       counts,
       bytesFreed,
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
+      ...(codeModeSpills === undefined ? {} : { codeModeSpills }),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
     return latestReport;
