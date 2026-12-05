@@ -6923,3 +6923,4 @@ d3a7dd772a	take	fix(web): keep CRLF blank lines empty when indenting code (#4924
 fc49d97b2b	take	adapted: preserved #486 tokens (var(--contrast-border-2) on glass overlays, bg-row-highlight! in command.tsx, --contrast-row-highlight/selected in index.css)
 16c03efd87	take	fix(gitlab): writes drop a merge request's cached read in every checkout (#49245)
 72ecde1849	take	fix(server): pull a configured upstream whose tracking ref is missing (#49250)
+c77c2ea234	skip	Onicode has no web-app mode startup browser auto-open (maybeOpenBrowser, resolveStartupBrowserTarget, announceStartupPairingUrl, ExternalLauncher.launchBrowser are all absent)
