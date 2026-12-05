@@ -91,7 +91,7 @@ import {
   formatSearchToolLabel,
   searchToolLabelParts,
 } from "@onicode/shared/toolActivity";
-import { isWorkspaceImagePreviewPath } from "@onicode/shared/mediaPreview";
+import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@onicode/provider-core/server/mcpToolPresentation";
@@ -1852,17 +1852,6 @@ function pathFromToolCall(toolCall: AcpToolCallState): string | undefined {
   return resolvedPathInfo(toolCall)?.path.trim();
 }
 
-function viewedImagePathFromCandidate(candidate: unknown): string | undefined {
-  if (typeof candidate !== "string") return undefined;
-  const trimmed = candidate.trim();
-  return trimmed.length > 0 &&
-    trimmed.length <= 4096 &&
-    !/[\r\n]/.test(trimmed) &&
-    isWorkspaceImagePreviewPath(trimmed)
-    ? trimmed
-    : undefined;
-}
-
 function acpBackendWebSearch(
   rawInput: Record<string, unknown> | undefined,
   rawOutput: unknown,
@@ -2640,7 +2629,7 @@ function buildAcpStandardToolTurnItem(input: {
     case "read": {
       const readPath = resolvedPathInfo(toolCall)?.path;
       const viewedImagePath =
-        viewedImagePathFromCandidate(toolCall.data.imagePath) ?? viewedImagePathFromCandidate(path);
+        viewedImagePreviewPath(toolCall.data.imagePath) ?? viewedImagePreviewPath(path);
       return {
         ...base,
         title: path ? formatReadToolLabel(path) : (title ?? "Read file"),
@@ -2762,7 +2751,7 @@ function buildAcpStandardToolTurnItem(input: {
           ...(input.completionWake ? { completionWake: "always" as const } : {}),
         };
       }
-      const viewedImagePath = viewedImagePathFromCandidate(toolCall.data.imagePath);
+      const viewedImagePath = viewedImagePreviewPath(toolCall.data.imagePath);
       return {
         ...base,
         type: "dynamic_tool",
