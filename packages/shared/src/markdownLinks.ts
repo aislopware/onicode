@@ -856,7 +856,7 @@ const ESCAPE = String.raw`\\[!-/:-@[-\`{-~]`;
 function markdownLinkTailScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(
     markdown,
-    new RegExp(`[^ \\t\\r\\n]|${PARAGRAPH_END}`, "g"),
+    new RegExp(`[^ \\t\\r\\n\\f\\v]|${PARAGRAPH_END}`, "g"),
   );
   const doubleQuoteEnd = markdownRunEndFinder(
     markdown,
@@ -872,7 +872,7 @@ function markdownLinkTailScanner(markdown: string) {
   );
   const titleWhitespaceEnd = markdownRunEndFinder(
     markdown,
-    new RegExp(`[^ \\t\\r\\n]|${PARAGRAPH_END}`, "g"),
+    new RegExp(`[^ \\t\\r\\n\\f\\v]|${PARAGRAPH_END}`, "g"),
   );
   return (start: number) => {
     const end = whitespaceEnd(start);
@@ -916,7 +916,7 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(
     markdown,
-    new RegExp(`[^ \\t\\r\\n]|${PARAGRAPH_END}`, "g"),
+    new RegExp(`[^ \\t\\r\\n\\f\\v]|${PARAGRAPH_END}`, "g"),
   );
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
