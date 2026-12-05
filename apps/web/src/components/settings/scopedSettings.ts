@@ -17,6 +17,7 @@ import {
   type ServerSettingsPatch,
 } from "@onicode/contracts";
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
+import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   type ProjectOverrideWrite,
@@ -563,15 +564,33 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
             ]),
           ),
         };
-  return Object.entries(compared).flatMap(([key, value]) =>
-    writeWasDropped(
+  return Object.entries(compared).flatMap(([key, value]) => {
+    if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
+      // Servers normalize this object, so compare effective values rather than the raw patch.
+      const before = resolveServerBackgroundActivitySettings(write.previous);
+      const expected = resolveServerBackgroundActivitySettings(
+        applyServerSettingsPatch(write.previous, {
+          backgroundActivity: write.patch.backgroundActivity,
+        }),
+      );
+      const after = resolveServerBackgroundActivitySettings(saved);
+      const fields = Object.keys(before) as Array<keyof typeof before>;
+      return fields.some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(after[field], before[field]),
+      )
+        ? [key]
+        : [];
+    }
+    return writeWasDropped(
       value,
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
     )
       ? [key]
-      : [],
-  );
+      : [];
+  });
 }
 
 type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;
