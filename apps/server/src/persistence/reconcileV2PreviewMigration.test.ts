@@ -122,6 +122,7 @@ describe("V2 preview upgrade", () => {
         [140, "RunRestartContinuationIndex"],
         [141, "PendingSettleScripts"],
         [142, "CleanMessageSearchIndex"],
+        [143, "CodeModeState"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -287,6 +288,7 @@ describe("V2 preview upgrade", () => {
         [140, "RunRestartContinuationIndex"],
         [141, "PendingSettleScripts"],
         [142, "CleanMessageSearchIndex"],
+        [143, "CodeModeState"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
