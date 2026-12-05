@@ -117,6 +117,7 @@ const makeServerConfig = (
   supportsIssues = false,
   issueSummaries = supportsIssues,
   settings: Record<string, unknown> = {},
+  scratchWorkspaceRoot?: string,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -129,6 +130,7 @@ const makeServerConfig = (
     },
     auth,
     cwd: "/workspace/render",
+    ...(scratchWorkspaceRoot !== undefined ? { scratchWorkspaceRoot } : {}),
     keybindingsConfigPath: "/workspace/.onicode/keybindings.json",
     keybindings: [],
     issues: [],
@@ -696,6 +698,7 @@ export function installFakeEnvironment(
     /** False for a server from before `issues.summary`. */
     readonly issueSummaries?: boolean;
     readonly settings?: Record<string, unknown>;
+    readonly scratchWorkspaceRoot?: string;
     readonly holdConfig?: boolean;
   },
 ): Disposable {
@@ -708,6 +711,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.issueSummaries,
       options?.settings,
+      options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
