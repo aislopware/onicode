@@ -759,7 +759,16 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            // The purge deletes the state rows anyway; a failed cleanup only leaves blobs for the
+            // orphan sweep, so it never holds the purge back.
+            return resourceCleanup.cleanupCodeModeState(effect.threadId).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("code-mode state cleanup failed", {
+                  threadId: effect.threadId,
+                  cause,
+                }),
+              ),
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>
