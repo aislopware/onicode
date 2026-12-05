@@ -209,6 +209,16 @@ const grantMatches = (
   return configured?.clientId === grant.clientId && configuredIssuerAllowed(server, grant.issuer);
 };
 
+/** A grant saved before discovery was checked may name an address it now refuses. */
+const grantAddressesAllowed = (grant: StoredToken) => {
+  const server = parseCredentialDestination(grant.url);
+  return (
+    server !== undefined &&
+    parseDiscoveredDestination(grant.issuer, server) !== undefined &&
+    parseDiscoveredDestination(grant.tokenEndpoint, server) !== undefined
+  );
+};
+
 function discoveryFrom(
   server: URL,
   issuer: string,
@@ -268,7 +278,7 @@ export class McpClientOAuth extends Context.Service<
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
      * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
-     * Undefined for a server with no address, which runs as a command.
+     * Undefined for a server with no address, which runs as a command, or one Onicode won't reach.
      */
     readonly status: (
       server: ResolvedMcpServer,
@@ -421,7 +431,12 @@ const make = Effect.gen(function* () {
             (value) => decodeStored(new TextDecoder().decode(value)),
           );
     return stored.pipe(
-      Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
+      Option.filter(
+        (token) =>
+          token.url === urlOf(server) &&
+          grantMatches(server, token) &&
+          grantAddressesAllowed(token),
+      ),
     );
   });
   const writeStored = Effect.fn("McpClientOAuth.writeStored")(function* (
@@ -795,7 +810,7 @@ const make = Effect.gen(function* () {
 
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
-    if (url === undefined) return undefined;
+    if (url === undefined || parseCredentialDestination(url) === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
     const discovery = yield* discover(url);
     // Refused before any sign-in starts, so prompting for one would only fail.

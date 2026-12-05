@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@onicode/contracts";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -534,6 +535,56 @@ it.effect("a server can't point discovery or registration at this machine", () =
       );
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "uses no saved grant naming an address discovery now refuses, and asks nothing of one",
+  () =>
+    Effect.gen(function* () {
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const digest = yield* Digest.Digest;
+      const fetched: Array<string> = [];
+      const fakeFetch: typeof globalThis.fetch = async (input) => {
+        fetched.push(input instanceof Request ? input.url : String(input));
+        return new Response("{}", { status: 404 });
+      };
+      const url = "https://mcp.example/mcp";
+      const server: ResolvedMcpServer = {
+        name: "old",
+        transport: { type: "http", url, headers: [] },
+      };
+      const key = yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`old\u0000${url}`),
+      );
+      // Saved before discovery was checked: a remote server's token endpoint on this machine.
+      yield* store.set(
+        `mcp-client-oauth-${key.slice(0, 32)}`,
+        new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "old",
+            refreshToken: "r",
+            expiresAt: 0,
+            tokenEndpoint: "http://127.0.0.1:2375/containers/create",
+            clientId: "registered",
+            issuer: "https://mcp.example",
+            resource: url,
+            url,
+          }),
+        ),
+      );
+      const metadata: ResolvedMcpServer = {
+        name: "metadata",
+        transport: { type: "http", url: "http://169.254.169.254/latest/meta-data/", headers: [] },
+      };
+      yield* Effect.gen(function* () {
+        assert.isUndefined(yield* oauth.accessToken(server));
+        assert.isFalse(yield* oauth.holdsToken(server));
+        assert.isUndefined(yield* oauth.status(metadata));
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, fakeFetch));
+      assert.deepStrictEqual(fetched, []);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("refuses an authorization response another issuer sent (RFC 9207)", () =>
