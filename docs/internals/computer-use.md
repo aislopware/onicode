@@ -35,6 +35,15 @@ turn picks the new proxy up at once, and the others at their next session.
 That swap leaves the Onicode MCP credential alone, so it does not disturb a
 live session's Onicode tools.
 
+## Code mode
+
+A code-mode thread drives apps through `computer.*` ops in its own cua-driver
+session instead of the stdio proxy, and the `computer` server is suppressed.
+cua's `browser_*` tools are never offered there: they would be a second driver
+on the page obu already drives, and the two would trade element refs. Locator
+actions need the role table of the OS to be pinned by real-app recordings,
+so the ops are granted only where it is (macOS today); other OSes keep the proxy.
+
 ## Adding a provider
 
 An adapter gets the proxy as `computerMcpServer` on its
