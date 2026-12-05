@@ -6937,3 +6937,4 @@ b2f1868fef	take	adapted: preserved registeredStdioServers, PI_ONI_MCP_EXTENSION_
 9f28d61c0d	take	adapted: preserved projectId plumbing in ProjectSetupScriptRunner.ts and oni-* temp prefixes
 e651b12522	take	fix(server): isolate passive Git status reads (#49270)
 6e29bdfca3	take	adapted: preserved previewBrowser.executable.path, Onicode prose in docs/user/html-renders.md, shared network-link test case, and adapted local-image denial test to Onicode attribute-safe blankNonMarkup
+2798e4e64f	skip	CloudLink and CloudLink.lifecycle.test.ts do not exist in Onicode; server.ts hunk only touches absent cloudLink.startManagedTunnelIfOriginConfirmed/registerManagedTunnelRecovery
