@@ -6827,3 +6827,4 @@ cb844842fb	take	fix(server): oni_thread_list titleContains finds accented titles
 02c42834ca	skip	--reason Onicode renders model options inline via OptionChoicesRow segmented radiogroups rather than a floating OptionMenuRow side menu
 c20f77934f	take	fix(web): keep vowel signs and accents in dropped thread attachment names (#49090)
 c4681866fb	take	fix(mobile): keep per-block counts correct for Git file type changes (#49080)
+232530d303	take	Add launch named /compact case in Onicode tuple order in ThreadTitleRegenerationService.test.ts

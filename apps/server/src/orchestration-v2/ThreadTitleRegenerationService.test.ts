@@ -373,6 +373,7 @@ describe("ThreadTitleRegenerationService", () => {
           ["named, then compacted", "Release notes", undefined, false, true, true],
           // An agent that gives only a prompt gets the prompt as the title.
           ["prompt-titled, then compacted", "/compact", seed, true, true],
+          ["launch named /compact", "/compact", undefined, false, true, true],
         ] as const) {
           const threadId = ThreadId.make(`thread:title:${key}`);
           yield* threads.dispatch({
