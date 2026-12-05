@@ -6943,3 +6943,4 @@ b87b8aa91d	take	adapted: omitted absent dev-share.{ts,test.ts}, kept Onicode alr
 7183ecbaaa	take	Renumbered migration 130_CleanMessageSearchIndex to 142_CleanMessageSearchIndex, omitted absent apps/mobile-nitro/ files, preserved payloadField in ProjectionStore, useSidebarThreadSearchResults in Sidebar, projectIconFallbacks and threadTitleText in CommandPalette/ThreadCommandSubtitle/ThreadLinkPicker.
 7f0d9a7e1a	skip	apps/marketing/ not present in Onicode
 e2c8c7b3e4	skip	apps/marketing/ not present in Onicode
+96ae1c7447	take	Rebranded child-rules permission marker to onicode/child-rules and updated comments for Onicode.

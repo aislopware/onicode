@@ -802,25 +802,55 @@ function permissionRuleEquals(
 }
 
 /**
+ * Separates the parent rules Onicode writes into a child from the child's own rules, so a restarted
+ * server can drop stale parent rules. OpenCode names tools with `[A-Za-z0-9_-]` only, so no tool
+ * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
+ */
+const OPENCODE_CHILD_RULES_MARKER = {
+  permission: "onicode/child-rules",
+  pattern: "*",
+  action: "ask",
+} as const;
+
+/** The denies Onicode writes for any policy below full access; in a child they came from its parent. */
+const OPENCODE_POLICY_DENIES: PermissionRuleset = [
+  { permission: "*", pattern: "*", action: "deny" },
+  ...OPENCODE_RESTRICTED_PERMISSIONS.map((permission) => ({
+    permission,
+    pattern: "*",
+    action: "deny" as const,
+  })),
+  { permission: "read", pattern: "*.env", action: "deny" },
+  { permission: "read", pattern: "*.env.*", action: "deny" },
+];
+
+/**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
- * `previousParentRules` are the parent rules already written into `childRules`.
+ * `previousParentRules` are the parent rules already written into `childRules` by an Onicode that wrote no marker.
+ * The last matching rule wins, so a child keeps only its own denies: anything else could widen the parent policy.
  */
 export function openCodeChildPermissionRules(
   parentRules: PermissionRuleset,
   childRules: PermissionRuleset,
   previousParentRules: PermissionRuleset = [],
 ): PermissionRuleset {
+  const marker = childRules.findLastIndex((rule) =>
+    permissionRuleEquals(rule, OPENCODE_CHILD_RULES_MARKER),
+  );
   const inheritedRules = [
     ...parentRules.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
     ),
-    ...previousParentRules,
+    ...(marker === -1 ? previousParentRules : []),
   ];
-  const childSpecificRules = childRules.filter(
-    (childRule) =>
-      !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
-  );
-  return [...parentRules, ...childSpecificRules];
+  const childSpecificRules = childRules
+    .slice(marker + 1)
+    .filter(
+      (childRule) =>
+        childRule.action === "deny" &&
+        !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
+    );
+  return [...parentRules, OPENCODE_CHILD_RULES_MARKER, ...childSpecificRules];
 }
 
 /** The adapter compacts the session itself, whatever OpenCode lists. */
@@ -1676,9 +1706,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             );
             const nativeChildSession = unwrapData("session.get", childSessionResponse);
             const parentRules = yield* parentPermissionRules(state, turn.runtimePolicy);
+            const knownChild = threads.get(childSessionId);
+            const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
+            const resumingUnknownChild =
+              resumedChild === undefined && recordString(input, "task_id") === childSessionId;
+            // A child Onicode wrote before the marker existed holds parent rules Onicode no longer knows.
             const childPermission = openCodeChildPermissionRules(
               parentRules,
               nativeChildSession.permission ?? [],
+              resumedChild?.inheritedPermission ??
+                (resumingUnknownChild ? OPENCODE_POLICY_DENIES : []),
             );
             yield* sdkCall(
               "session.update",
@@ -1690,11 +1727,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 }),
             );
             // A Task call with task_id resumes the child, whose earlier turns already hold ordinals.
-            const knownChild = threads.get(childSessionId);
-            const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
             const nextChildTurnOrdinal =
               resumedChild === undefined
-                ? recordString(input, "task_id") === childSessionId
+                ? resumingUnknownChild
                   ? null
                   : 1
                 : resumedChild.nextChildTurnOrdinal;
