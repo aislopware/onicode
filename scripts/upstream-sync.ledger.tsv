@@ -6872,3 +6872,4 @@ faa07394bd	skip	Choice A: experimental apps/mobile-nitro React Nitro trial port 
 ee88b2fd38	skip	apps/mobile-nitro does not exist in Onicode
 9f6a930356	skip	Onicode maintains its own rewritten README.md without upstream Grok Build/Cursor paragraph
 a30d44fd17	take	adapted: preserved isImeKeyDown(event.nativeEvent) and Intl.NumberFormat(locale) in StorageSettings.tsx
+b10b0f7f6b	skip	apps/mobile-nitro does not exist in Onicode
