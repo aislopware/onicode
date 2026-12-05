@@ -207,6 +207,22 @@ export class DeviceService extends Context.Service<
       DeviceError
     >;
     /**
+     * The daemon endpoint, session and device pin for driving a thread's open device in process.
+     * Registers the thread's claim on the device as `agentLauncher` does.
+     */
+    readonly agentBinding: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<
+      DeviceHost.AgentDeviceBinding & {
+        readonly session: string;
+        readonly platform: DevicePlatform;
+        readonly hostKind: DeviceHostSummary["kind"];
+      },
+      DeviceError
+    >;
+    /**
      * The command agents run for one agent-device session; it is removed when the session ends.
      * None when the session closed before it could be bound.
      */
@@ -365,28 +381,33 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   const launcherLock = yield* Semaphore.make(1);
-  /** Launchers bound since startup, by agent-device session. */
-  const boundLaunchers = new Map<string, string>();
-  /** Launchers on a session the host leases to every thread; the host ends it, not a retiring thread. */
+  /**
+   * Agent-device sessions handed out since startup, by the thread's own session name: the
+   * launcher path, or null for an in-process binding, which has no launcher to release.
+   */
+  const agentSessions = new Map<string, string | null>();
+  /** Sessions on a lease the host shares with every thread; the host ends it, not a retiring thread. */
   const hostSessionLaunchers = new Set<string>();
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
   // device waits for the lock, so the close cannot end the reopened session.
   const pruneLaunchers = launcherLock.withPermit(
     Effect.gen(function* () {
-      if (!launchers) return;
       const { state } = yield* SynchronizedRef.get(stateRef);
       const live = new Set(
         yield* Effect.forEach(state.sessions, (session) =>
           agentDeviceSession(session.threadId, session.hostId, session.deviceId),
         ).pipe(Effect.provideService(Digest.Digest, digest)),
       );
-      const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
-      for (const [session] of retired) boundLaunchers.delete(session);
-      const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
+      const retired = [...agentSessions].filter(([session]) => !live.has(session));
+      for (const [session] of retired) agentSessions.delete(session);
+      const ending = retired.flatMap(([session, launcher]) =>
+        !hostSessionLaunchers.delete(session) && launcher !== null ? [launcher] : [],
+      );
+      if (!launchers) return;
       const release = launchers.release;
       if (release)
-        yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
+        yield* Effect.forEach(ending, (launcher) => release(launcher), {
           concurrency: "unbounded",
           discard: true,
         });
@@ -405,10 +426,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               session.hostId,
               session.deviceId,
             ).pipe(Effect.provideService(Digest.Digest, digest));
-            const launcher = boundLaunchers.get(name);
+            const launcher = agentSessions.get(name);
             if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) return;
             yield* launchers.release(launcher);
-            boundLaunchers.delete(name);
+            agentSessions.delete(name);
           }),
         { discard: true },
       ),
@@ -1108,7 +1129,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       (session) =>
         agentDeviceSession(session.threadId, session.hostId, session.deviceId).pipe(
           Effect.provideService(Digest.Digest, digest),
-          Effect.map((name) => boundLaunchers.has(name) && !hostSessionLaunchers.has(name)),
+          Effect.map((name) => agentSessions.has(name) && !hostSessionLaunchers.has(name)),
         ),
     );
   });
@@ -1195,6 +1216,67 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
   });
 
+  /** The daemon that reaches a device, before any CLI config is written for it. */
+  const resolveAgent = Effect.fn("DeviceService.resolveAgent")(function* <A>(
+    input: { readonly hostId: DeviceHostId; readonly deviceId: DeviceId },
+    use: (resolved: {
+      readonly host: DeviceHost.DeviceHost["Service"];
+      readonly endpoint: DeviceHost.AgentDaemonEndpoint & {
+        readonly stateDir?: string | undefined;
+      };
+      /** Set for hosts with a daemon per device, whose CLI config is per device. */
+      readonly configDeviceId: DeviceId | undefined;
+      readonly agentDeviceId: string | null;
+      readonly boundSession: string | undefined;
+      readonly installDirectory: string | undefined;
+    }) => Effect.Effect<A, DeviceError>,
+  ) {
+    const host = yield* resolveHost(input.hostId);
+    const ready = yield* agentReadinessIfSupported(input.hostId);
+    if (!ready)
+      return yield* new DeviceHostUnavailableError({
+        hostId: host.id,
+        hostLabel: host.label,
+        reason:
+          "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+      });
+    return yield* lifecycleLock.withPermit(
+      Effect.gen(function* () {
+        if (hosts.get(host.id) !== host)
+          return yield* new DeviceHostUnavailableError({
+            hostId: host.id,
+            hostLabel: host.label,
+            reason: "Host configuration changed. Retry the operation.",
+          });
+        if (ready.devices.agentEndpoint) {
+          const endpoint = yield* ready.devices.agentEndpoint(input.deviceId);
+          return yield* use({
+            host,
+            endpoint,
+            configDeviceId: input.deviceId,
+            agentDeviceId: endpoint.agentDeviceId,
+            boundSession: endpoint.session,
+            installDirectory: endpoint.installDirectory,
+          });
+        }
+        if (!ready.agentDevice)
+          return yield* new DeviceHostUnavailableError({
+            hostId: host.id,
+            hostLabel: host.label,
+            reason: "This host has no agent-device daemon.",
+          });
+        return yield* use({
+          host,
+          endpoint: ready.agentDevice,
+          configDeviceId: undefined,
+          agentDeviceId: input.deviceId,
+          boundSession: undefined,
+          installDirectory: undefined,
+        });
+      }),
+    );
+  });
+
   // Sessions live in memory, so this removes every launcher a previous run left behind.
   yield* pruneLaunchers;
 
@@ -1232,47 +1314,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         );
       }),
       agentTarget: Effect.fn("DeviceService.agentTarget")(function* (input) {
-        const host = yield* resolveHost(input.hostId);
-        const ready = yield* agentReadinessIfSupported(input.hostId);
-        if (!ready)
-          return yield* new DeviceHostUnavailableError({
-            hostId: host.id,
-            hostLabel: host.label,
-            reason:
-              "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
-          });
-        const { configPath, agentDeviceId, boundSession, installDirectory } =
-          yield* lifecycleLock.withPermit(
-            Effect.gen(function* () {
-              if (hosts.get(host.id) !== host)
-                return yield* new DeviceHostUnavailableError({
-                  hostId: host.id,
-                  hostLabel: host.label,
-                  reason: "Host configuration changed. Retry the operation.",
-                });
-              if (ready.devices.agentEndpoint) {
-                const endpoint = yield* ready.devices.agentEndpoint(input.deviceId);
-                return {
-                  configPath: yield* configureAgent(input.hostId, endpoint, input.deviceId),
-                  agentDeviceId: endpoint.agentDeviceId,
-                  boundSession: endpoint.session,
-                  installDirectory: endpoint.installDirectory,
-                };
-              }
-              if (!ready.agentDevice)
-                return yield* new DeviceHostUnavailableError({
-                  hostId: host.id,
-                  hostLabel: host.label,
-                  reason: "This host has no agent-device daemon.",
-                });
-              return {
-                configPath: yield* configureAgent(input.hostId, ready.agentDevice),
-                agentDeviceId: input.deviceId,
-                boundSession: undefined,
-                installDirectory: undefined,
-              };
-            }),
-          );
+        const { configPath, agentDeviceId, boundSession, installDirectory } = yield* resolveAgent(
+          input,
+          (resolved) =>
+            configureAgent(input.hostId, resolved.endpoint, resolved.configDeviceId).pipe(
+              Effect.map((configPath) => ({ ...resolved, configPath })),
+            ),
+        );
         const ownSession = yield* agentDeviceSession(
           input.threadId,
           input.hostId,
@@ -1285,6 +1333,49 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           session,
           args: ["--config", configPath, "--session", session],
           installDirectory,
+        };
+      }),
+      agentBinding: Effect.fn("DeviceService.agentBinding")(function* (input) {
+        const resolved = yield* resolveAgent(input, Effect.succeed);
+        const ownSession = yield* agentDeviceSession(
+          input.threadId,
+          input.hostId,
+          input.deviceId,
+        ).pipe(Effect.provideService(Digest.Digest, digest));
+        // Keyed by the thread's own session even on a shared lease, so prune retires it with
+        // the thread's device session rather than at once.
+        const platform = yield* launcherLock.withPermit(
+          Effect.gen(function* () {
+            const { state } = yield* SynchronizedRef.get(stateRef);
+            const live = state.sessions.find(
+              (session) =>
+                session.threadId === input.threadId &&
+                session.hostId === input.hostId &&
+                session.deviceId === input.deviceId,
+            );
+            if (!live)
+              return yield* new DeviceNotFoundError({
+                hostId: input.hostId,
+                deviceId: input.deviceId,
+              });
+            if (!agentSessions.get(ownSession)) agentSessions.set(ownSession, null);
+            if (resolved.boundSession) hostSessionLaunchers.add(ownSession);
+            return live.platform;
+          }),
+        );
+        return {
+          baseUrl: resolved.endpoint.baseUrl,
+          token: resolved.endpoint.token,
+          agentDeviceId: resolved.agentDeviceId,
+          session: resolved.boundSession ?? ownSession,
+          platform,
+          hostKind: (yield* resolved.host.summary).kind,
+          ...(resolved.endpoint.stateDir === undefined
+            ? {}
+            : { stateDir: resolved.endpoint.stateDir }),
+          ...(resolved.installDirectory === undefined
+            ? {}
+            : { installDirectory: resolved.installDirectory }),
         };
       }),
       agentLauncher: Effect.fn("DeviceService.agentLauncher")(function* ({
@@ -1314,7 +1405,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             )
               return Option.none();
             const launcher = yield* launchers.bind({ session, targetArgs });
-            boundLaunchers.set(session, launcher);
+            agentSessions.set(session, launcher);
             return Option.some(launcher);
           }),
         );
