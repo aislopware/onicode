@@ -6981,3 +6981,4 @@ da7084a0c3	skip	Clerk not used in Onicode; apps/mobile-nitro/ absent
 32d8583a1c	skip	apps/mobile-nitro/ not present in Onicode
 e91e6274aa	skip	apps/mobile-nitro/ not present in Onicode
 2fefecdc50	take	adopted upstream stricter host/segment whitespace regex in repositoryPathFromRemoteUrl
+fb8873cea7	take	kept useLocation in ReopenClosedViewShortcut.tsx and rebranded new desktop scenario (onicode:connection-runtime, ONICODE_HOME)
