@@ -1280,6 +1280,7 @@ function RenderedMarkdownSurface({
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const onTaskListChange = readOnly
     ? undefined
     : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
@@ -1291,7 +1292,10 @@ function RenderedMarkdownSurface({
         changeFileSaveSession(saveTarget, nextContents);
       };
 
-  const { chunks, definitions, footnotes } = splitMarkdown(contents, undefined, true);
+  const { chunks, definitions, footnotes } = splitMarkdown(contents, undefined, {
+    complete: true,
+    math,
+  });
   return (
     <ChunkedMarkdown
       chunks={chunks}

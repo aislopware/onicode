@@ -210,6 +210,7 @@ export function FileMarkdownPreview(props: {
     );
   };
   const styles = useMarkdownPreviewStyles();
+  const { mathRenderingEnabled } = useAppearancePreferences();
   const resolveImageSource = useMarkdownImageSource({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -296,7 +297,10 @@ export function FileMarkdownPreview(props: {
   // A piece this long (one huge fence or HTML block) is too slow to parse, so it shows as source,
   // in runs so no one text view lays out all of it.
   const { split, pieces } = useMemo(() => {
-    const split = splitMarkdown(maskMarkdownFrontmatter(props.markdown), undefined, true);
+    const split = splitMarkdown(maskMarkdownFrontmatter(props.markdown), undefined, {
+      complete: true,
+      math: mathRenderingEnabled,
+    });
     const pieces = split.chunks.flatMap((chunk, index): PreviewPiece[] => {
       if (chunk.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
         return [
@@ -316,7 +320,7 @@ export function FileMarkdownPreview(props: {
       pieces.push({ text: notes, source: false, gapAfter: false, rows: notes.split("\n").length });
     }
     return { split, pieces };
-  }, [props.markdown]);
+  }, [props.markdown, mathRenderingEnabled]);
   return (
     <View className="flex-1 bg-sheet">
       <LegendList

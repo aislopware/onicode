@@ -4,6 +4,7 @@ import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
 import { lazy, Suspense, useImperativeHandle, useState, type RefObject } from "react";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { useFullFileMarkdown, useFullFileRevealWait, useFullFileText } from "./fullFileText";
@@ -151,10 +152,11 @@ function MarkdownText(
     readonly file: ShownFileText;
   },
 ) {
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   // The preview ahead of the download splits once, as its text does not change between swaps.
   const { chunks, definitions, footnotes } =
     useFullFileMarkdown(props.src, props.file.text) ??
-    splitMarkdown(props.file.text, undefined, props.file.done);
+    splitMarkdown(props.file.text, undefined, { complete: props.file.done, math });
   return (
     <ChunkedMarkdown
       chunks={chunks}

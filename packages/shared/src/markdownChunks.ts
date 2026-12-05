@@ -49,6 +49,7 @@ const INLINE_HTML_TAG =
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
 const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r?$`);
 const BLANK_LINE = /^[ \t]*\r?$/;
+const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
@@ -358,6 +359,7 @@ interface MarkdownSplitResume {
   /** What is left of the document-wide budget for parsing ambiguous HTML flows. */
   readonly parseBudget: number;
   readonly footnoteMode: MarkdownFootnoteMode;
+  readonly math: boolean;
   /** How many footnote definitions were captured before `start`. */
   readonly footnoteDefinitions: number;
   readonly footnoteChars: number;
@@ -634,8 +636,14 @@ function isDollarMathCloser(
   after: string | undefined,
   openWhitespace: boolean,
 ): boolean {
+  if (before === "\r" || before === "\n") return false;
   if (isAsciiDigit(after)) return false;
-  if (before === "," && !openWhitespace && after !== undefined && !" \t.,;:)]}".includes(after)) {
+  if (
+    before === "," &&
+    !openWhitespace &&
+    after !== undefined &&
+    !" \t\r\n.,;:)]}".includes(after)
+  ) {
     return false;
   }
   const closeWhitespace = before === " " || before === "\t" || (before === "," && openWhitespace);
@@ -875,7 +883,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
   return ranges;
 }
 
-function splitTableCells(line: string): string[] {
+function splitTableCells(line: string, math: boolean): string[] {
   const trimmed = line.replace(/^[ \t]+|(?<![ \t\r])[ \t\r]+$/g, "");
   const cells: string[] = [];
   let cellStart = 0;
@@ -897,7 +905,7 @@ function splitTableCells(line: string): string[] {
     const ch = trimmed[i];
     if (ch === "\\") {
       const next = trimmed[i + 1];
-      if ((next === "(" || next === "[") && !isInLiteralRange(i)) {
+      if (math && (next === "(" || next === "[") && !isInLiteralRange(i)) {
         const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
@@ -907,7 +915,7 @@ function splitTableCells(line: string): string[] {
       i++;
       continue;
     }
-    if (ch === "$") {
+    if (math && ch === "$") {
       let run = 1;
       while (trimmed[i + run] === "$") run++;
       if (!isInLiteralRange(i)) {
@@ -929,6 +937,25 @@ function splitTableCells(line: string): string[] {
   return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
 }
 
+function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<number, number> {
+  // A failed closer can still open math. Index the next run of each width before a barrier.
+  const closers = new Map<number, number>();
+  const previousRuns = new Map<number, number>();
+  for (const { 0: marker, index } of text.matchAll(/\r\n?|\n|`|:\/\/|\\[^\r\n`:]|\$+/g)) {
+    if (marker[0] === "$") {
+      const previous = previousRuns.get(marker.length);
+      if (previous !== undefined) closers.set(previous, index);
+      previousRuns.set(marker.length, index);
+    } else if (marker[0] === "\r" || marker[0] === "\n") {
+      if (singleLine) previousRuns.clear();
+      else previousRuns.delete(1);
+    } else if (marker[0] !== "\\") {
+      previousRuns.clear();
+    }
+  }
+  return closers;
+}
+
 /**
  * Finds footnote references in body prose, skipping escapes, code spans, inline math, HTML tags
  * and comments, link destinations, and URI autolinks; null `definedKeys` keeps every label.
@@ -936,12 +963,12 @@ function splitTableCells(line: string): string[] {
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string> | null,
+  math: boolean,
   tableCell = false,
 ): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
-  // Scans that found no close mark where later ones would fail too, so no text is rescanned.
-  let mathUnclosedUntil = -1;
+  let dollarMathClosers: ReadonlyMap<number, number> | undefined;
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
   let commentUnclosed = false;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
@@ -950,7 +977,7 @@ function extractFootnoteRefs(
     const ch = text[i];
     if (ch === "\\") {
       const next = text[i + 1];
-      if (tableCell && (next === "(" || next === "[")) {
+      if (math && tableCell && (next === "(" || next === "[")) {
         texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
         const end = matchTableTexMathEnd(text, i, next, texMathState);
         if (end !== -1) {
@@ -983,33 +1010,23 @@ function extractFootnoteRefs(
       else i += ticks - 1;
       continue;
     }
-    if (ch === "$" && text[i + 1] !== "$" && i >= mathUnclosedUntil) {
-      const next = text[i + 1];
-      if (next !== undefined && next !== " " && next !== "\t" && next !== "\n") {
-        let j = i + 1;
-        let closed = -1;
-        while (j < text.length && text[j] !== "\n") {
-          if (text[j] === "\\") {
-            j += 2;
-            continue;
-          }
-          if (
-            text[j] === "$" &&
-            text[j + 1] !== "$" &&
-            text[j - 1] !== " " &&
-            text[j - 1] !== "\t"
-          ) {
-            closed = j;
-            break;
-          }
-          j++;
+    if (math && ch === "$") {
+      let run = 1;
+      while (text[i + run] === "$") run++;
+      const next = text[i + run];
+      const openWhitespace = next === " " || next === "\t" || next === ",";
+      if (next !== "\r" && next !== "\n" && (run > 1 || !openWhitespace)) {
+        dollarMathClosers ??= indexDollarMathClosers(text, tableCell);
+        const closer = dollarMathClosers.get(i);
+        if (
+          closer !== undefined &&
+          isDollarMathCloser(text[closer - 1], text[closer + run], openWhitespace)
+        ) {
+          i = closer;
         }
-        if (closed !== -1) {
-          i = closed;
-          continue;
-        }
-        mathUnclosedUntil = j;
       }
+      i += run - 1;
+      continue;
     }
     if (ch === "<") {
       let end = matchStickyAt(URI_AUTOLINK, text, i);
@@ -1079,6 +1096,13 @@ export interface SplitMarkdown {
   readonly resume?: MarkdownSplitResume;
 }
 
+export interface SplitMarkdownOptions {
+  readonly complete?: boolean;
+  readonly footnoteMode?: MarkdownFootnoteMode;
+  // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
+  readonly math?: boolean;
+}
+
 /**
  * Cuts Markdown into pieces of about `targetChars` at column-0 block starts; frontmatter stays in
  * the first piece. Unless the text is `complete`, its last line may still grow, so it is never a
@@ -1088,17 +1112,28 @@ export interface SplitMarkdown {
 export function splitMarkdown(
   text: string,
   targetChars = CHUNK_TARGET_CHARS,
-  complete = false,
+  completeOrOptions: boolean | SplitMarkdownOptions = false,
   footnoteMode: MarkdownFootnoteMode = "shared",
+  math = true,
 ): SplitMarkdown {
-  if (keepsWhole(text, footnoteMode)) return wholeMarkdown(text);
+  const complete =
+    typeof completeOrOptions === "boolean"
+      ? completeOrOptions
+      : (completeOrOptions.complete ?? false);
+  const resolvedFootnoteMode =
+    typeof completeOrOptions === "boolean"
+      ? footnoteMode
+      : (completeOrOptions.footnoteMode ?? footnoteMode);
+  const resolvedMath =
+    typeof completeOrOptions === "boolean" ? math : (completeOrOptions.math ?? math);
+  if (keepsWhole(text, resolvedFootnoteMode)) return wholeMarkdown(text);
   return scanMarkdown(
     text,
     targetChars,
     complete,
     [],
     "",
-    initialResume(text, targetChars, footnoteMode),
+    initialResume(text, targetChars, resolvedFootnoteMode, resolvedMath),
   );
 }
 
@@ -1106,6 +1141,7 @@ function initialResume(
   text: string,
   targetChars: number,
   footnoteMode: MarkdownFootnoteMode,
+  math = true,
 ): MarkdownSplitResume {
   return {
     targetChars,
@@ -1122,6 +1158,7 @@ function initialResume(
     sharedIdentifiers: new Set(),
     parseBudget: HTML_PARSE_BUDGET_CHARS,
     footnoteMode,
+    math,
     footnoteDefinitions: 0,
     footnoteChars: 0,
     footnoteCapExceeded: false,
@@ -1139,6 +1176,7 @@ export function extendMarkdownSplit(
   targetChars = CHUNK_TARGET_CHARS,
   complete = false,
   footnoteMode: MarkdownFootnoteMode = "shared",
+  math = true,
 ): SplitMarkdown {
   const resume = previous.resume;
   // Callers only append; these checks catch a shorter text, another piece size, or a lost resume.
@@ -1146,11 +1184,12 @@ export function extendMarkdownSplit(
     resume === undefined ||
     resume.targetChars !== targetChars ||
     resume.footnoteMode !== footnoteMode ||
+    resume.math !== math ||
     text.length < resume.textLength ||
     !endsLineBreak(text, resume.start) ||
     keepsWhole(text, footnoteMode)
   ) {
-    return splitMarkdown(text, targetChars, complete, footnoteMode);
+    return splitMarkdown(text, targetChars, complete, footnoteMode, math);
   }
   // Frontmatter is settled once its closer or line cap lies before the last cut.
   const frontmatter =
@@ -1158,7 +1197,7 @@ export function extendMarkdownSplit(
       ? resume.frontmatter
       : leadingFrontmatterLength(text);
   if (frontmatter !== resume.frontmatter) {
-    return splitMarkdown(text, targetChars, complete, footnoteMode);
+    return splitMarkdown(text, targetChars, complete, footnoteMode, math);
   }
   return scanMarkdown(
     text,
@@ -1237,7 +1276,7 @@ function scanMarkdown(
   // Only markdownFlowLineLookup passes it; the split itself never reads it.
   knownLines?: Map<number, FlowLineKind>,
 ): SplitMarkdown {
-  const { frontmatter } = from;
+  const { frontmatter, math } = from;
   const definitions = definitionsBefore ? [definitionsBefore] : [];
   let definitionsLength = definitionsBefore.length;
   let { afterBlankLine, afterHeading, definitionChars } = from;
@@ -1469,17 +1508,17 @@ function scanMarkdown(
     let block: string[] = [];
     const flush = () => {
       if (block.length === 0) return;
-      refs.push(...extractFootnoteRefs(block.join("\n"), null));
+      refs.push(...extractFootnoteRefs(block.join("\n"), null, math));
       block = [];
     };
     let tableColumns = 0;
     for (let at = start; at < end; at++) {
       if (bodyLines[at] === 4) {
         flush();
-        const cells = splitTableCells(textLines[at]!);
+        const cells = splitTableCells(textLines[at]!, math);
         if (at === start || bodyLines[at - 1] !== 4) tableColumns = cells.length;
         for (const cell of cells.slice(0, tableColumns))
-          refs.push(...extractFootnoteRefs(cell, null, true));
+          refs.push(...extractFootnoteRefs(cell, null, math, true));
         continue;
       }
       // Headings and breaks stand alone; a list item or quote ends the paragraph before it
@@ -1620,6 +1659,7 @@ function scanMarkdown(
           sharedIdentifiers: new Set(sharedIdentifiers),
           parseBudget,
           footnoteMode: from.footnoteMode,
+          math,
           footnoteDefinitions: capturedFootnotes.length,
           footnoteChars,
           footnoteCapExceeded,
@@ -1758,7 +1798,8 @@ function scanMarkdown(
           previousIndent - contentColumn <= 3 &&
           (content.includes("|") || content.includes(":")) &&
           TABLE_DELIMITER.test(content) &&
-          splitTableCells(textLines[index - 1] ?? "").length === splitTableCells(content).length;
+          splitTableCells(textLines[index - 1] ?? "", math).length ===
+            splitTableCells(content, math).length;
         const continuesTable: boolean =
           paragraphOpen && staysInContainer && (inTable || startsTable);
         // An underline below a table row or a list item's lazy continuation is just text.
@@ -1977,6 +2018,7 @@ function scanMarkdown(
           !containedFootnote &&
           !skippedContainedFootnote &&
           !blank &&
+          !QUOTED_BLANK_LINE.test(line) &&
           !isSpanningBlockOpen(line)
         ) {
           bodyLines[index] =

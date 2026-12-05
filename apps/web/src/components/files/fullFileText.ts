@@ -13,6 +13,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
+import { useClientSettings } from "~/hooks/useSettings";
 
 import { countLineBreaks, type ShownFileText } from "./largeFilePreviewRoute";
 import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
@@ -167,6 +168,7 @@ export function useFullFileText(src: string, preview: string): FullFileText {
 interface MarkdownSplitState {
   readonly text: string;
   readonly done: boolean;
+  readonly math: boolean;
   readonly split: SplitMarkdown;
 }
 
@@ -177,33 +179,47 @@ interface MarkdownSplitState {
 export function nextMarkdownSplit(
   previous: MarkdownSplitState | null,
   shown: FullFileText | null,
+  math = true,
 ): MarkdownSplitState | null {
   if (shown === null || typeof shown === "string" || (shown.lines ?? 0) > RENDERED_MAX_LINES) {
     return null;
   }
   const { text, done } = shown;
-  if (previous?.text === text && previous.done === done) return previous;
+  if (previous?.text === text && previous.done === done && previous.math === math) return previous;
   // One download only appends, so a longer text starts with the one split before. Finishing
   // without new text still settles the last line.
   const split =
-    previous !== null && !previous.done && text.length >= previous.text.length
-      ? extendMarkdownSplit(previous.split, text, undefined, done)
-      : splitMarkdown(text, undefined, done);
-  return { text, done, split };
+    previous !== null &&
+    !previous.done &&
+    previous.math === math &&
+    text.length >= previous.text.length
+      ? extendMarkdownSplit(previous.split, text, undefined, done, "shared", math)
+      : splitMarkdown(text, undefined, done, "shared", math);
+  return { text, done, math, split };
 }
 
 /** Markdown pieces of each swap, kept as long as the text; splitting 12 MB at once takes 0.5 s. */
-const fullFileMarkdownAtom = Atom.family((src: string) =>
-  Atom.make((get) =>
-    nextMarkdownSplit(
-      Option.getOrNull(get.self<MarkdownSplitState | null>()),
-      get(shownFileTextAtom(src)),
+const makeFullFileMarkdownAtom = (math: boolean) =>
+  Atom.family((src: string) =>
+    Atom.make((get) =>
+      nextMarkdownSplit(
+        Option.getOrNull(get.self<MarkdownSplitState | null>()),
+        get(shownFileTextAtom(src)),
+        math,
+      ),
+    ).pipe(
+      Atom.setIdleTTL(RECENT_FILE_TTL_MS),
+      Atom.withLabel(`full-file-markdown:${math ? "math" : "text"}:${src}`),
     ),
-  ).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
-);
+  );
+const fullFileMarkdownAtoms = {
+  math: makeFullFileMarkdownAtom(true),
+  text: makeFullFileMarkdownAtom(false),
+};
 
 /** Markdown pieces of the shown text, or null while the preview shows ahead of the download. */
 export function useFullFileMarkdown(src: string, text: string): SplitMarkdown | null {
-  const state = useAtomValue(fullFileMarkdownAtom(src));
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const state = useAtomValue(fullFileMarkdownAtoms[math ? "math" : "text"](src));
   return state?.text === text ? state.split : null;
 }
