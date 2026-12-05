@@ -1,16 +1,46 @@
 import * as NodeUtil from "node:util";
 
-import { type ProjectSettingsOverrides } from "@onicode/contracts";
+import {
+  type ProjectId,
+  ProjectSettingsOverrides,
+  type ServerSettingsPatch,
+} from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Settings from "../serverSettings.ts";
 
-export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | undefined) {
-  // Keep cleanup policy for deleted threads; omitting providerInstances would preserve obsolete references in the merge.
-  return entry?.worktreeCleanup !== undefined
-    ? { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} }
-    : null;
+const KEPT_ON_DELETE: ReadonlySet<string> = new Set(["worktreeCleanup", "providerInstances"]);
+// Unset by name in the stored entry: the entry settings reads return has policy locks laid over
+// it, so its keys don't tell what is stored. Keys a newer version wrote stay; this one can't judge them.
+const CLEARED_ON_DELETE = Object.keys(ProjectSettingsOverrides.fields).filter(
+  (key) => !KEPT_ON_DELETE.has(key),
+);
+
+/** A deleted project keeps only its worktree cleanup policy, for threads deleted after it. */
+const keptOnDelete = (entry: ProjectSettingsOverrides | undefined) =>
+  entry?.worktreeCleanup === undefined
+    ? null
+    : { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} };
+
+const clearPatch = (
+  projectId: string,
+  kept: ReturnType<typeof keptOnDelete>,
+): {
+  readonly projectSettingsOverrides?: Record<string, null>;
+  readonly projectSettingsOverrideKeys?: NonNullable<
+    ServerSettingsPatch["projectSettingsOverrideKeys"]
+  >;
+} =>
+  kept === null
+    ? { projectSettingsOverrides: { [projectId]: null } }
+    : { projectSettingsOverrideKeys: { [projectId]: { set: kept, unset: CLEARED_ON_DELETE } } };
+
+export function deletedProjectOverridePatch(
+  projectId: ProjectId,
+  entry: ProjectSettingsOverrides | undefined,
+): ServerSettingsPatch {
+  return clearPatch(projectId, keptOnDelete(entry));
 }
 
 export const sweep = Effect.gen(function* () {
@@ -23,19 +53,24 @@ export const sweep = Effect.gen(function* () {
     projects.map((project) => [project.projectId, project]),
   );
 
-  const overrides = Object.entries(settings.projectSettingsOverrides).flatMap(
+  const patches = Object.entries(settings.projectSettingsOverrides).flatMap(
     ([projectId, entry]) => {
       const project = projectsById.get(projectId);
       if (project?.deletedAt === null) return [];
-      const patch = project ? deletedProjectOverridePatch(entry) : null;
-      if (NodeUtil.isDeepStrictEqual(entry, patch)) return [];
-      return [[projectId, patch] as const];
+      const kept = project ? keptOnDelete(entry) : null;
+      if (NodeUtil.isDeepStrictEqual(entry, kept)) return [];
+      return [clearPatch(projectId, kept)];
     },
   );
-  if (overrides.length === 0) return;
+  if (patches.length === 0) return;
 
   yield* serverSettings.updateSettings({
-    projectSettingsOverrides: Object.fromEntries(overrides),
+    projectSettingsOverrides: Object.fromEntries(
+      patches.flatMap((patch) => Object.entries(patch.projectSettingsOverrides ?? {})),
+    ),
+    projectSettingsOverrideKeys: Object.fromEntries(
+      patches.flatMap((patch) => Object.entries(patch.projectSettingsOverrideKeys ?? {})),
+    ),
   });
 }).pipe(
   Effect.asVoid,

@@ -972,11 +972,9 @@ export const make = Effect.gen(function* () {
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
     serverSettings.getSettings.pipe(
       Effect.flatMap(({ projectSettingsOverrides }) =>
-        serverSettings.updateSettings({
-          projectSettingsOverrides: {
-            [projectId]: deletedProjectOverridePatch(projectSettingsOverrides[projectId]),
-          },
-        }),
+        serverSettings.updateSettings(
+          deletedProjectOverridePatch(projectId, projectSettingsOverrides[projectId]),
+        ),
       ),
       Effect.asVoid,
       Effect.catchCause((cause) =>
