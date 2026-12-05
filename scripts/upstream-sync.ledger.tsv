@@ -6934,3 +6934,4 @@ fdab0bf122	take	fix(web): EPUB chapter picker keeps names given through aria-lab
 1e561f6fb2	skip	All 3 files are under apps/marketing/, which does not exist in Onicode
 9177d94cc5	take	fix(web): keep streamed insight callouts together after a skipped opener (#49256)
 b2f1868fef	take	adapted: preserved registeredStdioServers, PI_ONI_MCP_EXTENSION_SOURCE, ONICODE_PI_RUNTIME_MODE*, and updated Permission Modes in docs/user/providers-pi.md
+9f28d61c0d	take	adapted: preserved projectId plumbing in ProjectSetupScriptRunner.ts and oni-* temp prefixes
