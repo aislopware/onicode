@@ -8,7 +8,7 @@ import * as NodeStream from "node:stream";
 import * as NodeZlib from "node:zlib";
 
 import { oniError, type OniError } from "@onicode/contracts";
-import { normalizeHostname } from "@onicode/shared/hostClassification";
+import { isLocalLoopbackHost, normalizeHostname } from "@onicode/shared/hostClassification";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -109,13 +109,7 @@ const isLoopbackAddress = (address: string): boolean => {
 };
 
 /** `localhost`, `127.x` or `[::1]`: the only hosts that may reach loopback. */
-export const isLoopbackLiteralHost = (hostname: string): boolean => {
-  const host = normalizeHostname(hostname);
-  return host === "localhost" || isLoopbackAddress(host);
-};
-
-export const isLoopbackLiteralUrl = (url: string): boolean =>
-  URL.canParse(url) && isLoopbackLiteralHost(new URL(url).hostname);
+export const isLoopbackLiteralHost = isLocalLoopbackHost;
 
 export const addressAllowedBy = (policy: AddressPolicy, address: string): boolean => {
   switch (policy) {
