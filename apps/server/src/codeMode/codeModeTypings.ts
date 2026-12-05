@@ -1,0 +1,376 @@
+/**
+ * `.d.ts` text for the code-mode surface, from each op's JSON Schema (tagged unions kept, never
+ * merged): namespace interfaces, `readonly` inputs, docs and limits hoisted onto fields, MCP tool
+ * names in docs rewritten to code paths. A port of the emitter the typings evals measured.
+ */
+
+type Json = unknown;
+type JsonObject = { readonly [key: string]: Json };
+
+export interface TypingOp {
+  /** Code path, e.g. `oni.threads.organize.pin`. */
+  readonly op: string;
+  readonly description?: string | undefined;
+  /** The input's JSON Schema, with its `$defs`. */
+  readonly input: JsonObject;
+  /** The result's JSON Schema with its `$defs`, or a TypeScript type written by hand. */
+  readonly output?: JsonObject | { readonly ts: string } | undefined;
+}
+
+const isObject = (value: Json): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const pascal = (text: string) =>
+  text
+    .replace(/(^|[_\-\s.:/])+(\w)/g, (_, __, char: string) => char.toUpperCase())
+    .replace(/^\w/, (char) => char.toUpperCase())
+    .replace(/\W/g, "");
+const singular = (text: string) =>
+  text.replace(/ies$/, "y").replace(/(ss)$/, "$1").replace(/s$/, "");
+const ident = (key: string) => (/^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key));
+// Names a script's lib or core.d.ts already declares; a generated type must not shadow them.
+const RESERVED: ReadonlySet<string> = new Set([
+  "Error",
+  "URL",
+  "Headers",
+  "Request",
+  "Response",
+  "Event",
+  "Record",
+  "Array",
+  "Object",
+  "Map",
+  "Set",
+  "Date",
+  "Promise",
+  "Symbol",
+  "String",
+  "Number",
+  "Boolean",
+  "Function",
+  "Iterator",
+  "File",
+  "Blob",
+  "Image",
+  "OniError",
+  "OniErrorCode",
+  "CallOptions",
+  "ImageRef",
+]);
+const SAFE_BOUNDS: ReadonlySet<unknown> = new Set([
+  Number.MAX_SAFE_INTEGER,
+  Number.MIN_SAFE_INTEGER,
+]);
+const TRIMMED_PATTERN = "^\\S[\\s\\S]*\\S$|^\\S$|^$";
+
+const range = (low: unknown, high: unknown, unit: string) =>
+  low !== undefined && high !== undefined
+    ? low === high
+      ? `exactly ${String(low)}${unit}`
+      : `${String(low)}–${String(high)}${unit}`
+    : low !== undefined
+      ? `at least ${String(low)}${unit}`
+      : `at most ${String(high)}${unit}`;
+
+/** The limits a schema node carries, one clause each. */
+export const limitsOf = (schema: Json): ReadonlyArray<string> => {
+  if (!isObject(schema)) return [];
+  const out: Array<string> = [];
+  if (schema.minLength !== undefined || schema.maxLength !== undefined) {
+    out.push(range(schema.minLength, schema.maxLength, " characters"));
+  }
+  const low = SAFE_BOUNDS.has(schema.minimum) ? undefined : schema.minimum;
+  const high = SAFE_BOUNDS.has(schema.maximum) ? undefined : schema.maximum;
+  if (low !== undefined || high !== undefined) out.push(range(low, high, ""));
+  if (schema.exclusiveMinimum !== undefined) out.push(`> ${String(schema.exclusiveMinimum)}`);
+  if (schema.exclusiveMaximum !== undefined) out.push(`< ${String(schema.exclusiveMaximum)}`);
+  if (schema.type === "integer") out.push("integer");
+  if (schema.minItems !== undefined || schema.maxItems !== undefined) {
+    out.push(
+      range(
+        schema.minItems,
+        schema.maxItems,
+        schema.minItems === 1 && schema.maxItems === undefined ? " item" : " items",
+      ),
+    );
+  }
+  if (typeof schema.pattern === "string") {
+    out.push(
+      schema.pattern === TRIMMED_PATTERN
+        ? "no leading or trailing whitespace"
+        : `matches /${schema.pattern}/`,
+    );
+  }
+  if (schema.type === "array")
+    for (const limit of limitsOf(schema.items)) out.push(`each ${limit}`);
+  return out;
+};
+
+const shapeKey = (schema: Json) =>
+  JSON.stringify(schema, (key, value: unknown) => (key === "description" ? undefined : value));
+const hasProperties = (schema: Json): schema is JsonObject & { readonly properties: JsonObject } =>
+  isObject(schema) &&
+  schema.type === "object" &&
+  isObject(schema.properties) &&
+  Object.keys(schema.properties).length > 0;
+
+const jsdoc = (lines: ReadonlyArray<string | undefined>, pad: string) => {
+  const kept = lines.filter((line): line is string => line !== undefined && line.length > 0);
+  if (kept.length === 0) return "";
+  const flat = kept.join(" ");
+  if (kept.length === 1 && flat.length < 100 && !flat.includes("\n"))
+    return `${pad}/** ${flat} */\n`;
+  const body = kept
+    .flatMap((line) => line.split("\n"))
+    .map((line) => `${pad} * ${line}`.trimEnd())
+    .join("\n");
+  return `${pad}/**\n${body}\n${pad} */\n`;
+};
+
+/** One namespace block's declarations: names are unique within it, shared shapes declared once. */
+class Block {
+  readonly decls = new Map<string, string>();
+  readonly byKey = new Map<string, string>();
+  readonly escapeDoc: (text: string) => string;
+  readonly defs: () => JsonObject;
+
+  constructor(escapeDoc: (text: string) => string, defs: () => JsonObject) {
+    this.escapeDoc = escapeDoc;
+    this.defs = defs;
+  }
+
+  claim(want: string) {
+    const base = RESERVED.has(want) ? `${want}Info` : want.length === 0 ? "Value" : want;
+    let name = base;
+    for (let index = 2; this.decls.has(name); index += 1) name = `${base}${index}`;
+    this.decls.set(name, "");
+    return name;
+  }
+
+  ty(schema: Json, name: string, input: boolean): string {
+    if (schema === true || schema === undefined || !isObject(schema)) return "unknown";
+    if (typeof schema.ts === "string") return schema.ts;
+    if (typeof schema.$ref === "string") {
+      const defName = schema.$ref.split("/").pop() ?? name;
+      const target = this.defs()[defName];
+      return target === undefined ? "unknown" : this.ty(target, pascal(defName), input);
+    }
+    if (schema.not !== undefined) return "unknown";
+    const variants = Array.isArray(schema.anyOf)
+      ? schema.anyOf
+      : Array.isArray(schema.oneOf)
+        ? schema.oneOf
+        : undefined;
+    if (variants !== undefined) return this.union(schema, variants, name, input);
+    if (Array.isArray(schema.allOf) && schema.allOf.length === 1) {
+      return this.ty(schema.allOf[0], name, input);
+    }
+    if (Array.isArray(schema.enum))
+      return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
+    if (schema.const !== undefined) return JSON.stringify(schema.const);
+    if (Array.isArray(schema.type)) {
+      return [
+        ...new Set(schema.type.map((type) => this.ty({ ...schema, type }, name, input))),
+      ].join(" | ");
+    }
+    switch (schema.type) {
+      case "string":
+        return "string";
+      case "number":
+      case "integer":
+        return "number";
+      case "boolean":
+        return "boolean";
+      case "null":
+        return "null";
+      case "array": {
+        if (Array.isArray(schema.prefixItems)) {
+          const head = schema.prefixItems.map((item, index) =>
+            this.ty(item, `${name}${index}`, input),
+          );
+          const rest =
+            schema.items !== undefined && schema.items !== false
+              ? [`...${this.ty(schema.items, singular(name), input)}[]`]
+              : [];
+          return `${input ? "readonly " : ""}[${[...head, ...rest].join(", ")}]`;
+        }
+        const item = this.ty(schema.items, singular(name), input);
+        const complex = /[|&\s]/.test(item);
+        // Inputs take readonly arrays, so `as const` literals type-check; outputs stay mutable.
+        if (input) return complex ? `ReadonlyArray<${item}>` : `readonly ${item}[]`;
+        return complex ? `Array<${item}>` : `${item}[]`;
+      }
+      case "object": {
+        if (hasProperties(schema)) return this.object(schema, name, input);
+        const extra = schema.additionalProperties;
+        return `Record<string, ${isObject(extra) ? this.ty(extra, singular(name), input) : "unknown"}>`;
+      }
+      default:
+        return "unknown";
+    }
+  }
+
+  private union(schema: JsonObject, variants: ReadonlyArray<Json>, name: string, input: boolean) {
+    const objects = variants.filter(hasProperties);
+    const key = `${input ? "in" : "out"}:U:${shapeKey(schema)}`;
+    const known = this.byKey.get(key);
+    if (objects.length > 1 && known !== undefined) return known;
+    const nonNull = variants.filter((variant) => !(isObject(variant) && variant.type === "null"));
+    const tag =
+      objects.length > 1 && objects.length === nonNull.length ? tagOf(objects) : undefined;
+    const parts = variants.map((variant, index) => {
+      const tagValue =
+        tag !== undefined && hasProperties(variant) ? constOf(variant.properties[tag]) : undefined;
+      const branchName =
+        objects.length > 1
+          ? `${name}${tagValue === undefined ? index + 1 : pascal(String(tagValue))}`
+          : name;
+      return this.ty(variant, branchName, input);
+    });
+    const union = [...new Set(parts)].join(" | ");
+    if (objects.length < 2) return union;
+    // A named union of objects, so a typo on it names a declared type in the diagnostic.
+    const declared = this.claim(name);
+    this.byKey.set(key, declared);
+    const doc =
+      typeof schema.description === "string" ? this.escapeDoc(schema.description) : undefined;
+    this.decls.set(declared, `${jsdoc([doc], "")}type ${declared} = ${union};`);
+    return declared;
+  }
+
+  private object(
+    schema: JsonObject & { readonly properties: JsonObject },
+    name: string,
+    input: boolean,
+  ) {
+    const key = `${input ? "in" : "out"}:${shapeKey(schema)}`;
+    const known = this.byKey.get(key);
+    if (known !== undefined) return known;
+    const declared = this.claim(name);
+    this.byKey.set(key, declared);
+    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const fields = Object.entries(schema.properties).map(([field, property]) => {
+      const variants = isObject(property) && Array.isArray(property.anyOf) ? property.anyOf : [];
+      const doc =
+        isObject(property) && typeof property.description === "string"
+          ? property.description
+          : variants
+              .map((variant) => (isObject(variant) ? variant.description : undefined))
+              .find((value): value is string => typeof value === "string");
+      // A limit the description already states (each of its numbers appears there) is not repeated.
+      const limits = [...limitsOf(property), ...variants.flatMap(limitsOf)].filter(
+        (limit) =>
+          limit === "integer" ||
+          doc === undefined ||
+          !(limit.match(/\d+/g) ?? []).every((digits) => doc.includes(digits)),
+      );
+      const lines = [
+        doc === undefined ? undefined : this.escapeDoc(doc),
+        limits.length > 0
+          ? `${limits.join("; ").replace(/^\w/, (char) => char.toUpperCase())}.`
+          : undefined,
+      ];
+      const type = this.ty(property, `${declared}${pascal(field)}`, input);
+      return `${jsdoc(lines, "  ")}  ${input ? "" : "readonly "}${ident(field)}${required.has(field) ? "" : "?"}: ${type};`;
+    });
+    const doc =
+      typeof schema.description === "string" ? this.escapeDoc(schema.description) : undefined;
+    this.decls.set(declared, `${jsdoc([doc], "")}interface ${declared} {\n${fields.join("\n")}\n}`);
+    return declared;
+  }
+}
+
+const constOf = (schema: Json) =>
+  isObject(schema)
+    ? schema.const !== undefined
+      ? schema.const
+      : Array.isArray(schema.enum) && schema.enum.length === 1
+        ? schema.enum[0]
+        : undefined
+    : undefined;
+
+const tagOf = (objects: ReadonlyArray<JsonObject & { readonly properties: JsonObject }>) =>
+  Object.keys(objects[0]!.properties).find((key) => {
+    const values = objects.map((object) => constOf(object.properties[key]));
+    return values.every((value) => value !== undefined) && new Set(values).size === values.length;
+  });
+
+const indent = (text: string, pad: string) =>
+  text
+    .split("\n")
+    .map((line) => (line.length > 0 ? `${pad}${line}` : line))
+    .join("\n");
+
+/** Rewrites MCP tool names in docs (`oni_thread_wait`) to the code path a script calls. */
+export const docRewriter = (paths: ReadonlyMap<string, string>) => {
+  const names = [...paths.keys()].toSorted((a, b) => b.length - a.length);
+  const pattern = names.length === 0 ? undefined : new RegExp(`\\b(${names.join("|")})\\b`, "g");
+  return (text: string) => {
+    const safe = text.replace(/\*\//g, "*\\/");
+    return pattern === undefined
+      ? safe
+      : safe.replace(pattern, (match) => paths.get(match) ?? match);
+  };
+};
+
+const RESERVED_WORDS: ReadonlySet<string> = new Set(
+  (
+    "break case catch class const continue debugger default delete do else enum export extends false " +
+    "finally for function if import in instanceof new null return super switch this throw true try " +
+    "typeof var void while with yield let static implements interface package private protected public await"
+  ).split(" "),
+);
+
+const namespaceOf = (op: string) => op.slice(0, op.lastIndexOf("."));
+const methodOf = (op: string) => op.slice(op.lastIndexOf(".") + 1);
+
+/**
+ * One file's text: a `declare namespace` block per namespace among `ops`, its types inside it.
+ * `title` heads the file.
+ */
+export const emitNamespaceFile = (
+  title: string,
+  ops: ReadonlyArray<TypingOp>,
+  escapeDoc: (text: string) => string,
+) => {
+  const namespaces = new Map<string, Array<TypingOp>>();
+  for (const op of ops) {
+    const namespace = namespaceOf(op.op);
+    namespaces.set(namespace, [...(namespaces.get(namespace) ?? []), op]);
+  }
+  const blocks = [...namespaces].map(([namespace, members]) => {
+    let defs: JsonObject = {};
+    const block = new Block(escapeDoc, () => defs);
+    const functions = members.map((member) => {
+      const method = methodOf(member.op);
+      defs = isObject(member.input.$defs) ? member.input.$defs : {};
+      const inputName = hasProperties(member.input)
+        ? block.ty(member.input, `${pascal(method)}Input`, true)
+        : undefined;
+      const output = member.output;
+      let outputName = "void";
+      if (output !== undefined) {
+        if (typeof output.ts === "string") outputName = output.ts;
+        else {
+          const schema: JsonObject = output;
+          defs = isObject(schema.$defs) ? schema.$defs : {};
+          outputName = block.ty(schema, `${pascal(method)}Result`, false);
+        }
+      }
+      const args = inputName === undefined ? "args?: {}" : `args: ${inputName}`;
+      const doc = member.description === undefined ? undefined : escapeDoc(member.description);
+      // `function delete()` does not parse; an aliased export gives the same `oni.x.delete`.
+      const declared = RESERVED_WORDS.has(method) ? `_${method}` : method;
+      const alias = declared === method ? "" : `\nexport { ${declared} as ${method} };`;
+      return `${jsdoc([doc], "")}function ${declared}(${args}, opts?: CallOptions): Promise<${outputName}>;${alias}`;
+    });
+    // An `export { … }` in an ambient namespace makes every other member private unless exported.
+    const exported = functions.some((text) => text.includes("\nexport { "));
+    const declarations = [...block.decls.values(), ...functions].map((text) =>
+      exported ? text.replace(/^(interface|type|function) /m, "export $1 ") : text,
+    );
+    const body = declarations.join("\n");
+    return `declare namespace ${namespace} {\n${indent(body, "  ")}\n}`;
+  });
+  return `// ${title}\n// Generated from the tool schemas. OniError, CallOptions, ImageRef and image() are in core.d.ts.\n${blocks.join("\n\n")}\n`;
+};

@@ -1,0 +1,100 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import type { OniError } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+
+import * as ServerConfig from "../config.ts";
+import * as CodeModeDocs from "./CodeModeDocs.ts";
+import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
+
+const layer = CodeModeTypeCheck.layer.pipe(
+  Layer.provideMerge(CodeModeDocs.layer),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-typecheck" }).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    ),
+  ),
+);
+
+const check = (input: CodeModeTypeCheck.TypeCheckInput) =>
+  CodeModeTypeCheck.CodeModeTypeCheck.use((typeCheck) => typeCheck.check(input)).pipe(
+    Effect.flip,
+    Effect.map((error): OniError | undefined => error),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+const diagnosticsOf = (error: OniError | undefined) =>
+  (error?.data as { readonly diagnostics?: ReadonlyArray<{ readonly line: number }> } | undefined)
+    ?.diagnostics ?? [];
+
+describe("CodeModeTypeCheck", () => {
+  it.effect("finds the pinned tsrs binary through its platform package", () =>
+    Effect.gen(function* () {
+      const binary = CodeModeTypeCheck.resolveTsrsBinary({
+        override: undefined,
+        platform: yield* HostProcess.Platform,
+        arch: yield* HostProcess.Architecture,
+      });
+      assert.isDefined(binary);
+      assert.match(binary ?? "", /@tsrs[\\/][^\\/]+[\\/]tsrs(\.exe)?$/);
+    }),
+  );
+
+  it.live(
+    "passes a clean script against the emitted typings and flags a wrong argument on the user's line",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const clean = yield* check({
+          code: "const t = await oni.threads.read({ threadId: 'a' });\nconsole.log(t.thread);\nimage(await oni.images.bytes as never);\n1",
+          extraDts: [],
+        });
+        assert.isUndefined(clean, clean?.message);
+        const wrong = yield* check({
+          code: "const a = 1;\nawait oni.threads.read({ threadId: 42 });",
+          extraDts: [],
+        });
+        assert.strictEqual(wrong?.reason, "type_error");
+        const diagnostics = diagnosticsOf(wrong);
+        assert.strictEqual(diagnostics[0]?.line, 2);
+        const copy = yield* CodeModeDocs.CodeModeDocs.use((docs) => docs.ensureTypeCheckCopy());
+        const left = (yield* fs.readDirectory(copy.dir)).filter((entry) =>
+          entry.startsWith("exec-"),
+        );
+        assert.deepEqual(left, []);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("wrapped code is not wrapped again; a node_modules barrel resolves", () =>
+    Effect.gen(function* () {
+      const barrel = [
+        {
+          path: "node_modules/pkg/package.json",
+          text: JSON.stringify({ name: "pkg", types: "index.d.ts" }),
+        },
+        { path: "node_modules/pkg/index.d.ts", text: 'export * from "./sub.js";' },
+        {
+          path: "node_modules/pkg/sub.d.ts",
+          text: "export declare function twice(n: number): number;",
+        },
+      ];
+      const right = yield* check({
+        code: 'import { twice } from "pkg";\nexport async function main() { return twice(2); }\n',
+        extraDts: barrel,
+        wrapped: true,
+      });
+      assert.isUndefined(right, right?.message);
+      const wrong = yield* check({
+        code: 'import { twice } from "pkg";\nexport async function main() { return twice("2"); }\n',
+        extraDts: barrel,
+        wrapped: true,
+      });
+      assert.strictEqual(wrong?.reason, "type_error");
+      const diagnostics = diagnosticsOf(wrong);
+      assert.strictEqual(diagnostics[0]?.line, 2);
+    }).pipe(Effect.provide(layer)),
+  );
+});

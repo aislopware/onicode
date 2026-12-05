@@ -1,0 +1,60 @@
+import { oniError, type OniError, type ThreadId } from "@onicode/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+
+import * as ServerConfig from "../config.ts";
+import * as CodeModeDocs from "./CodeModeDocs.ts";
+import { codeModeThreadDirs } from "./codeModePaths.ts";
+
+export interface CodeModeThreadDirs {
+  readonly docs: string;
+  readonly spills: string;
+  readonly media: string;
+  readonly index: string;
+}
+
+/**
+ * The directories a code-mode process reads, created before it spawns: Claude drops an
+ * `additionalDirectories` entry that does not exist yet.
+ */
+export class CodeModeDirs extends Context.Service<
+  CodeModeDirs,
+  {
+    readonly forThread: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
+    readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void>;
+  }
+>()("onicode/codeMode/CodeModeDirs") {}
+
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const docs = yield* CodeModeDocs.CodeModeDocs;
+
+  return CodeModeDirs.of({
+    forThread: Effect.fn("CodeMode.ensureThreadDirs")(function* (threadId: ThreadId) {
+      const { dir, index } = yield* docs.ensure();
+      const dirs = codeModeThreadDirs(config.stateDir, threadId);
+      yield* Effect.forEach([dirs.spills, dirs.media], (path) =>
+        fs.makeDirectory(path, { recursive: true }),
+      ).pipe(
+        Effect.mapError((error) =>
+          oniError("internal", "The code mode directories could not be created.", {
+            reason: "io_failed",
+            data: { message: error.message },
+          }),
+        ),
+      );
+      return { docs: dir, spills: dirs.spills, media: dirs.media, index };
+    }),
+    cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
+      const dirs = codeModeThreadDirs(config.stateDir, threadId);
+      yield* Effect.forEach([dirs.spills, dirs.media], (path) =>
+        fs.remove(path, { recursive: true, force: true }).pipe(Effect.ignore),
+      );
+    }),
+  });
+});
+
+export const layer = Layer.effect(CodeModeDirs, make);

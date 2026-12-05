@@ -126,6 +126,8 @@ export class CodeModeMedia extends Context.Service<
     readonly finish: (execId: ExecId) => Effect.Effect<ReadonlyArray<RunCodeImage>>;
     /** The attached image's bytes, for a result that sends it inline. */
     readonly attachedBytes: (image: RunCodeImage) => Effect.Effect<Uint8Array, OniError>;
+    /** Where an attached image lives, for agy to read one too large to send inline. */
+    readonly attachedPath: (image: RunCodeImage) => string;
     readonly cleanupThread: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("onicode/codeMode/CodeModeMedia") {}
@@ -318,16 +320,19 @@ const make = Effect.gen(function* () {
       entry.attachedBytes += bytes.byteLength;
       return image;
     }),
-    finish: Effect.fn("CodeModeMedia.finish")(function* (execId: ExecId) {
-      const entry = execs.get(execId);
-      execs.delete(execId);
-      return entry?.attached ?? [];
-    }),
+    finish: Effect.fn("CodeModeMedia.finish")((execId: ExecId) =>
+      Effect.sync(() => {
+        const entry = execs.get(execId);
+        execs.delete(execId);
+        return entry?.attached ?? [];
+      }),
+    ),
     attachedBytes: Effect.fn("CodeModeMedia.attachedBytes")(function* (image: RunCodeImage) {
       return yield* fs
         .readFile(attachmentFile(image.attachmentId, image.mimeType))
         .pipe(Effect.mapError(ioFailed));
     }),
+    attachedPath: (image: RunCodeImage) => attachmentFile(image.attachmentId, image.mimeType),
     cleanupThread: Effect.fn("CodeModeMedia.cleanupThread")(function* (threadId: ThreadId) {
       yield* fs.remove(dirOf(threadId), { recursive: true, force: true }).pipe(Effect.ignore);
     }),
