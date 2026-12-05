@@ -6846,3 +6846,4 @@ e8112509ad	take	use onicode:hidden-navigation-entries key, delegate resolveWorks
 84cf39d055	take	preserve Cyrillic/Greek guard and non-Latin Option test in KeybindingsSettings.logic
 d795bc1a48	take	omit removed adoptPrivateObjects; gate background refreshRemoteHead on outcome === done
 ba7703727a	take	clean take; regenerated and populated 11 web locales for cd4d7b3556bc9fdf
+128f7ff596	take	preserve ~/icons import; clean removal of 7bae8ad099c8ab34 across 11 web locales
