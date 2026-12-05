@@ -6900,3 +6900,4 @@ d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in 
 7fcd24cbd7	take	fix(web): keep workflow issue subjects from looking like pull requests (#49219)
 54b25f7f42	take	clean take: preserved WEBHOOK_ROUTE_PREFIX alongside directRunFireKey in ScheduledTaskService.ts
 524f2d4d00	take	fix(web): links to a hidden spreadsheet cell select the merged cell they land in (#49196)
+1085f947eb	take	fix(web): keep file preview highlighting fresh after colliding edits (#49211)
