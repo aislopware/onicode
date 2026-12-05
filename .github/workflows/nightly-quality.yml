@@ -89,6 +89,16 @@ jobs:
             echo "- Repro locally: \`FUZZ_SEED=$fuzz_seed FUZZ_ITERATIONS=$fuzz_iterations vp run test:fuzz\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # directCallDisposition.cli.oracle.test.ts drives the CLI the pinned Agent SDK ships; the repo overrides its platform packages away.
+      - name: Fetch the Claude CLI the Agent SDK pins
+        run: |
+          version=$(node -p "require('./apps/server/node_modules/@anthropic-ai/claude-agent-sdk/package.json').version")
+          mkdir -p "$RUNNER_TEMP/claude-cli"
+          cd "$RUNNER_TEMP/claude-cli"
+          npm pack "@anthropic-ai/claude-agent-sdk-linux-x64@$version" --silent
+          tar -xzf anthropic-ai-claude-agent-sdk-linux-x64-*.tgz
+          echo "ORACLE_CLAUDE_CLI=$RUNNER_TEMP/claude-cli/package/claude" >> "$GITHUB_ENV"
+
       - name: Run extended behavioral oracles
         env:
           ORACLE_RUNS_MULTIPLIER: ${{ steps.params.outputs.oracle_runs_multiplier }}
