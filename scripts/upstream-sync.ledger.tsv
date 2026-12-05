@@ -6968,3 +6968,4 @@ b030642511	skip	apps/mobile-nitro/ not present in Onicode
 25281fba6b	take	Remapped apps/server/src/cloud/bootService.{ts,test.ts} to apps/server/src/service/bootService.{ts,test.ts} (span service.boot_service.projectRoot), omitted absent ConnectReachability.{ts,test.ts}, preserved Onicode cliproxyApi Claude usage, OrchestratorMcpService cancelQueued/oni_* tools, and both Onicode+upstream tests in UsageService and instanceEnvironment.
 1c05ccbc42	take	Omitted absent apps/mobile-nitro/src/connection/runtime.ts and kept both Onicode editorUpdates and upstream modelCapabilityProfiles across contracts/client-runtime/web/mobile.
 9ca621941c	take	Clean port of readable idle compaction labels in SettingInheritance while preserving ~/icons and text-ui in settingsLayout.
+32fd940de5	take	resolved 4 conflicts keeping PickTarget imports, Onicode wording in tools.md, and merged cloneUrl tests
