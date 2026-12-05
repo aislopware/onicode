@@ -1,0 +1,341 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  oniError,
+  type OniError,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunCodeEnvelope,
+  RunId,
+} from "@onicode/contracts";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import type { McpSchema } from "effect/ai";
+
+import * as ServerConfig from "../config.ts";
+import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import * as CodeModeBoundary from "./CodeModeBoundary.ts";
+import * as CodeModeBreakers from "./CodeModeBreakers.ts";
+import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
+import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import * as CodeModeLanes from "./CodeModeLanes.ts";
+import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
+import * as CodeModeMedia from "./CodeModeMedia.ts";
+import * as CodeModeService from "./CodeModeService.ts";
+import * as CodeModeSpills from "./CodeModeSpills.ts";
+import {
+  permissiveHubPolicyLayer,
+  testOp,
+  testRegistryLayer,
+  testScope,
+  testThreadId,
+} from "./codeModeTestkit.ts";
+import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
+import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
+import { CodeModeWithdrawals, type WithdrawalKey } from "./CodeModeWithdrawals.ts";
+import * as CodeModeWorkers from "./CodeModeWorkers.ts";
+import * as HubExecControl from "./HubExecControl.ts";
+
+const READ = "return await oni.threads.read({ threadId: 't' });";
+const decodeEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(RunCodeEnvelope));
+
+interface Setup {
+  readonly driver?: "claudeAgent" | "antigravity" | "codex";
+  readonly runtimeMode?: "full-access" | "approval-required" | "auto";
+  readonly liveMode?: string;
+  readonly activeRun?: boolean;
+  readonly typeError?: OniError;
+  readonly read?: Effect.Effect<unknown>;
+}
+
+const setup = (options: Setup = {}) => {
+  const withdrawn: Array<WithdrawalKey & { readonly reason: string }> = [];
+  const recorded: Array<unknown> = [];
+  const ops = [testOp("oni.threads.read", () => options.read ?? Effect.succeed({ title: "T" }))];
+  const base = ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-service" }).pipe(
+    Layer.provideMerge(NodeServices.layer),
+  );
+  const interpreter = CodeModeInterpreter.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        testRegistryLayer(ops),
+        permissiveHubPolicyLayer,
+        CodeModeLanes.layer,
+        CodeModeBreakers.layer,
+      ),
+    ),
+    Layer.provideMerge(Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer)),
+  );
+  const runtime = Layer.mergeAll(
+    CodeModeWorkers.layer.pipe(
+      Layer.provideMerge(interpreter),
+      Layer.provideMerge(CodeModeVmRunner.layerInProcessWith(ops.map((op) => op.op))),
+    ),
+    HubExecControl.layer,
+    CodeModeBoundary.layer,
+    CodeModeManifestAnalyser.layer,
+    CodeModeGrants.layer,
+  ).pipe(Layer.provideMerge(base));
+  const runtimeMode = options.runtimeMode ?? "full-access";
+  const mocks = Layer.mergeAll(
+    Layer.mock(ProjectionStoreV2)({
+      getThreadShell: () =>
+        Effect.succeed(
+          (options.activeRun ?? true)
+            ? ({ activeRunId: RunId.make("run-1") } as never)
+            : ({ activeRunId: null } as never),
+        ),
+      getThread: () => Effect.succeed({ modelSelection: {} } as never),
+    }),
+    Layer.mock(ProviderInstanceRegistry)({
+      getInstance: (instanceId) =>
+        Effect.succeed({
+          instanceId,
+          driverKind: ProviderDriverKind.make(options.driver ?? "claudeAgent"),
+          snapshot: { getSnapshot: Effect.succeed({ version: "1.2.3" }) },
+        } as never),
+    }),
+    Layer.mock(RuntimePolicyV2)({
+      resolve: () =>
+        Effect.succeed({ runtimeMode, interactionMode: "default", cwd: "/workspace" } as const),
+    }),
+    Layer.mock(ClaudeRuleCache)({ get: () => [] }),
+    Layer.mock(McpProviderSessions)({
+      liveSessionMode: () => Effect.succeed(options.liveMode),
+      recordRunCodeImages: (_threadId, key, images) =>
+        Effect.sync(() => recorded.push({ key, images })),
+    }),
+    Layer.mock(CodeModeWithdrawals)({
+      withdraw: (input) => Effect.sync(() => withdrawn.push(input)),
+    }),
+    Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
+      check: () => (options.typeError === undefined ? Effect.void : Effect.fail(options.typeError)),
+    }),
+  );
+  const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
+  return { layer, withdrawn, recorded };
+};
+
+const scopeWith = (
+  capabilities: ReadonlyArray<McpCapability> = ["code-mode"],
+  instance = "claude",
+): McpThreadInvocationScope => ({
+  ...testScope,
+  capabilities: new Set(capabilities),
+  thread: { ...testScope.thread!, providerInstanceId: ProviderInstanceId.make(instance) },
+});
+
+const run = (code: string, scope = scopeWith(), toolUseId?: string) =>
+  CodeModeService.CodeModeService.use((service) =>
+    service.run({ code }, scope, toolUseId === undefined ? {} : { toolUseId }),
+  ).pipe(Effect.map(envelopeOf));
+
+const envelopeOf = (result: McpSchema.CallToolResult) => {
+  assert.isFalse(result.isError);
+  const first = result.content[0];
+  assert.strictEqual(first?.type, "text");
+  return decodeEnvelope(first?.type === "text" ? first.text : "");
+};
+
+const errorOf = (envelope: RunCodeEnvelope) => {
+  assert.isFalse(envelope.ok);
+  return envelope.ok ? undefined : envelope.error;
+};
+
+const putGrant = (code: string, toolUseId: string, manifestDigest?: string) =>
+  Effect.gen(function* () {
+    const grants = yield* CodeModeGrants.CodeModeGrants;
+    const input = { code };
+    yield* grants.put({
+      threadId: testThreadId,
+      toolUseId,
+      inputDigest: runCodeInputDigest(input),
+      codeSha256: runCodeSha256(input),
+      stage: "approved",
+      source: "user_card",
+      approvedPushDigests: {},
+      manifestDigest:
+        manifestDigest ?? CodeModeBoundary.expansionDigest([{ op: "oni.threads.read" }]),
+      dispositions: [{ op: "oni.threads.read", disposition: "allow" }],
+    });
+    return { grants, input };
+  });
+
+describe("CodeModeService.run", () => {
+  it.effect("a Claude grant runs once: the value comes back and the grant is consumed", () => {
+    const { layer } = setup();
+    return Effect.gen(function* () {
+      const { grants, input } = yield* putGrant(READ, "toolu_1");
+      const envelope = yield* run(READ, scopeWith(), "toolu_1");
+      assert.isTrue(envelope.ok);
+      assert.strictEqual(envelope.ok ? envelope.text : undefined, '{\n  "title": "T"\n}');
+      const left = yield* grants.peek({
+        threadId: testThreadId,
+        toolUseId: "toolu_1",
+        codeSha256: runCodeSha256(input),
+        inputDigest: runCodeInputDigest(input),
+      });
+      assert.isUndefined(left);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a grant whose expansion changed is a manifest_mismatch and nothing runs", () => {
+    let reads = 0;
+    const { layer } = setup({ read: Effect.sync(() => (reads += 1)) });
+    return Effect.gen(function* () {
+      yield* putGrant(READ, "toolu_2", "other-digest");
+      const error = errorOf(yield* run(READ, scopeWith(), "toolu_2"));
+      assert.strictEqual(error?.code, "internal");
+      assert.strictEqual(error?.reason, "manifest_mismatch");
+      assert.strictEqual(reads, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a type error fails before the VM and leaves the grant for a retry", () => {
+    const typeError = oniError("invalid_arguments", "bad", {
+      reason: "type_error",
+      tool: "run_code",
+    });
+    const { layer } = setup({ typeError });
+    return Effect.gen(function* () {
+      const { grants, input } = yield* putGrant(READ, "toolu_3");
+      const error = errorOf(yield* run(READ, scopeWith(), "toolu_3"));
+      assert.strictEqual(error?.reason, "type_error");
+      const left = yield* grants.peek({
+        threadId: testThreadId,
+        toolUseId: "toolu_3",
+        codeSha256: runCodeSha256(input),
+        inputDigest: runCodeInputDigest(input),
+      });
+      assert.isDefined(left);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("grant-less Claude needs approval, even for a script the boundary allows", () => {
+    const { layer } = setup();
+    return Effect.gen(function* () {
+      const error = errorOf(yield* run(READ));
+      assert.strictEqual(error?.code, "permission_denied");
+      assert.strictEqual(error?.reason, "approval_required");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("off, other providers and a thread with no run never reach the boundary", () =>
+    Effect.gen(function* () {
+      const off = setup();
+      const noCapability = errorOf(yield* run(READ, scopeWith([])).pipe(Effect.provide(off.layer)));
+      assert.strictEqual(noCapability?.reason, "code_mode_off");
+
+      const codex = setup({ driver: "codex" });
+      const other = errorOf(yield* run(READ).pipe(Effect.provide(codex.layer)));
+      assert.strictEqual(other?.reason, "code_mode_off");
+
+      const idle = setup({ activeRun: false });
+      const stopped = errorOf(yield* run(READ).pipe(Effect.provide(idle.layer)));
+      assert.strictEqual(stopped?.code, "unavailable");
+      assert.strictEqual(stopped?.reason, "stopped");
+    }),
+  );
+
+  it.effect("a script the boundary rejects returns its error", () => {
+    const { layer } = setup();
+    return Effect.gen(function* () {
+      const error = errorOf(yield* run("eval('x');"));
+      assert.strictEqual(error?.reason, "manifest_rejected");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("agy in live auto runs a grant-less Allow", () => {
+    const { layer } = setup({ driver: "antigravity", runtimeMode: "auto", liveMode: "auto" });
+    return Effect.gen(function* () {
+      const envelope = yield* run(READ, scopeWith(["code-mode"], "antigravity"));
+      assert.isTrue(envelope.ok);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("agy Ask: a claim needs approval, live auto is unclaimed, otherwise withdrawn", () =>
+    Effect.gen(function* () {
+      const scope = scopeWith(["code-mode"], "antigravity");
+      const claimed = setup({ driver: "antigravity", runtimeMode: "approval-required" });
+      const withClaim = yield* Effect.gen(function* () {
+        const grants = yield* CodeModeGrants.CodeModeGrants;
+        yield* grants.noteClaim({
+          threadId: testThreadId,
+          codeSha256: runCodeSha256({ code: READ }),
+        });
+        return errorOf(yield* run(READ, scope));
+      }).pipe(Effect.provide(claimed.layer));
+      assert.strictEqual(withClaim?.reason, "approval_required");
+      assert.isUndefined(withClaim?.data);
+      assert.deepEqual(claimed.withdrawn, []);
+
+      // agy's guardian let it through without asking; the version keeps code mode.
+      const auto = setup({
+        driver: "antigravity",
+        runtimeMode: "approval-required",
+        liveMode: "auto",
+      });
+      const unclaimed = errorOf(yield* run(READ, scope).pipe(Effect.provide(auto.layer)));
+      assert.strictEqual(unclaimed?.reason, "approval_required");
+      assert.deepEqual(unclaimed?.data, { unclaimed: true });
+      assert.deepEqual(auto.withdrawn, []);
+
+      const drift = setup({ driver: "antigravity", runtimeMode: "approval-required" });
+      const withdrawnError = errorOf(yield* run(READ, scope).pipe(Effect.provide(drift.layer)));
+      assert.strictEqual(withdrawnError?.code, "unavailable");
+      assert.strictEqual(withdrawnError?.reason, "code_mode_withdrawn");
+      assert.include(withdrawnError?.message ?? "", "Antigravity 1.2.3");
+      assert.deepEqual(
+        drift.withdrawn.map((entry) => [entry.driver, entry.version]),
+        [["antigravity", "1.2.3"]],
+      );
+    }),
+  );
+
+  it.effect("Stop ends the exec with stopped and the calls it made in the journal", () => {
+    const entered = Deferred.makeUnsafe<void>();
+    let calls = 0;
+    const { layer } = setup({
+      read: Effect.suspend(() => {
+        calls += 1;
+        return calls === 1
+          ? Effect.succeed({ title: "T" })
+          : Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+      }),
+    });
+    const code = `await oni.threads.read({ threadId: 'a' });\n${READ}`;
+    return Effect.gen(function* () {
+      yield* putGrant(code, "toolu_4");
+      const hub = yield* HubExecControl.HubExecControl;
+      const ended = yield* hub.events.pipe(
+        Stream.filter((event) => event._tag === "ExecEnded"),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const fiber = yield* run(code, scopeWith(), "toolu_4").pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(entered);
+      yield* hub.stopThread(testThreadId, "stop");
+      const envelope = yield* Fiber.join(fiber);
+      yield* Fiber.join(ended);
+      const error = errorOf(envelope);
+      assert.strictEqual(error?.reason, "stopped");
+      assert.deepEqual(
+        envelope.journal?.rows.map((row) => [row.op, row.outcome]),
+        [["oni.threads.read", "ok"]],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+});
