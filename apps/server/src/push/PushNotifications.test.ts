@@ -254,7 +254,6 @@ const setup = Effect.fn(function* (options?: {
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getAgentAwarenessSnapshot: (threadId) =>
           Effect.sync(() => ({
-            snapshotSequence: 1,
             threads: [...threads.values()]
               .filter((thread) =>
                 threadId === undefined
