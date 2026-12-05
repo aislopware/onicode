@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
@@ -146,6 +147,7 @@ export const layer: Layer.Layer<
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
 
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
       readonly threadId: ThreadId;
@@ -281,6 +283,9 @@ export const layer: Layer.Layer<
         instanceId: context.thread.modelSelection.instanceId,
         expectedDriver,
       });
+
+      // A running script could otherwise change files while they are restored.
+      if (Option.isSome(execs)) yield* execs.value.stopThread(input.threadId, "rollback");
 
       if (taskFolder !== null && branch != null) {
         yield* ensureProviderCanOpen;

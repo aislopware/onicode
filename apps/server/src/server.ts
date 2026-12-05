@@ -114,6 +114,7 @@ import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
 import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
 import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
+import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
 import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
 import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
@@ -693,6 +694,10 @@ const layerBrowserUseSessionWorker = Layer.effectDiscard(
   BrowserUseSessionReactor.make.pipe(Effect.flatMap((reactor) => reactor.start())),
 );
 
+const layerCodeModeThreadWorker = Layer.effectDiscard(
+  CodeModeThreadReactor.make.pipe(Effect.flatMap((reactor) => reactor.start())),
+);
+
 const layerThreadTitleRefreshWorker = Layer.effectDiscard(
   ThreadTitleRefreshService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
@@ -752,6 +757,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   layerBrowserUseSessionWorker,
+  layerCodeModeThreadWorker,
   layerThreadTitleRefreshWorker,
   StorageCleanup.layer.pipe(
     Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerCheckpointRefCleanup)),

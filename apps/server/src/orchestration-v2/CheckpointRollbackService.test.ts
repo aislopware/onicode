@@ -42,6 +42,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapterV2.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -946,6 +947,7 @@ const seedRollbackHistory = Effect.gen(function* () {
 
   const rollbackCounts: number[] = [];
   const restored: CheckpointId[] = [];
+  const steps: string[] = [];
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
@@ -960,6 +962,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           restore: ({ targets }) =>
             Effect.sync(() => {
+              steps.push("restore");
               restored.push(
                 ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
               );
@@ -1009,6 +1012,12 @@ const seedRollbackHistory = Effect.gen(function* () {
             } as never),
         }),
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
+        Layer.mock(HubExecControl.HubExecControl)({
+          stopThread: (stopped, cause) =>
+            Effect.sync(
+              () => void steps.push(`stop ${stopped === threadId ? "thread" : stopped} ${cause}`),
+            ),
+        }),
       ),
     ),
   );
@@ -1034,6 +1043,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     rollback,
     rollbackCounts,
     restored,
+    steps,
     deletedRefs,
     discardedRepositoryOrdinals,
     repositoryScopeId,
@@ -1079,6 +1089,8 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
       assert.deepEqual(history.rollbackCounts, [4]);
       assert.deepEqual(history.restored, [checkpointId(2)]);
+      // The thread's scripts end before any file is restored.
+      assert.deepEqual(history.steps, ["stop thread rollback", "restore"]);
       assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(checkpointId));
       const runs = yield* sql<{ ordinal: number; status: string }>`
           SELECT ordinal, status FROM orchestration_v2_projection_runs

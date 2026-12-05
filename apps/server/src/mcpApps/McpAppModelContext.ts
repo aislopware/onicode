@@ -4,8 +4,11 @@ import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
@@ -57,7 +60,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
         ),
       ),
     );
-  return entries.map((entry) => ({
+  const notes = entries.map((entry) => ({
     // The item id alone is unique and needs no escaping; server and
     // tool names are free text that would break the tag Codex wraps
     // the context in.
@@ -65,6 +68,17 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
     text: entry.text,
     updatedAt: entry.updatedAt,
   }));
+  const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+  const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
+  if (journal === undefined) return notes;
+  return [
+    ...notes,
+    {
+      key: "code_mode_journal",
+      text: `Your last run_code script was stopped before its result reached you. Its calls, as "seq op outcome time":\n${journal.text}`,
+      updatedAt: DateTime.formatIso(yield* DateTime.now),
+    },
+  ];
 });
 
 export const layer = Layer.effect(
