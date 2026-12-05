@@ -6947,3 +6947,4 @@ e2c8c7b3e4	skip	apps/marketing/ not present in Onicode
 3ce85a8c3d	take	Adapted IssueDetailPanel.browser.test.tsx update command mock to Onicode's hoisted state.updateCommand pattern.
 8f704c6560	take	Kept ~/icons RotateCwIcon (Hugeicons Refresh01), adjusted stroke-dashoffset to -12 for Refresh01's 19.5deg arc start (~2px from badge), and updated comment.
 d723828622	take	Clean port of MCP app prefersBorder framing for web and mobile.
+fdd3f0afff	take	Clean port of preview screenshot flattening onto white.
