@@ -39,8 +39,8 @@ interface VariableSite {
   readonly server: string;
   readonly variableKind: VariableKind;
   readonly variable: McpServerVariable;
-  /** Where an HTTP server's headers and OAuth client secret are sent. */
-  readonly url: string | undefined;
+  /** The addresses that decide where the value goes; a kept secret needs the same ones. */
+  readonly sentTo: ReadonlyArray<string | undefined>;
 }
 
 type OAuthClientSecret = NonNullable<McpServerOAuth["clientSecret"]>;
@@ -63,8 +63,14 @@ const oauthSecretOf = (variable: McpServerVariable): OAuthClientSecret => ({
   ...(variable.storedAs === undefined ? {} : { storedAs: { server: variable.storedAs.server } }),
 });
 
-const urlOf = (entry: ServerEntry) =>
-  entry.transport?.type === "http" ? entry.transport.url : undefined;
+/** A header goes to the server; a client secret to the token endpoint its sign-in finds or pins. */
+const sentTo = (entry: ServerEntry, kind: VariableKind): ReadonlyArray<string | undefined> => {
+  const transport = entry.transport;
+  if (transport?.type !== "http") return [];
+  return kind === "oauth"
+    ? [transport.url, transport.oauth?.issuer, transport.oauth?.tokenEndpoint]
+    : [transport.url];
+};
 
 function variablesOf(
   entry: ServerEntry,
@@ -91,7 +97,7 @@ function* variableSites(settings: ServerSettings): Generator<VariableSite> {
         server,
         variableKind: kind,
         variable,
-        url: urlOf(entry),
+        sentTo: sentTo(entry, kind),
       };
     }
   }
@@ -103,7 +109,7 @@ function* variableSites(settings: ServerSettings): Generator<VariableSite> {
           server,
           variableKind: kind,
           variable,
-          url: urlOf(entry),
+          sentTo: sentTo(entry, kind),
         };
       }
     }
@@ -140,7 +146,7 @@ function mapVariables(
         transport: {
           ...transport,
           env: transport.env.map((variable) =>
-            map({ owner, server, variableKind: "env", variable, url: undefined }),
+            map({ owner, server, variableKind: "env", variable, sentTo: [] }),
           ),
         },
       };
@@ -152,7 +158,13 @@ function mapVariables(
       transport: {
         ...transport,
         headers: transport.headers.map((variable) =>
-          map({ owner, server, variableKind: "header", variable, url: transport.url }),
+          map({
+            owner,
+            server,
+            variableKind: "header",
+            variable,
+            sentTo: sentTo(entry, "header"),
+          }),
         ),
         ...(transport.oauth === undefined || secret === undefined
           ? {}
@@ -165,7 +177,7 @@ function mapVariables(
                     server,
                     variableKind: "oauth",
                     variable: oauthSecretVariable(secret),
-                    url: transport.url,
+                    sentTo: sentTo(entry, "oauth"),
                   }),
                 ),
               },
@@ -213,6 +225,17 @@ export function redactMcpServerSecrets(settings: ServerSettings): ServerSettings
   });
 }
 
+/** Stored, or typed into the file; an empty one a move already cleared holds nothing to keep. */
+const holdsValue = (variable: McpServerVariable) =>
+  variable.valueRedacted === true || variable.value.length > 0;
+
+const sameAddresses = (
+  left: ReadonlyArray<string | undefined>,
+  right: ReadonlyArray<string | undefined>,
+) =>
+  left.length === right.length &&
+  left.every((address, index) => destination(address) === destination(right[index]));
+
 export type McpSecretChange =
   | { readonly kind: "write"; readonly secretName: string; readonly value: string }
   | { readonly kind: "copy"; readonly secretName: string; readonly from: string }
@@ -221,8 +244,8 @@ export type McpSecretChange =
 /**
  * The secret-store changes from `current` to `next`, and the redacted settings to persist.
  * A redacted variable keeps its secret (moved when `storedAs` names a rename, or taken from
- * a hand-edited inline value); a typed value replaces it; empty or non-sensitive removes it.
- * A kept secret goes only to the address it was saved for: a moved HTTP server loses it.
+ * a hand-edited inline value) only while the addresses in `sentTo` stay; a typed value replaces
+ * it; empty or non-sensitive removes it.
  */
 export function planMcpServerSecrets(
   current: ServerSettings,
@@ -254,7 +277,11 @@ export function planMcpServerSecrets(
             variable: { ...plain, name: storedAs.variable },
           });
     const previousSite = stored.get(from);
-    if (previousSite === undefined || destination(previousSite.url) !== destination(site.url)) {
+    if (
+      previousSite === undefined ||
+      !holdsValue(previousSite.variable) ||
+      !sameAddresses(previousSite.sentTo, site.sentTo)
+    ) {
       return plain;
     }
     const previous = previousSite.variable;
