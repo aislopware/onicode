@@ -224,6 +224,8 @@ function layerSessions(
       close: () => Effect.void,
       closeInstance: () => Effect.void,
       release: () => Effect.void,
+      releaseUnlessBusy: () => Effect.succeed(true),
+      otherWorkingThreads: () => Effect.succeed([]),
       detach: () => Effect.void,
       retireThread: () => Effect.die("unused retireThread"),
       forgetLoadedProviderThread: () => Effect.void,
