@@ -2590,6 +2590,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         Object.keys(removed.projectSettingsOverrides[project]?.mcpServers ?? {}),
         ["linear"],
       );
+      // The last one goes too, though the entry keeps its other keys.
+      const emptied = yield* serverSettings.updateProjectMcpServer(project, "linear", null);
+      assert.deepStrictEqual(emptied.projectSettingsOverrides[project], { defaultAutoPull: false });
 
       // Removing the last server drops the key, and an entry left empty goes with it.
       const other = ProjectId.make("project-other");
