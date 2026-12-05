@@ -6926,3 +6926,4 @@ fc49d97b2b	take	adapted: preserved #486 tokens (var(--contrast-border-2) on glas
 c77c2ea234	skip	Onicode has no web-app mode startup browser auto-open (maybeOpenBrowser, resolveStartupBrowserTarget, announceStartupPairingUrl, ExternalLauncher.launchBrowser are all absent)
 8d8a742e6d	take	adapted: preserved refs/onicode/test/... checkpoint ref prefix in CheckpointDiffQuery.test.ts
 5b639a69fc	take	adapted: preserved displayedPlanMarkdown while splitting lineCount on /\r\n?|\n/ in ProposedPlanCard.tsx
+786a2df37f	take	fix(server): validate existing Git worktree roots (#49035)
