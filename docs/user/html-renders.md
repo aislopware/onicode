@@ -4,7 +4,7 @@ Agents can answer with a page instead of only text: a chart, table, diagram, ima
 
 Pages use your current theme, including custom themes, and follow light and dark mode as you switch. Scripts run inside the page, but it is sandboxed away from Onicode and your session. Links you click in a page open in your browser. Use the expand button to open a page full screen. On desktop, use the zoom controls to see more detail.
 
-Agents can place local images in a page by file path. Onicode embeds them when the page is published, so the page keeps working after the original files move or are deleted. Deleting the thread deletes its pages.
+Agents can place local images in a page by file path only in threads with Full access; other threads embed images as a `data:` URI. Onicode embeds them when the page is published, so the page keeps working after the original files move or are deleted. Deleting the thread deletes its pages.
 
 Before publishing, agents check their work with screenshots from a headless browser. On macOS that is an up-to-date Google Chrome, Brave or Chromium you installed, run with a separate profile, unless your organization manages that browser. Otherwise the first preview on a machine downloads a small headless Chrome once (about 120 MB) into Onicode's data folder, so that preview can take a minute. Browser tabs on a remote environment use the same browser, so whichever comes first downloads it. Some Linux hosts need [setup](remote-access.md#browser-host-setup) before it can start. Pages publish without it.
 
