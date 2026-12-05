@@ -6832,3 +6832,4 @@ c4681866fb	take	fix(mobile): keep per-block counts correct for Git file type cha
 fca49c3969	take	fix(mobile): attach a review note only to the side it was written on (#49094)
 7e6956b312	take	fix(web): undoing an archive reopens the archived thread (#49103)
 a36b40bdb0	take	Rewrite prefix to oni-acp-can-resume- in AcpAdapterV2.test.ts; clean apply across ProviderSessionManager and provider-pi
+61524cc81b	take	fix(web): sidebar row layout drops a quickly released item where it was released (#49113)
