@@ -6975,3 +6975,4 @@ ba27fdc71a	take	fix(server): connecting after the remote-target cache expires ge
 f5f318d2e5	take	kept Onicode codexHomeLaunchArgs alongside TOKEN_REFRESH_INTERVAL_MS
 d21a120b7c	skip	infra/task-cache/scripts/manage.ts not present in Onicode
 223dd1694c	take	kept Relay-free supervisor.ts, Onicode shell.ts without syncWatchdog, and withRepositoryIdentity using sameData in shellReducer.ts
+de88e313c2	take	remapped backgroundActivity to apps/mobile/src/connection/background-activity.{ts,test.ts}, omitted absent cloud/dpop and prewarmDpopProofKeyPair, dropped markdownWithTextDirection, kept OniServerConfig/noModelReason
