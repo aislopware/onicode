@@ -6903,3 +6903,4 @@ d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in 
 1085f947eb	take	fix(web): keep file preview highlighting fresh after colliding edits (#49211)
 f38caf14bc	take	fix(shared): use the displayed dimensions for EXIF-rotated PNGs (#49201)
 eeb9fe2e81	take	adapted: preserved selectedIssueHost, issueSurfaceTargetFromSearch, and onicode/no-unreasoned-state-sync in IssuesPage.tsx
+3edb46045d	take	fix(web): round exact half-step context token counts consistently (#49207)
