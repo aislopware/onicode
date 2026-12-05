@@ -34,6 +34,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
+        <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
@@ -221,6 +222,29 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={gt`Suggest next prompt`}
+        />
+      }
+    />
+  );
+}
+
+function McpGatewayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={gt`Agents reach HTTP MCP servers through Onicode, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["mcpGatewayEnabled"]}
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={gt`MCP gateway`}
         />
       }
     />

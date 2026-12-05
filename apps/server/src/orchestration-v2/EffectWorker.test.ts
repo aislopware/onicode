@@ -126,6 +126,8 @@ function layerExecutorFor(input: {
         close: () => Effect.void,
         closeInstance: () => Effect.void,
         release: () => record("release"),
+        releaseUnlessBusy: () => record("release").pipe(Effect.as(true)),
+        otherWorkingThreads: () => Effect.succeed([]),
         detach: () => record("detach"),
         retireThread: () => Effect.die("unused retireThread"),
         forgetLoadedProviderThread: () => Effect.void,

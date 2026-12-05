@@ -339,9 +339,12 @@ const apiCors = HttpMiddleware.cors({
 export const layerApiCors = HttpRouter.middleware(
   (httpEffect) => {
     const withCors = apiCors(httpEffect);
-    return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-      request.url.split("?", 1)[0] === MCP_HTTP_PATH ? httpEffect : withCors,
-    );
+    return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+      const path = request.url.split("?", 1)[0];
+      return path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)
+        ? httpEffect
+        : withCors;
+    });
   },
   { global: true },
 );
