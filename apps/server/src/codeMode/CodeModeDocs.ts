@@ -133,6 +133,79 @@ const NON_TOOL_DOCS: Readonly<
   },
 };
 
+const EXEC_STATUS_DTS = `interface ExecStatus {
+  readonly execId: string;
+  readonly status: "queued" | "running" | "waiting" | "completed" | "failed" | "cancelled";
+  readonly callCount: number;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  /** The exec's result once it ended; \`text\` is what the script returned, as JSON text. */
+  readonly result?: { readonly ok: boolean; readonly execId: string; readonly text?: string; readonly error?: OniError };
+}`;
+
+const FETCH_DTS = `interface FetchInit {
+  /** GET (the default) and HEAD read; any other method writes. */
+  method?: string;
+  headers?: Record<string, string> | ReadonlyArray<readonly [string, string]>;
+  body?: string | Uint8Array | ArrayBuffer;
+}
+interface FetchHeaders {
+  get(name: string): string | null;
+  has(name: string): boolean;
+  forEach(callback: (value: string, name: string) => void): void;
+}
+interface FetchResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly statusText: string;
+  readonly url: string;
+  readonly redirected: boolean;
+  readonly headers: FetchHeaders;
+  readonly bodyUsed: boolean;
+  text(): Promise<string>;
+  json(): Promise<any>;
+  bytes(): Promise<Uint8Array>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+/**
+ * HTTP from the sandbox: https anywhere, http only to this machine, the LAN or the tailnet. A GET
+ * or HEAD to a host other than localhost, 127.x or [::1], and every other method, may need the
+ * user's approval. Redirects are followed for GET and HEAD only, and never off localhost.
+ */
+function fetch(url: string, init?: FetchInit): Promise<FetchResponse>;`;
+
+/**
+ * Ops the prelude shims (`codeModeOpShims.ts`) take positional arguments, so their typings are
+ * written by hand; each entry replaces the generated functions of the ops it names.
+ */
+const SHIM_DOCS: ReadonlyArray<{
+  readonly op: string;
+  readonly replaces: ReadonlyArray<string>;
+  readonly declaration: string;
+}> = [
+  {
+    op: "oni.exec.status",
+    replaces: ["oni.exec.status"],
+    declaration: `${EXEC_STATUS_DTS}
+/** The status of an exec this thread started. */
+function status(execId: string): Promise<ExecStatus>;`,
+  },
+  {
+    op: "oni.exec.wait",
+    replaces: ["oni.exec.wait"],
+    declaration: `/** The status once the exec has ended or \`timeoutMs\` (default and at most 120000) passed. */
+function wait(execId: string, options?: { timeoutMs?: number }): Promise<ExecStatus>;`,
+  },
+  {
+    op: "oni.exec.stop",
+    replaces: ["oni.exec.stop"],
+    declaration: `/** Stops another exec of this thread, then returns its status. */
+function stop(execId: string): Promise<ExecStatus>;`,
+  },
+  { op: "oni.fetch", replaces: ["oni.fetch.read", "oni.fetch.write"], declaration: FETCH_DTS },
+];
+const SHIM_REPLACED: ReadonlySet<string> = new Set(SHIM_DOCS.flatMap((shim) => shim.replaces));
+
 const IMAGE_RESULT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
@@ -207,9 +280,14 @@ const isEmptySchema = (schema: JsonObject) =>
 const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
   const rows = new Map(CODE_MODE_OP_ROWS.map((row) => [row.op, row]));
   const files = new Map<string, Array<TypingOp>>();
+  const add = (op: TypingOp) => {
+    const file = `${op.op.split(".").slice(0, 2).join(".")}.d.ts`;
+    files.set(file, [...(files.get(file) ?? []), op]);
+  };
+  for (const shim of SHIM_DOCS) add({ op: shim.op, input: {}, declaration: shim.declaration });
   for (const meta of CODE_MODE_OP_CATALOGUE) {
     // A direct-only op is never callable from a script, so the script is never shown it.
-    if (!meta.op.startsWith("oni.") || meta.directOnly) continue;
+    if (!meta.op.startsWith("oni.") || meta.directOnly || SHIM_REPLACED.has(meta.op)) continue;
     const row = rows.get(meta.op);
     let op: TypingOp;
     if (row !== undefined) {
@@ -234,8 +312,7 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
         output: docs === undefined ? undefined : { ts: docs.output },
       };
     }
-    const file = `${meta.op.split(".").slice(0, 2).join(".")}.d.ts`;
-    files.set(file, [...(files.get(file) ?? []), op]);
+    add(op);
   }
   return files;
 };
@@ -269,6 +346,7 @@ const namespaceLines = (files: Readonly<Record<string, string>>) =>
     .toSorted()
     .map((file) => {
       const namespace = file.replace(/\.d\.ts$/, "");
+      if (SHIM_DOCS.some((shim) => shim.op === namespace)) return `- \`${namespace}(…)\``;
       const methods = CODE_MODE_OP_CATALOGUE.filter(
         (op) => !op.directOnly && op.op.startsWith(`${namespace}.`),
       ).map((op) => op.op.slice(namespace.length + 1));

@@ -11,6 +11,7 @@ import type * as OxcParser from "oxc-parser";
 import type * as OxcTransform from "oxc-transform";
 
 import { canonicalJson, sha256Hex } from "./codeModeHash.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
 import { UI_SURFACES, uiSurfaceAnalyserRules } from "./UiSurfaceSpec.ts";
 
 /** The `head` one `oni.pullRequests.create` call site pushes: the thread's branch when omitted. */
@@ -32,6 +33,13 @@ export interface Manifest {
   readonly lineMap: ReadonlyArray<number>;
   /** One per call site of `oni.pullRequests.create`, plus one `dynamic` when a wildcard covers it. */
   readonly pushHeads: ReadonlyArray<PushHead>;
+  /** One per distinct `(op, origin)` of the script's `oni.fetch` calls; `origin` when the URL folds. */
+  readonly fetches: ReadonlyArray<ManifestFetch>;
+}
+
+export interface ManifestFetch {
+  readonly op: typeof FETCH_READ_OP | typeof FETCH_WRITE_OP;
+  readonly origin?: string;
 }
 
 /** One line, so script positions map back by a fixed offset. */
@@ -41,6 +49,8 @@ const GLOBAL_OBJECT = new Set(["globalThis", "self", "window", "global"]);
 const PROMISE_KEYS = new Set(["then", "catch", "finally"]);
 const FUNCTION_KEYS = new Set(["call", "apply", "bind"]);
 const INTERNAL_KEYS = new Set(["__proto__", "prototype"]);
+const FETCH_PATH = "oni.fetch";
+const READ_METHODS = new Set(["GET", "HEAD"]);
 const HANDLE_RULES = UI_SURFACES.map(uiSurfaceAnalyserRules);
 const PULL_REQUEST_CREATE = "oni.pullRequests.create";
 const OMITTED_HEAD: PushHead = { kind: "omitted" };
@@ -204,6 +214,7 @@ interface Analysis {
     readonly why: string;
     readonly line: number;
   }>;
+  readonly fetches: ReadonlyArray<ManifestFetch>;
 }
 
 /** `oni.x.read.call` names the same function as `oni.x.read`. */
@@ -259,6 +270,7 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
   const calls = new Set<string>();
   const wild = new Set<string>();
   const pushHeads = new Map<AstNode, PushHead>();
+  const fetches = new Map<string, ManifestFetch>();
   const dynamic: Array<{ node: AstNode | undefined; path: string; why: string; line: number }> = [];
   let changed = false;
 
@@ -603,6 +615,45 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
     }
   };
 
+  const addFetch = (op: ManifestFetch["op"], origin: string | undefined) => {
+    const key = `${op} ${origin ?? ""}`;
+    if (!fetches.has(key)) fetches.set(key, origin === undefined ? { op } : { op, origin });
+  };
+  // A read only when `init` is absent, or a literal object whose `method` is absent or folds to
+  // GET/HEAD; a spread, a computed key that does not fold or any other `init` may write.
+  const readsOnly = (init: AstNode | null | undefined) => {
+    if (init === undefined || init === null) return true;
+    const node = unwrap(init);
+    if (node.type !== "ObjectExpression") return false;
+    let method: AstNode | undefined;
+    for (const property of children(node, "properties")) {
+      if (property === null || property.type !== "Property") return false;
+      const keyNode = child(property, "key");
+      const key =
+        property.computed === true
+          ? fold(keyNode)
+          : keyNode === undefined
+            ? undefined
+            : (text(keyNode, "name") ??
+              (typeof keyNode.value === "string" ? keyNode.value : undefined));
+      if (key === undefined) return false;
+      if (key === "method") method = child(property, "value");
+    }
+    if (method === undefined) return true;
+    const folded = fold(method);
+    return folded !== undefined && READ_METHODS.has(folded.toUpperCase());
+  };
+  const classifyFetch = (args: ReadonlyArray<AstNode | null>) => {
+    const urlNode = args[0];
+    const url =
+      urlNode === undefined || urlNode === null || urlNode.type === "SpreadElement"
+        ? undefined
+        : fold(urlNode);
+    const origin = url !== undefined && URL.canParse(url) ? new URL(url).origin : undefined;
+    const spread = args.some((arg) => arg?.type === "SpreadElement");
+    addFetch(!spread && readsOnly(args[1]) ? FETCH_READ_OP : FETCH_WRITE_OP, origin);
+  };
+
   const onCall = (node: AstNode) => {
     const tagged = node.type === "TaggedTemplateExpression";
     const rawCallee = child(node, tagged ? "tag" : "callee");
@@ -631,6 +682,14 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
           : DYNAMIC_HEAD,
       );
     }
+    if (calleeValues.has(`r:${FETCH_PATH}`)) {
+      if (tagged) {
+        addFetch(FETCH_READ_OP, undefined);
+        addFetch(FETCH_WRITE_OP, undefined);
+      } else {
+        classifyFetch(args);
+      }
+    }
     let functionTargets = [...calleeValues].filter(isFunction);
     let known = calleeValues.size > 0 && [...calleeValues].every(isFunction);
     let argumentOffset = 0;
@@ -642,6 +701,10 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
         for (const value of objectValues) {
           if (isRef(value) && value !== "r:$g") addOne(calls, value.slice(2));
         }
+      }
+      if (objectValues.has(`r:${FETCH_PATH}`)) {
+        addFetch(FETCH_READ_OP, undefined);
+        addFetch(FETCH_WRITE_OP, undefined);
       }
       if (key === "call") {
         functionTargets = [...objectValues].filter(isFunction);
@@ -811,6 +874,9 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
       .toSorted(([left], [right]) => left.start - right.start)
       .map(([, head]) => head),
     dynamic: dynamic.map(({ path, why, line }) => ({ path, why, line })),
+    fetches: [...fetches.values()].toSorted((a, b) =>
+      `${a.op} ${a.origin ?? ""}`.localeCompare(`${b.op} ${b.origin ?? ""}`),
+    ),
   };
 };
 
@@ -868,6 +934,7 @@ export const analyseScript = (code: string): Manifest | OniError => {
     digest: manifestDigest(calls, wild),
     lineMap,
     pushHeads,
+    fetches: analysis.fetches,
   };
 };
 

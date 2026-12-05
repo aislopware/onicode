@@ -26,12 +26,20 @@ import {
   directCallDisposition,
   scriptDisposition,
 } from "./directCallDisposition.ts";
+import {
+  applyTaint,
+  FETCH_READ_OP,
+  FETCH_WRITE_OP,
+  type TaintSummary,
+  taintUnrestricted,
+} from "./taint.ts";
 
 export const CODE_MODE_CARD_MAX_ENTRIES = 200;
 /** Read by the boundary's callers, never by the policy. */
 export const CODE_MODE_WRITES_ENABLED = true;
 /** The card line old clients show for a `background: true` run. */
 export const BACKGROUND_CARD_LINE = "Runs in the background for up to 6 h after this turn.";
+const TAINT_CARD_LINE = "Reads untrusted content, then publishes";
 
 export interface BoundaryInput {
   readonly threadId: ThreadId;
@@ -63,6 +71,8 @@ export interface BoundaryDecision {
   readonly error?: OniError | undefined;
   /** `run_code({ background: true })`: the card says the script outlives the turn. */
   readonly background?: true | undefined;
+  /** The script reads untrusted content and publishes: its sinks were raised to `ask`. */
+  readonly taint?: TaintSummary | undefined;
 }
 
 /**
@@ -97,18 +107,40 @@ const byOp = new Map(CODE_MODE_OP_CATALOGUE.map((op) => [op.op, op]));
  * under each `wild` namespace. `mcp`-rooted entries are step 4's.
  */
 export const expandManifest = (
-  manifest: Pick<Manifest, "calls" | "wild">,
+  manifest: Pick<Manifest, "calls" | "wild" | "fetches">,
   _threadId: ThreadId,
 ): Effect.Effect<ReadonlyArray<OpMeta>, OniError> =>
   Effect.sync(() => {
     const names = new Set<string>();
     for (const call of manifest.calls) if (byOp.has(call)) names.add(call);
+    for (const fetch of manifest.fetches) names.add(fetch.op);
     for (const wild of manifest.wild) {
       for (const op of CODE_MODE_OP_CATALOGUE) {
         if (op.op === wild || op.op.startsWith(`${wild}.`)) names.add(op.op);
       }
     }
     return [...names].toSorted().map((name) => byOp.get(name)!);
+  });
+
+const isFetchOp = (op: string) => op === FETCH_READ_OP || op === FETCH_WRITE_OP;
+
+/**
+ * One row per op, and for `oni.fetch.*` one per distinct origin its call sites fold to; an op a
+ * `wild` namespace reached, or a site whose URL does not fold, adds an origin-less row.
+ */
+export const manifestRows = (
+  manifest: Pick<Manifest, "wild" | "fetches">,
+  ops: ReadonlyArray<OpMeta>,
+): ReadonlyArray<{ readonly op: OpMeta; readonly origin?: string }> =>
+  ops.flatMap((op) => {
+    if (!isFetchOp(op.op)) return [{ op }];
+    const sites = manifest.fetches.filter((fetch) => fetch.op === op.op);
+    const reachedWild = manifest.wild.some(
+      (wild) => op.op === wild || op.op.startsWith(`${wild}.`),
+    );
+    const origins = new Set(sites.map((site) => site.origin));
+    if (reachedWild || origins.size === 0) origins.add(undefined);
+    return [...origins].map((origin) => (origin === undefined ? { op } : { op, origin }));
   });
 
 /** sha256 of the sorted, unique op names of the expansion: a tool that appears later changes it. */
@@ -119,7 +151,7 @@ const decisionTag = (disposition: CodeModeDisposition) =>
   disposition === "allow" ? "Allow" : disposition === "ask" ? "Ask" : "Deny";
 
 const summaryLine = (entry: CodeModeManifestEntry) =>
-  `- ${entry.op} (${entry.access}${entry.disposition === "allow" ? "" : `, ${entry.disposition}`})`;
+  `- ${entry.op}${isFetchOp(entry.op) ? ` ${entry.origin ?? "any origin"}` : ""} (${entry.access}${entry.disposition === "allow" ? "" : `, ${entry.disposition}`})`;
 
 export class CodeModeBoundary extends Context.Service<
   CodeModeBoundary,
@@ -156,11 +188,9 @@ const make = Effect.gen(function* () {
     const ops = expanded.success;
     const acpBase =
       input.provider === "antigravity" ? acpClientExecuteDisposition(input.policy) : undefined;
-    const entries = ops.map((op): CodeModeManifestEntry => ({
-      op: op.op,
-      tool: op.tool,
-      access: op.access,
-      ...(op.server === "onicode" ? {} : { server: op.server }),
+    const rows = manifestRows(manifest, ops).map(({ op, origin }) => ({
+      op,
+      origin,
       disposition: directCallDisposition({
         caller: "code",
         provider: input.provider,
@@ -169,13 +199,32 @@ const make = Effect.gen(function* () {
         rules: input.rules,
         writesEnabled: input.writesEnabled,
         op,
+        ...(origin === undefined ? {} : { origin }),
         ...(acpBase === undefined ? {} : { acpBase }),
       }),
+    }));
+    // §2.5: a script that reads untrusted content and publishes asks before each publish.
+    const tainted = applyTaint({
+      entries: rows,
+      unrestricted: taintUnrestricted({
+        runtimeMode: input.policy.runtimeMode,
+        liveMode: input.liveMode,
+      }),
+      approvalNever: input.policy.approvalPolicy === "never",
+    });
+    const entries = tainted.entries.map(({ op, origin, disposition }): CodeModeManifestEntry => ({
+      op: op.op,
+      tool: op.tool,
+      access: op.access,
+      ...(op.server === "onicode" ? {} : { server: op.server }),
+      ...(origin === undefined ? {} : { origin }),
+      disposition,
     }));
     const decided = {
       _tag: decisionTag(scriptDisposition(entries)),
       script,
       ...background,
+      ...(tainted.taint === undefined ? {} : { taint: tainted.taint }),
       manifest,
       entries,
       inputDigest,
@@ -217,14 +266,23 @@ const make = Effect.gen(function* () {
         `- ${cwd}: ${pushHooksQuestion(named, { ...named, cwd, digest: decision.pushDigests?.[cwd] ?? "" })}`,
     );
     const pushes = hooks.length === 0 ? "" : `\n\nIts pushes run these hooks:\n${hooks.join("\n")}`;
-    const background = decision.background === true ? `\n${BACKGROUND_CARD_LINE}` : "";
+    const background = decision.background === true;
+    const lines = [
+      ...(decision.taint === undefined
+        ? []
+        : [
+            `${TAINT_CARD_LINE}: reads ${decision.taint.sources.join(", ")}; publishes ${decision.taint.sinks.join(", ")}.`,
+          ]),
+      ...(background ? [BACKGROUND_CARD_LINE] : []),
+    ];
     return {
-      prompt: `${summary}${background}${pushes}\n\n${script}`,
+      prompt: `${summary}${lines.map((line) => `\n${line}`).join("")}${pushes}\n\n${script}`,
       codeMode: {
         script,
         manifest: shown,
         ...(truncated ? { manifestTruncated: true } : {}),
         ...(background ? { background: true } : {}),
+        ...(decision.taint === undefined ? {} : { taint: decision.taint }),
       },
       ...(decision.pushHooksByCwd === undefined ? {} : { pushHooksByCwd: decision.pushHooksByCwd }),
     };

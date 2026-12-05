@@ -775,7 +775,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       } satisfies Hydration;
     },
     (effect) => provideServices(effect),
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   /**
@@ -1116,7 +1116,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         }))
         .toSorted((a, b) => a.name.localeCompare(b.name));
     },
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   const history = Effect.fn("CodeModeStateStore.history")(
@@ -1149,7 +1149,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         preview: row.preview,
       }));
     },
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   const get = Effect.fn("CodeModeStateStore.get")(
@@ -1194,7 +1194,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       return { type: row.value_type, bytes: bytes.value };
     },
     (effect) => provideServices(effect),
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   const remove = Effect.fn("CodeModeStateStore.remove")(
@@ -1239,7 +1239,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         }),
       );
     },
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("saved")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("saved")(error)) }),
   );
 
   const pin = Effect.fn("CodeModeStateStore.pin")(
@@ -1253,7 +1253,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         WHERE thread_id = ${threadId} AND exec_id = ${head.exec_id} AND seq = ${head.seq}
       `;
     },
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("saved")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("saved")(error)) }),
   );
 
   const callsOf = Effect.fn("CodeModeStateStore.calls")(
@@ -1294,7 +1294,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         ? { rows: pageRows, nextCursor: pageRows.at(-1)!.seq }
         : { rows: pageRows };
     },
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   const callResult = Effect.fn("CodeModeStateStore.callResult")(
@@ -1323,7 +1323,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       return bytes.value;
     },
     (effect) => provideServices(effect),
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   const summary = Effect.fn("CodeModeStateStore.summary")(
@@ -1354,7 +1354,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         totalBytes: bytes?.bytes ?? 0,
       } satisfies ScriptStateSummary;
     },
-    Effect.catchTag("SqlError", (error) => Effect.fail(storageFailure("read")(error))),
+    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
   );
 
   const clear = Effect.fn("CodeModeStateStore.clear")(

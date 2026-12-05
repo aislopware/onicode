@@ -27,11 +27,12 @@ import {
   isGloballyRoutable,
   isPrivateOrTailnetAddress,
 } from "../mcp/McpWebhookTransport.ts";
+import { ServerConfig } from "../config.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 
-export const FETCH_TIMEOUT_MS = 120_000;
-export const FETCH_MAX_REDIRECTS = 5;
-export const FETCH_USER_AGENT = "Onicode-code-mode";
+const FETCH_TIMEOUT_MS = 120_000;
+const FETCH_MAX_REDIRECTS = 5;
+const FETCH_USER_AGENT = "Onicode-code-mode";
 export const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 const RESOLVE_TIMEOUT_MS = 5_000;
 
@@ -111,7 +112,7 @@ const isLoopbackAddress = (address: string): boolean => {
 /** `localhost`, `127.x` or `[::1]`: the only hosts that may reach loopback. */
 export const isLoopbackLiteralHost = isLocalLoopbackHost;
 
-export const addressAllowedBy = (policy: AddressPolicy, address: string): boolean => {
+const addressAllowedBy = (policy: AddressPolicy, address: string): boolean => {
   switch (policy) {
     case "allowed":
       return isAllowedAddress(address);
@@ -659,12 +660,20 @@ export class SafeHttpFetch extends Context.Service<
 export const layer = Layer.effect(
   SafeHttpFetch,
   Effect.gen(function* () {
+    // Built below the HTTP server in production, so the configured port is the one it listens on.
+    const config = yield* Effect.serviceOption(ServerConfig);
     const server = yield* Effect.serviceOption(HttpServer.HttpServer);
-    const ownPorts = Option.match(server, {
-      onNone: () => [] as ReadonlyArray<number>,
-      onSome: (httpServer) =>
-        NetAddress.isInetAddress(httpServer.address) ? [httpServer.address.port] : [],
-    });
+    const ownPorts = [
+      ...Option.match(config, {
+        onNone: () => [],
+        onSome: ({ port }) => (port > 0 ? [port] : []),
+      }),
+      ...Option.match(server, {
+        onNone: () => [],
+        onSome: (httpServer) =>
+          NetAddress.isInetAddress(httpServer.address) ? [httpServer.address.port] : [],
+      }),
+    ];
     const node = yield* Effect.acquireRelease(Effect.sync(makeNodeTransport), (value) =>
       Effect.sync(value.close),
     );

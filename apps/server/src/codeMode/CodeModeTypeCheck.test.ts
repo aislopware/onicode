@@ -68,6 +68,21 @@ describe("CodeModeTypeCheck", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.live("shimmed ops check against their positional signatures", () =>
+    Effect.gen(function* () {
+      const clean = yield* check({
+        code: "const r = await oni.fetch('https://example.com', { method: 'POST', body: 'a' });\nconst s = await oni.exec.wait('exec-1', { timeoutMs: 10 });\nreturn [r.status, r.headers.get('etag'), await r.text(), s.status, s.result?.text];",
+        extraDts: [],
+      });
+      assert.isUndefined(clean, clean?.message);
+      const wrong = yield* check({
+        code: "await oni.exec.status({ execId: 'exec-1' });",
+        extraDts: [],
+      });
+      assert.strictEqual(wrong?.reason, "type_error");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live("wrapped code is not wrapped again; a node_modules barrel resolves", () =>
     Effect.gen(function* () {
       const barrel = [

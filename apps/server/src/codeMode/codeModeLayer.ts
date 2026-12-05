@@ -16,6 +16,7 @@ import * as CodeModeWorkers from "./CodeModeWorkers.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 import * as OniAttachments from "./OniAttachments.ts";
 import * as OniFs from "./OniFs.ts";
+import * as SafeHttpFetch from "./SafeHttpFetch.ts";
 
 const layerLeaves = Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer);
 
@@ -33,6 +34,7 @@ const layerInterpreter = CodeModeInterpreter.layer.pipe(
         Layer.provide(
           Layer.mergeAll(OniFs.layer, layerOniAttachments).pipe(Layer.provide(layerPolicy)),
         ),
+        Layer.provide(SafeHttpFetch.layer),
       ),
       layerPolicy,
       CodeModeLanes.layer,
