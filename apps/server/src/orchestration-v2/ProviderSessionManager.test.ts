@@ -3544,6 +3544,89 @@ it.effect.each([
 );
 
 it.effect(
+  "ProviderSessionManagerV2 keeps a pinned credential through a re-issue until its 65 min grace",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const settingsLayer = ServerSettings.layerTest({ enableAgentBrowserAccess: true }).pipe(
+        Layer.orDie,
+      );
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const threadId = ThreadId.make("thread-provider-session-manager-pinned-credential");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const open = Effect.gen(function* () {
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          const config = (yield* mcpSessions.read(threadId))!;
+          return { providerSessionId, config };
+        });
+        const resolves = (config: McpProviderSession.McpProviderSessionConfig) =>
+          registry
+            .resolve(config.authorizationHeader.replace(/^Bearer\s+/, ""))
+            .pipe(Effect.map((scope) => scope !== undefined));
+
+        const first = yield* open;
+        const pinned = first.config;
+        yield* mcpSessions.pinCredentialToProcess(threadId, pinned.providerSessionId);
+        // Turning browser access off re-issues the credential.
+        yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+        const second = yield* open;
+        const intermediate = second.config;
+        assert.notEqual(intermediate.providerSessionId, pinned.providerSessionId);
+        assert.equal(yield* mcpSessions.rotationState(threadId), "rotate");
+        assert.isTrue(yield* resolves(pinned));
+
+        // A second re-issue before the restart ends the credential no process was spawned with.
+        yield* settings.updateSettings({ enableAgentBrowserAccess: true });
+        const latest = yield* open;
+        assert.isFalse(yield* resolves(intermediate));
+        assert.isTrue(yield* resolves(pinned));
+        assert.isTrue(yield* resolves(latest.config));
+
+        yield* TestClock.adjust("64 minutes");
+        assert.isTrue(yield* resolves(pinned));
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* resolves(pinned));
+        assert.equal(yield* mcpSessions.rotationState(threadId), "expired");
+        assert.isTrue(yield* resolves(latest.config));
+
+        // The thread's last session ends with its credential, pin and rotation record.
+        for (const opened of [first, second, latest]) {
+          yield* manager.close(opened.providerSessionId);
+        }
+        assert.equal(yield* mcpSessions.rotationState(threadId), "none");
+        assert.isUndefined(yield* mcpSessions.pinnedCredential(threadId));
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              idleTimeoutMs: 24 * 60 * 60 * 1_000,
+              serverSettingsLayer: settingsLayer,
+            }),
+            settingsLayer,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 withholds the preview capability when agent browser access is off",
   () =>
     Effect.gen(function* () {

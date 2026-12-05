@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -54,6 +55,14 @@ export interface OniApprovalRequest {
 export interface KeptApprovalRequest extends OniApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
+}
+
+/** `"rotate"` while a replaced credential still serves a live process, `"expired"` past its deadline. */
+export type CredentialRotationState = "none" | "rotate" | "expired";
+
+interface CredentialRotation {
+  readonly oldId: string;
+  readonly deadline: number;
 }
 
 interface ToolResults {
@@ -172,6 +181,22 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       id: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
+    // A process that reads its credential once at spawn pins it: a re-issue then leaves the
+    // pinned credential valid, as a pending rotation, until a restarted process lists its tools.
+    readonly pinCredentialToProcess: (
+      threadId: ThreadId,
+      providerSessionId: string,
+    ) => Effect.Effect<void>;
+    readonly pinnedCredential: (threadId: ThreadId) => Effect.Effect<string | undefined>;
+    /** Keeps a rotation already pending, with its old id and deadline (epoch milliseconds). */
+    readonly deferRevocation: (
+      threadId: ThreadId,
+      oldId: string,
+      deadline: number,
+    ) => Effect.Effect<void>;
+    readonly rotationState: (threadId: ThreadId) => Effect.Effect<CredentialRotationState>;
+    /** Ends the rotation and returns the id to revoke, unless the pinned process still holds it. */
+    readonly rotationListed: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
 >()("@onicode/provider-core/server/McpProviderSessions") {}
 
@@ -290,6 +315,8 @@ const make = Effect.gen(function* () {
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const pinnedCredentials = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
+  const rotations = yield* Ref.make<ReadonlyMap<ThreadId, CredentialRotation>>(new Map());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
@@ -345,6 +372,8 @@ const make = Effect.gen(function* () {
           }),
         ),
         Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(pinnedCredentials, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(rotations, (kept) => withoutThread(kept, threadId))),
       );
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
@@ -529,6 +558,36 @@ const make = Effect.gen(function* () {
       },
     ),
     takeApprovalRequest: Effect.fn("McpProviderSessions.takeApprovalRequest")(takeApprovalRequest),
+    pinCredentialToProcess: Effect.fn("McpProviderSessions.pinCredentialToProcess")(
+      function (threadId, providerSessionId) {
+        return Ref.update(pinnedCredentials, (kept) =>
+          new Map(kept).set(threadId, providerSessionId),
+        );
+      },
+    ),
+    pinnedCredential: Effect.fn("McpProviderSessions.pinnedCredential")(function (threadId) {
+      return Ref.get(pinnedCredentials).pipe(Effect.map((kept) => kept.get(threadId)));
+    }),
+    deferRevocation: Effect.fn("McpProviderSessions.deferRevocation")(
+      function (threadId, oldId, deadline) {
+        return Ref.update(rotations, (kept) =>
+          kept.has(threadId) ? kept : new Map(kept).set(threadId, { oldId, deadline }),
+        );
+      },
+    ),
+    rotationState: Effect.fn("McpProviderSessions.rotationState")(function* (threadId) {
+      const rotation = (yield* Ref.get(rotations)).get(threadId);
+      if (rotation === undefined) return "none";
+      return (yield* Clock.currentTimeMillis) >= rotation.deadline ? "expired" : "rotate";
+    }),
+    rotationListed: Effect.fn("McpProviderSessions.rotationListed")(function* (threadId) {
+      const pinned = (yield* Ref.get(pinnedCredentials)).get(threadId);
+      return yield* Ref.modify(rotations, (kept) => {
+        const rotation = kept.get(threadId);
+        if (rotation === undefined || rotation.oldId === pinned) return [undefined, kept];
+        return [rotation.oldId, withoutThread(kept, threadId)];
+      });
+    }),
   });
 });
 

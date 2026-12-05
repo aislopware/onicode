@@ -346,6 +346,16 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      if (
+        pluginRoute !== undefined &&
+        options.mcpSessions !== undefined &&
+        input.mcpProviderSessionId !== undefined
+      ) {
+        yield* options.mcpSessions.pinCredentialToProcess(
+          input.threadId,
+          input.mcpProviderSessionId,
+        );
+      }
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -403,6 +413,13 @@ export function makeAntigravityAcpAdapterFlavor(
               });
             }
             pluginListed = true;
+            const replaced =
+              options.mcpSessions === undefined
+                ? undefined
+                : yield* options.mcpSessions.rotationListed(input.threadId);
+            if (replaced !== undefined && options.revokeProviderSession !== undefined) {
+              yield* options.revokeProviderSession(replaced);
+            }
           }
           if (!profileMcpChecked && profileDirectory !== undefined) {
             const stopped = yield* Deferred.make<void>();
@@ -560,6 +577,14 @@ export function makeAntigravityAcpAdapterFlavor(
     // Loading history replays tool calls; resume avoids replay.
     preferSessionResume: true,
     appliesModelSelectionLive: true,
+    ...(options.mcpSessions === undefined
+      ? {}
+      : {
+          credentialRotation: {
+            state: options.mcpSessions.rotationState,
+            busy: () => Effect.succeed(false),
+          },
+        }),
     ...(options.isRuntimeOutdated === undefined
       ? {}
       : {

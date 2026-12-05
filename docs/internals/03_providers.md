@@ -73,7 +73,10 @@ and permission claims match what the protocol can enforce.
 - **Attachments stay outside the project workspace.** Never copy uploads into the project tree to
   bypass a provider's sandbox or approval rules.
 - **Onicode MCP tools.** Inject the thread's authenticated MCP server so agents can reach Onicode tools, and
-  keep turns working if that server is unreachable.
+  keep turns working if that server is unreachable. A process that reads its credential only at
+  spawn, like agy's profile plugin, pins it (`McpProviderSessions.pinCredentialToProcess`): a
+  re-issue then leaves the pinned credential valid until the restarted process lists its tools, or
+  65 minutes (its longest call) pass, instead of revoking it with the thread's other credentials.
 
 ## Model manifest
 

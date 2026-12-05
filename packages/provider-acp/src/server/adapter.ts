@@ -943,6 +943,16 @@ export interface AcpAdapterV2Flavor {
   /** Prompt failures after which the agent process keeps failing until replaced. */
   readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
   readonly restartRuntimeOnEveryInterrupt?: boolean;
+  /**
+   * A process holding a replaced Onicode credential restarts before a turn: once it is idle for
+   * `"rotate"`, at once for `"expired"`, whose credential is already revoked.
+   */
+  readonly credentialRotation?: {
+    readonly state: (
+      threadId: ThreadId,
+    ) => Effect.Effect<McpProviderSessions.CredentialRotationState>;
+    readonly busy: (threadId: ThreadId) => Effect.Effect<boolean>;
+  };
   /** Checked before a user turn on an idle runtime; true replaces it and resumes the session. */
   readonly shouldRestartRuntimeBeforeTurn?: (
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -3973,6 +3983,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? notePromptProgress()
               : Effect.void,
           );
+        const releasedToolRunning = Effect.map(Ref.get(detachedUnawaitedTools), (owners) =>
+          [...owners].some(([toolCallId, owner]) => {
+            const tool = owner.tools.get(toolCallId);
+            const status = tool === undefined ? undefined : toolStatus(tool.status);
+            return status === "pending" || status === "running";
+          }),
+        );
         // Released commands die with their agent; nothing else ends their rows.
         const failReleasedTools = Effect.fnUntraced(function* () {
           const active = yield* Ref.get(activeTurn);
@@ -12482,6 +12499,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (yield* flavor.shouldRestartRuntimeBeforeTurn(runtime))
             ) {
               yield* Ref.set(runtimeRestartRequired, true);
+            }
+            const rotation = flavor.credentialRotation;
+            if (rotation !== undefined) {
+              const state = yield* rotation.state(turnInput.threadId);
+              if (
+                state === "expired" ||
+                (state === "rotate" &&
+                  (canResumeSession || canLoadSession) &&
+                  (yield* Ref.get(activeSessionId)) === requestedSessionId &&
+                  (yield* Ref.get(detachedBackgroundCommands)).size === 0 &&
+                  !(yield* releasedToolRunning) &&
+                  !(yield* pendingBackgroundWork) &&
+                  !(yield* rotation.busy(turnInput.threadId)))
+              ) {
+                yield* Ref.set(runtimeRestartRequired, true);
+              }
             }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
