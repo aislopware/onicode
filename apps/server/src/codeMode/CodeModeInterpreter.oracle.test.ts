@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { OniError, type ExecId } from "@onicode/contracts";
+import { OniError, oniError, type ExecId } from "@onicode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -201,6 +201,34 @@ describe("CodeModeInterpreter", () => {
       }).pipe(Effect.provide(layerFor(ops)));
     }),
   );
+
+  it.effect("stops an exec's writes once more than 50 ran and over 20% failed; reads go on", () => {
+    const ops = [
+      testOp(
+        "oni.test.write",
+        (_ctx, args) =>
+          (args as { readonly n: number }).n % 4 === 0
+            ? Effect.fail(oniError("conflict", "taken"))
+            : Effect.succeed("ok"),
+        { inputSchema: EchoInput, access: "write" },
+      ),
+      testOp("oni.test.read", () => Effect.succeed("ok"), { inputSchema: EchoInput }),
+    ];
+    return Effect.gen(function* () {
+      const outcome = yield* runScript(`
+        const reason = async (p) => { try { await p; return "ok"; } catch (e) { return e.reason ?? e.code; } };
+        const seen = [];
+        for (let n = 1; n <= 52; n++) seen.push(await reason(oni.test.write({ n })));
+        return { fiftyFirst: seen[50], fiftySecond: seen[51], read: await reason(oni.test.read({ n: 1 })) };
+      `);
+      // 51 writes with 12 failures (23.5%) trip it before the 52nd.
+      assert.deepEqual(outcome.value, {
+        fiftyFirst: "ok",
+        fiftySecond: "breaker_write_failures",
+        read: "ok",
+      });
+    }).pipe(Effect.provide(layerFor(ops)));
+  });
 
   it.effect("refuses the 21st identical call; paging and polling ops are exempt", () => {
     const ops = [

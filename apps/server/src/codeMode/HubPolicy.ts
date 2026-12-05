@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ServerConfig from "../config.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -19,6 +20,36 @@ import type { OpMeta } from "./CodeModeRegistry.ts";
 import { claudePathRuleMatches } from "./directCallDisposition.ts";
 
 const READ_RULE_TOOLS: ReadonlySet<string> = new Set(["Read"]);
+/** Claude applies Edit rules to every file-editing tool, and a Read deny also blocks writes there. */
+const WRITE_RULE_TOOLS: ReadonlySet<string> = new Set([
+  "Edit",
+  "Write",
+  "MultiEdit",
+  "NotebookEdit",
+  "Read",
+]);
+const PROTECTED_TOP_DIRS: ReadonlySet<string> = new Set([".agents", ".agent", ".husky", ".gemini"]);
+const PROTECTED_CLAUDE_DIRS: ReadonlySet<string> = new Set([
+  "hooks",
+  "agents",
+  "skills",
+  "commands",
+]);
+const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set([".mcp.json", "onicode.json"]);
+
+/** Design §4's protected paths, by their segments under a workspace root; any git dir too. */
+const isProtectedRelative = (segments: ReadonlyArray<string>) => {
+  const [first, second] = segments;
+  if (segments.includes(".git")) return true;
+  if (first === undefined) return false;
+  if (segments.length === 1 && PROTECTED_TOP_FILES.has(first)) return true;
+  if (PROTECTED_TOP_DIRS.has(first)) return true;
+  return (
+    first === ".claude" &&
+    second !== undefined &&
+    (second.startsWith("settings") || PROTECTED_CLAUDE_DIRS.has(second))
+  );
+};
 /** Server state a script never reads, beside what client file reads already refuse. */
 const STATE_FILES: ReadonlySet<string> = new Set(["settings.json", "environment-id"]);
 
@@ -28,6 +59,15 @@ export class HubPolicy extends Context.Service<
     readonly check: (ctx: ExecContext, op: OpMeta, args: unknown) => Effect.Effect<void, OniError>;
     /** The canonical path, or the refusal. */
     readonly confineRead: (ctx: ExecContext, path: string) => Effect.Effect<string, OniError>;
+    /**
+     * Where a write lands, or the refusal. `noFollow` checks a symlink at its own location, its
+     * parent's realpath plus its name, as removing the link does.
+     */
+    readonly confineWrite: (
+      ctx: ExecContext,
+      path: string,
+      options?: { readonly noFollow?: boolean },
+    ) => Effect.Effect<string, OniError>;
   }
 >()("onicode/codeMode/HubPolicy") {}
 
@@ -41,6 +81,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const rules = yield* Effect.serviceOption(ClaudeRuleCache.ClaudeRuleCache);
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const roots = codeModeRoots(config.stateDir);
   const home = NodeOS.homedir();
 
@@ -95,29 +136,109 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    if (ctx.provider === "claude" && Option.isSome(rules)) {
-      const entry = rules.value.get(ctx.threadId);
-      if (entry === "unreadable") {
-        return yield* oniError("permission_denied", `${raw} was not read.`, {
-          reason: "denied_by_rule",
-          hint: "Claude's permission rules could not be read.",
-        });
-      }
-      // The logical path against the logical anchors, the real path against the real ones.
-      const realAnchors = { cwd: yield* realPath(ctx.cwd), home: yield* realPath(home) };
-      const denying = entry.find(
-        (rule) =>
-          rule.behavior === "deny" &&
-          READ_RULE_TOOLS.has(rule.rule.split("(", 1)[0] ?? "") &&
-          (claudePathRuleMatches(rule, logical, { cwd: ctx.cwd, home }) ||
-            claudePathRuleMatches(rule, real, realAnchors)),
-      );
-      if (denying !== undefined) {
-        return yield* refuse("denied_by_rule", `A Claude deny rule covers ${raw}.`, {
-          rule: denying.rule,
-        });
-      }
+    yield* denyRules(ctx, raw, logical, real, READ_RULE_TOOLS, "read");
+    return real;
+  });
+
+  /** Claude's path deny rules: the logical path against the logical anchors, the real one against the real. */
+  const denyRules = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    raw: string,
+    logical: string,
+    real: string,
+    tools: ReadonlySet<string>,
+    verb: "read" | "written",
+  ) {
+    if (ctx.provider !== "claude" || Option.isNone(rules)) return;
+    const entry = rules.value.get(ctx.threadId);
+    if (entry === "unreadable") {
+      return yield* oniError("permission_denied", `${raw} was not ${verb}.`, {
+        reason: "denied_by_rule",
+        hint: "Claude's permission rules could not be read.",
+      });
     }
+    const realAnchors = { cwd: yield* realPath(ctx.cwd), home: yield* realPath(home) };
+    const denying = entry.find(
+      (rule) =>
+        rule.behavior === "deny" &&
+        tools.has(rule.rule.split("(", 1)[0] ?? "") &&
+        (claudePathRuleMatches(rule, logical, { cwd: ctx.cwd, home }) ||
+          claudePathRuleMatches(rule, real, realAnchors)),
+    );
+    if (denying !== undefined) {
+      return yield* refuse("denied_by_rule", `A Claude deny rule covers ${raw}.`, {
+        rule: denying.rule,
+      });
+    }
+  });
+
+  // Per exec: a recursive remove confines every entry under one root.
+  const hooksDirectories = new WeakMap<ExecContext, Map<string, string | null>>();
+  const hooksDirectoryOf = Effect.fnUntraced(function* (ctx: ExecContext, root: string) {
+    const known = hooksDirectories.get(ctx) ?? new Map<string, string | null>();
+    hooksDirectories.set(ctx, known);
+    const cached = known.get(root);
+    if (cached !== undefined) return cached;
+    const found = yield* hooksDirectory(root);
+    known.set(root, found);
+    return found;
+  });
+
+  /** The directory a push's hooks come from (`core.hooksPath` or the git dir's); null outside a repository. */
+  const hooksDirectory = (root: string) =>
+    git
+      .execute({
+        operation: "HubPolicy.hooksDirectory",
+        cwd: root,
+        args: ["rev-parse", "--git-path", "hooks"],
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.flatMap((result) => {
+          const answer = result.stdout.trim();
+          return result.exitCode === 0 && answer !== ""
+            ? realPath(path.resolve(root, answer))
+            : Effect.succeed(null);
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+
+  const confineWrite = Effect.fn("HubPolicy.confineWrite")(function* (
+    ctx: ExecContext,
+    raw: string,
+    options?: { readonly noFollow?: boolean },
+  ) {
+    const logical = path.resolve(ctx.cwd, raw);
+    const real =
+      options?.noFollow === true
+        ? path.join(yield* realPath(path.dirname(logical)), path.basename(logical))
+        : yield* realPath(logical);
+    const within = (root: string) => isWithinRoot(path, real, root);
+    const [stateDir, spillsRoot, mediaRoot, docsRoot] = yield* Effect.forEach(
+      [config.stateDir, roots.spills, roots.media, roots.docs],
+      realPath,
+    );
+    if (within(spillsRoot!) || within(mediaRoot!) || within(docsRoot!)) {
+      return yield* refuse("read_only_root", `${raw} is in code mode's read-only files.`);
+    }
+    if ((yield* isServerInternalPath(real)) || within(stateDir!)) {
+      return yield* refuse("server_internal_path", `${raw} is Onicode's own state.`);
+    }
+    const workspaceRoots = yield* Effect.forEach([ctx.cwd, ...ctx.extraRoots], realPath);
+    const root = workspaceRoots.find(within);
+    if (root === undefined) {
+      return yield* refuse("outside_roots", `${raw} is outside the workspace.`, {
+        roots: [ctx.cwd, ...ctx.extraRoots],
+      });
+    }
+    const hooks = yield* hooksDirectoryOf(ctx, root);
+    if (
+      isProtectedRelative(path.relative(root, real).split(path.sep)) ||
+      (hooks !== null && within(hooks))
+    ) {
+      return yield* refuse("protected_path", `${raw} is a protected path.`);
+    }
+    yield* denyRules(ctx, raw, logical, real, WRITE_RULE_TOOLS, "written");
     return real;
   });
 
@@ -126,19 +247,31 @@ const make = Effect.gen(function* () {
     op: OpMeta,
     args: unknown,
   ) {
-    if (op.access === "write") {
-      return yield* oniError("permission_denied", `${op.op} writes, and code mode is read-only.`, {
-        reason: "read_only_step",
-        tool: op.op,
-      });
+    if (
+      op.access === "write" &&
+      ctx.policy.interactionMode === "plan" &&
+      ctx.grant?.source !== "user_card"
+    ) {
+      return yield* oniError(
+        "permission_denied",
+        `${op.op} writes, and plan mode needs the user's approval for that.`,
+        {
+          reason: "plan_write_unapproved",
+          tool: op.op,
+        },
+      );
     }
     if (op.op.startsWith("oni.fs.")) {
       const target = pathArgument(args);
-      if (target !== undefined) yield* confineRead(ctx, target);
+      if (target === undefined) return;
+      // A recursive remove checks every entry in OniFs, inside its workspace lease.
+      if (op.access === "write")
+        yield* confineWrite(ctx, target, { noFollow: op.op === "oni.fs.remove" });
+      else yield* confineRead(ctx, target);
     }
   });
 
-  return HubPolicy.of({ check, confineRead });
+  return HubPolicy.of({ check, confineRead, confineWrite });
 });
 
 export const layer = Layer.effect(HubPolicy, make);

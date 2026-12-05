@@ -89,6 +89,9 @@ export const permissiveHubPolicyLayer = Layer.succeed(
     confineRead: Effect.fn("HubPolicy.confineRead")((_ctx: ExecContext, path: string) =>
       Effect.succeed(path),
     ),
+    confineWrite: Effect.fn("HubPolicy.confineWrite")((_ctx: ExecContext, path: string) =>
+      Effect.succeed(path),
+    ),
   }),
 );
 

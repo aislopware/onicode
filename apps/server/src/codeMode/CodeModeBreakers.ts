@@ -7,6 +7,8 @@ import type { ExecContext } from "./CodeModeContext.ts";
 import { canonicalJson } from "./codeModeHash.ts";
 
 const IDENTICAL_CALL_LIMIT = 20;
+const WRITE_BREAKER_MIN_CALLS = 50;
+const WRITE_BREAKER_FAILURE_RATE = 0.2;
 
 /** Reads that page through one source, and polling, repeat by design. */
 const IDENTICAL_EXEMPT: ReadonlySet<string> = new Set([
@@ -20,14 +22,18 @@ const isExempt = (op: string) => IDENTICAL_EXEMPT.has(op) || op.includes(".expec
 export interface BreakerCall {
   readonly op: string;
   readonly args: unknown;
+  readonly write?: boolean;
 }
 
 export class CodeModeBreakers extends Context.Service<
   CodeModeBreakers,
   {
-    /** Refuses the 21st and later consecutive identical call in one exec. */
+    /**
+     * Refuses the 21st and later consecutive identical call in one exec, and every write once more
+     * than 50 writes ran and over 20% of them failed.
+     */
     readonly admit: (ctx: ExecContext, call: BreakerCall) => Effect.Effect<void, OniError>;
-    /** 3.1's write breaker counts outcomes here. */
+    /** Counts write outcomes for the write breaker. */
     readonly record: (
       ctx: ExecContext,
       call: BreakerCall,
@@ -38,8 +44,22 @@ export class CodeModeBreakers extends Context.Service<
 
 const make = Effect.sync(() => {
   const streaks = new WeakMap<ExecContext, { key: string; count: number }>();
+  const writes = new WeakMap<ExecContext, { calls: number; failed: number }>();
   return CodeModeBreakers.of({
     admit: Effect.fn("CodeModeBreakers.admit")(function* (ctx: ExecContext, call: BreakerCall) {
+      const written = writes.get(ctx);
+      if (
+        call.write === true &&
+        written !== undefined &&
+        written.calls > WRITE_BREAKER_MIN_CALLS &&
+        written.failed / written.calls > WRITE_BREAKER_FAILURE_RATE
+      ) {
+        return yield* oniError(
+          "call_limit",
+          `${written.failed} of this script's ${written.calls} writes failed, so it may write no more.`,
+          { reason: "breaker_write_failures", tool: call.op },
+        );
+      }
       if (isExempt(call.op)) return;
       const key = `${call.op}\u0000${canonicalJson(call.args)}`;
       const streak = streaks.get(ctx);
@@ -56,7 +76,17 @@ const make = Effect.sync(() => {
         );
       }
     }),
-    record: Effect.fn("CodeModeBreakers.record")(function* () {}),
+    record: Effect.fn("CodeModeBreakers.record")(
+      (ctx: ExecContext, call: BreakerCall, outcome: "ok" | OniError) =>
+        Effect.sync(() => {
+          if (call.write !== true) return;
+          const written = writes.get(ctx) ?? { calls: 0, failed: 0 };
+          writes.set(ctx, {
+            calls: written.calls + 1,
+            failed: written.failed + (outcome === "ok" ? 0 : 1),
+          });
+        }),
+    ),
   });
 });
 

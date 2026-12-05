@@ -106,6 +106,21 @@ const NON_TOOL_DOCS: Readonly<
       "Reads lines of a file, 1-based from `startLine` (default 1), `limit` lines (default 200, at most 2,000). `totalLines` is set once the end was read.",
     output: "{ readonly lines: string[]; readonly totalLines?: number; readonly eof: boolean }",
   },
+  "oni.fs.write": {
+    description:
+      "Writes a file's whole text, replacing it. `createDirs` makes missing parent directories. Refused where Claude's own Edit would be, and in protected paths such as `.git`, `.claude/settings*` and hooks.",
+    output: "{ readonly bytes: number }",
+  },
+  "oni.fs.edit": {
+    description:
+      'Replaces `oldString` with `newString` in a file. It must occur exactly once unless `replaceAll`; otherwise it throws `conflict` with `reason: "edit_mismatch"` and `data.matches`.',
+    output: "{ readonly replacements: number }",
+  },
+  "oni.fs.remove": {
+    description:
+      "Deletes a file, a link (never its target) or an empty directory; `recursive` deletes a directory's tree, after checking every entry, so one refused entry deletes nothing.",
+    output: "{ readonly removed: number }",
+  },
   "oni.images.bytes": {
     description: "The bytes of an image, at most 4 MiB. The only way image bytes enter the script.",
     output: "Uint8Array",

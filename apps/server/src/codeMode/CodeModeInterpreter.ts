@@ -227,10 +227,13 @@ const make = Effect.gen(function* () {
     const extra = Math.max(0, (op.callCost?.(decoded) ?? 1) - 1);
     if (state.charged + extra > CALL_CAP) return yield* callCap(call.op);
     state.charged += extra;
-    // 4. Policy.
-    yield* policy.check(ctx, op, decoded);
+    // 4. Policy; a refused write counts toward the write breaker too.
+    const breakerCall = { op: call.op, args: decoded, write: op.access === "write" };
+    yield* policy
+      .check(ctx, op, decoded)
+      .pipe(Effect.tapError((error) => breakers.record(ctx, breakerCall, error)));
     // 5–8. Lane, breaker, run, record.
-    yield* breakers.admit(ctx, { op: call.op, args: decoded });
+    yield* breakers.admit(ctx, breakerCall);
     const lane = laneOf(op, decoded);
     const running = asInnerCall(ctx, op.run(ctx, decoded));
     const exit = yield* (lane === undefined ? running : lanes.withLane(ctx, lane, running)).pipe(
@@ -238,7 +241,7 @@ const make = Effect.gen(function* () {
     );
     yield* breakers.record(
       ctx,
-      { op: call.op, args: decoded },
+      breakerCall,
       exit._tag === "Success"
         ? "ok"
         : Option.getOrElse(Cause.findErrorOption(exit.cause), () =>

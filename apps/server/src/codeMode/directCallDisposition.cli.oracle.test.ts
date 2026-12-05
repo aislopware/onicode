@@ -382,24 +382,12 @@ describe.skipIf(CLI === undefined)("directCallDisposition against the real Claud
 
   it.live("canon 42: a native Edit in cwd takes the mode's own answer, as row 7a says", () =>
     Effect.gen(function* () {
-      // The code-mode stand-in for Claude's Edit; row 7a gives it the CLI's own answer.
-      const editStandIn: DispositionOp = {
-        op: "oni.fs.write",
-        server: "onicode",
-        tool: "oni_fs_write",
-        access: "write",
-        directOnly: false,
-        directEquivalent: "Edit",
-      };
+      const write = catalogueOp("oni.fs.write");
       const observed = yield* Effect.forEach(
         MODES,
         (mode) =>
           runCli(cli, ({ cwd }) => ({ mode, steps: readOrEdit(NodePath.join(cwd, "a.txt")) })).pipe(
-            Effect.map(({ outcomes }) => [
-              mode,
-              outcomes[1],
-              modelDisposition(mode, [], editStandIn),
-            ]),
+            Effect.map(({ outcomes }) => [mode, outcomes[1], modelDisposition(mode, [], write)]),
           ),
         { concurrency: 4 },
       );

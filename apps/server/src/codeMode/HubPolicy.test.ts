@@ -2,6 +2,7 @@
 // @effect-diagnostics processEnvInEffect:off - HubPolicy reads $HOME at build, as Claude does.
 import * as NodeFSP from "node:fs/promises";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { type OniError, ThreadId } from "@onicode/contracts";
@@ -14,6 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
 import { testExecContext, testThreadId } from "./codeModeTestkit.ts";
 import type { ClaudeRules } from "./directCallDisposition.ts";
@@ -27,7 +29,11 @@ const reasonOf = (exit: Exit.Exit<string, OniError>) =>
     : "allowed";
 
 /** A workspace that is also `$HOME`, so `~/` and `userSettings` rules land inside it. */
-const withWorkspace = <A, E, R extends Path.Path | FileSystem.FileSystem = never>(
+const withWorkspace = <
+  A,
+  E,
+  R extends Path.Path | FileSystem.FileSystem | GitVcsDriver.GitVcsDriver = never,
+>(
   body: (input: {
     readonly root: string;
     readonly policy: HubPolicy.HubPolicy["Service"];
@@ -50,9 +56,10 @@ const withWorkspace = <A, E, R extends Path.Path | FileSystem.FileSystem = never
     );
     const layer = Layer.mergeAll(HubPolicy.layer, ClaudeRuleCache.layer).pipe(
       Layer.provideMerge(ClaudeRuleCache.layer),
+      Layer.provideMerge(GitVcsDriver.layer),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "code-mode-policy-state" }).pipe(
-          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     );
@@ -176,28 +183,129 @@ describe("HubPolicy.confineRead", () => {
   );
 });
 
+const writeOp = {
+  op: "oni.fs.write",
+  tool: "oni.fs.write",
+  server: "onicode",
+  access: "write",
+  directOnly: false,
+  directEquivalent: "Edit",
+  inputSchema: Schema.Struct({}),
+} as const;
+
 describe("HubPolicy.check", () => {
-  it.effect("refuses every write in the read-only step", () =>
-    withWorkspace(({ root, policy }) =>
+  it.effect("lets plan write only on the user's card", () =>
+    withWorkspace(({ root, policy, rules }) =>
       Effect.gen(function* () {
-        const exit = yield* policy
-          .check(
-            claudeCtx(root),
-            {
-              op: "oni.threads.send",
-              tool: "oni_thread_send",
-              server: "onicode",
-              access: "write",
-              directOnly: false,
-              inputSchema: Schema.Struct({}),
-            },
-            {},
-          )
-          .pipe(
-            Effect.exit,
-            Effect.map((result) => Exit.map(result, () => "")),
+        yield* rules.refresh(testThreadId, Effect.succeed([]));
+        const inPlan = (source: "parity" | "auto" | "user_card" | undefined) =>
+          policy
+            .check(
+              testExecContext("return 1;", {
+                cwd: root,
+                provider: "claude",
+                policy: { runtimeMode: "full-access", interactionMode: "plan", cwd: root },
+                ...(source === undefined ? {} : { grant: { source, approvedPushDigests: {} } }),
+              }),
+              writeOp,
+              { path: "a.txt" },
+            )
+            .pipe(
+              Effect.exit,
+              Effect.map((result) => Exit.map(result, () => "")),
+            );
+        assert.strictEqual(reasonOf(yield* inPlan("user_card")), "allowed");
+        assert.strictEqual(reasonOf(yield* inPlan("parity")), "plan_write_unapproved");
+        assert.strictEqual(reasonOf(yield* inPlan(undefined)), "plan_write_unapproved");
+      }),
+    ),
+  );
+});
+
+describe("HubPolicy.confineWrite", () => {
+  it.effect("refuses Claude's file-edit and Read deny rules, and allows beside them", () =>
+    withWorkspace(({ root, policy, rules }) =>
+      Effect.gen(function* () {
+        const ctx = claudeCtx(root);
+        const table: ReadonlyArray<readonly [ClaudeRules[number], string, string]> = [
+          [{ behavior: "deny", rule: "Edit(./.env)" }, ".env", "denied_by_rule"],
+          [{ behavior: "deny", rule: "Edit(./.env)" }, ".env.example", "allowed"],
+          [{ behavior: "deny", rule: `Write(/${root}/out/**)` }, "out/a.txt", "denied_by_rule"],
+          [{ behavior: "deny", rule: `Write(/${root}/out/**)` }, "src/a.txt", "allowed"],
+          [
+            { behavior: "deny", rule: "NotebookEdit(/x/**)", source: "projectSettings" },
+            "x/n.ipynb",
+            "denied_by_rule",
+          ],
+          [{ behavior: "deny", rule: "MultiEdit(src/**)" }, "src/a.ts", "denied_by_rule"],
+          [{ behavior: "deny", rule: "Read(.env)" }, "a/.env", "denied_by_rule"],
+          [{ behavior: "deny", rule: "Read(.env)" }, "a/env.txt", "allowed"],
+          [{ behavior: "ask", rule: "Edit(.env)" }, ".env", "allowed"],
+          [{ behavior: "deny", rule: "Bash(rm:*)" }, "rm.txt", "allowed"],
+        ];
+        for (const [rule, path, expected] of table) {
+          yield* rules.refresh(testThreadId, Effect.succeed([rule]));
+          const exit = yield* policy.confineWrite(ctx, path).pipe(Effect.exit);
+          assert.strictEqual(reasonOf(exit), expected, `${rule.rule} on ${path}`);
+        }
+      }),
+    ),
+  );
+
+  it.effect("refuses protected paths, the hooks directory, read-only roots and escapes", () =>
+    withWorkspace(({ root, policy, rules, stateDir }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        yield* rules.refresh(testThreadId, Effect.succeed([]));
+        const repo = path.join(root, "repo");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(path.join(repo, "src"), { recursive: true });
+          await NodeFSP.symlink("/etc", path.join(repo, "etc-link"));
+        });
+        yield* git.execute({ operation: "test.init", cwd: repo, args: ["init", "-q"] });
+        yield* git.execute({
+          operation: "test.hooksPath",
+          cwd: repo,
+          args: ["config", "core.hooksPath", "tools/hooks"],
+        });
+        const ctx = claudeCtx(repo);
+        const own = codeModeThreadDirs(stateDir, testThreadId);
+        const table: ReadonlyArray<readonly [string, string]> = [
+          ["src/a.ts", "allowed"],
+          [".claude/notes.md", "allowed"],
+          [".claude/settings.local.json", "protected_path"],
+          [".claude/hooks/check.sh", "protected_path"],
+          [".claude/skills/x/SKILL.md", "protected_path"],
+          [".agents/skills/x.md", "protected_path"],
+          [".husky/pre-push", "protected_path"],
+          [".gemini/settings.json", "protected_path"],
+          [".git/config", "protected_path"],
+          [".git/hooks/pre-push", "protected_path"],
+          ["vendor/lib/.git/config", "protected_path"],
+          [".mcp.json", "protected_path"],
+          ["onicode.json", "protected_path"],
+          ["src/onicode.json", "allowed"],
+          ["tools/hooks/pre-push", "protected_path"],
+          ["tools/other.sh", "allowed"],
+          ["etc-link/hosts", "outside_roots"],
+          [path.join(own.spills, "x.json"), "read_only_root"],
+          [path.join(stateDir, "settings.json"), "server_internal_path"],
+        ];
+        for (const [target, expected] of table) {
+          assert.strictEqual(
+            reasonOf(yield* policy.confineWrite(ctx, target).pipe(Effect.exit)),
+            expected,
+            target,
           );
-        assert.strictEqual(reasonOf(exit), "read_only_step");
+        }
+        // A link is checked where it is, not where it points.
+        assert.strictEqual(
+          reasonOf(
+            yield* policy.confineWrite(ctx, "etc-link", { noFollow: true }).pipe(Effect.exit),
+          ),
+          "allowed",
+        );
       }),
     ),
   );
