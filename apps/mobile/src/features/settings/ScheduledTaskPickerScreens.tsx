@@ -6,6 +6,7 @@ import { useNavigation } from "@react-navigation/native";
 import { scheduledTaskWorktreeBaseRef } from "@onicode/client-runtime/scheduled-task-worktree";
 import { filterSearchableThreads } from "@onicode/client-runtime/state/thread-search";
 import { trimAsciiWhitespace } from "@onicode/contracts";
+import { foldRefSearchText } from "@onicode/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
@@ -146,7 +147,8 @@ export function ScheduledTaskBranchPickerRouteScreen() {
     query: debouncedQuery,
   });
   const visibleBranches = branches.refs.filter(
-    (branch) => !branch.isRemote && branch.name.toLowerCase().includes(query.trim().toLowerCase()),
+    (branch) =>
+      !branch.isRemote && foldRefSearchText(branch.name).includes(foldRefSearchText(query.trim())),
   );
 
   if (!editor) return <MissingTaskDraft />;
