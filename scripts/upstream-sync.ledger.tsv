@@ -6883,3 +6883,4 @@ f4412ae485	take	adapted: used await using _settings = setup() in FilePreviewPane
 74fbcc3f5b	skip	Modifies .github/workflows/mobile-nitro-cd.yml only (apps/mobile-nitro does not exist in Onicode)
 36a83141a7	take	adapted: preserved ProcessLauncher.isServerChild and oni_process_group_* metric gauges in ProcessGroupMetrics.ts
 b335ab6692	take	adapted: preserved backgroundTaskLaunch and backgroundWorkTextPreview in BackgroundWorkDetails.tsx, ~/icons and onicode/no-unreasoned-state-sync in ThreadNow.tsx, and Stopping… in ThreadActivityBanners.tsx
+f310996d15	take	fix(web): collapsing an open Markdown details block keeps focus on its summary (#49188)
