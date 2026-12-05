@@ -17,7 +17,10 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
+import {
+  parseCredentialDestination,
+  parseDiscoveredDestination,
+} from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
 export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>()(
@@ -198,6 +201,7 @@ const grantMatches = (
 };
 
 function discoveryFrom(
+  server: URL,
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
@@ -210,7 +214,7 @@ function discoveryFrom(
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {
     const text = stringOf(value);
-    return text === undefined ? undefined : parseCredentialDestination(text)?.toString();
+    return text === undefined ? undefined : parseDiscoveredDestination(text, server)?.toString();
   };
   const authorizationEndpoint = endpoint(authServer?.authorization_endpoint);
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
@@ -331,7 +335,7 @@ const make = Effect.gen(function* () {
       Effect.map((response) => {
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
-        const url = named === undefined ? undefined : parseCredentialDestination(named);
+        const url = named === undefined ? undefined : parseDiscoveredDestination(named, resource);
         return response.status === 401 && url?.origin === resource.origin ? url : undefined;
       }),
       Effect.orElseSucceed(() => undefined),
@@ -365,7 +369,7 @@ const make = Effect.gen(function* () {
     const servers = protectedResource?.authorization_servers;
     const issuerText =
       Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
-    const issuer = parseCredentialDestination(issuerText);
+    const issuer = parseDiscoveredDestination(issuerText, resource);
     if (issuer === undefined) return null;
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
@@ -375,7 +379,7 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
+    const value = discoveryFrom(resource, issuer.toString(), protectedResource, authServer);
     discovered.set(url, { at: now, value });
     return value;
   });

@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -448,5 +449,57 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a remote server can't point discovery or registration at this machine", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const fetched: Array<string> = [];
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    const pivots = [
+      { registration: "http://127.0.0.1:2375/containers/create" },
+      { registration: "https://[::ffff:127.0.0.1]/register" },
+      { registration: "https://0.0.0.0/register" },
+      { registration: "https://[::]/register" },
+      { registration: "https://localhost./register" },
+      { issuer: "http://127.0.0.1:2375" },
+    ];
+    const fakeFetch: typeof globalThis.fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      fetched.push(url.href);
+      const pivot = pivots[Number(url.hostname.replace(/\D/g, ""))];
+      if (url.pathname.startsWith("/.well-known/oauth-protected-resource"))
+        return json({
+          resource: `${url.origin}/mcp`,
+          authorization_servers: [pivot?.issuer ?? url.origin],
+        });
+      if (url.pathname === "/.well-known/oauth-authorization-server")
+        return json({
+          issuer: url.origin,
+          authorization_endpoint: `${url.origin}/authorize`,
+          token_endpoint: `${url.origin}/token`,
+          registration_endpoint: pivot?.registration,
+        });
+      return new Response("{}", { status: 404 });
+    };
+    for (const [index, pivot] of pivots.entries()) {
+      const server: ResolvedMcpServer = {
+        name: "remote",
+        transport: { type: "http", url: `https://mcp${index}.example/mcp`, headers: [] },
+      };
+      yield* Effect.flip(oauth.start(server)).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fakeFetch),
+      );
+      assert.deepStrictEqual(
+        fetched.filter((href) => !new URL(href).hostname.endsWith(".example")),
+        [],
+        JSON.stringify(pivot),
+      );
+    }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
