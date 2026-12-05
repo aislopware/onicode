@@ -1,13 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { OniError } from "@onicode/contracts";
+import { ExecId, OniError } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as CodeModeDocs from "./CodeModeDocs.ts";
+import { build, stateTypings } from "./CodeModeStateTransform.ts";
 import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
 
 const layer = CodeModeTypeCheck.layer.pipe(
@@ -18,6 +20,8 @@ const layer = CodeModeTypeCheck.layer.pipe(
     ),
   ),
 );
+
+const isOniError = Schema.is(OniError);
 
 const check = (input: CodeModeTypeCheck.TypeCheckInput) =>
   CodeModeTypeCheck.CodeModeTypeCheck.use((typeCheck) => typeCheck.check(input)).pipe(
@@ -110,6 +114,41 @@ describe("CodeModeTypeCheck", () => {
       assert.strictEqual(wrong?.reason, "type_error");
       const diagnostics = diagnosticsOf(wrong);
       assert.strictEqual(diagnostics[0]?.line, 2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("a 3b build checks through its line map, with saved state and an untyped package", () =>
+    Effect.gen(function* () {
+      const declarations = [
+        {
+          name: "helper",
+          execId: ExecId.make("exec-1"),
+          source: "function helper(xs: number[]): number { return xs.length; }",
+        },
+      ];
+      const checked = (code: string) => {
+        const out = build({ code, hydratedNames: ["rows"], declarations });
+        if (isOniError(out)) return assert.fail(out.message);
+        return check({
+          code: out.check,
+          wrapped: true,
+          sourceMap: out.checkLineMap,
+          extraDts: stateTypings({
+            hydratedNames: ["rows"],
+            declarationNames: ["helper"],
+            untyped: ["left-pad", "yaml"],
+          }),
+        });
+      };
+      const clean = yield* checked(
+        'import pad from "left-pad";\nimport { parse } from "yaml";\nconst n: number = helper(rows);\nreturn pad(parse(String(n)), 3);',
+      );
+      assert.isUndefined(clean, clean?.message);
+      const wrong = yield* checked(
+        'import pad from "left-pad";\nimport { parse } from "yaml";\nconst n: number = "three";\nreturn pad(parse(String(n + helper(rows))), 3);',
+      );
+      assert.strictEqual(wrong?.reason, "type_error");
+      assert.strictEqual(diagnosticsOf(wrong)[0]?.line, 3);
     }).pipe(Effect.provide(layer)),
   );
 });

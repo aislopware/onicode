@@ -9,7 +9,12 @@ import type * as Scope from "effect/Scope";
 
 import type { ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
-import { CODE_MODE_VM_LIMITS, CodeModeVmRunner, type VmOutcome } from "./CodeModeVmRunner.ts";
+import {
+  CODE_MODE_VM_LIMITS,
+  CodeModeVmRunner,
+  type VmOutcome,
+  type VmRunInput,
+} from "./CodeModeVmRunner.ts";
 
 /** MiB permits: each exec is charged its heap cap, so at most four run at once. */
 const MEMORY_POOL_MIB = 1_024;
@@ -24,6 +29,8 @@ export interface ExecInput {
   readonly ctx: ExecContext;
   readonly source: string;
   readonly hardEndAt: number;
+  /** 3b: `source` is a module; see `VmRunInput`. */
+  readonly state?: Pick<VmRunInput, "modules" | "hydrated" | "onCapture"> | undefined;
 }
 
 export class CodeModeWorkers extends Context.Service<
@@ -77,6 +84,7 @@ const make = Effect.gen(function* () {
       },
       gate: (message) => interpreter.gate(input.ctx, message),
       lineMap: input.ctx.manifest.lineMap,
+      ...input.state,
     });
   });
 

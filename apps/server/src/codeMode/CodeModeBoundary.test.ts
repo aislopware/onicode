@@ -5,7 +5,14 @@ import * as Layer from "effect/Layer";
 
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import { runCodeInputDigest } from "./codeModeHash.ts";
-import { noPushHooksLayer, testThreadId } from "./codeModeTestkit.ts";
+import { CodeModeStateStore } from "./CodeModeStateStore.ts";
+import {
+  emptyHydration,
+  noPushHooksLayer,
+  testBoundaryLayer,
+  testThreadId,
+} from "./codeModeTestkit.ts";
+import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 
 const policy = {
   runtimeMode: "full-access",
@@ -24,16 +31,14 @@ const baseInput = (code: string): CodeModeBoundary.BoundaryInput => ({
   fullAccess: true,
 });
 
-const boundaryLayer = CodeModeBoundary.layer.pipe(Layer.provide(noPushHooksLayer));
-
 const decide = (input: CodeModeBoundary.BoundaryInput) =>
   CodeModeBoundary.CodeModeBoundary.use((boundary) => boundary.decide(input)).pipe(
-    Effect.provide(boundaryLayer),
+    Effect.provide(testBoundaryLayer),
   );
 
 const card = (decision: CodeModeBoundary.BoundaryDecision) =>
   CodeModeBoundary.CodeModeBoundary.use((boundary) => Effect.succeed(boundary.card(decision))).pipe(
-    Effect.provide(boundaryLayer),
+    Effect.provide(testBoundaryLayer),
   );
 
 describe("CodeModeBoundary", () => {
@@ -210,6 +215,71 @@ describe("CodeModeBoundary", () => {
         assert.notStrictEqual(runCodeInputDigest({ code }, { packages }), plain.inputDigest);
       }),
   );
+
+  it.effect("saved state and packages: card rows, prompt lines and the digest cover them", () => {
+    const yaml = { name: "yaml", version: "2.8.0", integrity: "sha512-y" };
+    const stateLayer = Layer.mergeAll(
+      Layer.mock(CodeModeStateStore)({
+        hydrate: () =>
+          Effect.succeed({
+            ...emptyHydration,
+            values: [
+              {
+                name: "rows",
+                execId: ExecId.make("exec-1"),
+                blobSha256: "sha-rows",
+                type: "Array",
+                bytes: new Uint8Array(),
+              },
+            ],
+            declarations: [
+              {
+                name: "helper",
+                execId: ExecId.make("exec-2"),
+                declKind: "function",
+                source: "function helper(x: number) { return x; }",
+                sourceSha256: "sha-helper",
+              },
+            ],
+          }),
+      }),
+      Layer.mock(NpmModuleResolver)({
+        resolve: () =>
+          Effect.succeed({ packages: [yaml], topLevel: [yaml], imports: [], tarballs: {} }),
+      }),
+    );
+    const code = 'import { parse } from "yaml";\nreturn helper(rows.length) + parse("1");';
+    const input = { ...baseInput(code), input: { code, from: ExecId.make("exec-1") } };
+    return Effect.gen(function* () {
+      const boundary = yield* CodeModeBoundary.CodeModeBoundary;
+      const decision = yield* boundary.decide(input);
+      assert.strictEqual(decision._tag, "Allow", decision.error?.message);
+      assert.strictEqual(
+        decision.inputDigest,
+        runCodeInputDigest(input.input, {
+          hydrated: [
+            { name: "rows", kind: "value", sha: "sha-rows" },
+            { name: "helper", kind: "declaration", sha: "sha-helper" },
+          ],
+          packages: [yaml],
+        }),
+      );
+      const shown = boundary.card(decision);
+      assert.deepEqual(shown.codeMode?.hydrated, {
+        from: ExecId.make("exec-1"),
+        names: ["rows"],
+        declarations: [{ name: "helper", execId: ExecId.make("exec-2") }],
+      });
+      assert.deepEqual(shown.codeMode?.packages, [yaml]);
+      assert.include(shown.prompt, "Uses saved values: rows (from exec exec-1)");
+      assert.include(shown.prompt, "Uses saved functions: helper (exec exec-2)");
+      assert.include(shown.prompt, "npm packages: yaml@2.8.0");
+    }).pipe(
+      Effect.provide(
+        CodeModeBoundary.layer.pipe(Layer.provide(Layer.mergeAll(stateLayer, noPushHooksLayer))),
+      ),
+    );
+  });
 
   it.effect(
     "oni.fetch: a row per origin; a remote GET asks in Claude default, localhost follows the read rows",

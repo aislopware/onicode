@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ExecId,
+  oniError,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
@@ -27,7 +28,9 @@ import * as CodeModeDirs from "./CodeModeDirs.ts";
 import * as CodeModeWithdrawals from "./CodeModeWithdrawals.ts";
 import { analyseScript } from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
+import { CodeModeStateStore, type Hydration } from "./CodeModeStateStore.ts";
 import * as HubExecControl from "./HubExecControl.ts";
+import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 
 export const testThreadId = ThreadId.make("code-mode-thread");
@@ -119,9 +122,41 @@ export const noPushHooksLayer = Layer.succeed(
   }),
 );
 
+export const emptyHydration: Hydration = {
+  base: { commitSeq: 0, hydrated: {} },
+  values: [],
+  declarations: [],
+  lock: [],
+};
+
+/** A thread with no saved state and no registry; a commit saves every final it is handed. */
+export const testStateLayer = Layer.mergeAll(
+  Layer.mock(CodeModeStateStore)({
+    hydrate: () => Effect.succeed(emptyHydration),
+    commit: (input) =>
+      Effect.succeed({
+        saved: input.values.filter((value) => value.kind === "final").map((value) => value.name),
+        notPersisted: input.notPersisted,
+        conflicts: [],
+      }),
+  }),
+  Layer.mock(NpmModuleResolver)({
+    resolve: () =>
+      Effect.fail(
+        oniError("unavailable", "Tests reach no registry.", { reason: "package_unavailable" }),
+      ),
+  }),
+);
+
+/** The boundary over `testStateLayer`, which it also exposes. */
+export const testBoundaryLayer = CodeModeBoundary.layer.pipe(
+  Layer.provideMerge(testStateLayer),
+  Layer.provide(noPushHooksLayer),
+);
+
 /** The code-mode services a provider driver's env carries, for tests that never run a script. */
 export const driverServicesLayer = Layer.mergeAll(
-  CodeModeBoundary.layer.pipe(Layer.provide(noPushHooksLayer)),
+  testBoundaryLayer,
   CodeModeGrants.layer,
   HubExecControl.layer,
   ClaudeRuleCache.layer,

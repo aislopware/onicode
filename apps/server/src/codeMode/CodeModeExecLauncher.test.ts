@@ -47,6 +47,7 @@ const layerWith = (log: Queue.Queue<Recorded>) =>
     Layer.provide(
       Layer.mock(CodeModeInterpreter.CodeModeInterpreter)({
         journal: (ctx) => ({ execId: ctx.execId, rows: [], text: "" }),
+        calls: () => [],
         callCount: () => 3,
       }),
     ),

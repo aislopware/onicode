@@ -6,12 +6,15 @@ import { describe, expect, it } from "@effect/vitest";
 import cases from "./__fixtures__/manifest/cases.json" with { type: "json" };
 import corpus from "./__fixtures__/manifest/corpus.json" with { type: "json" };
 import tamper from "./__fixtures__/manifest/tamper.json" with { type: "json" };
+import type { ExecId } from "@onicode/contracts";
+
 import {
   analyseScript,
   CODE_MODE_WRAP_HEADER,
   manifestDigest,
   type Manifest,
 } from "./CodeModeManifestAnalyser.ts";
+import { build, preparedAnalysis, type SavedDeclaration } from "./CodeModeStateTransform.ts";
 
 interface Fixture {
   readonly code: string;
@@ -173,6 +176,65 @@ describe("CodeModeManifestAnalyser", () => {
         return;
       }
       expect(result.source.startsWith(CODE_MODE_WRAP_HEADER)).toBe(true);
+      for (const path of [...result.calls, ...result.wild]) {
+        expect(["oni", "browser", "computer", "device", "mcp"]).toContain(path.split(".")[0]);
+      }
+    });
+  });
+
+  it("analyses the composed decls + code of a 3b build", () => {
+    const saved: ReadonlyArray<SavedDeclaration> = [
+      {
+        name: "helper",
+        execId: "exec-1" as ExecId,
+        source: "function helper(id: string) { return oni.threads.read({ threadId: id }); }",
+      },
+      {
+        name: "load",
+        execId: "exec-2" as ExecId,
+        source: "function load() { return helper('t'); }",
+      },
+      { name: "leak", execId: "exec-3" as ExecId, source: "function leak() { return eval('x'); }" },
+    ];
+    const analyse = (code: string, declarations = saved) => {
+      const out = build({ code, hydratedNames: [], declarations });
+      return isOniError(out) ? out : analyseScript(code, preparedAnalysis(out));
+    };
+    // `hydrate` hands over only the declarations a script reaches, so each row passes its own.
+    const cases: ReadonlyArray<
+      readonly [string, number, ReadonlyArray<string>, ReadonlyArray<string>]
+    > = [
+      ['import { helper } from "oni:thread";\nhelper("a")', 1, ["oni.threads.read"], []],
+      ['import { helper as h } from "oni:thread";\nh("a")', 1, ["oni.threads.read"], []],
+      ["load()", 2, ["oni.threads.read"], []],
+      ['import { parse } from "yaml";\nparse(oni.issues)', 0, [], ["oni.issues"]],
+    ];
+    for (const [code, used, calls, wild] of cases) {
+      const result = analyse(code, saved.slice(0, used));
+      if (isOniError(result)) return expect.unreachable(`${code}: ${result.message}`);
+      expect({ calls: result.calls, wild: result.wild }, code).toEqual({ calls, wild });
+      expect(result.source.startsWith("import { bind as"), code).toBe(true);
+    }
+    const inside = analyse("leak()", saved.slice(2)) as OniError;
+    expect(inside.reason).toBe("manifest_rejected");
+    expect(inside.data).toMatchObject({ declaration: { name: "leak", execId: "exec-3" } });
+    const user = analyse("const a = 1;\neval('x')", []) as OniError;
+    expect(user.data).toEqual({ line: 2, why: "code from a string" });
+  });
+
+  it("never throws on mutated scripts through the 3b build", () => {
+    const seeds = (cases as ReadonlyArray<Fixture>).map((fixture) => fixture.code);
+    const declarations: ReadonlyArray<SavedDeclaration> = [
+      { name: "helper", execId: "exec-1" as ExecId, source: "function helper() { return oni; }" },
+    ];
+    runFuzzSync("manifestAnalyserPrepared", readFuzzConfig(), (rng) => {
+      const code = mutateString(rng.pick(seeds), rng, TOKENS, 4096);
+      const out = build({ code, hydratedNames: ["rows"], declarations });
+      const result = isOniError(out) ? out : analyseScript(code, preparedAnalysis(out));
+      if (isOniError(result)) {
+        expect(["invalid_arguments", "not_found"]).toContain(result.code);
+        return;
+      }
       for (const path of [...result.calls, ...result.wild]) {
         expect(["oni", "browser", "computer", "device", "mcp"]).toContain(path.split(".")[0]);
       }

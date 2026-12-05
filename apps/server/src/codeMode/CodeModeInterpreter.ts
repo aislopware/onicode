@@ -26,6 +26,8 @@ import * as CodeModeMedia from "./CodeModeMedia.ts";
 import { CODE_MODE_BUILT_IN_TOOLS } from "./codeModeOps.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
+import type { RecordedCall } from "./CodeModeStateStore.ts";
+import { STATE_CALL_RESULT_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits.ts";
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 
@@ -55,7 +57,27 @@ interface ExecState {
   charged: number;
   readonly rows: Array<ExecJournalRow>;
   dropped: number;
+  readonly calls: Array<RecordedCall>;
+  recordedBytes: number;
 }
+
+/** Spec §2.3: a result over 2 MiB is not recorded; an exec records at most its capture budget. */
+const RECORDED_RESULTS_MAX_BYTES = STATE_RUN_RAW_BYTES;
+const textEncoder = new TextEncoder();
+
+/** A recorded result: one tag byte (0 JSON text, 1 raw bytes), then the payload. */
+const recordedResult = (reply: GateReply): Uint8Array => {
+  const body =
+    reply._tag === "Bytes"
+      ? reply.value
+      : textEncoder.encode(
+          reply._tag === "Codec" ? reply.value : JSON.stringify(reply.value ?? null),
+        );
+  const out = new Uint8Array(body.byteLength + 1);
+  out[0] = reply._tag === "Bytes" ? 1 : 0;
+  out.set(body, 1);
+  return out;
+};
 
 const capOf = (ctx: ExecContext) => (ctx.isBackground() ? BACKGROUND_CALL_CAP : CALL_CAP);
 
@@ -96,6 +118,8 @@ export class CodeModeInterpreter extends Context.Service<
     readonly journal: (ctx: ExecContext) => ExecJournal;
     /** Calls charged so far. */
     readonly callCount: (ctx: ExecContext) => number;
+    /** Every call so far with its result when recorded, for `code_mode_calls`. */
+    readonly calls: (ctx: ExecContext) => ReadonlyArray<RecordedCall>;
   }
 >()("onicode/codeMode/CodeModeInterpreter") {}
 
@@ -123,7 +147,7 @@ const make = Effect.gen(function* () {
   const stateOf = (ctx: ExecContext) => {
     let state = states.get(ctx);
     if (state === undefined) {
-      state = { charged: 0, rows: [], dropped: 0 };
+      state = { charged: 0, rows: [], dropped: 0, calls: [], recordedBytes: 0 };
       states.set(ctx, state);
     }
     return state;
@@ -281,6 +305,31 @@ const make = Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     const exit = yield* dispatch(ctx, call, state).pipe(Effect.exit);
     const ended = yield* Clock.currentTimeMillis;
+    let result: Uint8Array | undefined;
+    if (exit._tag === "Success" && call.op !== IMAGE_GATE_OP) {
+      const bytes = recordedResult(exit.value);
+      if (
+        bytes.byteLength <= STATE_CALL_RESULT_BYTES &&
+        state.recordedBytes + bytes.byteLength <= RECORDED_RESULTS_MAX_BYTES
+      ) {
+        result = bytes;
+        state.recordedBytes += bytes.byteLength;
+      }
+    }
+    state.calls.push({
+      seq: call.seq,
+      op: call.op,
+      status:
+        exit._tag === "Success"
+          ? "ok"
+          : Option.match(Cause.findErrorOption(exit.cause), {
+              onNone: () => "internal",
+              onSome: (error) => error.code,
+            }),
+      result,
+      startedAt: started,
+      completedAt: ended,
+    });
     // 10. One summary row per call, refusals included.
     record(state, {
       seq: call.seq,
@@ -308,6 +357,7 @@ const make = Effect.gen(function* () {
       };
     },
     callCount: (ctx) => stateOf(ctx).charged,
+    calls: (ctx) => [...stateOf(ctx).calls],
   });
 });
 

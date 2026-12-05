@@ -7,6 +7,7 @@ import { KEYS } from "eslint-visitor-keys";
 import type * as OxcParser from "oxc-parser";
 import type * as OxcTransform from "oxc-transform";
 
+import type { PreparedAnalysis } from "./CodeModeManifestAnalyser.ts";
 import { CAPTURE_MODULE } from "./codeModeWorker.ts";
 
 export const THREAD_MODULE = "oni:thread";
@@ -702,11 +703,53 @@ export const build = (input: BuildInput): StateBuild | OniError => {
   return {
     check: check.text,
     checkLineMap: check.map,
-    analysis: `${analysisHead.text}${body}`,
+    analysis: `${headLines === 0 ? "" : analysisHead.text}${body}`,
     analysisLineMap: [...analysisHead.map.slice(0, headLines), ...jsLineMap],
     analysisDeclarations,
     vm,
     vmLineMap,
     threadModule,
   };
+};
+
+/** What the analyser reads of a build (§2.4 step 4). */
+export const preparedAnalysis = (out: StateBuild): PreparedAnalysis => ({
+  analysisText: out.analysis,
+  analysisMap: out.analysisLineMap,
+  declarations: out.analysisDeclarations,
+  source: out.vm,
+  sourceMap: out.vmLineMap,
+});
+
+/**
+ * The type-check's extra files for a build (§2.1 `CodeModeTypeCheck.ts` row): `state.d.ts` types
+ * hydrated values and `oni:thread` as `any`, packages with types bring their own tree under
+ * `node_modules/`, and `untyped.d.ts` makes the rest `any`. Never a `declare module` around a
+ * package's own `.d.ts` (canon 28).
+ */
+export const stateTypings = (input: {
+  readonly hydratedNames: ReadonlyArray<string>;
+  readonly declarationNames: ReadonlyArray<string>;
+  readonly dtsFiles?: ReadonlyArray<{ readonly path: string; readonly text: string }> | undefined;
+  readonly untyped?: ReadonlyArray<string> | undefined;
+}): ReadonlyArray<{ readonly path: string; readonly text: string }> => {
+  const state = [
+    ...input.hydratedNames.map((name) => `declare var ${name}: any;`),
+    ...(input.declarationNames.length === 0
+      ? []
+      : [
+          `declare module "${THREAD_MODULE}" {`,
+          ...input.declarationNames.map((name) => `  export const ${name}: any;`),
+          "}",
+        ]),
+  ];
+  const untyped = (input.untyped ?? []).flatMap((name) => [
+    `declare module "${name}";`,
+    `declare module "${name}/*";`,
+  ]);
+  return [
+    ...(state.length === 0 ? [] : [{ path: "state.d.ts", text: `${state.join("\n")}\n` }]),
+    ...(input.dtsFiles ?? []),
+    ...(untyped.length === 0 ? [] : [{ path: "untyped.d.ts", text: `${untyped.join("\n")}\n` }]),
+  ];
 };

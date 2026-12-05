@@ -64,7 +64,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.ts";
-import { noPushHooksLayer } from "../../codeMode/codeModeTestkit.ts";
+import { testBoundaryLayer } from "../../codeMode/codeModeTestkit.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
@@ -430,7 +430,7 @@ describe("AntigravityAdapterV2 run_code", () => {
   const services = Layer.mergeAll(
     CodeModeGrants.layer,
     McpProviderSessions.layer,
-    CodeModeBoundary.layer.pipe(Layer.provide(noPushHooksLayer)),
+    testBoundaryLayer,
   );
   const codeModeFlavor = Effect.fnUntraced(function* (
     decide?: (

@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ExecId,
   oniError,
   type OniError,
   ProviderDriverKind,
@@ -33,7 +34,7 @@ import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
-import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
+import { type RunCodeResolved, runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
@@ -43,12 +44,15 @@ import * as CodeModeService from "./CodeModeService.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import {
   noPushHooksLayer,
+  emptyHydration,
   permissiveHubPolicyLayer,
   testOp,
   testRegistryLayer,
   testScope,
+  testStateLayer,
   testThreadId,
 } from "./codeModeTestkit.ts";
+import { CodeModeStateStore, type CommitInput, type Hydration } from "./CodeModeStateStore.ts";
 import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
 import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
 import { CodeModeWithdrawals, type WithdrawalKey } from "./CodeModeWithdrawals.ts";
@@ -67,6 +71,8 @@ interface Setup {
   readonly read?: Effect.Effect<unknown>;
   /** The hooks a push from each cwd would run; the thread pushes from `/workspace`. */
   readonly pushHooks?: Readonly<Record<string, GitVcsDriver.PushHooks>>;
+  /** The thread's saved state as `hydrate` returns it; tests move it between card and entry. */
+  readonly hydration?: { current: Hydration };
 }
 
 const setup = (options: Setup = {}) => {
@@ -78,9 +84,10 @@ const setup = (options: Setup = {}) => {
   const recorder = Layer.succeed(
     CodeExecRecorder.CodeExecRecorder,
     CodeExecRecorder.CodeExecRecorder.of({
-      started: Effect.fn("test.started")(function* (input) {
-        execRecords.push(input.queued ? "queued" : "started");
-      }),
+      started: (input) =>
+        Effect.sync(() => {
+          execRecords.push(input.queued ? "queued" : "started");
+        }),
       progress: Effect.fn("test.progress")(function* () {}),
       ended: Effect.fn("test.ended")(function* (_execId, end) {
         execRecords.push(end.status);
@@ -98,6 +105,51 @@ const setup = (options: Setup = {}) => {
       }),
     ),
   ];
+  const commits: Array<CommitInput> = [];
+  const hydrated =
+    options.hydration === undefined
+      ? testStateLayer
+      : Layer.mergeAll(
+          testStateLayer,
+          Layer.mock(CodeModeStateStore)({
+            hydrate: () => Effect.sync(() => options.hydration!.current),
+            commit: (input) =>
+              Effect.sync(() => {
+                commits.push(input);
+                return {
+                  saved: input.values.flatMap((value) =>
+                    value.kind === "final" ? [value.name] : [],
+                  ),
+                  notPersisted: input.notPersisted,
+                  conflicts: [],
+                };
+              }),
+          }),
+        );
+  const state = CodeModeBoundary.layer.pipe(
+    Layer.provideMerge(hydrated),
+    Layer.provideMerge(
+      options.pushHooks === undefined
+        ? noPushHooksLayer
+        : CodeModePushHooks.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(PullRequestPushTarget)({
+                  resolve: ({ head }) =>
+                    Effect.succeed({
+                      cwd: "/workspace",
+                      branch: head ?? "main",
+                      fullAccess: false,
+                    }),
+                }),
+                Layer.mock(GitVcsDriver.GitVcsDriver)({
+                  pushHooks: (cwd) => Effect.succeed(options.pushHooks?.[cwd] ?? null),
+                }),
+              ),
+            ),
+          ),
+    ),
+  );
   const base = ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-service" }).pipe(
     Layer.provideMerge(NodeServices.layer),
   );
@@ -119,29 +171,7 @@ const setup = (options: Setup = {}) => {
       Layer.provideMerge(HubExecControl.layer),
       Layer.provide(recorder),
     ),
-    CodeModeBoundary.layer.pipe(
-      Layer.provideMerge(
-        options.pushHooks === undefined
-          ? noPushHooksLayer
-          : CodeModePushHooks.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.mock(PullRequestPushTarget)({
-                    resolve: ({ head }) =>
-                      Effect.succeed({
-                        cwd: "/workspace",
-                        branch: head ?? "main",
-                        fullAccess: false,
-                      }),
-                  }),
-                  Layer.mock(GitVcsDriver.GitVcsDriver)({
-                    pushHooks: (cwd) => Effect.succeed(options.pushHooks?.[cwd] ?? null),
-                  }),
-                ),
-              ),
-            ),
-      ),
-    ),
+    state,
     CodeModeManifestAnalyser.layer,
     CodeModeGrants.layer,
   ).pipe(Layer.provideMerge(base));
@@ -183,7 +213,7 @@ const setup = (options: Setup = {}) => {
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
-  return { layer, withdrawn, recorded, pushes: () => pushes, execRecords, ended };
+  return { layer, withdrawn, recorded, pushes: () => pushes, execRecords, ended, commits };
 };
 
 const scopeWith = (
@@ -212,14 +242,20 @@ const errorOf = (envelope: RunCodeEnvelope) => {
   return envelope.ok ? undefined : envelope.error;
 };
 
-const putGrant = (code: string, toolUseId: string, manifestDigest?: string, background?: true) =>
+const putGrant = (
+  code: string,
+  toolUseId: string,
+  manifestDigest?: string,
+  background?: true,
+  resolved?: RunCodeResolved,
+) =>
   Effect.gen(function* () {
     const grants = yield* CodeModeGrants.CodeModeGrants;
     const input = background === undefined ? { code } : { code, background };
     yield* grants.put({
       threadId: testThreadId,
       toolUseId,
-      inputDigest: runCodeInputDigest(input),
+      inputDigest: runCodeInputDigest(input, resolved),
       codeSha256: runCodeSha256(input),
       stage: "approved",
       source: "user_card",
@@ -231,7 +267,83 @@ const putGrant = (code: string, toolUseId: string, manifestDigest?: string, back
     return { grants, input };
   });
 
+const savedRows = (sha: string): Hydration => ({
+  ...emptyHydration,
+  base: { commitSeq: 1, hydrated: { rows: sha } },
+  values: [
+    {
+      name: "rows",
+      execId: ExecId.make("exec-0"),
+      blobSha256: sha,
+      type: "Array",
+      bytes: new TextEncoder().encode("[1,2]"),
+    },
+  ],
+});
+const rowsDigest = (sha: string): RunCodeResolved => ({
+  hydrated: [{ name: "rows", kind: "value", sha }],
+});
+
 describe("CodeModeService.run", () => {
+  it.effect(
+    "saved values hydrate, the run commits its finals and the envelope reports both",
+    () => {
+      const hydration = { current: savedRows("sha-a") };
+      const { layer, commits } = setup({ hydration });
+      const code = "const doubled = rows.map((x) => x * 2);\nreturn doubled.length;";
+      return Effect.gen(function* () {
+        yield* putGrant(
+          code,
+          "toolu_s",
+          CodeModeBoundary.expansionDigest([]),
+          undefined,
+          rowsDigest("sha-a"),
+        );
+        const envelope = yield* run(code, scopeWith(), "toolu_s");
+        assert.isTrue(envelope.ok, JSON.stringify(envelope.error));
+        assert.strictEqual(envelope.text, "2");
+        assert.deepEqual(envelope.state, {
+          hydrated: { rows: ExecId.make("exec-0") },
+          saved: ["doubled", "rows"],
+          notPersisted: {},
+        });
+        assert.lengthOf(commits, 1);
+        assert.deepEqual(commits[0]!.base, { commitSeq: 1, hydrated: { rows: "sha-a" } });
+        assert.deepEqual(
+          commits[0]!.values.map((value) => [
+            value.name,
+            value.kind,
+            new TextDecoder().decode(value.bytes),
+          ]),
+          [
+            ["doubled", "final", "[2,4]"],
+            ["rows", "final", "[1,2]"],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("state that moved after the card is state_changed, and nothing runs", () => {
+    const hydration = { current: savedRows("sha-a") };
+    const { layer, commits } = setup({ hydration });
+    const code = "return rows.length;";
+    return Effect.gen(function* () {
+      yield* putGrant(
+        code,
+        "toolu_m",
+        CodeModeBoundary.expansionDigest([]),
+        undefined,
+        rowsDigest("sha-a"),
+      );
+      hydration.current = savedRows("sha-b");
+      const error = errorOf(yield* run(code, scopeWith(), "toolu_m"));
+      assert.strictEqual(error?.code, "conflict");
+      assert.strictEqual(error?.reason, "state_changed");
+      assert.lengthOf(commits, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("a Claude grant runs once: the value comes back and the grant is consumed", () => {
     const { layer } = setup();
     return Effect.gen(function* () {

@@ -58,13 +58,17 @@ const layerWith = (log: Array<Logged>) =>
       Layer.succeed(
         CodeExecRecorder.CodeExecRecorder,
         CodeExecRecorder.CodeExecRecorder.of({
-          started: Effect.fn("test.started")(function* (input) {
-            log.push([input.execId, "started"]);
-          }),
-          progress: Effect.fn("test.progress")(function* () {}),
-          ended: Effect.fn("test.ended")(function* (execId, end) {
-            log.push([execId, end.status]);
-          }),
+          started: Effect.fn("test.started")((input) =>
+            Effect.sync(() => {
+              log.push([input.execId, "started"]);
+            }),
+          ),
+          progress: Effect.fn("test.progress")(() => Effect.void),
+          ended: Effect.fn("test.ended")((execId, end) =>
+            Effect.sync(() => {
+              log.push([execId, end.status]);
+            }),
+          ),
         }),
       ),
     ),
@@ -74,6 +78,7 @@ const layerWith = (log: Array<Logged>) =>
     Layer.provide(
       Layer.mock(CodeModeInterpreter.CodeModeInterpreter)({
         journal: (ctx) => ({ execId: ctx.execId, rows: [], text: "" }),
+        calls: () => [],
         callCount: () => 0,
       }),
     ),

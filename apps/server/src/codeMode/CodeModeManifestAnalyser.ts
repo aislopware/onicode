@@ -886,8 +886,90 @@ const analyseProgram = (program: AstNode, lineOfOffset: (offset: number) => numb
 export const manifestDigest = (calls: ReadonlyArray<string>, wild: ReadonlyArray<string>) =>
   sha256Hex(canonicalJson({ calls: [...calls].toSorted(), wild: [...wild].toSorted() }));
 
-/** Pure: analyse one script. */
-export const analyseScript = (code: string): Manifest | OniError => {
+/** 3b: `CodeModeStateTransform.build`'s texts, so the analyser neither wraps nor strips. */
+export interface PreparedAnalysis {
+  /** `decls(used) + code` as a JavaScript module, never run. */
+  readonly analysisText: string;
+  /** `analysisText` line (index + 1) → the user's line, 0 where none maps. */
+  readonly analysisMap: ReadonlyArray<number>;
+  /** The `analysisText` lines each saved declaration occupies, 1-based and inclusive. */
+  readonly declarations: ReadonlyArray<{
+    readonly name: string;
+    readonly execId: string;
+    readonly startLine: number;
+    readonly endLine: number;
+  }>;
+  /** What the VM runs: `Manifest.source`. */
+  readonly source: string;
+  readonly sourceMap: ReadonlyArray<number>;
+}
+
+const rejectedGlobal = (analysis: Analysis, position: (line: number) => object) => {
+  const global = analysis.dynamic.find((entry) => entry.path === "$g");
+  return oniError(
+    "invalid_arguments",
+    `The script cannot be approved: ${global?.why ?? "it reaches the global object"}.`,
+    {
+      reason: "manifest_rejected",
+      tool: "run_code",
+      data: {
+        ...position(global?.line ?? 0),
+        why: global?.why ?? "the global object escapes",
+      },
+    },
+  );
+};
+
+const manifestOf = (
+  analysis: Analysis,
+  source: string,
+  lineMap: ReadonlyArray<number>,
+): Manifest => {
+  const calls = [...new Set(analysis.calls.map(withoutFunctionKey))].toSorted();
+  const wild = [...new Set(analysis.wild.map(withoutFunctionKey))].toSorted();
+  const createIsWild = wild.some(
+    (path) => path === PULL_REQUEST_CREATE || PULL_REQUEST_CREATE.startsWith(`${path}.`),
+  );
+  return {
+    calls,
+    wild,
+    source,
+    digest: manifestDigest(calls, wild),
+    lineMap,
+    pushHeads: createIsWild ? [...analysis.pushHeads, DYNAMIC_HEAD] : analysis.pushHeads,
+    fetches: analysis.fetches,
+  };
+};
+
+/** Pure: analyse the prepared module; a position inside a saved declaration names it instead. */
+const analysePrepared = (prepared: PreparedAnalysis): Manifest | OniError => {
+  const parsed = loadOxc().parseSync("script.js", prepared.analysisText, {
+    sourceType: "module",
+    preserveParens: false,
+    range: true,
+  });
+  if (parsed.errors.length > 0) return compileError(parsed.errors[0]!.message, undefined);
+  const analysis = analyseProgram(
+    parsed.program as unknown as AstNode,
+    (offset) => lineColumn(prepared.analysisText, offset).line,
+  );
+  if (analysis.wild.includes("*")) {
+    return rejectedGlobal(analysis, (line) => {
+      const declaration = prepared.declarations.find(
+        (entry) => line >= entry.startLine && line <= entry.endLine,
+      );
+      if (declaration !== undefined) {
+        return { declaration: { name: declaration.name, execId: declaration.execId } };
+      }
+      return { line: prepared.analysisMap[line - 1] ?? 0 };
+    });
+  }
+  return manifestOf(analysis, prepared.source, prepared.sourceMap);
+};
+
+/** Pure: analyse one script, or with 3b's `prepared` texts the module built around it. */
+export const analyseScript = (code: string, prepared?: PreparedAnalysis): Manifest | OniError => {
+  if (prepared !== undefined) return analysePrepared(prepared);
   const wrapped = wrapScript(code);
   if ("error" in wrapped) return wrapped.error;
   const { parseSync, transformSync } = loadOxc();
@@ -912,47 +994,27 @@ export const analyseScript = (code: string): Manifest | OniError => {
     const generated = lineColumn(out.code, offset).line;
     return lineMap[generated - 1] ?? 0;
   });
-  const global = analysis.dynamic.find((entry) => entry.path === "$g");
-  if (analysis.wild.includes("*")) {
-    return oniError(
-      "invalid_arguments",
-      `The script cannot be approved: ${global?.why ?? "it reaches the global object"}.`,
-      {
-        reason: "manifest_rejected",
-        tool: "run_code",
-        data: { line: global?.line ?? 0, why: global?.why ?? "the global object escapes" },
-      },
-    );
-  }
-  const calls = [...new Set(analysis.calls.map(withoutFunctionKey))].toSorted();
-  const wild = [...new Set(analysis.wild.map(withoutFunctionKey))].toSorted();
-  const createIsWild = wild.some(
-    (path) => path === PULL_REQUEST_CREATE || PULL_REQUEST_CREATE.startsWith(`${path}.`),
-  );
-  const pushHeads = createIsWild ? [...analysis.pushHeads, DYNAMIC_HEAD] : analysis.pushHeads;
-  return {
-    calls,
-    wild,
-    source: out.code,
-    digest: manifestDigest(calls, wild),
-    lineMap,
-    pushHeads,
-    fetches: analysis.fetches,
-  };
+  if (analysis.wild.includes("*")) return rejectedGlobal(analysis, (line) => ({ line }));
+  return manifestOf(analysis, out.code, lineMap);
 };
 
 const isOniError = Schema.is(OniError);
 
 export class CodeModeManifestAnalyser extends Context.Service<
   CodeModeManifestAnalyser,
-  { readonly analyse: (code: string) => Effect.Effect<Manifest, OniError> }
+  {
+    readonly analyse: (
+      code: string,
+      prepared?: PreparedAnalysis,
+    ) => Effect.Effect<Manifest, OniError>;
+  }
 >()("onicode/codeMode/CodeModeManifestAnalyser") {}
 
 export const layer = Layer.succeed(
   CodeModeManifestAnalyser,
   CodeModeManifestAnalyser.of({
-    analyse: Effect.fn("CodeMode.analyse")(function* (code: string) {
-      const result = analyseScript(code);
+    analyse: Effect.fn("CodeMode.analyse")(function* (code: string, prepared?: PreparedAnalysis) {
+      const result = analyseScript(code, prepared);
       if (isOniError(result)) return yield* result;
       return result;
     }),

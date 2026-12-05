@@ -39,6 +39,9 @@ export interface ResultInput {
   readonly result: ExecResult;
   readonly images: ReadonlyArray<RunCodeImage>;
   readonly journal?: ExecJournal | undefined;
+  /** 3b: what the exec read and saved, at most 1 KB on the wire. */
+  readonly state?: RunCodeEnvelope["state"] | undefined;
+  readonly packages?: RunCodeEnvelope["packages"] | undefined;
 }
 
 export interface BuiltResult {
@@ -51,6 +54,36 @@ export interface BuiltResult {
 const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).byteLength;
+
+const STATE_MAX_BYTES = 1024;
+
+/** Drops names from the end of the longest list until the state fits its 1 KB (§2.2). */
+const boundedState = (
+  state: NonNullable<RunCodeEnvelope["state"]>,
+): NonNullable<RunCodeEnvelope["state"]> => {
+  let hydrated = Object.entries(state.hydrated);
+  let saved = [...state.saved];
+  let notPersisted = Object.entries(state.notPersisted);
+  let conflicts = [...(state.conflicts ?? [])];
+  const assemble = () => ({
+    hydrated: Object.fromEntries(hydrated),
+    saved,
+    notPersisted: Object.fromEntries(notPersisted),
+    ...(conflicts.length === 0 ? {} : { conflicts }),
+    ...(state.failedAt === undefined ? {} : { failedAt: state.failedAt }),
+  });
+  let out = assemble();
+  while (byteLength(JSON.stringify(out)) > STATE_MAX_BYTES) {
+    const longest = Math.max(hydrated.length, saved.length, notPersisted.length, conflicts.length);
+    if (longest === 0) break;
+    if (saved.length === longest) saved = saved.slice(0, -1);
+    else if (hydrated.length === longest) hydrated = hydrated.slice(0, -1);
+    else if (notPersisted.length === longest) notPersisted = notPersisted.slice(0, -1);
+    else conflicts = conflicts.slice(0, -1);
+    out = assemble();
+  }
+  return out;
+};
 
 const resultText = (value: unknown, logs: string) => {
   const body =
@@ -125,6 +158,10 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     envelope = { ok: false, execId: input.execId, error: input.result.error };
   }
   if (input.journal !== undefined) envelope = { ...envelope, journal: input.journal };
+  if (input.state !== undefined) envelope = { ...envelope, state: boundedState(input.state) };
+  if (input.packages !== undefined && input.packages.length > 0) {
+    envelope = { ...envelope, packages: input.packages };
+  }
   if (input.images.length > 0) envelope = { ...envelope, images: input.images };
 
   const envelopeText = yield* encodeEnvelope(envelope).pipe(

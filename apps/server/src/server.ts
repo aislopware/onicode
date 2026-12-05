@@ -116,6 +116,9 @@ import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
 import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
 import * as CodeModePushHooks from "./codeMode/CodeModePushHooks.ts";
 import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
+import * as CodeModeStateStore from "./codeMode/CodeModeStateStore.ts";
+import * as NpmModuleResolver from "./codeMode/npm/NpmModuleResolver.ts";
+import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
 import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
 import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
@@ -886,8 +889,18 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       CodeModeManifestAnalyser.layer,
       // Drivers wait on it and the /mcp auth middleware above hydration marks it.
       McpBridgeReadiness.layer,
-      // Drivers read push targets and hooks below hydration; GitManager is built above it.
+      // Drivers read push targets and hooks below hydration; GitManager is built above it. The
+      // boundary also hydrates saved state and resolves npm imports before the card.
       CodeModeBoundary.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            CodeModeStateStore.layer.pipe(
+              Layer.provide(RuntimeLayer.layerEventSink),
+              Layer.provide(SqlitePersistence.layerConfig),
+            ),
+            NpmModuleResolver.layer.pipe(Layer.provide(SafeHttpFetch.layer)),
+          ),
+        ),
         Layer.provideMerge(CodeModePushHooks.layer),
         Layer.provideMerge(
           PullRequestPushTarget.layer.pipe(

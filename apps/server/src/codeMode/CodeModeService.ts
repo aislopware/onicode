@@ -37,6 +37,7 @@ import {
   expandManifest,
   expansionDigest,
   scriptPushHooks,
+  type PreparedRun,
 } from "./CodeModeBoundary.ts";
 import {
   type CodeModeProvider,
@@ -45,15 +46,24 @@ import {
   makeCells,
 } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
-import { canonicalJson, runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
+import { canonicalJson, runCodeSha256 } from "./codeModeHash.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import type { Manifest } from "./CodeModeManifestAnalyser.ts";
 import { CodeModePushHooks } from "./CodeModePushHooks.ts";
-import { type BuiltResult, buildRunCodeResult, type ExecResult } from "./codeModeResult.ts";
+import {
+  type BuiltResult,
+  buildRunCodeResult,
+  type ExecResult,
+  type ResultInput,
+} from "./codeModeResult.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
+import { CodeModeStateStore, type CommitResult } from "./CodeModeStateStore.ts";
+import { preparedAnalysis, stateTypings, THREAD_MODULE } from "./CodeModeStateTransform.ts";
 import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
+import type { VmCapture } from "./CodeModeVmRunner.ts";
+import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
 
@@ -66,8 +76,55 @@ export interface CallMeta {
 }
 
 const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
+const textDecoder = new TextDecoder();
 
-export const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
+/** §2.2: the envelope's `state` and `packages` for an exec that read or saved anything. */
+const envelopeState = (
+  prepared: PreparedRun,
+  committed: CommitResult | undefined,
+  result: ExecResult,
+): Pick<ResultInput, "state" | "packages"> => {
+  const hydrated = Object.fromEntries([
+    ...prepared.hydration.values.map((value) => [value.name, value.execId] as const),
+    ...prepared.hydration.declarations.map((entry) => [entry.name, entry.execId] as const),
+  ]);
+  const failed = result._tag === "Failed" ? result.error : undefined;
+  const at =
+    failed?.reason === "script_threw"
+      ? (failed.data as { line?: unknown; column?: unknown } | undefined)
+      : undefined;
+  const failedAt =
+    typeof at?.line === "number"
+      ? { line: at.line, col: typeof at.column === "number" ? at.column : 0 }
+      : undefined;
+  const saved = committed?.saved ?? [];
+  const notPersisted = committed?.notPersisted ?? {};
+  const conflicts = committed?.conflicts ?? [];
+  const touched =
+    Object.keys(hydrated).length > 0 ||
+    saved.length > 0 ||
+    Object.keys(notPersisted).length > 0 ||
+    failedAt !== undefined;
+  const packages = prepared.resolution?.topLevel ?? [];
+  return {
+    ...(touched
+      ? {
+          state: {
+            hydrated,
+            saved: [...saved],
+            notPersisted: { ...notPersisted },
+            ...(conflicts.length === 0 ? {} : { conflicts: [...conflicts] }),
+            ...(failedAt === undefined ? {} : { failedAt }),
+          },
+        }
+      : {}),
+    ...(packages.length === 0
+      ? {}
+      : { packages: packages.map(({ name, version }) => ({ name, version })) }),
+  };
+};
+
+const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
   driverKind === "claudeAgent"
     ? "claude"
     : driverKind === "antigravity"
@@ -117,6 +174,8 @@ const make = Effect.gen(function* () {
     CodeModeMedia.CodeModeMedia | CodeModeSpills.CodeModeSpills
   >();
   const media = yield* CodeModeMedia.CodeModeMedia;
+  const store = yield* CodeModeStateStore;
+  const npm = yield* NpmModuleResolver;
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
@@ -196,7 +255,11 @@ const make = Effect.gen(function* () {
   });
 
   /** §3.8 step 3 without a grant: the boundary decides here, and only `Allow` in live agy auto runs. */
-  const decideWithoutGrant = Effect.fnUntraced(function* (entry: Entry, input: RunCodeInput) {
+  const decideWithoutGrant = Effect.fnUntraced(function* (
+    entry: Entry,
+    input: RunCodeInput,
+    prepared: PreparedRun,
+  ) {
     const threadId = entry.ctx.threadId;
     const liveMode =
       entry.provider === "antigravity"
@@ -204,6 +267,7 @@ const make = Effect.gen(function* () {
         : claudeRuntimeQueryPolicyForRuntimePolicy(entry.policy).permissionMode;
     const decision = yield* boundary.decide({
       threadId,
+      prepared,
       provider: entry.provider,
       input,
       policy: entry.policy,
@@ -333,8 +397,9 @@ const make = Effect.gen(function* () {
     entry: Entry,
     input: RunCodeInput,
     grant: RunCodeGrant,
+    prepared: PreparedRun,
   ) {
-    const manifest = yield* analyser.analyse(input.code);
+    const manifest = yield* analyser.analyse(input.code, preparedAnalysis(prepared.built));
     const ops = yield* expandManifest(manifest, entry.ctx.threadId);
     if (expansionDigest(ops) !== grant.manifestDigest) {
       return yield* oniError("internal", "The script no longer matches what was approved.", {
@@ -350,6 +415,7 @@ const make = Effect.gen(function* () {
     ctx: ExecContext,
     provider: CodeModeProvider,
     exit: Exit.Exit<{ readonly value: unknown; readonly logs: string }, OniError>,
+    state?: { readonly prepared: PreparedRun; readonly committed: CommitResult | undefined },
   ) {
     let result: ExecResult;
     let journal: ReturnType<typeof interpreter.journal> | undefined;
@@ -373,6 +439,7 @@ const make = Effect.gen(function* () {
       result,
       images,
       journal,
+      ...(state === undefined ? {} : envelopeState(state.prepared, state.committed, result)),
     }).pipe(Effect.provide(resultServices));
   });
 
@@ -386,16 +453,18 @@ const make = Effect.gen(function* () {
     const background = input.background === true;
     const hardEndAt = arrivedAt + (background ? BACKGROUND_WALL_MS : HARD_END_MS);
     const entry = yield* resolveEntry(scope, execId);
+    // §2.4 step 5: the digest is recomputed here, so state that moved since the card is a conflict.
+    const prepared = yield* boundary.prepare(entry.ctx.threadId, input);
     const key = {
       threadId: entry.ctx.threadId,
       toolUseId: meta.toolUseId,
       codeSha256: runCodeSha256(input),
-      inputDigest: runCodeInputDigest(input),
+      inputDigest: prepared.inputDigest,
     };
     const grant = yield* grants.peek(key);
     const expanded =
       grant === undefined
-        ? yield* decideWithoutGrant(entry, input).pipe(
+        ? yield* decideWithoutGrant(entry, input, prepared).pipe(
             Effect.flatMap((decision) =>
               decision.manifest === undefined
                 ? Effect.fail(
@@ -407,12 +476,25 @@ const make = Effect.gen(function* () {
                   }),
             ),
           )
-        : yield* expandGranted(entry, input, grant);
+        : yield* expandGranted(entry, input, grant, prepared);
     const approvedPushDigests =
       grant === undefined
         ? undefined
         : yield* approvePushHooks(entry, grant, expanded.manifest, hardEndAt);
-    yield* typeCheck.check({ code: input.code, extraDts: [] });
+    const loaded =
+      prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
+    const { hydration, built } = prepared;
+    yield* typeCheck.check({
+      code: built.check,
+      wrapped: true,
+      sourceMap: built.checkLineMap,
+      extraDts: stateTypings({
+        hydratedNames: hydration.values.map((value) => value.name),
+        declarationNames: hydration.declarations.map((declaration) => declaration.name),
+        dtsFiles: loaded?.dtsFiles,
+        untyped: loaded?.untyped,
+      }),
+    });
     if (grant !== undefined) yield* grants.consume(key);
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
     const cells = makeCells({ background, capabilities: scope.capabilities });
@@ -431,6 +513,32 @@ const make = Effect.gen(function* () {
             },
           }),
     };
+    let committed: CommitResult | undefined;
+    // Canon 49: nothing about taint is committed; the store reads values, declarations and calls.
+    const onCapture = (capture: VmCapture) =>
+      store
+        .commit({
+          threadId: ctx.threadId,
+          execId: ctx.execId,
+          runId: ctx.runId,
+          base: hydration.base,
+          values: capture.values,
+          declarations: prepared.scan.declarations,
+          calls: interpreter.calls(ctx),
+          packages: prepared.resolution?.packages ?? [],
+          notPersisted: capture.notPersisted,
+        })
+        .pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              committed = result;
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("code mode state commit failed", { error: error.message }),
+          ),
+          Effect.asVoid,
+        );
     const outcome = yield* launcher.run({
       ctx,
       cells,
@@ -439,8 +547,25 @@ const make = Effect.gen(function* () {
       // The VM's own wall deadline is at least this, so the detach comes first.
       foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
       scheduledTaskId: entry.scheduledTaskId,
-      exec: workers.exec({ ctx, source: expanded.manifest.source, hardEndAt }),
-      reply: (exit) => replyFor(ctx, entry.provider, exit),
+      exec: workers.exec({
+        ctx,
+        source: expanded.manifest.source,
+        hardEndAt,
+        state: {
+          modules: [
+            ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({ name, source })),
+            ...(built.threadModule === undefined
+              ? []
+              : [{ name: THREAD_MODULE, source: built.threadModule }]),
+          ],
+          hydrated: hydration.values.map((value) => ({
+            name: value.name,
+            text: textDecoder.decode(value.bytes),
+          })),
+          onCapture,
+        },
+      }),
+      reply: (exit) => replyFor(ctx, entry.provider, exit, { prepared, committed }),
       envelopeOf: (built: BuiltResult) => built.envelope,
     });
     return { entry, outcome };

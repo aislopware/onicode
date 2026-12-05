@@ -44,6 +44,7 @@ describe("CodeModeWorkers", () => {
             Layer.mock(CodeModeInterpreter.CodeModeInterpreter)({
               journal: (ctx) => ({ execId: ctx.execId, rows: [], text: "" }),
               callCount: () => 0,
+              calls: () => [],
             }),
           ),
         ),

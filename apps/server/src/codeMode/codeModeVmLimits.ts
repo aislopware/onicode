@@ -8,3 +8,5 @@ export const CODE_MODE_VM_LIMITS = {
 /** Spec §2.3: raw bytes one run may capture, and of those, overwritten history. */
 export const STATE_RUN_RAW_BYTES = 32 * 1024 * 1024;
 export const STATE_HISTORY_RAW_BYTES = 16 * 1024 * 1024;
+/** A call result larger than this is not recorded for `oni.exec.callResult`. */
+export const STATE_CALL_RESULT_BYTES = 2 * 1024 * 1024;
