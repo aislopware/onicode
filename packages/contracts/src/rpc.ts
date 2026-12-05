@@ -2620,6 +2620,11 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerStatusDeltas: Schema.optional(Schema.Boolean),
     /** Send late editor discovery as `editorsUpdated` instead of a second full snapshot; older clients reject the event type. */
     editorUpdates: Schema.optional(Schema.Boolean),
+    /**
+     * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
+     * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
+     */
+    modelCapabilityProfiles: Schema.optional(Schema.Boolean),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
