@@ -24,11 +24,14 @@ export function pullRequestReviewKey(reference: PullRequestRef): string {
 
 interface PullRequestReviewStoreState {
   readonly drafts: Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>;
+  readonly commentBodies: Readonly<Record<string, string>>;
   readonly summaries: Readonly<Record<string, string>>;
   readonly addComment: (key: string, comment: PendingReviewComment) => void;
   readonly removeComment: (key: string, commentId: string) => void;
   readonly removeComments: (key: string, commentIds: ReadonlyArray<string>) => void;
   readonly clear: (key: string) => void;
+  readonly setCommentBody: (key: string, body: string) => void;
+  readonly clearCommentBody: (key: string, submittedBody: string) => void;
   readonly setSummary: (key: string, body: string) => void;
   readonly clearSummary: (key: string, submittedBody: string) => void;
 }
@@ -39,7 +42,10 @@ const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
 const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
   isCommentDraft(entry) && typeof (entry as { id?: unknown }).id === "string";
 
-type PersistedReviewDrafts = Pick<PullRequestReviewStoreState, "drafts" | "summaries">;
+type PersistedReviewDrafts = Pick<
+  PullRequestReviewStoreState,
+  "drafts" | "summaries" | "commentBodies"
+>;
 
 const recordEntries = (value: unknown): Array<[string, unknown]> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? Object.entries(value) : [];
@@ -55,7 +61,11 @@ function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   for (const [key, body] of recordEntries(candidate?.summaries)) {
     if (typeof body === "string" && body !== "") summaries[key] = body;
   }
-  return { drafts, summaries };
+  const commentBodies: Record<string, string> = {};
+  for (const [key, body] of recordEntries(candidate?.commentBodies)) {
+    if (typeof body === "string" && body !== "") commentBodies[key] = body;
+  }
+  return { drafts, summaries, commentBodies };
 }
 
 // The summary is written on every keystroke, so writes are batched as composer drafts are.
@@ -71,6 +81,7 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
   persist(
     (set) => ({
       drafts: {},
+      commentBodies: {},
       summaries: {},
       addComment: (key, comment) =>
         set((state) => ({
@@ -97,6 +108,18 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
         set((state) => {
           const { [key]: _removed, ...rest } = state.drafts;
           return { drafts: rest };
+        }),
+      setCommentBody: (key, body) =>
+        set((state) => {
+          const { [key]: _removed, ...rest } = state.commentBodies;
+          return { commentBodies: body.length > 0 ? { ...rest, [key]: body } : rest };
+        }),
+      clearCommentBody: (key, submittedBody) =>
+        set((state) => {
+          // A form opened again while the post was in flight is editable; keep its edits.
+          if (state.commentBodies[key] !== submittedBody) return state;
+          const { [key]: _removed, ...rest } = state.commentBodies;
+          return { commentBodies: rest };
         }),
       setSummary: (key, body) =>
         set((state) => {
@@ -128,7 +151,7 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
         setItem: (name, value) => reviewDraftStorage.setItem(name, value),
         removeItem: (name) => reviewDraftStorage.removeItem(name),
       },
-      partialize: ({ drafts, summaries }) => ({ drafts, summaries }),
+      partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
       merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
     },
   ),
