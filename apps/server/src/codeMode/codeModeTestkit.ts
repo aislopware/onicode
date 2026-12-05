@@ -3,10 +3,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import * as CodeModeBoundary from "./CodeModeBoundary.ts";
+import * as CodeModeDirs from "./CodeModeDirs.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import { analyseScript } from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
+import * as HubExecControl from "./HubExecControl.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 
 export const testThreadId = ThreadId.make("code-mode-thread");
@@ -83,4 +89,13 @@ export const permissiveHubPolicyLayer = Layer.succeed(
       return path;
     }),
   }),
+);
+
+/** The code-mode services a provider driver's env carries, for tests that never run a script. */
+export const driverServicesLayer = Layer.mergeAll(
+  CodeModeBoundary.layer,
+  CodeModeGrants.layer,
+  HubExecControl.layer,
+  ClaudeRuleCache.layer,
+  Layer.mock(CodeModeDirs.CodeModeDirs)({}),
 );

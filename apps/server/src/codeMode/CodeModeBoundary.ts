@@ -26,6 +26,8 @@ import {
 } from "./directCallDisposition.ts";
 
 export const CODE_MODE_CARD_MAX_ENTRIES = 200;
+/** 3.0 is read-only; 3.1 turns writes on. Read by the boundary's callers, never by the policy. */
+export const CODE_MODE_WRITES_ENABLED = false;
 
 export interface BoundaryInput {
   readonly threadId: ThreadId;

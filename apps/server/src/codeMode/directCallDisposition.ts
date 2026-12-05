@@ -157,6 +157,26 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
   return base;
 };
 
+/**
+ * Canon 44: the PreToolUse hook may leave a script that asks to Claude's `auto` classifier only
+ * when no inner ask rule asked for it and no allow rule would let the CLI skip the classifier.
+ */
+export const claudeHookMayDefer = (input: {
+  readonly liveMode: string;
+  readonly rules: ClaudeRules | "unreadable" | "none";
+  readonly ops: ReadonlyArray<DispositionOp>;
+}) => {
+  if (input.liveMode !== "auto" || input.rules === "unreadable") return false;
+  const rules = input.rules === "none" ? [] : input.rules;
+  const innerAsk = rules.some(
+    (rule) => rule.behavior === "ask" && input.ops.some((op) => ruleMatchesOp(rule, op, "ask")),
+  );
+  const allowsRunCode = rules.some(
+    (rule) => rule.behavior === "allow" && claudeRuleMatches(rule, RUN_CODE_RULE_NAME),
+  );
+  return !innerAsk && !allowsRunCode;
+};
+
 export const scriptDisposition = (
   entries: ReadonlyArray<{ readonly disposition: CodeModeDisposition }>,
 ): CodeModeDisposition =>

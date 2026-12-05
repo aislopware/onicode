@@ -1,4 +1,5 @@
 import * as CodexErrors from "effect-codex-app-server/errors";
+import * as CodeModeTestkit from "../codeMode/codeModeTestkit.ts";
 import { vi } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
@@ -4737,7 +4738,9 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
-          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(McpProviderSessions.layer, CodeModeTestkit.driverServicesLayer),
+          ),
           Layer.provideMerge(CodeModeGrants.layer),
           Layer.provideMerge(McpBridgeReadiness.layer),
           Layer.provideMerge(
@@ -4872,7 +4875,9 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
-          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(McpProviderSessions.layer, CodeModeTestkit.driverServicesLayer),
+          ),
           Layer.provideMerge(CodeModeGrants.layer),
           Layer.provideMerge(McpBridgeReadiness.layer),
           Layer.provideMerge(
@@ -5006,7 +5011,9 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
-          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(McpProviderSessions.layer, CodeModeTestkit.driverServicesLayer),
+          ),
           Layer.provideMerge(CodeModeGrants.layer),
           Layer.provideMerge(McpBridgeReadiness.layer),
           Layer.provideMerge(

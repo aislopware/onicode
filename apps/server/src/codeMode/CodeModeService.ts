@@ -16,7 +16,12 @@ import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../orchestration-v2/Ad
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
-import { CodeModeBoundary, expandManifest, expansionDigest } from "./CodeModeBoundary.ts";
+import {
+  CODE_MODE_WRITES_ENABLED,
+  CodeModeBoundary,
+  expandManifest,
+  expansionDigest,
+} from "./CodeModeBoundary.ts";
 import type { CodeModeProvider, ExecContext } from "./CodeModeContext.ts";
 import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
@@ -31,8 +36,6 @@ import { HubExecControl } from "./HubExecControl.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
-/** 3.0 is read-only; 3.1 turns writes on. */
-export const CODE_MODE_WRITES_ENABLED = false;
 
 export interface CallMeta {
   /** Claude's `_meta["claudecode/toolUseId"]` from the `tools/call` request itself. */
