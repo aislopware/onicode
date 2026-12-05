@@ -298,6 +298,14 @@ export function forgetMissingMcpServerSecrets(
   return { settings: missing.length === 0 ? settings : next, missing };
 }
 
+/** Whether a server variable holds a secret value itself, rather than one kept in the store. */
+export function mcpServerHoldsSecret(settings: ServerSettings): boolean {
+  for (const { variable } of variableSites(settings)) {
+    if (variable.sensitive && !variable.valueRedacted && variable.value !== "") return true;
+  }
+  return false;
+}
+
 /** The secret names whose values `materializeMcpServerSecrets` needs. */
 export function mcpServerSecretNames(settings: ServerSettings): ReadonlyArray<string> {
   const names: string[] = [];
