@@ -42,7 +42,7 @@ import {
   type VcsRef,
 } from "@onicode/contracts";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
-import { dedupeRemoteBranchesWithLocalMatches } from "@onicode/shared/git";
+import { dedupeRemoteBranchesWithLocalMatches, foldRefSearchText } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { compactTraceAttributes } from "@onicode/shared/observability";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
@@ -349,12 +349,14 @@ function filterBranchesForListQuery(
     return refs;
   }
 
-  const normalizedQuery = query.toLowerCase();
-  const matches = refs.filter((refName) => refName.name.toLowerCase().includes(normalizedQuery));
+  const normalizedQuery = foldRefSearchText(query);
+  const matches = refs.filter((refName) =>
+    foldRefSearchText(refName.name).includes(normalizedQuery),
+  );
   // The exact name leads, so a picker deciding whether to offer a create sees it on the first page.
   return [
-    ...matches.filter((refName) => refName.name.toLowerCase() === normalizedQuery),
-    ...matches.filter((refName) => refName.name.toLowerCase() !== normalizedQuery),
+    ...matches.filter((refName) => foldRefSearchText(refName.name) === normalizedQuery),
+    ...matches.filter((refName) => foldRefSearchText(refName.name) !== normalizedQuery),
   ];
 }
 

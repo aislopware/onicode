@@ -1,4 +1,4 @@
-import { sanitizeNewRefName } from "@onicode/shared/git";
+import { foldRefSearchText, sanitizeNewRefName } from "@onicode/shared/git";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { resolveSendEnvMode } from "@onicode/shared/projectSettings";
@@ -140,10 +140,10 @@ export function filterNewTaskBranches<T extends { readonly name: string }>(
   branches: ReadonlyArray<T>,
   rawQuery: string,
 ): ReadonlyArray<T> {
-  const query = sanitizeNewRefName(rawQuery).toLowerCase();
+  const query = foldRefSearchText(sanitizeNewRefName(rawQuery));
   return query.length === 0
     ? branches
-    : branches.filter((branch) => branch.name.toLowerCase().includes(query));
+    : branches.filter((branch) => foldRefSearchText(branch.name).includes(query));
 }
 
 /**

@@ -6955,3 +6955,4 @@ fdd3f0afff	take	Clean port of preview screenshot flattening onto white.
 db0b873661	take	Clean port preserving isImeKeyDown guard in ChatHeader.
 7aeddd9a77	take	Resolved redundant pickableProjects filter in projectGrouping.ts while keeping Onicode comment and adding upstream regression test.
 0712a0437a	take	Clean port of additive threadIdTaken flag on OrchestrationV2ThreadLaunchError.
+ca8fd208f1	take	Omitted absent apps/mobile-nitro/src/features/settings/ScheduledTaskPickers.tsx and preserved Onicode's exact-match-first branch ordering with foldRefSearchText in GitVcsDriverCore.ts.
