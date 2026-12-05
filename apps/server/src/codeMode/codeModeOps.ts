@@ -49,6 +49,8 @@ export interface CodeModeOpRowInput {
   readonly omit?: ReadonlyArray<string>;
   /** Overrides the derived docs schema when the tool's parameters are not a plain struct of those keys. */
   readonly docsSchema?: (parameters: Schema.Top) => Schema.Top;
+  /** Result keys a script never needs (guidance for a model driving the tool directly). */
+  readonly omitResult?: ReadonlyArray<string>;
 }
 
 export interface CodeModeOpRow {
@@ -61,6 +63,9 @@ export interface CodeModeOpRow {
   readonly fixed?: Readonly<Record<string, Schema.Json>> | undefined;
   /** What `CodeModeDocs` types: the tool's parameters minus the fixed keys, decoded-side checks intact. */
   readonly docsSchema: Schema.Top;
+  readonly omitResult?: ReadonlyArray<string> | undefined;
+  /** What `CodeModeDocs` types as the result: the tool's success minus `omitResult`. */
+  readonly docsResultSchema: Schema.Top;
 }
 
 type StructLike = Schema.Top & {
@@ -80,12 +85,17 @@ const asStruct = (tool: string, schema: Schema.Top): StructLike => {
   return schema as StructLike;
 };
 
-const omitParameters = (tool: string, schema: Schema.Top, keys: ReadonlyArray<string>) => {
+const omitFields = (
+  tool: string,
+  schema: Schema.Top,
+  keys: ReadonlyArray<string>,
+  kind: "parameter" | "result key",
+) => {
   if (keys.length === 0) return schema;
   const struct = asStruct(tool, schema);
   for (const key of keys) {
     if (!(key in struct.fields)) {
-      throw new Error(`Code mode row for ${tool} names unknown parameter ${key}.`);
+      throw new Error(`Code mode row for ${tool} names unknown ${kind} ${key}.`);
     }
   }
   return struct.mapFields(Struct.omit(keys));
@@ -268,7 +278,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
     docsSchema: withRequiredField("server"),
   }),
   write("oni.mcpServers.remove", "oni_mcp_server_update", { fixed: { server: null } }),
-  read("oni.theme.read", "oni_theme_read"),
+  read("oni.theme.read", "oni_theme_read", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set"),
   // Worktrees
   read("oni.worktrees.list", "oni_worktree_list"),
@@ -292,7 +302,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.preview.stopRecording", "preview_recording_stop"),
   // Devices (3.3 replaces these with device.* surface ops)
   read("oni.device.list", "device_list"),
-  write("oni.device.open", "device_open"),
+  write("oni.device.open", "device_open", { omitResult: ["quickStart"] }),
   read("oni.device.screenshot", "device_screenshot"),
   write("oni.device.close", "device_close"),
   // HTML and messages
@@ -320,7 +330,14 @@ const buildRow = (input: CodeModeOpRowInput): CodeModeOpRow => {
     directOnly: input.directOnly === true,
     ...(input.directEquivalent === undefined ? {} : { directEquivalent: input.directEquivalent }),
     ...(input.fixed === undefined ? {} : { fixed: input.fixed }),
-    docsSchema: omitParameters(input.tool, base, hidden),
+    docsSchema: omitFields(input.tool, base, hidden, "parameter"),
+    ...(input.omitResult === undefined ? {} : { omitResult: input.omitResult }),
+    docsResultSchema: omitFields(
+      input.tool,
+      tool.successSchema as Schema.Top,
+      input.omitResult ?? [],
+      "result key",
+    ),
   };
 };
 

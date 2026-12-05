@@ -119,18 +119,26 @@ const handlers = McpToolAccess.toLayer(TestToolkit, {
   ),
 });
 
-const row = (op: string, tool: string, fixed?: CodeModeOpRow["fixed"]): CodeModeOpRow => ({
+const row = (
+  op: string,
+  tool: string,
+  fixed?: CodeModeOpRow["fixed"],
+  omitResult?: ReadonlyArray<string>,
+): CodeModeOpRow => ({
   op,
   tool,
   server: "onicode",
   access: "read",
   directOnly: false,
   ...(fixed === undefined ? {} : { fixed }),
+  ...(omitResult === undefined ? {} : { omitResult }),
   docsSchema: Schema.Struct({}),
+  docsResultSchema: Schema.Struct({}),
 });
 
 const ROWS: ReadonlyArray<CodeModeOpRow> = [
   row("oni.test.return", "t_return"),
+  row("oni.test.returnBare", "t_return", undefined, ["threadId"]),
   row("oni.test.error", "t_error"),
   row("oni.test.pin", "t_action", { action: "pin" }),
   row("oni.preview.snapshot", "preview_snapshot", { save: false }),
@@ -183,6 +191,10 @@ describe("builtInOpRun", () => {
         assert.strictEqual(missing.message, "No such thread.");
         const found = yield* runs["oni.test.return"]!(ctx, { threadId: "t-1" });
         assert.deepEqual(found, { ok: true, threadId: "t-1" });
+        // A row's omitResult keys (device_open's quickStart, the theme guide) never reach the script.
+        assert.deepEqual(yield* runs["oni.test.returnBare"]!(ctx, { threadId: "t-1" }), {
+          ok: true,
+        });
       }),
     ),
   );

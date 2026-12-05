@@ -105,6 +105,18 @@ describe("code mode op rows", () => {
     }
   });
 
+  it.each([
+    ["oni.device.open", "quickStart"],
+    ["oni.theme.read", "guide"],
+  ])("%s types its result without %s, the direct call's guidance", (op, key) => {
+    const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === op)!;
+    expect(row.omitResult).toEqual([key]);
+    expect(jsonKeysOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.successSchema as Schema.Top)).toContain(
+      key,
+    );
+    expect(jsonKeysOf(row.docsResultSchema)).not.toContain(key);
+  });
+
   it("keeps each kept parameter's own schema, checks included", () => {
     for (const row of CODE_MODE_OP_ROWS) {
       const parameters = fieldsOf(

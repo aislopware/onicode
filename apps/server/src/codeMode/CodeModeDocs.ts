@@ -208,7 +208,7 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
     let op: TypingOp;
     if (row !== undefined) {
       const tool = CODE_MODE_BUILT_IN_TOOLS[row.tool]!;
-      const success = jsonSchemaOf(tool.successSchema);
+      const success = jsonSchemaOf(row.docsResultSchema);
       op = {
         op: meta.op,
         description: tool.description,

@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import { BUILT_IN_TOOLKITS } from "./builtInToolkits.ts";
 

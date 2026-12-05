@@ -126,6 +126,13 @@ const mapBuiltInFailure = Effect.fnUntraced(function* (
   return oniError("internal", `${tool} failed.`, { tool });
 });
 
+const withoutKeys = (result: unknown, row: CodeModeOpRow) => {
+  if (row.omitResult === undefined || typeof result !== "object" || result === null) return result;
+  const kept: Record<string, unknown> = { ...result };
+  for (const key of row.omitResult) delete kept[key];
+  return kept;
+};
+
 const IMAGE_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
@@ -252,7 +259,7 @@ export const makeRuns = Effect.fnUntraced(function* <Tools extends AnyTools, EX,
           ? handled.pipe(
               Effect.flatMap(({ encodedResult }) => imageResult(ctx, row, params, encodedResult)),
             )
-          : handled.pipe(Effect.map(({ encodedResult }) => encodedResult));
+          : handled.pipe(Effect.map(({ encodedResult }) => withoutKeys(encodedResult, row)));
       };
     }
     return runs as OpRuns;
