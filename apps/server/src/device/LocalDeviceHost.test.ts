@@ -62,14 +62,16 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const stateDir = agentDeviceStateDir(path, path.join(baseDir, "userdata"));
   const daemonHealthy = yield* Ref.make(true);
   const runs: Array<ProcessRunner.ProcessRunInput> = [];
-  for (const [name, version, entry] of [
+  for (const [name, version, ...entries] of [
     ["expo-device-hub", DEVICE_HUB_VERSION, "dist/server/cli.mjs"],
-    ["agent-device", AGENT_DEVICE_VERSION, "bin/agent-device.mjs"],
+    ["agent-device", AGENT_DEVICE_VERSION, "bin/agent-device.mjs", "dist/src/index.js"],
   ]) {
     const installDir = path.join(baseDir, "tools", name!, version!);
-    const entryPath = path.join(installDir, "node_modules", name!, entry!);
-    yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-    yield* fs.writeFileString(entryPath, "");
+    for (const entry of entries) {
+      const entryPath = path.join(installDir, "node_modules", name!, entry);
+      yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
+      yield* fs.writeFileString(entryPath, "");
+    }
     yield* fs.writeFileString(path.join(installDir, ".install-complete"), version!);
   }
   // An older server left the hub's folder open to others.
