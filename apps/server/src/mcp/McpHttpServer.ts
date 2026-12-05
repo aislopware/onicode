@@ -33,6 +33,7 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
+import * as ForgeRetryKeys from "../codeMode/ForgeRetryKeys.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
@@ -1313,9 +1314,11 @@ export const layerAttachmentToolkit = toolkitRegistration(
 export const layerPullRequestsToolkit = toolkitRegistration(
   PullRequestsToolkit,
   PullRequestsHandlers.layer,
-).pipe(Layer.provide(PullRequestWatchService.layer));
+).pipe(Layer.provide(PullRequestWatchService.layer), Layer.provide(ForgeRetryKeys.layer));
 
-const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
+const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer).pipe(
+  Layer.provide(ForgeRetryKeys.layer),
+);
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,

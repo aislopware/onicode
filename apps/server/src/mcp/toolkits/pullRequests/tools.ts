@@ -41,6 +41,7 @@ import {
   PullRequestRepositoryInvalidError,
   PullRequestHostInvalidError,
 } from "../../../pullRequest/pullRequestTarget.ts";
+import { ForgeRetryInFlightError } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 
@@ -208,6 +209,7 @@ export const PullRequestToolError = Schema.Union([
   PullRequestProjectNotFoundError,
   PullRequestGuideFailedError,
   PullRequestForgeError,
+  ForgeRetryInFlightError,
   PullRequestBranchHasNoneError,
   PullRequestNothingToDoError,
   PullRequestCursorInvalidError,
@@ -727,6 +729,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
         "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
     }),
     labels: Schema.optional(UpdateNames),
+    clientRequestId: Schema.optional(Schema.String),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,
@@ -773,6 +776,7 @@ const RespondToPullRequestTool = Tool.make("pull_request_respond", {
     reviewThreadId: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(TrimmedNonEmptyString),
     resolved: Schema.optional(Schema.Boolean),
+    clientRequestId: Schema.optional(Schema.String),
   }),
   success: RespondToPullRequestResult,
   failure: PullRequestToolError,
@@ -807,6 +811,7 @@ const ReviewPullRequestTool = Tool.make("pull_request_review", {
     expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String),
     comments: Schema.optional(Schema.Array(ReviewLineComment).check(Schema.isMaxLength(50))),
+    clientRequestId: Schema.optional(Schema.String),
   }),
   success: Schema.Struct(PullRequestIdentity),
   failure: PullRequestToolError,

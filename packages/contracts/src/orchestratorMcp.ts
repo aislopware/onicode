@@ -265,6 +265,8 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  /** Whether the task's result will wake this thread later. Absent from older servers. */
+  wakesCaller: Schema.optional(Schema.Boolean),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -273,6 +275,8 @@ export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,
   /** Whether reading a finished task marks its result delivered. Default true. */
   acknowledge: Schema.optional(Schema.Boolean),
+  /** Waits up to this long, at most 45 s, for the task to finish or need an answer. */
+  timeoutMs: Schema.optional(Schema.Finite),
 });
 export type OrchestratorMcpTaskStatusInput = typeof OrchestratorMcpTaskStatusInput.Type;
 

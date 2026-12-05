@@ -2097,6 +2097,93 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect.each([
+    { acknowledge: true, onTimeout: ["delegated_task.wake-policy"] },
+    { acknowledge: false, onTimeout: [] },
+  ])(
+    "task_status waits up to 45 s and wakes on completion (acknowledge $acknowledge)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const subscriptions = yield* Queue.unbounded<void>();
+        const events = yield* Queue.unbounded<{ readonly event: unknown }>();
+        const dispatched = yield* Ref.make<ReadonlyArray<{ readonly type: string }>>([]);
+        let task: Record<string, unknown> = {
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          origin: "app_owned",
+          providerInstanceId: codexInstanceId,
+          driver: "codex",
+          childThreadId,
+          model: "gpt-5.4",
+          status: "running",
+          result: null,
+          completionDelivery: { state: "pending" },
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.sync(() =>
+                threadId === parentThreadId ? parentProjection([task]) : childProjection,
+              ),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () =>
+              Stream.fromEffect(Queue.offer(subscriptions, undefined)).pipe(
+                Stream.drain,
+                Stream.concat(Stream.fromQueue(events)),
+              ) as never,
+            dispatch: (command) =>
+              Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                Effect.as({ sequence: 1, storedEvents: [] } as never),
+              ),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const { acknowledge } = scenario;
+          const timingOut = yield* service
+            .taskStatus(scope, { taskId, acknowledge, timeoutMs: 3_600_000 })
+            .pipe(Effect.forkChild);
+          yield* Queue.take(subscriptions);
+          yield* TestClock.adjust(Duration.millis(44_999));
+          assert.isUndefined(timingOut.pollUnsafe());
+          yield* TestClock.adjust(Duration.millis(1));
+          const timedOut = yield* Fiber.join(timingOut);
+          assert.include(timedOut, { status: "running", waitTimedOut: true, wakesCaller: true });
+          assert.deepEqual(
+            (yield* Ref.get(dispatched)).map((command) => command.type),
+            scenario.onTimeout,
+          );
+
+          yield* Ref.set(dispatched, []);
+          const waking = yield* service
+            .taskStatus(scope, { taskId, acknowledge, timeoutMs: 10_000 })
+            .pipe(Effect.forkChild);
+          yield* Queue.take(subscriptions);
+          task = { ...task, status: "completed", result: "Reviewed." };
+          yield* Queue.offer(events, { event: { type: "subagent.updated", payload: task } });
+          const woken = yield* Fiber.join(waking);
+          assert.include(woken, { status: "completed", waitTimedOut: false, wakesCaller: false });
+          // A read acknowledges nothing and leaves the wake policy alone.
+          assert.deepEqual(
+            (yield* Ref.get(dispatched)).map((command) => command.type),
+            acknowledge ? ["delegated_task.completion-delivery.acknowledge"] : [],
+          );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect("leaves a result undelivered when the caller goes away after its wait times out", () =>
     Effect.gen(function* () {
       const subscribed = yield* Deferred.make<void>();

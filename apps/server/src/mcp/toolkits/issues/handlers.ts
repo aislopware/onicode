@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { ForgeRetryKeys, withCallerForgeRetryKey } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -59,6 +60,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const retryKeys = yield* ForgeRetryKeys;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -238,29 +240,39 @@ const make = Effect.gen(function* () {
       }),
     ),
     create_issue: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
-        const created = yield* issues.create({
-          ...scope,
-          title: input.title,
-          body: input.body ?? "",
-          labels: input.labels ?? [],
-          assignees: input.assignees ?? [],
-        });
-        return {
-          ...scope,
-          key: created.key,
-          url: created.url,
-          displayKey: created.displayKey,
-        };
-      }),
+      withCallerForgeRetryKey(
+        retryKeys,
+        "create_issue",
+        input.clientRequestId,
+        Effect.gen(function* () {
+          const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+          const created = yield* issues.create({
+            ...scope,
+            title: input.title,
+            body: input.body ?? "",
+            labels: input.labels ?? [],
+            assignees: input.assignees ?? [],
+          });
+          return {
+            ...scope,
+            key: created.key,
+            url: created.url,
+            displayKey: created.displayKey,
+          };
+        }),
+      ),
     ),
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
-        yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
-        return identityOf(target);
-      }),
+      withCallerForgeRetryKey(
+        retryKeys,
+        "comment_on_issue",
+        input.clientRequestId,
+        Effect.gen(function* () {
+          const target = yield* resolveTarget(input);
+          yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+          return identityOf(target);
+        }),
+      ),
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {

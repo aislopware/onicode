@@ -34,6 +34,7 @@ import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 
+import * as ForgeRetryKeys from "../../../codeMode/ForgeRetryKeys.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
@@ -194,6 +195,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const layerDependencies = Layer.mergeAll(
     Layer.succeed(CodeModeGrants.CodeModeGrants, grants),
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    ForgeRetryKeys.layer,
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),

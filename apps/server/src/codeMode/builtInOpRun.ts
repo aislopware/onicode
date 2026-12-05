@@ -17,11 +17,13 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { saveScreenshot, screenshotPixels } from "../mcp/screenshotResults.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
+import { ForgeRetryInFlightError } from "./ForgeRetryKeys.ts";
 import type { CodeModeOpRow } from "./codeModeOps.ts";
 import type { OpRuns } from "./CodeModeRegistry.ts";
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
+const isRetryInFlight = Schema.is(ForgeRetryInFlightError);
 
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set(["not_found"]);
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
@@ -111,6 +113,9 @@ const mapBuiltInFailure = Effect.fnUntraced(function* (
     return decodeFailed(tool, message);
   }
   if (isOrchestratorMcpFailure(error)) return orchestratorFailure(tool, error);
+  if (isRetryInFlight(error)) {
+    return oniError("conflict", error.message, { tool, reason: "retry_in_flight" });
+  }
   if (isTagged(error) && !AiError.isAiError(error)) {
     if (typeof error.reason === "string") {
       return reasonedFailure(tool, error, yield* Clock.currentTimeMillis);

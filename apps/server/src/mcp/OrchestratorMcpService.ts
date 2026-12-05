@@ -2305,6 +2305,7 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      wakesCaller: !isTerminalTaskStatus(status) && task.completionDelivery?.state !== "disposed",
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -2351,6 +2352,10 @@ const make = Effect.gen(function* () {
    * Blocks for `mode=wait`. A wait that ends without a terminal result, including an
    * interrupted tools/call, upgrades the wake so a later result still reaches the parent.
    */
+  /**
+   * Waits for the task to finish or need an answer. With `acknowledgeTerminal` false it is a read:
+   * it acknowledges no result and leaves the task's wake policy as it was.
+   */
   const awaitTask = Effect.fn("OrchestratorMcpService.awaitTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
@@ -2358,6 +2363,7 @@ const make = Effect.gen(function* () {
     requestedTimeoutMs: number | undefined,
     restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
       effect,
+    acknowledgeTerminal = true,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const timeoutMs = Math.min(
       MAX_WAIT_TIMEOUT_MS,
@@ -2399,13 +2405,15 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs, acknowledgeTerminal)).pipe(
       Effect.onExit((exit) =>
-        Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
+        !acknowledgeTerminal || (Exit.isSuccess(exit) && delivered(exit.value))
+          ? Effect.void
+          : upgradeWake,
       ),
     );
     if (Option.isSome(waited) && delivered(waited)) return waited.value;
-    return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
+    return yield* restore(readTask(scope, taskId, Option.isNone(waited), acknowledgeTerminal));
   });
 
   /**
@@ -2493,6 +2501,7 @@ const make = Effect.gen(function* () {
       hasPendingQuestion: false,
       pendingApproval: null,
       waitTimedOut,
+      wakesCaller: !terminal && task.completionDelivery?.state !== "disposed",
     } satisfies OrchestratorMcpDelegateTaskResult;
     // A child waiting on a question or approval there needs an answer, not a wake.
     return terminal || task.completionDelivery?.state === "disposed" || there?.asking === true
@@ -2501,7 +2510,12 @@ const make = Effect.gen(function* () {
   });
 
   const waitForTask = Effect.fn("OrchestratorMcpService.waitForTask")(
-    function* (scope: McpThreadInvocationScope, taskId: NodeId, _timeoutMs: number) {
+    function* (
+      scope: McpThreadInvocationScope,
+      taskId: NodeId,
+      _timeoutMs: number,
+      acknowledgeTerminal: boolean,
+    ) {
       const streamError = (error: unknown) =>
         failure(
           "orchestration_error",
@@ -2511,7 +2525,7 @@ const make = Effect.gen(function* () {
       const afterSequence = yield* threadManagement
         .getThreadEventSequence(scope.thread.threadId)
         .pipe(Effect.mapError(streamError));
-      const initial = yield* readTask(scope, taskId, false, true);
+      const initial = yield* readTask(scope, taskId, false, acknowledgeTerminal);
       if (endsTaskWait(initial)) {
         return Option.some(initial);
       }
@@ -2545,7 +2559,7 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(streamError),
-        Stream.mapEffect(() => readTask(scope, taskId, false, true)),
+        Stream.mapEffect(() => readTask(scope, taskId, false, acknowledgeTerminal)),
         Stream.filter(endsTaskWait),
         Stream.runHead,
       );
@@ -3455,7 +3469,18 @@ const make = Effect.gen(function* () {
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
-      return yield* readTask(scope, input.taskId, false, input.acknowledge ?? true);
+      const acknowledge = input.acknowledge ?? true;
+      if (input.timeoutMs === undefined) {
+        return yield* readTask(scope, input.taskId, false, acknowledge);
+      }
+      return yield* awaitTask(
+        scope,
+        input.taskId,
+        yield* requestKey(undefined),
+        input.timeoutMs,
+        undefined,
+        acknowledge,
+      );
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");

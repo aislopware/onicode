@@ -11,6 +11,7 @@ import { Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import { ForgeRetryInFlightError } from "./ForgeRetryKeys.ts";
 import * as BuiltInOpRun from "./builtInOpRun.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import type { CodeModeOpRow } from "./codeModeOps.ts";
@@ -30,7 +31,7 @@ const ReturnTool = Tool.make("t_return", {
 const ErrorTool = Tool.make("t_error", {
   parameters: Schema.Struct({ reason: Schema.String, count: Schema.optional(Schema.Number) }),
   success: Schema.Struct({ ok: Schema.Boolean }),
-  failure: IssueOperationError,
+  failure: Schema.Union([IssueOperationError, ForgeRetryInFlightError]),
 });
 const ActionTool = Tool.make("t_action", {
   parameters: Schema.Struct({
@@ -84,12 +85,14 @@ const handlers = McpToolAccess.toLayer(TestToolkit, {
   ),
   t_error: McpToolAccess.reads(({ reason }) =>
     Effect.fail(
-      new IssueOperationError({
-        operation: "read",
-        detail: "It failed.",
-        ...(reason === "none" ? {} : { reason: reason as "not-found" | "rate-limited" }),
-        ...(reason === "rate-limited" ? { retryAt: 5_000 } : {}),
-      }),
+      reason === "in-flight"
+        ? new ForgeRetryInFlightError({ op: "create_issue" })
+        : new IssueOperationError({
+            operation: "read",
+            detail: "It failed.",
+            ...(reason === "none" ? {} : { reason: reason as "not-found" | "rate-limited" }),
+            ...(reason === "rate-limited" ? { retryAt: 5_000 } : {}),
+          }),
     ),
   ),
   t_action: McpToolAccess.reads(({ action }) =>
@@ -195,6 +198,10 @@ describe("builtInOpRun", () => {
         assert.strictEqual(limited.code, "rate_limited");
         assert.deepEqual(limited.data, { retryAfterMs: 5_000 });
         assert.strictEqual((yield* run("none")).code, "upstream_error");
+        assert.deepInclude(yield* run("in-flight"), {
+          code: "conflict",
+          reason: "retry_in_flight",
+        });
       }),
     ),
   );

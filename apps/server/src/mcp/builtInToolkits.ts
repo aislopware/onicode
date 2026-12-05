@@ -6,6 +6,7 @@ import type { Tool } from "effect/ai";
 import { Toolkit } from "effect/ai";
 
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
+import * as ForgeRetryKeys from "../codeMode/ForgeRetryKeys.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -153,6 +154,7 @@ export const BUILT_IN_DEPS = Layer.mergeAll(
   ThreadCommandExecutor.layer,
   HtmlRender.layer,
   PendingUploadOwners.layer,
+  ForgeRetryKeys.layer,
   PullRequestWatchService.layer,
   WorktreeMcpService.layer,
 );
