@@ -35,6 +35,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size Onicode reads. */
     readonly oversizedMetadata?: boolean;
+    /** The metadata promises an `iss` on every authorization response (RFC 9207). */
+    readonly issSupported?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -94,6 +96,9 @@ const oauthServer = (
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
+                    : {}),
+                  ...(options.issSupported
+                    ? { authorization_response_iss_parameter_supported: true }
                     : {}),
                 });
               }
@@ -500,6 +505,32 @@ it.effect("a remote server can't point discovery or registration at this machine
         [],
         JSON.stringify(pivot),
       );
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("refuses an authorization response another issuer sent (RFC 9207)", () =>
+  Effect.gen(function* () {
+    for (const issSupported of [false, true]) {
+      const mock = yield* oauthServer({ issSupported });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "mixup",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const callback = approve((yield* oauth.start(server)).authorizationUrl);
+      const forged = new URL(callback);
+      forged.searchParams.set("iss", "https://honest-as.example");
+      // A server that promised `iss` sends it every time; one without it isn't from that server.
+      for (const pasted of issSupported ? [forged, callback] : [forged]) {
+        const refused = yield* Effect.flip(oauth.complete(server, pasted.toString()));
+        assert.include(refused.detail, "isn't from this sign-in", pasted.toString());
+      }
+      assert.deepStrictEqual(mock.grants, [], `issSupported: ${issSupported}`);
+      // Compared exactly as the metadata names the issuer, without a trailing slash.
+      callback.searchParams.set("iss", mock.base);
+      yield* oauth.complete(server, callback.toString());
+      assert.deepStrictEqual(mock.grants, ["authorization_code"]);
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

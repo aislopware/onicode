@@ -67,6 +67,10 @@ const encodeRegistration = Schema.encodeEffect(
 
 interface Discovery {
   readonly issuer: string;
+  /** The issuer exactly as its metadata names it; RFC 9207 compares `iss` to this string. */
+  readonly issuerIdentifier: string;
+  /** The issuer sends `iss` with every authorization response. */
+  readonly issParameterSupported: boolean;
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly registrationEndpoint: string | undefined;
@@ -223,6 +227,8 @@ function discoveryFrom(
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
     issuer,
+    issuerIdentifier: named,
+    issParameterSupported: authServer?.authorization_response_iss_parameter_supported === true,
     authorizationEndpoint,
     tokenEndpoint,
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
@@ -588,9 +594,14 @@ const make = Effect.gen(function* () {
         "That isn't an address. Paste the whole address from your browser.",
       );
     }
+    // RFC 9207: a response another issuer sent would hand its code to this issuer's token endpoint.
+    const iss = callback.searchParams.get("iss");
     if (
       `${callback.origin}${callback.pathname}` !== attempt.redirectUri ||
-      callback.searchParams.get("state") !== attempt.state
+      callback.searchParams.get("state") !== attempt.state ||
+      (iss === null
+        ? attempt.discovery.issParameterSupported
+        : iss !== attempt.discovery.issuerIdentifier)
     ) {
       return yield* fail(
         server,
