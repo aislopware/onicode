@@ -13,6 +13,7 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -45,15 +46,33 @@ const harness = (options: {
   readonly busy?: boolean;
   /** Another thread still works on the shared provider session. */
   readonly othersWorking?: boolean;
+  /** The thread's scripts reach the server through code mode, so the agent never has it. */
+  readonly codeMode?: boolean;
 }) => {
   const calls = {
     oniCompleted: [] as Array<string>,
     native: [] as Array<string>,
     released: 0,
     reconnected: [] as Array<string>,
+    codeModeChanged: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
+    Layer.provide(
+      Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+        signInTarget: (_thread, name) =>
+          Effect.succeed(
+            options.codeMode === true && name === "logs"
+              ? {
+                  name: McpServerName.make("logs"),
+                  transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+                }
+              : undefined,
+          ),
+        serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
+        listed: () => new Map(),
+      }),
+    ),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
         routes: () => Effect.succeed(options.routed === true),
@@ -204,6 +223,31 @@ it.effect("never falls back to the agent when Onicode refused to trust the sign-
     const error = yield* Effect.flip((yield* signIn).start(input));
     assert.include(error.detail, "doesn't trust");
     assert.deepStrictEqual(calls.native, []);
+
+    // The agent doesn't have a server code mode reaches, so it can't sign that one in either.
+    const codeMode = harness({ enabled: false, codeMode: true, oniCantSignIn: true });
+    const refused = yield* Effect.flip((yield* codeMode.signIn).start(input));
+    assert.include(refused.detail, "doesn't offer");
+    assert.deepStrictEqual(codeMode.calls.native, []);
+  }),
+);
+
+it.effect("signs a server code mode reaches in through Onicode, leaving the agent's session", () =>
+  Effect.gen(function* () {
+    // With the gateway off, and with it on and routing the server for another session.
+    for (const options of [{ enabled: false }, { enabled: true, routed: true }]) {
+      const { calls, signIn } = harness({ ...options, codeMode: true });
+      const service = yield* signIn;
+      const started = yield* service.start(input);
+      assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.oniCompleted, [callbackUrl]);
+      // Its connections pick the token up on their next request; the agent is never reopened.
+      assert.deepStrictEqual(calls.codeModeChanged, ["logs"]);
+      assert.deepStrictEqual(calls.native, []);
+      assert.deepStrictEqual(calls.reconnected, []);
+      assert.strictEqual(calls.released, 0);
+    }
   }),
 );
 
@@ -248,6 +292,8 @@ const toolsHarness = (
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
+    /** Labs → Code mode. */
+    readonly codeMode?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -259,8 +305,18 @@ const toolsHarness = (
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
   const signedIn = new Set<string>(["old\n"]);
-  const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
+  const calls = {
+    serverChanged: [] as Array<string>,
+    codeModeChanged: [] as Array<string>,
+    notices: [] as Array<string>,
+  };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(
+      Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+        serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
+        listed: () => new Map(),
+      }),
+    ),
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
@@ -301,6 +357,7 @@ const toolsHarness = (
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
         mcpGatewayEnabled: enabled,
+        codeMode: options.codeMode === true,
         ...(options.projectSettingsOverrides === undefined
           ? {}
           : { projectSettingsOverrides: options.projectSettingsOverrides }),
@@ -393,6 +450,37 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     for (const secret of ["header-secret", "client-secret", "env-secret", "X-Api-Key"]) {
       assert.notInclude(JSON.stringify(listed), secret);
     }
+
+    // Code mode reaches every switched-on server its sessions keep, a command one included, but
+    // not one whose variable isn't set. The gateway stays off for clients.
+    const codeMode = yield* toolsHarness(false, {
+      codeMode: true,
+      extraServers: {
+        unset: {
+          enabled: true,
+          transport: { type: "http", url: "https://${ONICODE_TEST_UNSET_HOST}/mcp", headers: [] },
+        },
+      },
+    }).signIn;
+    const viaCodeMode = yield* codeMode.gatewayServers.pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    assert.isFalse(viaCodeMode.enabled);
+    assert.deepStrictEqual(
+      viaCodeMode.servers.map((server) => [
+        server.name,
+        server.unavailable ?? null,
+        server.usedThroughCodeMode ?? null,
+      ]),
+      [
+        ["docs", null, true],
+        ["files", "runs-locally", true],
+        ["logs", null, true],
+        ["old", "turned-off", null],
+        ["plain", "insecure-address", true],
+        ["unset", null, null],
+      ],
+    );
   }),
 );
 
@@ -410,8 +498,9 @@ it.effect("signs a server in and out from Settings, and only while Onicode can s
     yield* service.gatewaySignOut(logs);
     const signedOut = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedOut?.signIn, "signed-out");
-    // Only that server's relays end.
+    // Only that server's relays end. Code mode reconnects after the sign-in and the sign-out.
     assert.deepStrictEqual(calls.serverChanged, ["logs"]);
+    assert.deepStrictEqual(calls.codeModeChanged, ["logs", "logs"]);
 
     // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
     for (const name of ["files", "plain"]) {
@@ -421,11 +510,25 @@ it.effect("signs a server in and out from Settings, and only while Onicode can s
       assert.include(error.detail, "can't sign");
     }
     const off = yield* toolsHarness(false).signIn;
-    assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
+    assert.include(
+      (yield* Effect.flip(off.gatewaySignInStart(logs))).detail,
+      "Turn on Labs → MCP gateway or Code mode",
+    );
     assert.strictEqual(
       (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
       "labs-off",
     );
+    // Code mode alone lets Onicode sign servers in.
+    const codeMode = toolsHarness(false, { codeMode: true });
+    const codeModeService = yield* codeMode.signIn;
+    yield* codeModeService.gatewaySignInStart(logs);
+    yield* codeModeService.gatewaySignInComplete({ ...logs, callbackUrl });
+    const viaCodeMode = (yield* codeModeService.gatewayServers).servers.find(
+      (s) => s.name === "logs",
+    );
+    assert.strictEqual(viaCodeMode?.signIn, "signed-in");
+    assert.strictEqual(viaCodeMode?.unavailable, undefined);
+    assert.deepStrictEqual(codeMode.calls.codeModeChanged, ["logs"]);
   }),
 );
 
@@ -469,6 +572,8 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     yield* service.gatewaySignInComplete({ server: name, callbackUrl });
     yield* service.saveServer({ threadId, name, config: null });
     assert.deepStrictEqual(calls.serverChanged, ["added"]);
+    // After the sign-in, then the removal.
+    assert.deepStrictEqual(calls.codeModeChanged, ["added", "added"]);
     // Added back, it starts signed out: no grant outlives its server.
     yield* service.saveServer({ threadId: undefined, name, config: added });
     const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "added");

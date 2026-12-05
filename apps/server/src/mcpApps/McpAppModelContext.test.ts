@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
+import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
@@ -186,16 +187,23 @@ layer("McpAppModelContext", (it) => {
     }),
   );
 
-  it.effect("adds an interrupted script's journal once, after the app notes", () =>
+  it.effect("adds an interrupted script's journal and changed typings once, after the notes", () =>
     Effect.gen(function* () {
       yield* runMigrations();
       const store = yield* McpAppModelContext.McpAppModelContext;
       const execs = yield* HubExecControl.HubExecControl;
       const runId = RunId.make("run-journal");
       const execId = ExecId.make("exec-journal");
-      const keys = McpAppModelContext.forProvider(store, threadId, runId).pipe(
-        Effect.map((entries) => entries.map((entry) => entry.key)),
+      const changes: Array<string> = [];
+      const forProvider = McpAppModelContext.forProvider(store, threadId, runId).pipe(
+        Effect.provide(
+          Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
+            dir: () => "/state/code-mode-mcp-docs/thread-context",
+            takeChanges: () => Effect.sync(() => changes.splice(0)),
+          }),
+        ),
       );
+      const keys = forProvider.pipe(Effect.map((entries) => entries.map((entry) => entry.key)));
       const join = yield* execs.launch(
         {
           execId,
@@ -209,9 +217,17 @@ layer("McpAppModelContext", (it) => {
 
       yield* execs.stop(execId, "interrupted");
       assert.equal((yield* Effect.flip(join)).reason, "stopped");
-      const [entry] = yield* McpAppModelContext.forProvider(store, threadId, runId);
-      assert.equal(entry?.key, "code_mode_journal");
-      assert.include(entry?.text, "1 oni.fs.read ok 3ms");
+      changes.push("linear", "sentry");
+      const [journal, changed] = yield* forProvider;
+      assert.equal(journal?.key, "code_mode_journal");
+      assert.include(journal?.text, "1 oni.fs.read ok 3ms");
+      assert.equal(changed?.key, "code_mode_mcp_typings");
+      assert.include(changed?.text, "linear, sentry");
+      assert.include(changed?.text, "/state/code-mode-mcp-docs/thread-context");
+      assert.deepEqual(yield* keys, []);
+
+      changes.push("linear");
+      assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
       assert.deepEqual(yield* keys, []);
     }).pipe(Effect.provide(HubExecControl.layer)),
   );

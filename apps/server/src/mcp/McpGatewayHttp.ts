@@ -18,6 +18,7 @@ import {
 } from "effect/http";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -302,13 +303,21 @@ const makeHandler = Effect.gen(function* () {
   );
 });
 
-/** Settings changes end open relays; their next request is checked against the new settings. */
+/**
+ * Settings changes end open relays; their next request is checked against the new settings. Code
+ * mode's connections to the same servers follow the same changes.
+ */
 const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const gateway = yield* McpGateway.McpGateway;
+    const pool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
     yield* settings.streamChanges.pipe(
-      Stream.runForEach(() => gateway.policyChanged),
+      Stream.runForEach(() =>
+        Option.isNone(pool)
+          ? gateway.policyChanged
+          : Effect.andThen(gateway.policyChanged, pool.value.policyChanged),
+      ),
       Effect.forkScoped,
     );
   }),

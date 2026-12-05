@@ -8,12 +8,14 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as CodeModeThreadReactor from "./CodeModeThreadReactor.ts";
 import * as HubExecControl from "./HubExecControl.ts";
+import * as UpstreamMcpPool from "./upstream/UpstreamMcpPool.ts";
 
 const event = (fields: object) => fields as unknown as OrchestrationV2DomainEvent;
 
 it.effect("archive, delete and an interrupted run stop the thread's execs", () =>
   Effect.gen(function* () {
     const stops = yield* Queue.unbounded<readonly [ThreadId, HubExecControl.ExecStopCause]>();
+    const forgotten = yield* Queue.unbounded<ThreadId>();
     const thread = (name: string) => ThreadId.make(`thread:reactor-${name}`);
     // The events it ignores come first, so a wrong stop would be among the first taken.
     const events = [
@@ -27,6 +29,10 @@ it.effect("archive, delete and an interrupted run stop the thread's execs", () =
       Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.fromIterable(events) }),
       Layer.mock(HubExecControl.HubExecControl)({
         stopThread: (threadId, cause) => Queue.offer(stops, [threadId, cause]).pipe(Effect.asVoid),
+      }),
+      Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+        forgetThread: (threadId) => Queue.offer(forgotten, threadId).pipe(Effect.asVoid),
+        listed: () => new Map(),
       }),
     );
 
@@ -42,6 +48,10 @@ it.effect("archive, delete and an interrupted run stop the thread's execs", () =
           [thread("delete"), "delete"],
         ],
       );
+      // A stopped run keeps the thread's MCP connections; archive and delete close them.
+      const forgot = yield* Effect.forEach([1, 2], () => Queue.take(forgotten));
+      assert.sameMembers(forgot, [thread("archive"), thread("delete")]);
+      assert.strictEqual(yield* Queue.size(forgotten), 0);
     }).pipe(Effect.scoped, Effect.provide(dependencies));
   }),
 );
