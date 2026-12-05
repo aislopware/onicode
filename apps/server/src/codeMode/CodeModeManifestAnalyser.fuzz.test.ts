@@ -83,6 +83,39 @@ describe("CodeModeManifestAnalyser", () => {
     }
   });
 
+  it("resolves upstream MCP names: quoted keys statically, any other key as a wild entry", () => {
+    const fixtures: ReadonlyArray<Fixture & { readonly name: string }> = [
+      {
+        name: "quoted server and tool",
+        code: 'return await mcp["google-drive"]["list-issues"]({});',
+        calls: ["mcp.google-drive.list-issues"],
+      },
+      {
+        name: "dotted tool",
+        code: "return await mcp.linear.list_issues({});",
+        calls: ["mcp.linear.list_issues"],
+      },
+      {
+        name: "resource read",
+        code: "return await mcp.docs.$resources.read('doc://a');",
+        calls: ["mcp.docs.$resources.read"],
+      },
+      {
+        name: "computed server",
+        code: "const s = await oni.fs.read({ path: 's' }); return await mcp[s].search({});",
+        calls: ["oni.fs.read"],
+        wild: ["mcp"],
+      },
+      {
+        name: "computed tool",
+        code: "const t = await oni.fs.read({ path: 't' }); return await mcp.linear[t]({});",
+        calls: ["oni.fs.read"],
+        wild: ["mcp.linear"],
+      },
+    ];
+    for (const fixture of fixtures) check(fixture.name, fixture);
+  });
+
   it("matches the reference analyser on the 419-script corpus", () => {
     expect(corpus).toHaveLength(419);
     for (const fixture of corpus as ReadonlyArray<Fixture & { file: string }>) {

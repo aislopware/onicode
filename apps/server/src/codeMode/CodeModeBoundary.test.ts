@@ -606,7 +606,7 @@ describe("CodeModeBoundary upstream servers", () => {
       for (const code of [serverWild, rootWild]) {
         const decision = yield* boundary.decide(claudeDefault(code, denyOne));
         assert.strictEqual(decision._tag, "Deny", code);
-        assert.include(decision.manifest?.calls, "mcp.linear.delete_issue");
+        assert.include(decision.manifest?.calls ?? [], "mcp.linear.delete_issue");
         assert.deepEqual(
           decision.manifest?.wild.filter((entry) => entry.startsWith("mcp")),
           [],
