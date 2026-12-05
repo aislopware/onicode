@@ -6974,3 +6974,4 @@ b030642511	skip	apps/mobile-nitro/ not present in Onicode
 ba27fdc71a	take	fix(server): connecting after the remote-target cache expires gets the refreshed Open-in targets (#49295)
 f5f318d2e5	take	kept Onicode codexHomeLaunchArgs alongside TOKEN_REFRESH_INTERVAL_MS
 d21a120b7c	skip	infra/task-cache/scripts/manage.ts not present in Onicode
+223dd1694c	take	kept Relay-free supervisor.ts, Onicode shell.ts without syncWatchdog, and withRepositoryIdentity using sameData in shellReducer.ts
