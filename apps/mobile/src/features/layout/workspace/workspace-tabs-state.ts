@@ -1,11 +1,10 @@
 import { Atom } from "effect/reactivity";
 import {
   NAVIGATION_TAB_ORDER,
+  effectiveHiddenNavigationTabs,
   moveNavigationTab,
   navigationCustomizationAvailable,
-  resolveHiddenNavigationTabs,
   resolveNavigationTabOrder,
-  sharedSlotAbsentee,
   type NavigationTab,
 } from "./navigation-tab-order";
 
@@ -44,10 +43,7 @@ export function resolveWorkspaceHiddenTabs(
   workflowsEnabled: boolean,
 ): readonly NavigationTab[] {
   return [
-    ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
-    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
+    ...effectiveHiddenNavigationTabs(saved?.hiddenNavigationTabs, selected, saved?.sharedSlotTab),
     ...unlistedWorkspaceTabs(workflowsEnabled),
   ];
 }

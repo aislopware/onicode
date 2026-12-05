@@ -384,6 +384,9 @@
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
   "c3ebf54d06929c29": [["label"], " Off"],
+  "b6bcd5a674924f68": "Pull requests",
+  "b1b6544a2908aef6": "Issues",
+  "883cb1fd1467ce6f": "Usage",
   "449bdf8b5897d197": [
     [
       "count",
@@ -2717,6 +2720,14 @@
   "bbb06b41a032f146": "Running subagents",
   "62d0b7045746d0a3": "Time and status",
   "064952735a6b1186": "Spacer",
+  "671bbeb40c37e051": "Add dynamic workflows to mobile",
+  "2e109cbe2e177777": "Quick question about the sidebar",
+  "a8c4fb20a2f35c12": "Fix the flaky deploy check",
+  "d55514f06c3526dd": "Rename the settings sections",
+  "5a71c832489d5820": "Speed up the build cache",
+  "b069ded57ef01684": "Review the onboarding copy",
+  "01f591cca48d38b4": "Upgrade the editor to the new API",
+  "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
   "df4fdf30955a7955": "Compacting before the cache expires…",
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
@@ -6685,6 +6696,11 @@
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Latest turn",
   "44ef16f15cee8fc2": "Project folder",
+  "b567cfdbf9aa802e": "Loading tool call diff…",
+  "4ffd019294c66078": "Loading checkpoint diff…",
+  "ef38281fe516120b": "Loading uncommitted changes…",
+  "a201b6763c4c896d": "Loading commit…",
+  "93cf8e327919eca0": "Loading changes…",
   "6a04fa75dce373d6": "Diff file contents are unavailable for this selection.",
   "9f481f15058d36fd": ["Diff scope: ", ["scope"]],
   "796b2a85a59aadcf": ["Open commit ", ["sha"]],
@@ -6744,11 +6760,6 @@
     " of them."
   ],
   "89a9b0978998f956": "Empty content.",
-  "b567cfdbf9aa802e": "Loading tool call diff…",
-  "4ffd019294c66078": "Loading checkpoint diff…",
-  "ef38281fe516120b": "Loading uncommitted changes…",
-  "a201b6763c4c896d": "Loading commit…",
-  "93cf8e327919eca0": "Loading changes…",
   "86baff2955934c9e": "No net changes in this selection.",
   "0c034466ee848dbd": "No patch available for this selection.",
   "3305c46717f8dac4": [
@@ -7768,8 +7779,27 @@
   "4f55be1fe16f685e": "On another machine, so this machine's agent can't read it. Remove it or switch back to send.",
   "5bbac0e5afeec779": "Current thread",
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
+  "91dd9851247de1ac": "this environment",
+  "02158996aa76f7f1": "Searching…",
+  "4fb8f22ba6bb3b31": "Search failed",
   "06bdcfa05cbfd906": "Choose a thread",
   "aa73a39f87aabbe1": "Search threads or projects…",
+  "06a8cac168bb5f7d": [
+    "No active threads on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads on other environments can't be linked here."
+  ],
+  "250b26e22ab65d29": [
+    "No matching active threads on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads on other environments can't be linked here."
+  ],
   "2f664754d005d9a7": "No active threads found.",
   "6095e59daf8ac2d6": "Linked",
   "957f597e50409e51": "Thread completed",
@@ -8258,6 +8288,8 @@
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
   "da7dbb06eb0521bc": "Up to date",
+  "1d45e88138b4a837": "Update ready to download",
+  "f44a122983fb1952": "Update ready to install",
   "9be04dfc37a99d09": "Restarting takes a moment. Your threads and drafts are saved, and running threads continue on their own.",
   "61e8d997de92cf9e": "Restarting takes a moment. Your threads and drafts are saved, but running threads stop until you message them again.",
   "53fa8311398fa640": ["Restart Onicode to install update ", ["version"], "?"],
@@ -8643,7 +8675,6 @@
   "ef992f5bbbaff112": "Accept both",
   "353eba064ddbd476": "Search",
   "c6e365c69f7215ba": "Replace",
-  "02158996aa76f7f1": "Searching…",
   "1582b556abf351c1": "{count, plural, one {# result} other {# results}}",
   "54da5d8e6f453de5": "Match Case",
   "46ae508b867718f3": "Whole Word",
@@ -9159,7 +9190,6 @@
   "62e73a0258ffec13": "Search languages",
   "71d8b593668d2106": "No matching languages.",
   "f7801b67d901b54d": "Files and folders",
-  "b6bcd5a674924f68": "Pull requests",
   "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9491,7 +9521,6 @@
   "02a9a9ff42e37247": "a linked environment",
   "4004d4b5a854dac4": ["On ", ["label"], " via ", ["via"], " · Working"],
   "bff148052d4f9ff3": ["On ", ["label"], " via ", ["via"]],
-  "91dd9851247de1ac": "this environment",
   "6e7b13e85e075f50": ["Connected to ", ["label"]],
   "1c2c38af6c109fe0": "This device is paired with it and can use its threads.",
   "e92cc2a7387f69a1": ["Connecting to ", ["label"], "…"],
@@ -10291,7 +10320,6 @@
   "eb14f029220a1981": "Dismiss error",
   "e2dd1df33d37f171": "ChatGPT usage limit reached",
   "847d9f569fae7112": "Copy request for admin",
-  "4fb8f22ba6bb3b31": "Search failed",
   "de15a761c845d969": "Previous match",
   "0a64b8e3c2f85eed": "Next match",
   "a5c773ea160bd33a": "Close find",
@@ -10746,6 +10774,7 @@
   "6f2675f0185e0a7c": "Record again",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "670c758e070f7814": "Couldn’t list microphones. The system default still works.",
+  "fa38abe377bfcea4": "Saved microphone",
   "2d305326dda2e5da": "System default",
   "0dc5834118cf4447": "Set up voice input",
   "578735bb1c0efe74": "Voice input is ready",
@@ -10959,6 +10988,7 @@
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
   "31b60d3150b19482": "This question cannot accept attachments.",
+  "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
   "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "e6fe89c225496515": [
     "'",
@@ -10968,7 +10998,6 @@
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
-  "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
   "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
   "d9f5bf8eeef91a04": [
     "Remove ",
@@ -11500,8 +11529,8 @@
   "f3722f25e8b86480": "Delete comment",
   "af7899e312a4e8a6": "Add a comment…",
   "2460963f1dc69e20": ["Comment on lines ", ["rangeLabel"]],
-  "e0148ba13fb4142d": "Comment",
   "be7ff035ead03fdb": [["shortcut"], " to send"],
+  "e0148ba13fb4142d": "Comment",
   "fb7f161a96a63695": "Loading diff…",
   "b69b7d542a6b90d3": "Retry loading diff",
   "77b6eadd6d957a32": "Partial diff preview",
@@ -11794,6 +11823,7 @@
   "15c077af28a80771": "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
   "05222a2449fdb67e": "Cell values only. Charts, images, and formatting are not shown.",
   "9fd5e1a67eef8abb": "Text and images. Layout and embedded objects may differ from the original.",
+  "a50be788ea7f39dd": "This sheet has values beyond the previewed columns.",
   "4e847c438e6e8535": "This sheet is empty.",
   "1b663256ff527feb": "Could not render this Office document.",
   "5cf1904d8d2547e8": "Could not load the Office viewer.",
@@ -11854,6 +11884,14 @@
   "46cff07dcff340b3": "This archive has no readable entries.",
   "2880df3937daae2b": "This archive entry is unavailable.",
   "a94654682a3c939c": "Entry previews are limited to 10 MB.",
+  "ce02217e83bceb77": "This disk image is damaged.",
+  "e18015e452847023": "Previews support disk images with an HFS+ volume.",
+  "9e9790c111ff47b6": "This disk image uses APFS, which cannot be previewed yet.",
+  "77d412cf9a4857cc": "This disk image is encrypted.",
+  "08ec49219b8af68b": "Listing this disk image needs more than 128 MB of data.",
+  "4759a926847895e6": "This disk image contains more than 100,000 entries.",
+  "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
+  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed.",
   "64c08ade8fee2cbe": "This table is unavailable.",
   "c721b2d1d3a71b6e": "Database previews are limited to 100 tables.",
   "1dee3d6aebe912dd": "Text previews support files up to 256 MB.",
@@ -16812,7 +16850,6 @@
   "7339df7129c80290": "Onicode will restart and start running a server on this computer again.",
   "6cf55bab5d92fa90": "Restart and turn on",
   "cf6dd5eb5d624b4b": "Microphones, preferred first",
-  "fa38abe377bfcea4": "Saved microphone",
   "77ed3a8ee4c895f3": ["Move ", ["name"], " up"],
   "efea9381e4240de0": ["Move ", ["name"], " down"],
   "83cae9e2273bb008": ["Forget ", ["name"]],
@@ -17362,6 +17399,7 @@
   "41cf6b3c3cfad11a": ["Could not cancel the ", ["provider"], " update"],
   "424cd65e895f9c3b": "The provider update could not be stopped.",
   "bf8dc75bfb03ff52": "Could not update provider instance",
+  "9ee400bac0aad170": "This environment does not support this setting. Update Onicode on it.",
   "169deb753849aaea": ["Remove the ", ["provider"], " provider instance?"],
   "c7cbf68c5346e288": "Could not delete provider instance",
   "e2b388715f77b641": "Provider deleted, but managed files remain",
@@ -17451,6 +17489,8 @@
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "m"],
   "23fe7d8dce85d3f8": [["value"], "h"],
+  "2c50aed59a4f08c7": [["value"], "m"],
+  "7fd6e543b3d475d1": [["value"], "h"],
   "f0d5a188e60dd51a": "Sampling on demand",
   "b0e5817c14c6f615": ["Sampling every ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -18009,6 +18049,7 @@
   "75824e151ce4baeb": "Prompt font",
   "116978c1acb7c03c": "Code font",
   "4cd47a014ad813a1": "Terminal font",
+  "00a02d9f361fedee": "Font smoothing",
   "0379c50b189c248a": "Browser viewport",
   "16e9aabb21d65288": "Browser zoom",
   "f8117eec5bb99dd1": "Browser appearance",
@@ -18046,6 +18087,7 @@
   "93a0de7f3ff8287b": "Check for Updates",
   "68898ceffcc969e0": "Update available.",
   "074d225fd9ccdd66": "Current version of the application.",
+  "36c7621ada1896ee": "Navigation entries",
   "660d62a2c17be79f": "Theme",
   "0acdabe0cc54abe7": "Follow system",
   "a0e2f0f6d62630a3": "Theme mix",
@@ -18065,6 +18107,7 @@
   "d5110e041bd41b25": "Snooze options",
   "ce4c1599719b5fd0": "Word wrap",
   "50ae4184e50fc9f0": "Composer context",
+  "5b0e2687bc15a535": "Sidebar thread rows",
   "7ab7e47220db2448": "Default diff file state",
   "705185649eb930eb": "Diff whitespace changes",
   "462923364881e9ec": "Open pull requests and changes panels proactively",
@@ -18426,6 +18469,9 @@
   "9576ed9e37ba8a78": "Clear settings search",
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
+  "6dc60d2bf74253b3": "Show all navigation entries",
+  "16e1ad980b8f2122": ["Show ", ["entry"], " in navigation"],
+  "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
   "f9f538bd9cc68303": "Choose what sidebar thread cards show, and where.",
   "333f3ccf5decfe2b": "Reset sidebar thread rows to default",
   "5493cf82a84deb83": ["Removed ", ["item"], "."],
@@ -19617,7 +19663,6 @@
   "5d3d77350b09e739": "Terminal font size",
   "c5523964c6410c74": "Use thinner grayscale text smoothing instead of the macOS default.",
   "72459557623bb3a4": "Reset font smoothing to default",
-  "00a02d9f361fedee": "Font smoothing",
   "59fc7da969abeb76": "Wrap long lines in code blocks, diffs, and file previews by default.",
   "2f235e2cee4e0fa0": "Reset word wrapping to default",
   "dd67785d7253cec3": "Wrap code, diffs, and file previews by default",
@@ -19689,6 +19734,12 @@
   "d3b8e536205dde84": "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
   "cb68cc443bde7c35": "Use a separate cleanup model",
   "75449ad90d0c0de2": "Could not load transcription models",
+  "64b7380f4187297c": "The speech engine is busy.",
+  "0f9626425493a0bf": "No speech model is loaded.",
+  "2dcf064bdd98aea1": "Model memory status is unavailable.",
+  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
+  "dc6f407ba5e69d41": "Model memory",
+  "eeb001ea5e6cefc8": "Could not unload the model",
   "ab732b0fa2fbcd09": "Streaming transcription",
   "ee06631d954671d1": "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
   "8fa4062d32019264": "This model doesn’t support native streaming.",
@@ -19700,13 +19751,6 @@
   "5c46bffea2df776d": "Selected GPU",
   "41672160686ac197": "Unload model",
   "df473787d3255703": "Release the model’s memory on the environment after it sits idle.",
-  "64b7380f4187297c": "The speech engine is busy.",
-  "0f9626425493a0bf": "No speech model is loaded.",
-  "2dcf064bdd98aea1": "Model memory status is unavailable.",
-  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
-  "dc6f407ba5e69d41": "Model memory",
-  "eeb001ea5e6cefc8": "Could not unload the model",
-  "adbdddea9a7ee3ec": "Unload now",
   "8b1eae2b2d097c84": "Could not change when the model unloads",
   "4c322a734555389a": "Smallest",
   "7093490e3e3d7f13": "Most accurate",
@@ -19789,6 +19833,7 @@
   "f4c5cba0cd5dbb68": "Use model",
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Connect an environment first.",
+  "adbdddea9a7ee3ec": "Unload now",
   "a4f43ec3d6dbdef6": "Auto",
   "dc4980666a27677e": "All languages",
   "111dbc8f88feacff": "No languages match.",
@@ -19918,7 +19963,6 @@
   "12036a935185b94f": "Connect an environment to save this setting.",
   "a13bf104e9658b64": "Connect the selected checkouts, or update their environments, to reset this override.",
   "ccbf9b85953438d9": "Connect the environments to reset these overrides.",
-  "9ee400bac0aad170": "This environment does not support this setting. Update Onicode on it.",
   "bb07d11abf370eed": "Background policy details",
   "0a8e9faa011e7f80": ["Reset ", ["title"], " to default"],
   "c0b6755ebd063022": "Reset override to default",
@@ -19983,7 +20027,6 @@
   "a85e5014889a9732": "wide full width column layout messages composer monitor",
   "43641551d79f7e37": "wide full width inline page render chart dashboard artifact centered",
   "817c75fd131771b6": "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
-  "5b0e2687bc15a535": "Sidebar thread rows",
   "b5c67211f1634ede": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
@@ -19996,6 +20039,7 @@
   "a21b972592cbd8b3": "typography text grayscale anti aliasing macos thin",
   "11d55d2e33a6a8b3": "long lines code blocks diffs file previews",
   "c545435b9a68df44": "combine matching repositories environments sidebar",
+  "39194bef4bf64ce3": "hide show sidebar tabs pull requests issues usage",
   "097214df6550b5b2": "sort projects sidebar manual created recent",
   "f472c6cd157d4d7a": "Import threads",
   "bd64510c668c620f": "claude code codex pi history conversations sessions transcripts projects terminal cli",
@@ -20157,14 +20201,6 @@
   "f1d6eafab620f7a8": "new 1password vault op cli account",
   "3ef2f40a87c9dfca": "Archived threads",
   "bdf0ae3b21ae39bf": "restore reopen deleted history projects",
-  "671bbeb40c37e051": "Add dynamic workflows to mobile",
-  "2e109cbe2e177777": "Quick question about the sidebar",
-  "a8c4fb20a2f35c12": "Fix the flaky deploy check",
-  "d55514f06c3526dd": "Rename the settings sections",
-  "5a71c832489d5820": "Speed up the build cache",
-  "b069ded57ef01684": "Review the onboarding copy",
-  "01f591cca48d38b4": "Upgrade the editor to the new API",
-  "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
   "848e3a957d60d93d": "Give the host a label.",
   "86b5603ea9b67297": "Enter the gateway's origin, such as https://gateway.example.ts.net:4700.",
   "95cd621651262be3": "Keep the limits within the ranges shown.",
@@ -20224,8 +20260,6 @@
   "bc03a28db28170a4": "Restart now",
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
-  "b1b6544a2908aef6": "Issues",
-  "883cb1fd1467ce6f": "Usage",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20538,6 +20572,18 @@
         "other": [["count"], " can resume after the restart."]
       }
     ]
+  ],
+  "c8bac68c57d8335f": [
+    "Servers to",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
   ],
   "3d9a2f6b9c114039": "Providers",
   "f4baf8deafbb227d": "Skipped",
@@ -21114,7 +21160,182 @@
   "8e97cf734b4463e7": "Create",
   "2ec0d5108fd6cebe": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
   "5601350626e8cfe9": "Does not load",
+  "4ac409f8bf70ce6e": "Other",
+  "7d6347e616f3d1dd": "Could not load workflow runs",
+  "e9afc8b777d5ad22": "This run is not here",
+  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
+  "c39d3d15fe08b066": "This run no longer lists it.",
+  "fe37795066feca8e": "No workflow runs yet",
+  "7f9ba1635ae9dda1": "Workflow runs",
+  "7782481f5c90d8ae": "Questions waiting on you",
+  "929542200fbf35bf": "Filter",
+  "6ab17ee6d574224b": "Filter runs",
+  "d3f471b112c784d1": "Filter questions",
+  "7a14fd27fb7d2023": "Workflow",
+  "1f234f546c8cb9d5": "All workflows",
+  "1678039af0cea7ea": "Kind of question",
+  "543a3951db444a35": "All kinds",
+  "a38e1ea592180dcf": "Order",
+  "ac0aa5d12ede894b": "Loading workflow runs",
+  "cbffef669b8d6c8f": "Has not run yet.",
+  "3c5913885f50099a": "No run matches the filter.",
+  "faddd2cd3785f761": "Nothing waits on you.",
+  "42db5ac20ca78625": "No question matches the filter.",
+  "9df234c85ea4dd13": "Runs",
+  "cf89c8609f7d9be1": "Questions",
+  "ddb4eff81475fcdd": "Closed elsewhere",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run"],
+        "other": [["count"], " runs"]
+      }
+    ]
+  ],
+  "6e273cbecdaed47a": [["count"], " waiting on you"],
+  "eea200a1bede92b3": [["count"], " waiting"],
+  "417e75621733422e": [["count"], " answered"],
+  "63b544ca065ab8d5": "Hide skipped",
+  "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
+  "db71c0643c33a4eb": "The picked run",
+  "1a0156884c000be7": "The picked question",
+  "e9a2106deb26d981": "Back to the list",
+  "60fbd9ca94b40a70": ["Reason for ", ["title"]],
+  "f12c220132c148da": "Reason (r). Goes with whichever answer you pick.",
+  "df319c2f329d9589": "The run",
   "e9fa2a9e07bc739a": "Open on its own page",
+  "43940245d18474c4": "Open on the web",
+  "5b2d286c615193ef": "Linked item",
+  "3b1102df77761fb7": "Nothing here waits on you.",
+  "6abe01667275d0ab": "Queue clear.",
+  "98c3e3f0f7430d74": [["count"], " answered in this session. "],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more waits outside this filter."],
+        "other": [["count"], " more wait outside this filter."]
+      }
+    ]
+  ],
+  "ca238566fb4e2e4a": "Keyboard shortcuts",
+  "cae5c3205c01d062": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "A workflow file has a problem."
+    },
+    " ",
+    "The last version that did keeps running."
+  ],
+  "ed8ce6ebc73dc12d": "Open the file",
+  "145e1f7503ba3b2c": [
+    "This environment has no run with that link.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Back to the runs"
+    }
+  ],
+  "7934a79b6cf5cf3e": "Back to the list",
+  "783e616cb0476c17": [
+    "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Definitions"
+    },
+    ", or ask an agent to.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Read the guide"
+    }
+  ],
+  "4af0894e3bf41cce": "Loading the run…",
+  "5d8d278ff828102d": "All workflows",
+  "3b0f1659172107e4": "All kinds",
+  "33f61ceb98a7f91d": "Oldest first",
+  "fafb84c35e1cd95d": "Newest first",
+  "5609160185fd6322": [
+    "asked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c98009be9a273b31": "Open run",
+  "92b3fd4692be3196": "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
+  "4533c2667c3e567d": [
+    "Answered ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". The run goes on without you."
+  ],
+  "77073122a060f708": [
+    "Sending ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "04d149d37bd64a45": [
+    "Not answered: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Nothing changed; try again."
+  ],
+  "0dba2de5d251a13e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " needs a reason. Write it, then press"
+  ],
+  "6e6338dff630da85": [
+    "Answer ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Press"
+  ],
+  "5dcc608130058a91": "You can read this question but not answer it here.",
+  "5a67b54b4d3b5e88": "Pick with a number, then confirm with Enter, or click a choice.",
+  "2c88228dcf68136f": "Click a choice, or press Esc and pick with a number.",
+  "a0853e7a9b995cd3": "Back to decision",
+  "1513a15edb785f58": "Back to run",
+  "a9daa49a2cea608e": "Back to question",
+  "b46c8cabe10d10dc": "What the run did",
+  "6bc7d41e095831d3": "Show all",
+  "fab2b840662befd1": "back to the decision",
+  "10adc9b6e0f77f91": "back to the run",
+  "63b70a451c08e1aa": "back to the list",
+  "0bfd940ca0057c26": "scroll",
+  "4150fabf1c2ab1e0": "its controls",
+  "80c048a9aa342fd6": "move",
+  "ad54b42fb39e5444": "move between controls",
+  "88e1a60a5763ae49": "press",
+  "6ae2c21c8ce9a9be": "pick a choice",
+  "ed21071d64e5b294": "confirm",
+  "de36e8073b449873": "cancel",
+  "de83551dc1d3e27f": "open linked item",
+  "0f2d3267c005ee86": "reason",
+  "e5f0a740f34abf81": "open run",
+  "b64bad46b0393fcc": "read the run",
+  "8779da9f65deb1b4": "filter",
   "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
@@ -21186,7 +21407,6 @@
   "00bca85ab38e38e2": "Why it paused",
   "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
   "cd3a5d96dda4cc72": "Could not answer the question",
-  "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
   "004c41aff9c97873": "Runs",
   "2996e0b92cb5a68f": [
@@ -21283,7 +21503,6 @@
       "v": "v"
     }
   ],
-  "c98009be9a273b31": "Open run",
   "1c8fbdd3d75ac3ae": [
     "Thread on ",
     {
@@ -21294,6 +21513,7 @@
   "3d9761e81798fcd8": "Resume",
   "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
   "bc1e0a2a0f1e9552": "Needs you",
+  "baafd874834e2074": "Go to decision",
   "5ff658b6115e1070": [
     "asked",
     " ",
@@ -21313,55 +21533,22 @@
     },
     " needs a reason."
   ],
-  "7f9ba1635ae9dda1": "Workflow runs",
-  "faddd2cd3785f761": "Nothing waits on you.",
-  "4ac409f8bf70ce6e": "Other",
-  "7d6347e616f3d1dd": "Could not load workflow runs",
-  "fe37795066feca8e": "No workflow runs yet",
-  "7a14fd27fb7d2023": "Workflow",
-  "543a3951db444a35": "All kinds",
-  "cbffef669b8d6c8f": "Has not run yet.",
-  "63b544ca065ab8d5": "Hide skipped",
-  "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
-  "cae5c3205c01d062": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": "A workflow file has a problem."
-    },
-    " ",
-    "The last version that did keeps running."
-  ],
-  "ed8ce6ebc73dc12d": "Open the file",
-  "2400254d362de84d": "Loading workflow runs…",
-  "783e616cb0476c17": [
-    "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Definitions"
-    },
-    ", or ask an agent to.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Read the guide"
-    }
-  ],
-  "5d8d278ff828102d": "All workflows",
-  "3b0f1659172107e4": "All kinds",
+  "5b89593fcd070edf": "may be stalled",
   "16f1a3f1b6ae2035": "This thread is no longer there.",
   "4963c6955bddfb92": "Loading the thread…",
   "11dd359b78813cb2": "Workflows breadcrumb",
   "4d45463d3283286e": "Environment",
+  "1cc2901cea59419c": "How to show workflows",
+  "5a91caa9e89d9378": "Definitions",
   "97c2f81dfd3f97c7": "Workflows are off",
   "6b3d4937bd201f1a": "No environment connected",
   "1f4cbbe2dbf718ea": "Connect an environment to see its workflow runs.",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definitions",
+  "bf25ea7a59cfa33d": "Needs you",
+  "ff20ebd6cbe36638": "All runs",
   "f0a212aadfe1257b": "Loading the editor…",
+  "2400254d362de84d": "Loading workflow runs…",
   "20f194e003885e95": [
     "Turn them on for this server in",
     " ",
@@ -21390,6 +21577,7 @@
   "0e8e6c1fcc13f183": "This slide could not be drawn.",
   "b8699141a765d996": "Hidden slide",
   "cc8f5047ecbc7757": "This workbook has no visible sheets.",
+  "e89641b1ab544173": "This sheet could not be opened.",
   "8884cc0b9558c120": [
     [
       "count",
@@ -21400,7 +21588,6 @@
       }
     ]
   ],
-  "e89641b1ab544173": "This sheet could not be opened.",
   "b59e148b58063f63": "These cells could not be drawn. Try scrolling to another area.",
   "47c6aaf52712cbf0": "These cells could not be drawn.",
   "b112a3f59a236dd5": "Resizing preview…",
@@ -21533,187 +21720,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "1d45e88138b4a837": "Update ready to download",
-  "f44a122983fb1952": "Update ready to install",
-  "c8bac68c57d8335f": [
-    "Servers to",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "06a8cac168bb5f7d": [
-    "No active threads on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Threads on other environments can't be linked here."
-  ],
-  "250b26e22ab65d29": [
-    "No matching active threads on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Threads on other environments can't be linked here."
-  ],
-  "a50be788ea7f39dd": "This sheet has values beyond the previewed columns.",
-  "2c50aed59a4f08c7": [["value"], "m"],
-  "7fd6e543b3d475d1": [["value"], "h"],
-  "ce02217e83bceb77": "This disk image is damaged.",
-  "e18015e452847023": "Previews support disk images with an HFS+ volume.",
-  "9e9790c111ff47b6": "This disk image uses APFS, which cannot be previewed yet.",
-  "77d412cf9a4857cc": "This disk image is encrypted.",
-  "08ec49219b8af68b": "Listing this disk image needs more than 128 MB of data.",
-  "4759a926847895e6": "This disk image contains more than 100,000 entries.",
-  "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
-  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed.",
-  "7782481f5c90d8ae": "Questions waiting on you",
-  "929542200fbf35bf": "Filter",
-  "6ab17ee6d574224b": "Filter runs",
-  "d3f471b112c784d1": "Filter questions",
-  "1f234f546c8cb9d5": "All workflows",
-  "1678039af0cea7ea": "Kind of question",
-  "a38e1ea592180dcf": "Order",
-  "ac0aa5d12ede894b": "Loading workflow runs",
-  "3c5913885f50099a": "No run matches the filter.",
-  "42db5ac20ca78625": "No question matches the filter.",
-  "9df234c85ea4dd13": "Runs",
-  "cf89c8609f7d9be1": "Questions",
-  "ddb4eff81475fcdd": "Closed elsewhere",
-  "6e273cbecdaed47a": [["count"], " waiting on you"],
-  "eea200a1bede92b3": [["count"], " waiting"],
-  "417e75621733422e": [["count"], " answered"],
-  "db71c0643c33a4eb": "The picked run",
-  "1a0156884c000be7": "The picked question",
-  "e9a2106deb26d981": "Back to the list",
-  "f12c220132c148da": "Reason (r). Goes with whichever answer you pick.",
-  "df319c2f329d9589": "The run",
-  "43940245d18474c4": "Open on the web",
-  "5b2d286c615193ef": "Linked item",
-  "3b1102df77761fb7": "Nothing here waits on you.",
-  "6abe01667275d0ab": "Queue clear.",
-  "98c3e3f0f7430d74": [["count"], " answered in this session. "],
-  "ca238566fb4e2e4a": "Keyboard shortcuts",
-  "4af0894e3bf41cce": "Loading the run…",
-  "33f61ceb98a7f91d": "Oldest first",
-  "fafb84c35e1cd95d": "Newest first",
-  "7934a79b6cf5cf3e": "Back to the list",
-  "5609160185fd6322": [
-    "asked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "92b3fd4692be3196": "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
-  "4533c2667c3e567d": [
-    "Answered ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". The run goes on without you."
-  ],
-  "77073122a060f708": [
-    "Sending ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "…"
-  ],
-  "04d149d37bd64a45": [
-    "Not answered: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Nothing changed; try again."
-  ],
-  "0dba2de5d251a13e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " needs a reason. Write it, then press"
-  ],
-  "6e6338dff630da85": [
-    "Answer ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "? Press"
-  ],
-  "5dcc608130058a91": "You can read this question but not answer it here.",
-  "5a67b54b4d3b5e88": "Pick with a number, then confirm with Enter, or click a choice.",
-  "2c88228dcf68136f": "Click a choice, or press Esc and pick with a number.",
-  "a0853e7a9b995cd3": "Back to decision",
-  "1513a15edb785f58": "Back to run",
-  "a9daa49a2cea608e": "Back to question",
-  "b46c8cabe10d10dc": "What the run did",
-  "6bc7d41e095831d3": "Show all",
-  "fab2b840662befd1": "back to the decision",
-  "10adc9b6e0f77f91": "back to the run",
-  "63b70a451c08e1aa": "back to the list",
-  "0bfd940ca0057c26": "scroll",
-  "4150fabf1c2ab1e0": "its controls",
-  "80c048a9aa342fd6": "move",
-  "ad54b42fb39e5444": "move between controls",
-  "88e1a60a5763ae49": "press",
-  "6ae2c21c8ce9a9be": "pick a choice",
-  "ed21071d64e5b294": "confirm",
-  "de36e8073b449873": "cancel",
-  "de83551dc1d3e27f": "open linked item",
-  "0f2d3267c005ee86": "reason",
-  "e5f0a740f34abf81": "open run",
-  "b64bad46b0393fcc": "read the run",
-  "8779da9f65deb1b4": "filter",
-  "baafd874834e2074": "Go to decision",
-  "5b89593fcd070edf": "may be stalled",
-  "1cc2901cea59419c": "How to show workflows",
-  "5a91caa9e89d9378": "Definitions",
-  "bf25ea7a59cfa33d": "Needs you",
-  "ff20ebd6cbe36638": "All runs",
-  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
-  "c39d3d15fe08b066": "This run no longer lists it.",
-  "e9afc8b777d5ad22": "This run is not here",
-  "145e1f7503ba3b2c": [
-    "This environment has no run with that link.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Back to the runs"
-    }
-  ],
-  "53df0600313b6fc3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " run"],
-        "other": [["count"], " runs"]
-      }
-    ]
-  ],
-  "032890dd9de2a6a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " more waits outside this filter."],
-        "other": [["count"], " more wait outside this filter."]
-      }
-    ]
-  ]
+  "f105ebba00bd4f07": "Could not start a review guide"
 }
