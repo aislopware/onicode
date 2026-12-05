@@ -6838,3 +6838,4 @@ a36b40bdb0	take	Rewrite prefix to oni-acp-can-resume- in AcpAdapterV2.test.ts; c
 0398b7119d	take	Keep Sidebar.tsx, SidebarThreadRow.tsx, and Sidebar.drag.browser.test.tsx untouched (Onicode already wires ~/lib/highlightedRow noteHoveredRow/revealHighlightedRow); port regression test in Sidebar.search.browser.test.tsx without primaryAuth
 4aafcdd220	take	Preserve Effect.flatMap(settle) in ProjectEnrichmentService.ts and clearIdleCaches in PortScanner.ts while applying withoutParentSpan
 3cbde02047	take	fix(client-runtime): highlight Node eval scripts after DNS, ICU, test-runner and V8 value options (#49111)
+3fec143d29	take	fix(web): Copy as PNG keeps wrapped RTL and mixed-direction words inside cells (#49112)
