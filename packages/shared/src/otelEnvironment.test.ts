@@ -294,12 +294,12 @@ describe("OtelEnvironment", () => {
         expected: undefined,
       },
       {
-        name: "an unset signal takes the first non-blank fallback",
+        name: "an unset signal takes the first non-blank fallback, without the ONICODE_OTLP_HEADERS",
         otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
         oniUrl: undefined,
         expected: {
           url: "http://settings:4318/v1/logs",
-          export: oniExport,
+          export: { ...oniExport, headers: undefined },
           source: "settings" as const,
         },
       },
@@ -321,7 +321,7 @@ describe("OtelEnvironment", () => {
         bootstrapUrl: " http://settings:4318/v1/logs ",
         expected: {
           url: "http://settings:4318/v1/logs",
-          export: oniExport,
+          export: { ...oniExport, headers: undefined },
           source: "settings" as const,
         },
       },

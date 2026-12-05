@@ -6961,3 +6961,4 @@ ca8fd208f1	take	Omitted absent apps/mobile-nitro/src/features/settings/Scheduled
 deec193ddb	take	Clean port of OpenCode 1.x acceptForSession -> once reply mapping.
 2ba59aa6b6	take	Clean port of ACP v1 schema-v1.35.0 bindings with surgical decoded.type === session narrowing in AntigravityProtocol.ts.
 89822a0bfb	take	Preserved Onicode MCP app branding (oni-mcp-app-document, onicode payload key, __oniMcpAppReceive, oni-mcp-app-document-check, ~/icons, onicode/* lint rules) and html-render renderIntent in AssetAccess/http.
+c58ce1b30f	take	Remapped apps/server/src/cloud/pinnedRuntime.{ts,test.ts} to apps/server/src/service/pinnedRuntime.{ts,test.ts}, omitted absent infra/relay HookForwarder and docs/user/telemetry.md (added ONICODE_OTLP_* note to docs/operations/04_observability.md), kept ONICODE_OTLP_HEADERS and both HttpObservability tests.
