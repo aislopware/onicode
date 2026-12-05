@@ -47,10 +47,14 @@ export const OniErrorReason = Schema.Literals([
   "binary_file",
   // not_found
   "spill_purged",
+  "device_not_open",
+  "window_not_found",
+  "app_not_running",
   // conflict
   "retry_in_flight",
   "edit_mismatch",
   "state_changed",
+  "app_not_launched",
   // unavailable
   "exec_deadline",
   "stopped",
@@ -61,6 +65,10 @@ export const OniErrorReason = Schema.Literals([
   "cpu_limit",
   "memory_limit",
   "deadlock",
+  "device_unreachable",
+  "driver_restarted",
+  "driver_tool_missing",
+  "screen_locked",
   // result_too_large
   "spilled",
   "image_too_large",
