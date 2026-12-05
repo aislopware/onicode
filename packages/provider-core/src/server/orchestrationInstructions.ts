@@ -88,6 +88,8 @@ export interface OniAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasOniMcp: boolean;
   readonly hasDeviceTools: boolean;
+  /** A code-mode session drives the browser through `run_code`, so the browser tool text is left out. */
+  readonly hasCodeMode?: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -103,6 +105,7 @@ export function oniAcpPromptWithInstructions(input: {
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasOniMcp === input.state.hasOniMcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    (input.previousState.hasCodeMode === true) === (input.state.hasCodeMode === true) &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
@@ -113,7 +116,9 @@ export function oniAcpPromptWithInstructions(input: {
       : ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasOniMcp
       ? [
-          ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+          ...(input.state.hasCodeMode === true
+            ? []
+            : [ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()]),
           ...(input.state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(input.state.toolExposure === "deferred-proxy"

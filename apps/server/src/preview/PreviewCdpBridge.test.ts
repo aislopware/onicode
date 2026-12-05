@@ -164,13 +164,18 @@ it.live("serves a thread's panel tabs as a debug endpoint only its driver can re
       });
       expect(yield* page.call(3, "Browser.close")).toMatchObject({
         id: 3,
-        error: { message: "Browser.close is not available in the Browser panel." },
+        error: {
+          code: -32000,
+          message: "Browser.close is not available in the Browser panel.",
+          data: { code: "PANEL_RESTRICTED" },
+        },
       });
       expect(yield* page.call(4, "Page.navigate", { url: "file:///etc/passwd" })).toMatchObject({
         id: 4,
         error: {
           message:
             "The Browser panel opens http and https pages only. To open a local file, serve its folder over http, as with `python3 -m http.server`, and open that address.",
+          data: { code: "PANEL_RESTRICTED" },
         },
       });
       expect(yield* page.call(5, "Target.getTargets")).toMatchObject({
@@ -206,7 +211,11 @@ it.live("serves a thread's panel tabs as a debug endpoint only its driver can re
       humanControls = true;
       expect(yield* page.call(6, "Input.dispatchKeyEvent", { type: "keyDown" })).toEqual({
         id: 6,
-        error: { code: -32000, message: "A human controls this tab." },
+        error: {
+          code: -32000,
+          message: "A human controls this tab.",
+          data: { code: "PANEL_CONTROL", controlReason: "humanControl" },
+        },
       });
 
       // A new provider session is another agent: the old path stops answering.

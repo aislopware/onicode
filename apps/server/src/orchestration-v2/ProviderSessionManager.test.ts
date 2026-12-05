@@ -3774,6 +3774,149 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 puts browser use in a code-mode credential and swaps it in place elsewhere",
+  () =>
+    Effect.gen(function* () {
+      // An agent-owned Chrome by default, so turning browser use off leaves preview-driver as is.
+      const run = (codeMode: boolean, target: AgentBrowserUseTarget = "isolated") =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-provider-session-manager-code-mode-browser");
+          const settingsLayer = ServerSettings.layerTest({
+            codeMode,
+            enableAgentBrowserAccess: true,
+            enableAgentBrowserUse: true,
+            agentBrowserUseTarget: target,
+          }).pipe(Layer.orDie);
+          return yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+              ],
+            });
+            const open = Effect.gen(function* () {
+              const providerSessionId = yield* idAllocator.allocate.providerSession({
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+              });
+              yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+              const config = (yield* mcpSessions.read(threadId))!;
+              const scope = yield* registry.resolve(
+                config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              );
+              return {
+                credential: config.providerSessionId,
+                browserUse: scope?.capabilities.has("browser-use") === true,
+                previewDriver: scope?.capabilities.has("preview-driver") === true,
+                driver: config.browserMcpServer?.args[1],
+                suppressed: config.suppressedStdioServerNames,
+                target: config.browserUse?.target,
+              };
+            });
+            const on = yield* open;
+            yield* settings.updateSettings({ enableAgentBrowserUse: false });
+            const off = yield* open;
+            yield* settings.updateSettings({ enableAgentBrowserUse: true });
+            const back = yield* open;
+            return { on, off, back };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: { ...CodexCapabilities.tools, supportsCodeMode: true },
+                  },
+                  browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
+                    ready: Effect.succeed(true),
+                    mcpServer: ({ target }) =>
+                      Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
+                  }),
+                  serverSettingsLayer: settingsLayer,
+                }),
+                settingsLayer,
+              ),
+            ),
+            Effect.orDie,
+          );
+        });
+
+      const code = yield* run(true);
+      const { credential: _on, ...onFields } = code.on;
+      assert.deepEqual(onFields, {
+        browserUse: true,
+        previewDriver: false,
+        driver: undefined,
+        suppressed: ["browser"],
+        target: "isolated",
+      });
+      // Off re-issues, so run_code's browser ops leave with the credential; on brings them back.
+      const { credential: offCredential, ...offFields } = code.off;
+      assert.notEqual(offCredential, code.on.credential);
+      assert.deepEqual(offFields, {
+        browserUse: false,
+        previewDriver: false,
+        driver: undefined,
+        suppressed: undefined,
+        target: undefined,
+      });
+      assert.notEqual(code.back.credential, offCredential);
+      assert.isTrue(code.back.browserUse);
+      // On the panel target the page tools stay withheld: the panel is still driven.
+      const { credential: _panel, ...panelFields } = (yield* run(true, "panel")).on;
+      assert.deepEqual(panelFields, {
+        browserUse: true,
+        previewDriver: true,
+        driver: undefined,
+        suppressed: ["browser"],
+        target: "panel",
+      });
+
+      const plain = yield* run(false);
+      assert.deepEqual(
+        [plain.on, plain.off, plain.back].map(({ credential, ...fields }) => ({
+          same: credential === plain.on.credential,
+          ...fields,
+        })),
+        [
+          {
+            same: true,
+            browserUse: false,
+            previewDriver: false,
+            driver: "isolated",
+            suppressed: undefined,
+            target: undefined,
+          },
+          {
+            same: true,
+            browserUse: false,
+            previewDriver: false,
+            driver: undefined,
+            suppressed: undefined,
+            target: undefined,
+          },
+          {
+            same: true,
+            browserUse: false,
+            previewDriver: false,
+            driver: "isolated",
+            suppressed: undefined,
+            target: undefined,
+          },
+        ],
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 withholds the preview capability when agent browser access is off",
   () =>
     Effect.gen(function* () {

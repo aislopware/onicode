@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -112,6 +113,16 @@ describe("Onicode device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+    // Code mode drives the browser through run_code: the direct browser tool text is left out.
+    const browserText = ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
+    assert.include(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), browserText);
+    const codeMode = oniAcpPromptWithInstructions({
+      prompt: "Open the page.",
+      state: { ...state, hasCodeMode: true },
+      previousState: state,
+    });
+    assert.notInclude(codeMode, browserText);
+    assert.include(codeMode, ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
   });
 
   it("send ACP commands verbatim but instruct a prompt that opens with a path", () => {

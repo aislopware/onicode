@@ -50,6 +50,38 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("keeps a user server named like one code mode leaves out masked", () => {
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: false,
+        suppressedStdioServerNames: ["browser"],
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("browser"),
+              transport: { type: "stdio", command: "user-browser", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { command: "/usr/bin/onicode", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    for (const list of [context.servers, context.acpServers, context.httpServers]) {
+      expect(list.map((server) => server.name)).not.toContain("browser");
+    }
+  });
 });
 
 describe("acpMcpContext delivery", () => {

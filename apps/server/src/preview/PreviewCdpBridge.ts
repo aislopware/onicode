@@ -1,6 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - the loopback listener and its path secrets come from Node.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { type PreviewAutomationStatus, PreviewTabId, type ThreadId } from "@onicode/contracts";
+import {
+  PreviewAutomationControlReason,
+  type PreviewAutomationStatus,
+  PreviewTabId,
+  type ThreadId,
+} from "@onicode/contracts";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -30,6 +35,9 @@ import {
   routePageCommand,
 } from "./previewCdpPolicy.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import { BrowserControlInterrupted } from "./SessionControl.ts";
+
+const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 export interface PreviewCdpEndpoint {
   readonly host: string;
@@ -69,9 +77,22 @@ export interface PreviewCdpBackend {
   readonly broker: PreviewAutomationBroker.PreviewAutomationBroker["Service"];
 }
 
+/** Copied into the CDP error's `data`; `obu data` forwards it as its own error code. */
+const CommandRefusedData = Schema.Union([
+  Schema.Struct({ code: Schema.Literal("PANEL_RESTRICTED") }),
+  Schema.Struct({
+    code: Schema.Literal("PANEL_CONTROL"),
+    controlReason: PreviewAutomationControlReason,
+  }),
+]);
+
 class CommandRefused extends Schema.TaggedError<CommandRefused>()("PreviewCdpCommandRefused", {
   message: Schema.String,
+  data: Schema.optionalKey(CommandRefusedData),
 }) {}
+
+const restricted = (message: string) =>
+  new CommandRefused({ message, data: { code: "PANEL_RESTRICTED" } });
 
 const CdpCommand = Schema.Struct({
   id: Schema.Number,
@@ -150,7 +171,7 @@ const make = Effect.gen(function* () {
       ? undefined
       : yield* Effect.try({
           try: () => normalizePreviewUrl(requested),
-          catch: () => new CommandRefused({ message: PANEL_URL_REQUIRED }),
+          catch: () => restricted(PANEL_URL_REQUIRED),
         });
     const { broker } = yield* backend;
     const status = yield* broker
@@ -224,29 +245,29 @@ const make = Effect.gen(function* () {
     command: CdpCommand,
   ): Effect.Effect<unknown, CommandRefused> => {
     if (command.sessionId !== undefined) {
-      return Effect.fail(
-        new CommandRefused({ message: "Child sessions are not available in the Browser panel." }),
-      );
+      return Effect.fail(restricted("Child sessions are not available in the Browser panel."));
     }
     switch (routePageCommand(command.method)) {
       case "acknowledge":
         return Effect.succeed({});
       case "refuse":
-        return Effect.fail(
-          new CommandRefused({
-            message: `${command.method} is not available in the Browser panel.`,
-          }),
-        );
+        return Effect.fail(restricted(`${command.method} is not available in the Browser panel.`));
       case "target":
         return runTargetCommand(session, command, targetId);
       case "forward": {
         const url = stringField(command.params, "url");
         if (command.method === "Page.navigate" && !(typeof url === "string" && isPanelUrl(url))) {
-          return Effect.fail(new CommandRefused({ message: PANEL_URL_REQUIRED }));
+          return Effect.fail(restricted(PANEL_URL_REQUIRED));
         }
         return Effect.tryPromise({
           try: () => driver.send(command.method, pageCommandParams(command.method, command.params)),
-          catch: (cause) => new CommandRefused({ message: cdpErrorMessage(cause) }),
+          catch: (cause) =>
+            isBrowserControlInterrupted(cause)
+              ? new CommandRefused({
+                  message: cause.message,
+                  data: { code: "PANEL_CONTROL", controlReason: cause.reason },
+                })
+              : new CommandRefused({ message: cdpErrorMessage(cause) }),
         });
       }
     }
@@ -267,11 +288,7 @@ const make = Effect.gen(function* () {
     }
     return routePageCommand(command.method) === "target"
       ? runTargetCommand(session, command, undefined)
-      : Effect.fail(
-          new CommandRefused({
-            message: `${command.method} is not available in the Browser panel.`,
-          }),
-        );
+      : Effect.fail(restricted(`${command.method} is not available in the Browser panel.`));
   };
 
   // The driver pipelines commands and one may wait on the page, so each runs in its own fiber.
@@ -288,16 +305,17 @@ const make = Effect.gen(function* () {
       run(command).pipe(
         Effect.matchCause({
           onSuccess: (result) => ({ id: command.id, result: result ?? {} }),
-          onFailure: (cause) => ({
-            id: command.id,
-            error: {
-              code: -32000,
-              message: Option.match(Cause.findErrorOption(cause), {
-                onNone: () => "The Browser panel could not run this command.",
-                onSome: (error) => error.message,
-              }),
-            },
-          }),
+          onFailure: (cause) => {
+            const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+            return {
+              id: command.id,
+              error: {
+                code: -32000,
+                message: error?.message ?? "The Browser panel could not run this command.",
+                ...(error?.data === undefined ? {} : { data: error.data }),
+              },
+            };
+          },
         }),
         Effect.flatMap((reply) => Queue.offer(outbound, JSON.stringify(reply))),
         Effect.asVoid,

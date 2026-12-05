@@ -911,7 +911,9 @@ export const layerWithOptions = (
                 const browserMcpServerFor = (
                   scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope,
                 ) =>
-                  browserUse !== undefined && Option.isSome(browserUseService)
+                  browserUse !== undefined &&
+                  !scope.capabilities.has("browser-use") &&
+                  Option.isSome(browserUseService)
                     ? browserUseService.value
                         .mcpServer({ scope, ...browserUse })
                         .pipe(Effect.map(Option.getOrUndefined))
@@ -942,6 +944,14 @@ export const layerWithOptions = (
                 // A failed read takes code-mode from the credential it replaces (below), so a flaky
                 // read never drops it from a thread that had it.
                 let carriedCodeMode = false;
+                // Code mode drives the browser through `browser.*`, so the direct `browser` server
+                // stays out and a user's server by that name stays masked.
+                const codeModeBrowserSession = (
+                  granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
+                ) =>
+                  granted.has("browser-use") && browserUse !== undefined
+                    ? { suppressedStdioServerNames: ["browser"], browserUse }
+                    : {};
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -975,6 +985,10 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("preview-driver") === drivesPanel &&
+                    // Other threads swap browser use in place; a code-mode credential carries it.
+                    resolved.capabilities.has("browser-use") ===
+                      (Option.getOrElse(codeMode, () => carriedCodeMode) &&
+                        browserUse !== undefined) &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
@@ -993,6 +1007,8 @@ export const layerWithOptions = (
                       const {
                         computerMcpServer: _computer,
                         browserMcpServer: _browser,
+                        suppressedStdioServerNames: _suppressed,
+                        browserUse: _browserUse,
                         ...kept
                       } = existing;
                       const routedTools = yield* routeThroughGateway(
@@ -1005,6 +1021,7 @@ export const layerWithOptions = (
                         ...kept,
                         ...(computerMcpServer ? { computerMcpServer } : {}),
                         ...(browserMcpServer ? { browserMcpServer } : {}),
+                        ...codeModeBrowserSession(resolved.capabilities),
                         ...gatewaySignInRequiredFor(threadId),
                         tools: routedTools,
                       });
@@ -1031,6 +1048,7 @@ export const layerWithOptions = (
                 );
                 if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
                   capabilities.add("code-mode");
+                  if (browserUse !== undefined) capabilities.add("browser-use");
                 }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
@@ -1049,6 +1067,7 @@ export const layerWithOptions = (
                   ...credential.config,
                   ...(computerMcpServer ? { computerMcpServer } : {}),
                   ...(browserMcpServer ? { browserMcpServer } : {}),
+                  ...codeModeBrowserSession(capabilities),
                   ...gatewaySignInRequiredFor(threadId),
                   tools: yield* routeThroughGateway(
                     threadId,
