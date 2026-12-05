@@ -45,6 +45,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { CodeModeCard } from "./codeMode.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -409,6 +410,8 @@ export const OrchestrationV2ToolCapabilities = Schema.Struct({
   supportsDynamicToolCallbacks: Schema.Boolean,
   /** The agent can mark background work it resumes from, so the thread holds as waiting. */
   supportsBackgroundWait: Schema.optional(Schema.Boolean),
+  /** The adapter can serve `run_code`: Claude from its CLI version, Antigravity from its plugin route. */
+  supportsCodeMode: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabilities.Type;
 
@@ -2181,6 +2184,9 @@ export const OrchestrationV2TurnItem = Schema.Union([
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
+    codeMode: Schema.optional(CodeModeCard),
+    pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3157,6 +3163,9 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
+    codeMode: Schema.optional(CodeModeCard),
+    pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,

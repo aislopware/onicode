@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, ExecId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
@@ -376,6 +376,47 @@ describe("McpProviderSessions approval requests", () => {
       yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?", pushHooks });
       yield* sessions.clear(threadId);
       assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+});
+
+describe("McpProviderSessions run_code images and live mode", () => {
+  const threadId = ThreadId.make("thread-run-code");
+  const image = {
+    type: "image" as const,
+    mimeType: "image/png",
+    attachmentId: "thread-run-code-a",
+    name: "a.png",
+    sizeBytes: 10,
+  };
+
+  it.effect("takes recorded images once per key, and clearToolResults drops them", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.recordRunCodeImages(threadId, { toolUseId: "tool-1" }, [image]);
+      yield* sessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-1") }, [image]);
+      assert.deepStrictEqual(yield* sessions.takeRunCodeImages(threadId, { toolUseId: "tool-1" }), [
+        image,
+      ]);
+      assert.deepStrictEqual(
+        yield* sessions.takeRunCodeImages(threadId, { toolUseId: "tool-1" }),
+        [],
+      );
+      yield* sessions.clearToolResults(threadId);
+      assert.deepStrictEqual(
+        yield* sessions.takeRunCodeImages(threadId, { execId: ExecId.make("exec-1") }),
+        [],
+      );
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
+  it.effect("keeps the live session mode until cleared", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.setLiveSessionMode(threadId, "auto");
+      assert.strictEqual(yield* sessions.liveSessionMode(threadId), "auto");
+      yield* sessions.clear(threadId);
+      assert.isUndefined(yield* sessions.liveSessionMode(threadId));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 });
