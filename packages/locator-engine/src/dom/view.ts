@@ -1,5 +1,6 @@
 import type { UiNode } from "../expression.ts";
 import { capNodeText, MAX_NODE_TEXT, type NodeView } from "../match.ts";
+import { queryCss } from "./css.ts";
 import { isElementVisible } from "./vendor/playwright/domUtils.ts";
 import {
   beginAriaCaches,
@@ -33,15 +34,6 @@ type QueryRoot = Document | Element | ShadowRoot;
 
 /** The isolated world's global, with its DOM constructors. */
 export type PageWindow = Window & typeof globalThis;
-
-/** Playwright's `_queryCSS` order: light matches first, then each open shadow root, recursively. */
-const queryDeep = (root: QueryRoot, selector: string, out: Array<Element>) => {
-  for (const element of root.querySelectorAll(selector)) out.push(element);
-  if ("shadowRoot" in root && root.shadowRoot) queryDeep(root.shadowRoot, selector, out);
-  for (const element of root.querySelectorAll("*")) {
-    if (element.shadowRoot) queryDeep(element.shadowRoot, selector, out);
-  }
-};
 
 const elementsUnder = (root: QueryRoot): Array<Element> => {
   const out: Array<Element> = [];
@@ -127,11 +119,7 @@ export const withDomView = <A>(document: Document, f: (view: DomView) => A): A =
     },
     labels: (node) => getElementLabels(textCache, node),
     attribute: (node, name) => node.getAttribute(name),
-    css: (scope, selector) => {
-      const out: Array<Element> = [];
-      queryDeep(scope ?? document, selector, out);
-      return out;
-    },
+    css: (scope, selector) => queryCss(scope ?? document, selector),
     visible: (node) => isElementVisible(node),
     toUiNode: (element, handle) => {
       const role = getAriaRole(element) ?? "";

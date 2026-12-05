@@ -1,7 +1,7 @@
 name: Nightly Quality
 
 # 100% Linux nightly verification for extended behavioral oracles, high-iteration parser fuzzing,
-# and `@tanstack/oracles` mutation gap reporting. Runs after `ci.yml` (`17 19 * * *`) and
+# `@tanstack/oracles` mutation gap reporting, and the obu data actionability scenarios. Runs after `ci.yml` (`17 19 * * *`) and
 # `scenarios.yml` (`15 20 * * *`) without touching any macOS runner or blocking PR merges.
 on:
   schedule:
@@ -99,6 +99,32 @@ jobs:
           tar -xzf anthropic-ai-claude-agent-sdk-linux-x64-*.tgz
           echo "ORACLE_CLAUDE_CLI=$RUNNER_TEMP/claude-cli/package/claude" >> "$GITHUB_ENV"
 
+      # The locator oracle (`locator.playwright.oracle.test.ts`) and the obu data scenarios drive
+      # the pinned Chromium shell, as the server job in ci.yml does.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for browser oracles
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          fi
+
       - name: Run extended behavioral oracles
         env:
           ORACLE_RUNS_MULTIPLIER: ${{ steps.params.outputs.oracle_runs_multiplier }}
@@ -115,6 +141,27 @@ jobs:
         env:
           SEED: ${{ steps.params.outputs.fuzz_seed }}
         run: vp run oracles:gaps --seed "$SEED"
+
+      # spec-ui §5: r5's actionability scenarios on a real `obu data`, outcome classes only.
+      - name: Download the pinned obu
+        id: obu
+        run: |
+          set -euo pipefail
+          manifest=apps/server/src/tools/pinnedTools.json
+          version=$(node -p "require('./$manifest').obu.version")
+          sha256=$(node -p "require('./$manifest').obu.assets['linux-x64'].sha256")
+          bin="$RUNNER_TEMP/obu-$version/obu"
+          mkdir -p "$(dirname "$bin")"
+          curl -fsSL --retry 3 -o "$bin" "https://github.com/aislopware/oni-browser-use/releases/download/v$version/obu-linux-x64"
+          echo "$sha256  $bin" | sha256sum -c -
+          chmod +x "$bin"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+      - name: Run obu data actionability scenarios
+        working-directory: apps/server
+        env:
+          NIGHTLY_OBU_BIN: ${{ steps.obu.outputs.bin }}
+        run: vp test run src/codeMode/ui/obuData.actionability.test.ts
 
   report_nightly:
     name: Report nightly quality failure

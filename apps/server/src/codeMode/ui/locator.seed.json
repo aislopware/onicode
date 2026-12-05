@@ -1,0 +1,61 @@
+[
+  {
+    "name": "empty-has-not-text-filters-nothing",
+    "history": {
+      "dom": [
+        {
+          "tag": "div",
+          "text": null,
+          "role": null,
+          "aria": null,
+          "ariaLabel": null,
+          "title": null,
+          "testId": null,
+          "placeholder": null,
+          "alt": null,
+          "cls": null,
+          "hide": "none",
+          "disabled": true,
+          "on": false,
+          "shadow": false,
+          "children": [
+            {
+              "tag": "div",
+              "text": null,
+              "role": null,
+              "aria": null,
+              "ariaLabel": null,
+              "title": null,
+              "testId": null,
+              "placeholder": null,
+              "alt": "save",
+              "cls": null,
+              "hide": "none",
+              "disabled": false,
+              "on": false,
+              "shadow": false,
+              "children": []
+            }
+          ]
+        }
+      ],
+      "expr": {
+        "first": {
+          "k": "altText",
+          "m": { "kind": "re", "value": "save", "flags": "" },
+          "exact": false
+        },
+        "rest": [
+          {
+            "k": "filter",
+            "hasText": null,
+            "hasNotText": { "kind": "s", "value": "" },
+            "has": null,
+            "hasNot": null,
+            "visible": null
+          }
+        ]
+      }
+    }
+  }
+]

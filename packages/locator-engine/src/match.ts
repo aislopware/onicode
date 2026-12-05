@@ -154,6 +154,8 @@ export const validateExpr = (expr: StepsExpr, surface: Surface): string | undefi
   return undefined;
 };
 
+const isEmptyString = (m: TextMatch) => "s" in m && m.s === "";
+
 const elementMatchesText = <N>(
   view: NodeView<N>,
   node: N,
@@ -271,11 +273,12 @@ const queryAll = <N>(view: NodeView<N>, expr: StepsExpr, scope: N | null): Array
       }
       case "filter": {
         let kept = elementsOf(roots);
-        if (step.hasText !== undefined) {
+        // Playwright's client `filter()` drops a falsy `hasText`/`hasNotText`, so "" filters nothing.
+        if (step.hasText !== undefined && !isEmptyString(step.hasText)) {
           const matcher = createTextMatcher(step.hasText, false);
           kept = kept.filter((node) => matcher.matches(view.text(node)));
         }
-        if (step.hasNotText !== undefined) {
+        if (step.hasNotText !== undefined && !isEmptyString(step.hasNotText)) {
           const matcher = createTextMatcher(step.hasNotText, false);
           kept = kept.filter((node) => !matcher.matches(view.text(node)));
         }
