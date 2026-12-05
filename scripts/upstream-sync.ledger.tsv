@@ -6867,3 +6867,4 @@ b341950939	take	preserve steerTarget/sendNowFor in QueuedRunsControl.tsx returni
 aa15becbd5	take	clean take: initialize useTimelineFollow followEnd & pill state from remembered timeline position
 cba2f06bc7	take	adapted: scoped WS stub to example/demo#42 and restored WebSocket.prototype.send in try/finally in issues-comment-error-drops-operation-prefix.e2e.ts
 4e4ca04855	take	adapted: preserved projectSettingsOverrideKeys/compared destructuring in droppedSettingKeys while comparing effective backgroundActivity settings via @onicode/shared/backgroundActivitySettings
+397d3a1525	take	adapted: added WorkspaceFolders mock without removed telemetry imports in McpHttpServer.test.ts, omitted ProjectService in handlers.ts, used oni-pr-root- and onicode/onicode PR URL in handlers.test.ts
