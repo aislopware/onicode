@@ -166,16 +166,27 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const transport = existing?.transport;
   const sameTransport =
     transport !== undefined && (server.command !== undefined) === (transport.type === "stdio");
+  // A saved key goes only to the address it was saved for; the save drops it at a new one.
+  const moved =
+    transport?.type === "http" &&
+    server.url !== undefined &&
+    destination(transport.url) !== destination(server.url);
   const stored = new Set(
     (!sameTransport ? [] : transport.type === "stdio" ? transport.env : transport.headers).flatMap(
       (variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : []),
     ),
   );
+  const fromRequestSecret = "with a `secretRef` from `request_secret`";
   // Checked before any secretRef is used: each one is good for a single save.
   for (const [name, value] of entries) {
     if (typeof value === "string") continue;
     if ("stored" in value && !stored.has(name)) {
       return yield* invalid(`No secret is stored for ${name}.`);
+    }
+    if ("stored" in value && moved) {
+      return yield* invalid(
+        `The key saved for ${name} stays with the old \`url\`. Give it again ${fromRequestSecret}.`,
+      );
     }
     if ("secretRef" in value && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -189,6 +200,20 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   if (oauthSecret !== undefined && typeof oauthSecret !== "string") {
     if ("stored" in oauthSecret && !storedOAuthSecret) {
       return yield* invalid("No OAuth client secret is stored for this server.");
+    }
+    if ("stored" in oauthSecret && moved) {
+      return yield* invalid(
+        `The saved OAuth client secret stays with the old \`url\`. Give it again ${fromRequestSecret}.`,
+      );
+    }
+    if (
+      "stored" in oauthSecret &&
+      transport?.type === "http" &&
+      transport.oauth?.clientId !== server.oauth?.clientId
+    ) {
+      return yield* invalid(
+        `The saved OAuth client secret belongs to the old \`clientId\`. Give the new client's secret ${fromRequestSecret}.`,
+      );
     }
     if ("secretRef" in oauthSecret && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -231,8 +256,8 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const pinned =
     transport?.type === "http" &&
     server.url !== undefined &&
-    transport.oauth?.clientId === server.oauth?.clientId &&
-    destination(transport.url) === destination(server.url)
+    !moved &&
+    transport.oauth?.clientId === server.oauth?.clientId
       ? transport.oauth
       : undefined;
   const oauth =
