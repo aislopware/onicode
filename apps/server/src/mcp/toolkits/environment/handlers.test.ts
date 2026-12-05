@@ -288,6 +288,81 @@ it.effect("oni_mcp_server_update refuses to keep a secret across a change of tra
 );
 
 it.effect(
+  "oni_mcp_server_update keeps the issuer and token endpoint pinned for that client",
+  () => {
+    const saved: Array<ServerSettingsPatch> = [];
+    const url = "https://gmailmcp.googleapis.com/mcp/v1";
+    const pins = {
+      issuer: "https://accounts.google.com",
+      tokenEndpoint: "https://oauth2.googleapis.com/token",
+    };
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const save = (server: { readonly url: string; readonly clientId: string }) =>
+        toolkit
+          .handle("oni_mcp_server_update", {
+            name: "gmail",
+            server: {
+              url: server.url,
+              headers: { "X-Team": "a" },
+              oauth: { clientId: server.clientId, clientSecret: { stored: true } },
+            },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+      const oauthOf = (patch: ServerSettingsPatch | undefined) => {
+        const transport = patch?.mcpServers?.gmail?.transport;
+        return transport?.type === "http" ? transport.oauth : undefined;
+      };
+      yield* save({ url: "https://GMAILMCP.googleapis.com/mcp/v1/", clientId: "cid" });
+      expect(oauthOf(saved.at(-1))).toMatchObject(pins);
+      // They belong to that client at that server: a new client or address starts without them.
+      for (const moved of [
+        { url: "https://elsewhere.example/mcp", clientId: "cid" },
+        { url, clientId: "other" },
+      ]) {
+        yield* save(moved);
+        expect(oauthOf(saved.at(-1))).not.toHaveProperty("issuer");
+        expect(oauthOf(saved.at(-1))).not.toHaveProperty("tokenEndpoint");
+      }
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                mcpServers: {
+                  gmail: {
+                    enabled: true,
+                    transport: {
+                      type: "http",
+                      url,
+                      headers: [],
+                      oauth: {
+                        clientId: "cid",
+                        ...pins,
+                        clientSecret: { value: "s", sensitive: true },
+                      },
+                    },
+                  },
+                },
+              },
+              updateSettings: (patch) =>
+                Effect.sync(() => {
+                  saved.push(patch);
+                  return DEFAULT_SERVER_SETTINGS;
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
   "oni_mcp_server_update with only `enabled` switches the project's own server, else the environment's",
   () => {
     const linear = {

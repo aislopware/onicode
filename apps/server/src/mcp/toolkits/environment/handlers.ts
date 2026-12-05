@@ -17,6 +17,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import { destination } from "../../../settingsSecrets.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts";
@@ -226,12 +227,22 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
                   sensitive: true,
                 })),
               );
+  // The tool can't show or set these; they belong to that client at that server, so they stay.
+  const pinned =
+    transport?.type === "http" &&
+    server.url !== undefined &&
+    transport.oauth?.clientId === server.oauth?.clientId &&
+    destination(transport.url) === destination(server.url)
+      ? transport.oauth
+      : undefined;
   const oauth =
     server.oauth === undefined
       ? {}
       : {
           oauth: {
             clientId: server.oauth.clientId,
+            ...(pinned?.issuer === undefined ? {} : { issuer: pinned.issuer }),
+            ...(pinned?.tokenEndpoint === undefined ? {} : { tokenEndpoint: pinned.tokenEndpoint }),
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };
