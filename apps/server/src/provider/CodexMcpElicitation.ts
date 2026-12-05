@@ -228,3 +228,66 @@ export function toMcpElicitationResponse(
     ...(form ? { content } : {}),
   };
 }
+
+/** A flat form an MCP client may send back: strings, numbers, booleans and string lists. */
+export type McpElicitationConsentContent = Record<
+  string,
+  string | number | boolean | Array<string>
+>;
+
+const isMcpElicitationConsentValue = (
+  value: unknown,
+): value is McpElicitationConsentContent[string] =>
+  typeof value === "string" ||
+  typeof value === "number" ||
+  typeof value === "boolean" ||
+  (Array.isArray(value) && value.every((item) => typeof item === "string"));
+
+const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const properties = schema.properties;
+  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
+    return schema;
+  }
+  return {
+    ...schema,
+    properties: Object.fromEntries(
+      Object.entries(properties).map(([key, field]) => [
+        key,
+        typeof field === "object" && field !== null
+          ? Object.fromEntries(Object.entries(field).filter(([name]) => name !== "default"))
+          : field,
+      ]),
+    ),
+  };
+};
+
+/**
+ * The accept answer to a form an approval card showed. The card collects consent only, so schema
+ * defaults never grant unseen permissions; a URL request or a form asking for a value has none.
+ */
+export function mcpElicitationConsent(request: {
+  readonly mode?: string | undefined;
+  readonly requestedSchema?: Record<string, unknown> | undefined;
+}): { readonly action: "accept"; readonly content: McpElicitationConsentContent } | undefined {
+  if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
+  const response = toMcpElicitationResponse(
+    { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
+    "accept",
+  );
+  // The helper leaves content out when the schema is not a form it can read.
+  const filled = response.content;
+  if (
+    response.action !== "accept" ||
+    typeof filled !== "object" ||
+    filled === null ||
+    Array.isArray(filled)
+  ) {
+    return undefined;
+  }
+  const content: McpElicitationConsentContent = {};
+  for (const [key, value] of Object.entries(filled)) {
+    if (!isMcpElicitationConsentValue(value)) return undefined;
+    content[key] = value;
+  }
+  return { action: "accept", content };
+}
