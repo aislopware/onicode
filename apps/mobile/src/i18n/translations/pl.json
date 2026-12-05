@@ -8757,6 +8757,8 @@
   "97be0bc26acbaf9b": "Nie udało się przenieść wątku",
   "81e765a9d8205e0d": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności tych wątków. Zaktualizuj serwer, aby je ułożyć.",
   "a43197fc01c3931b": "Nie udało się przenieść wątku.",
+  "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
+  "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "6bd44a71d134beb1": "Synchronizowanie wątków…",
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "b657e8b493467eb8": ["Łączenie ponownie z ", ["environment"]],
@@ -13220,6 +13222,7 @@
   "9a8534c8e2ca9b28": "Ograniczone",
   "ceaaa8a697aee9fd": "Cel",
   "3b5b5a99c61ce092": "Obudzony",
+  "acc03b4574ee55a1": "Oczekujące",
   "768276567a03861e": "Dokończ",
   "52bae2226f9ab016": "Usuń",
   "b4ed06cfd051c3f4": "Obudź wątek",
@@ -13285,7 +13288,6 @@
   "70989c70aca57392": "Niewysłane",
   "6ca37631ec036fbf": "Otwiera szkic w composerze nowego zadania. Przesuń w lewo, aby porzucić.",
   "2e185af8a72e4ed3": "Wyśle po ponownym połączeniu środowiska. Otwiera zadanie do edycji. Przesuń w lewo, aby usunąć.",
-  "acc03b4574ee55a1": "Oczekujące",
   "8006e6f0f5eca085": ["Otwórz zgłoszenie ", ["key"]],
   "aa39617918698ec0": [
     [

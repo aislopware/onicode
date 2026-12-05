@@ -6852,3 +6852,4 @@ f00e76751c	take	applied to relocated apps/server/src/service/bootService.{ts,tes
 c60c07ab2a	take	rewrite @t3tools/* package names to @onicode/* in scripts/check-changed.{ts,test.ts}
 82627a64e3	skip	Already applied in Wave 27 #1171 (e75db043da9: chatCanvasLayout.test.ts:132 already passes width: 280)
 c16c547bfa	take	clean take
+2d5730fe15	take	use @onicode/client-runtime/search-query-history, onicode:thread-search-history:v1, HistoryIcon from ~/icons, preserve Sidebar.tsx isImeKeyDown & TooltipRow, update 11 web+mobile locales

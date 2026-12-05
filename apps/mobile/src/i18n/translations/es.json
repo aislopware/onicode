@@ -7767,6 +7767,8 @@
   "97be0bc26acbaf9b": "No se pudo mover el hilo",
   "81e765a9d8205e0d": "El servidor de este entorno no admite reordenar estos hilos. Actualiza el servidor para organizarlos.",
   "a43197fc01c3931b": "No se pudo mover el hilo.",
+  "ec7b0cdfbad3781b": "Búsquedas recientes",
+  "864ca44018ff0359": "Borrar historial de búsqueda",
   "6bd44a71d134beb1": "Sincronizando hilos…",
   "5576fbfe6ee82d77": "Cargando hilos…",
   "b657e8b493467eb8": ["Reconectando con ", ["environment"]],
@@ -12106,6 +12108,7 @@
   "9a8534c8e2ca9b28": "Limitado",
   "ceaaa8a697aee9fd": "Objetivo",
   "3b5b5a99c61ce092": "Reactivado",
+  "acc03b4574ee55a1": "Pendiente",
   "768276567a03861e": "Resolver",
   "52bae2226f9ab016": "Eliminar",
   "b4ed06cfd051c3f4": "Reactivar hilo",
@@ -12163,7 +12166,6 @@
   "70989c70aca57392": "Sin enviar",
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
   "2e185af8a72e4ed3": "Se envía cuando el entorno se vuelve a conectar. Abre la tarea para editarla. Desliza a la izquierda para eliminarla.",
-  "acc03b4574ee55a1": "Pendiente",
   "8006e6f0f5eca085": ["Abrir issue ", ["key"]],
   "aa39617918698ec0": [
     [

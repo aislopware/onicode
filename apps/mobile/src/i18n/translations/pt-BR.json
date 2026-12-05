@@ -7756,6 +7756,8 @@
   "97be0bc26acbaf9b": "Não foi possível mover a thread",
   "81e765a9d8205e0d": "O servidor deste ambiente não suporta reordenar estas threads. Atualize o servidor para organizá-las.",
   "a43197fc01c3931b": "Não foi possível mover a thread.",
+  "ec7b0cdfbad3781b": "Pesquisas recentes",
+  "864ca44018ff0359": "Limpar histórico de pesquisa",
   "6bd44a71d134beb1": "Sincronizando threads…",
   "5576fbfe6ee82d77": "Carregando threads…",
   "b657e8b493467eb8": ["Reconectando a ", ["environment"]],
@@ -12105,6 +12107,7 @@
   "9a8534c8e2ca9b28": "Limitada",
   "ceaaa8a697aee9fd": "Meta",
   "3b5b5a99c61ce092": "Despertou",
+  "acc03b4574ee55a1": "Pendente",
   "768276567a03861e": "Concluir",
   "52bae2226f9ab016": "Excluir",
   "b4ed06cfd051c3f4": "Despertar thread",
@@ -12162,7 +12165,6 @@
   "70989c70aca57392": "Não enviadas",
   "6ca37631ec036fbf": "Abre o rascunho no editor de nova tarefa. Deslize para a esquerda para descartar.",
   "2e185af8a72e4ed3": "Envia quando o ambiente se reconectar. Abre a tarefa para edição. Deslize para a esquerda para excluir.",
-  "acc03b4574ee55a1": "Pendente",
   "8006e6f0f5eca085": ["Abrir issue ", ["key"]],
   "aa39617918698ec0": [
     [
