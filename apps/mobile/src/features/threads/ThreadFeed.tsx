@@ -190,6 +190,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { assistantMarkdownBlocks } from "../../lib/assistantMarkdownBlocks";
+import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
@@ -436,6 +437,7 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -4728,7 +4730,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               />
             </View>
           ) : null}
-          <VideoPreviewModal source={expandedVideo} onRequestClose={closeVideoPreview} />
+          <VideoPreviewModal
+            source={expandedVideo}
+            onRequestClose={closeVideoPreview}
+            onAttachFile={props.onAttachPreviewFile}
+          />
           {setupDetailsOpen && props.worktreeSetup ? (
             <WorktreeSetupDetails
               environmentId={props.environmentId}
@@ -4736,7 +4742,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               onClose={() => setSetupDetailsThreadId(null)}
             />
           ) : null}
-          <FilePreviewModal source={expandedFile} onRequestClose={closeFilePreview} />
+          <FilePreviewModal
+            source={expandedFile}
+            onRequestClose={closeFilePreview}
+            onAttachFile={props.onAttachPreviewFile}
+          />
         </View>
       </PresentationSource>
     </WorkspacePreparationRetryRunsContext>
