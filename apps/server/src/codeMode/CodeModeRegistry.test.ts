@@ -19,10 +19,12 @@ describe("CodeModeRegistry", () => {
   it.effect("joins one run per catalogued op, split across sources", () =>
     Effect.gen(function* () {
       const half = Math.floor(catalogueNames.length / 2);
-      const registry = yield* CodeModeRegistry.make([
-        Effect.succeed(stubRuns(catalogueNames.slice(0, half))),
-        Effect.succeed(stubRuns(catalogueNames.slice(half))),
-      ]);
+      const registry = yield* CodeModeRegistry.make(
+        Effect.succeed([
+          stubRuns(catalogueNames.slice(0, half)),
+          stubRuns(catalogueNames.slice(half)),
+        ]),
+      );
       assert.deepEqual(
         registry.ops().map((op) => op.op),
         catalogueNames,
@@ -37,18 +39,17 @@ describe("CodeModeRegistry", () => {
     "dies when a catalogued op has no run, a run has no op, or two sources run one op",
     () =>
       Effect.gen(function* () {
-        const missing = yield* CodeModeRegistry.make([
-          Effect.succeed(stubRuns(catalogueNames.slice(1))),
-        ]).pipe(Effect.exit);
+        const missing = yield* CodeModeRegistry.make(
+          Effect.succeed([stubRuns(catalogueNames.slice(1))]),
+        ).pipe(Effect.exit);
         assert.isTrue(Exit.hasDies(missing));
-        const extra = yield* CodeModeRegistry.make([
-          Effect.succeed(stubRuns([...catalogueNames, "oni.nowhere"])),
-        ]).pipe(Effect.exit);
+        const extra = yield* CodeModeRegistry.make(
+          Effect.succeed([stubRuns([...catalogueNames, "oni.nowhere"])]),
+        ).pipe(Effect.exit);
         assert.isTrue(Exit.hasDies(extra));
-        const twice = yield* CodeModeRegistry.make([
-          Effect.succeed(stubRuns(catalogueNames)),
-          Effect.succeed(stubRuns(catalogueNames.slice(0, 1))),
-        ]).pipe(Effect.exit);
+        const twice = yield* CodeModeRegistry.make(
+          Effect.succeed([stubRuns(catalogueNames), stubRuns(catalogueNames.slice(0, 1))]),
+        ).pipe(Effect.exit);
         assert.isTrue(Exit.hasDies(twice));
       }),
   );

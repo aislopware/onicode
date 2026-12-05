@@ -1,10 +1,16 @@
 import type { OniError, OpAccess, ThreadId } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
 
+import { BUILT_IN_DEPS, BUILT_IN_HANDLERS, BUILT_IN_TOOLKITS } from "../mcp/builtInToolkits.ts";
+import * as BuiltInOpRun from "./builtInOpRun.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
+import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
+import * as MediaOps from "./mediaOps.ts";
+import * as OniFsOps from "./oniFsOps.ts";
 
 /** Step 4 adds "upstream". */
 export type OpServer = "onicode" | "browser" | "computer";
@@ -66,10 +72,10 @@ export class CodeModeRegistry extends Context.Service<
 >()("onicode/codeMode/CodeModeRegistry") {}
 
 export const make = Effect.fn("CodeModeRegistry.make")(function* <R>(
-  sources: ReadonlyArray<Effect.Effect<OpRuns, never, R>>,
+  sources: Effect.Effect<ReadonlyArray<OpRuns>, never, R>,
   catalogue: ReadonlyArray<OpMeta> = CODE_MODE_OP_CATALOGUE,
 ) {
-  const built = yield* Effect.all(sources);
+  const built = yield* sources;
   // A mismatch is a programming error: it dies at layer build, so a test that builds the layer fails.
   const ops = yield* Effect.sync(() => joinOpRuns(catalogue, built));
   const byName = new Map(ops.map((op) => [op.op, op]));
@@ -78,3 +84,37 @@ export const make = Effect.fn("CodeModeRegistry.make")(function* <R>(
     ops: () => ops,
   });
 });
+
+const T = BUILT_IN_TOOLKITS;
+const rows = CODE_MODE_OP_ROWS;
+
+/**
+ * Sources: one handler adapter per built-in toolkit, then the non-MCP op modules. Handlers and
+ * deps are the constants `McpHttpServer` provides, so one layer graph builds each once.
+ */
+export const layer = Layer.effect(
+  CodeModeRegistry,
+  make(
+    Effect.all([
+      BuiltInOpRun.makeRuns(T.attachment, rows),
+      BuiltInOpRun.makeRuns(T.deviceStandard, rows),
+      BuiltInOpRun.makeRuns(T.deviceScreenshot, rows),
+      BuiltInOpRun.makeRuns(T.environment, rows),
+      BuiltInOpRun.makeRuns(T.htmlRender, rows),
+      BuiltInOpRun.makeRuns(T.htmlPreview, rows),
+      BuiltInOpRun.makeRuns(T.issues, rows),
+      BuiltInOpRun.makeRuns(T.message, rows),
+      BuiltInOpRun.makeRuns(T.orchestrator, rows),
+      BuiltInOpRun.makeRuns(T.previewStandard, rows),
+      BuiltInOpRun.makeRuns(T.previewSnapshot, rows),
+      BuiltInOpRun.makeRuns(T.previewControls, rows),
+      BuiltInOpRun.makeRuns(T.project, rows),
+      BuiltInOpRun.makeRuns(T.pullRequests, rows),
+      BuiltInOpRun.makeRuns(T.theme, rows),
+      BuiltInOpRun.makeRuns(T.thread, rows),
+      BuiltInOpRun.makeRuns(T.worktree, rows),
+      OniFsOps.makeRuns,
+      MediaOps.makeRuns,
+    ]),
+  ),
+).pipe(Layer.provide(BUILT_IN_HANDLERS), Layer.provide(BUILT_IN_DEPS));

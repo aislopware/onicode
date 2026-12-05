@@ -25,6 +25,7 @@ import {
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
+  type CodeModeCard,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderDriverKind,
@@ -517,6 +518,8 @@ export interface OnicodeApprovalCard {
   readonly prompt: string;
   /** Today's push-hook details, which old clients render as they are. */
   readonly pushHooks?: ProviderApprovalPushHooks;
+  readonly codeMode?: CodeModeCard;
+  readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>>;
 }
 
 export type OnicodePermissionDecision =
@@ -8839,6 +8842,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ? {}
                 : { prompt: parsed.detail }),
             ...(claim?.card?.pushHooks === undefined ? {} : { pushHooks: claim.card.pushHooks }),
+            ...(claim?.card?.codeMode === undefined ? {} : { codeMode: claim.card.codeMode }),
+            ...(claim?.card?.pushHooksByCwd === undefined
+              ? {}
+              : { pushHooksByCwd: claim.card.pushHooksByCwd }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
