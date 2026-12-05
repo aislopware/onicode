@@ -6825,3 +6825,4 @@ a4c4703215	take	fix(shared): keep footnotes with nonbreaking spaces linked in lo
 9bc7148fab	take	Use prefix oni-codex-home-swap- in CodexDriver.test.ts; clean up ONICODE_HOME/previous-codex-home before setup and in finally in codex-login-after-missing-home.e2e.ts
 cb844842fb	take	fix(server): oni_thread_list titleContains finds accented titles written with combining marks (#49084)
 02c42834ca	skip	--reason Onicode renders model options inline via OptionChoicesRow segmented radiogroups rather than a floating OptionMenuRow side menu
+c20f77934f	take	fix(web): keep vowel signs and accents in dropped thread attachment names (#49090)
