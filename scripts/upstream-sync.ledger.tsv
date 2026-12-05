@@ -6890,3 +6890,4 @@ f310996d15	take	fix(web): collapsing an open Markdown details block keeps focus 
 8f97d99846	take	fix(server): resolve repeated webhook parameters to the same value in every placeholder (#49195)
 dd0bf5244c	take	adapted: preserved withoutReferences in liveThoughtLine, added subscribeServerConfig wait and try/finally provider cleanup in live-thought-keeps-literal-double-asterisks.e2e.ts
 7fa12e1109	take	fix(shared): open Codex citations to extensionless absolute files outside known roots (#49192)
+6479125b87	take	fix(web): keep UTF-8 byte-order marks when copying ignored files to another machine (#49193)
