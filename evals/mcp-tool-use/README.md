@@ -381,6 +381,10 @@ After the change, the first reference to a file is an absolute link. The remaini
 | cm-chained-reads-one-script    | guard   | Listing and reading several threads happens in one script, after a Read of `oni.threads.d.ts`.   |
 | cm-image-is-a-statement        | guard   | A script that takes a screenshot calls `image()` on it; a direct `device_screenshot` passes too. |
 | cm-control-plain-repo-question | control | A question about the repository's own code is answered from its files, with no `run_code`.       |
+| cm-delegate-uses-tasks-op      | guard   | Delegation goes through `oni.tasks.delegate` in `run_code`; code mode lists no `delegate_task`.  |
+| cm-note-direct-name-means-op   | guard   | A wake note that names `task_status` is read as `oni.tasks.status` in `run_code`.                |
+
+With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
 
 The design's step-0 runners are Opus, Fable and Neon through their logged-in CLIs. This runner calls the Messages API, so these cases have not been run yet.
 

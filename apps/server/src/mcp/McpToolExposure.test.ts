@@ -1,5 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import {
+  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
+  oniAcpPromptWithInstructions,
+} from "@onicode/provider-core/server/orchestrationInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
+import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
 import { isOpWithheld, isWithheldForCodeMode } from "./McpToolExposure.ts";
 
 const CODE_MODE = new Set(["orchestration", "code-mode"]);
@@ -27,5 +33,38 @@ describe("code mode withholding", () => {
         tool: "preview_snapshot",
       }),
     ).toBe(true);
+  });
+
+  it("leaves code-mode instructions naming only ops and the tools a code-mode thread lists", () => {
+    const withheld = [...CODE_MODE_COVERED_TOOLS].filter((tool) =>
+      isWithheldForCodeMode(CODE_MODE, tool),
+    );
+    const ops = CODE_MODE_OP_CATALOGUE.map((op) => op.op);
+    const texts = {
+      orchestration: ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
+      pullRequestLinking: CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
+      acpPrompt: oniAcpPromptWithInstructions({
+        prompt: "Delegate a review.",
+        state: {
+          interactionMode: "default",
+          hasOniMcp: true,
+          hasDeviceTools: true,
+          codeMode: true,
+        },
+      }),
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      // Only the rule that maps a direct name met elsewhere to its op names one.
+      expect(
+        withheld.filter((tool) => new RegExp(`\\b${tool}\\b`).test(text)),
+        name,
+      ).toEqual(name === "pullRequestLinking" ? [] : ["task_status"]);
+      for (const [named] of text.matchAll(/\boni\.[\w.]*[\w*]/g)) {
+        const known = named.endsWith(".*")
+          ? named === "oni.*" || ops.some((op) => op.startsWith(named.slice(0, -1)))
+          : ops.includes(named);
+        expect(known, `${name}: ${named}`).toBe(true);
+      }
+    }
   });
 });

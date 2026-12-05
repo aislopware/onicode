@@ -48,7 +48,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import {
+  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@onicode/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
@@ -618,7 +621,7 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
       assert.strictEqual(
         appended[1],
-        `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`,
+        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`,
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

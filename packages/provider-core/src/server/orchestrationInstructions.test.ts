@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
   oniAcpPromptWithInstructions,
   oniOrchestrationPrompt,
@@ -92,7 +93,7 @@ describe("Onicode device instructions", () => {
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
-  it("reach ACP agents again when device access changes mid-thread", () => {
+  it("reach ACP agents again when device access or code mode changes mid-thread", () => {
     const state = { interactionMode: "default", hasOniMcp: true, hasDeviceTools: false } as const;
     const withDevices = oniAcpPromptWithInstructions({
       prompt: "Check the login screen.",
@@ -112,6 +113,15 @@ describe("Onicode device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+    // The terminal fallback reaches only direct tools, which code mode withholds.
+    const inCodeMode = oniAcpPromptWithInstructions({
+      prompt: "Delegate a review.",
+      state: { ...state, codeMode: true },
+      previousState: state,
+    });
+    assert.include(inCodeMode, ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(inCodeMode, ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(inCodeMode, "acp-mcp-call");
   });
 
   it("send ACP commands verbatim but instruct a prompt that opens with a path", () => {

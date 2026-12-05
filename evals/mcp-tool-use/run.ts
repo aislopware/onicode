@@ -40,7 +40,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
-import { isWithheld } from "../../apps/server/src/mcp/McpToolExposure.ts";
+import { isWithheld, isWithheldForCodeMode } from "../../apps/server/src/mcp/McpToolExposure.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import * as Contracts from "@onicode/contracts";
@@ -620,6 +620,7 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 // The Linked environments beta starts off, and Onicode lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
 const PANEL_DRIVER = new Set(["preview-driver"]);
+const CODE_MODE = new Set(["code-mode"]);
 // Onicode lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 /**
@@ -653,6 +654,10 @@ const visibleOnicode = (options: {
       !(
         options.browserDriver === "panel" &&
         isWithheld(PANEL_DRIVER, tool.name.slice(ONICODE_PREFIX.length))
+      ) &&
+      !(
+        options.codeMode === true &&
+        isWithheldForCodeMode(CODE_MODE, tool.name.slice(ONICODE_PREFIX.length))
       ),
   ),
   ...(options.browserDriver === undefined ? [] : browserDriverTools),
@@ -664,7 +669,7 @@ const visibleOnicode = (options: {
  * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
  * and browser access decide.
  */
-const claudeQueryOptions = (model: Model, device = true, browser = true) => {
+const claudeQueryOptions = (model: Model, device = true, browser = true, codeMode = false) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
@@ -678,13 +683,14 @@ const claudeQueryOptions = (model: Model, device = true, browser = true) => {
     environment: {},
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    ...(codeMode ? { codeMode: { hooks: {}, directories: [] } } : {}),
   };
   return makeClaudeQueryOptions(input);
 };
 
 /** Text Onicode appends to Claude Code's system prompt. Delegated children get the same text. */
-export const oniSystemAppend = (model: Model, device = true, browser = true) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser);
+export const oniSystemAppend = (model: Model, device = true, browser = true, codeMode = false) => {
+  const { systemPrompt } = claudeQueryOptions(model, device, browser, codeMode);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -811,7 +817,10 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : forArm(oniSystemAppend(model, options.deviceAccess, options.browserAccess), options.arm);
+    : forArm(
+        oniSystemAppend(model, options.deviceAccess, options.browserAccess, options.codeMode),
+        options.arm,
+      );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.

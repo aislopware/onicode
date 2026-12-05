@@ -5,7 +5,7 @@ import type {
 } from "@onicode/provider-acp/server/adapter";
 import type * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -100,7 +100,7 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
 
 /** The session's appended instructions with code mode's docs index; byte-stable per build. */
 export const antigravityCodeModeSystemPrompt = (index: string) =>
-  `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`;
+  `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`;
 
 /**
  * `run_code` needs the plugin route, on a version the entry has not withdrawn code mode from. The

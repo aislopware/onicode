@@ -278,6 +278,7 @@ import {
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import {
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
@@ -3094,10 +3095,13 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          codeMode: input.codeMode !== undefined,
         }) +
           (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
             ? ""
-            : ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS +
+            : (input.codeMode === undefined
+                ? ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS
+                : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (deviceInstructions

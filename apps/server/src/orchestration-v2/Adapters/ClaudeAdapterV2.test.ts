@@ -1014,7 +1014,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       },
     });
 
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const queryInput = {
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-sonnet-4-6",
@@ -1026,7 +1026,8 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       disallowedTools: ["ListAgents"],
       mcpServers: overrides.mcpServers ?? {},
       environment: {},
-    });
+    };
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions(queryInput);
     assert.isObject(options.systemPrompt);
     const systemPrompt = options.systemPrompt as {
       readonly type: string;
@@ -1036,8 +1037,24 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
+    assert.include(
+      systemPrompt.append ?? "",
+      "Link each PR you create, take over, or push to: link_pull_request",
+    );
     assert.include(systemPrompt.append ?? "", "call `oni_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## Onicode devices");
+    // Code mode withholds the direct orchestration and PR tools, so the text names their ops.
+    const codeModeAppend =
+      (
+        ClaudeAdapterV2.makeClaudeQueryOptions({
+          ...queryInput,
+          codeMode: { hooks: {}, directories: [] },
+        }).systemPrompt as { readonly append?: string }
+      ).append ?? "";
+    assert.include(codeModeAppend, "Use `oni.tasks.delegate`");
+    assert.include(codeModeAppend, "push to: oni.pullRequests.link");
+    assert.include(codeModeAppend, "call `oni_background_wait`");
+    assert.notMatch(codeModeAppend, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
     assert.deepEqual(options.disallowedTools, [
       "ListAgents",
       "ReportFindings",
