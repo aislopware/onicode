@@ -6847,3 +6847,4 @@ e8112509ad	take	use onicode:hidden-navigation-entries key, delegate resolveWorks
 d795bc1a48	take	omit removed adoptPrivateObjects; gate background refreshRemoteHead on outcome === done
 ba7703727a	take	clean take; regenerated and populated 11 web locales for cd4d7b3556bc9fdf
 128f7ff596	take	preserve ~/icons import; clean removal of 7bae8ad099c8ab34 across 11 web locales
+f00e76751c	take	applied to relocated apps/server/src/service/bootService.{ts,test.ts} keeping ONICODE_INSTALL_BIN_DIR
