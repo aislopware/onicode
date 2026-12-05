@@ -7626,6 +7626,8 @@
   "97be0bc26acbaf9b": "Could not move thread",
   "81e765a9d8205e0d": "This environment's server does not support reordering these threads. Update the server to arrange them.",
   "a43197fc01c3931b": "The thread could not be moved.",
+  "ec7b0cdfbad3781b": "Recent searches",
+  "864ca44018ff0359": "Clear search history",
   "6bd44a71d134beb1": "Syncing threads…",
   "5576fbfe6ee82d77": "Loading threads…",
   "b657e8b493467eb8": ["Reconnecting to ", ["environment"]],
@@ -11918,6 +11920,7 @@
   "9a8534c8e2ca9b28": "Limited",
   "ceaaa8a697aee9fd": "Goal",
   "3b5b5a99c61ce092": "Woke",
+  "acc03b4574ee55a1": "Pending",
   "768276567a03861e": "Settle",
   "52bae2226f9ab016": "Delete",
   "b4ed06cfd051c3f4": "Wake thread",
@@ -11975,7 +11978,6 @@
   "70989c70aca57392": "Unsent",
   "6ca37631ec036fbf": "Opens the draft in the new task composer. Swipe left to discard.",
   "2e185af8a72e4ed3": "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
-  "acc03b4574ee55a1": "Pending",
   "8006e6f0f5eca085": ["Open issue ", ["key"]],
   "aa39617918698ec0": [
     [

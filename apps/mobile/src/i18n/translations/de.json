@@ -7799,6 +7799,8 @@
   "97be0bc26acbaf9b": "Thread konnte nicht verschoben werden",
   "81e765a9d8205e0d": "Der Server dieser Umgebung unterstützt das Neuordnen dieser Threads nicht. Aktualisiere den Server, um sie anzuordnen.",
   "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
+  "ec7b0cdfbad3781b": "Letzte Suchanfragen",
+  "864ca44018ff0359": "Suchverlauf löschen",
   "6bd44a71d134beb1": "Threads werden synchronisiert…",
   "5576fbfe6ee82d77": "Threads werden geladen…",
   "b657e8b493467eb8": ["Verbindung zu ", ["environment"], " wird wiederhergestellt"],
@@ -12120,6 +12122,7 @@
   "9a8534c8e2ca9b28": "Limitiert",
   "ceaaa8a697aee9fd": "Ziel",
   "3b5b5a99c61ce092": "Aufgeweckt",
+  "acc03b4574ee55a1": "Ausstehend",
   "768276567a03861e": "Erledigen",
   "52bae2226f9ab016": "Löschen",
   "b4ed06cfd051c3f4": "Thread wecken",
@@ -12177,7 +12180,6 @@
   "70989c70aca57392": "Nicht gesendet",
   "6ca37631ec036fbf": "Öffnet den Entwurf im Eingabefeld für neue Aufgaben. Nach links wischen zum Verwerfen.",
   "2e185af8a72e4ed3": "Wird gesendet, sobald die Umgebung wieder verbunden ist. Öffnet die Aufgabe zum Bearbeiten. Nach links wischen zum Löschen.",
-  "acc03b4574ee55a1": "Ausstehend",
   "8006e6f0f5eca085": ["Issue ", ["key"], " öffnen"],
   "aa39617918698ec0": [
     [

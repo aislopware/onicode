@@ -7709,6 +7709,8 @@
   "97be0bc26acbaf9b": "Kunde inte flytta tråden",
   "81e765a9d8205e0d": "Miljöns server stöder inte omordning av de här trådarna. Uppdatera servern för att ordna dem.",
   "a43197fc01c3931b": "Tråden kunde inte flyttas.",
+  "ec7b0cdfbad3781b": "Senaste sökningar",
+  "864ca44018ff0359": "Rensa sökhistorik",
   "6bd44a71d134beb1": "Synkroniserar trådar…",
   "5576fbfe6ee82d77": "Läser in trådar…",
   "b657e8b493467eb8": ["Återansluter till ", ["environment"]],
@@ -12003,6 +12005,7 @@
   "9a8534c8e2ca9b28": "Begränsad",
   "ceaaa8a697aee9fd": "Mål",
   "3b5b5a99c61ce092": "Väckt",
+  "acc03b4574ee55a1": "Väntar",
   "768276567a03861e": "Markera som klar",
   "52bae2226f9ab016": "Ta bort",
   "b4ed06cfd051c3f4": "Väck tråd",
@@ -12060,7 +12063,6 @@
   "70989c70aca57392": "Ej skickade",
   "6ca37631ec036fbf": "Öppnar utkastet i inmatningsfältet för ny uppgift. Svep åt vänster för att kasta.",
   "2e185af8a72e4ed3": "Skickas när miljön återansluter. Öppnar uppgiften för redigering. Svep åt vänster för att ta bort.",
-  "acc03b4574ee55a1": "Väntar",
   "8006e6f0f5eca085": ["Öppna ärende ", ["key"]],
   "aa39617918698ec0": [
     [
