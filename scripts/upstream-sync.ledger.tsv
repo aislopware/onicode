@@ -6957,3 +6957,4 @@ db0b873661	take	Clean port preserving isImeKeyDown guard in ChatHeader.
 0712a0437a	take	Clean port of additive threadIdTaken flag on OrchestrationV2ThreadLaunchError.
 ca8fd208f1	take	Omitted absent apps/mobile-nitro/src/features/settings/ScheduledTaskPickers.tsx and preserved Onicode's exact-match-first branch ordering with foldRefSearchText in GitVcsDriverCore.ts.
 3aaa4098f6	take	Preserved .onicode/ssh-launch/test-target/run-onicode.sh and ONICODE_* placeholders in tunnel.ts/launcherTestHarness.ts, and kept both Onicode and upstream launcher tests in tunnel.test.ts.
+4f94f6b3cd	take	Clean port of baseline checkpoint capture on pre-start interruption and rollback guard.
