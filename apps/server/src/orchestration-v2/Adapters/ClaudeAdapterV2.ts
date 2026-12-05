@@ -277,6 +277,7 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import {
+  hasDirectDeviceTools,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@onicode/provider-core/server/orchestrationInstructions";
@@ -16039,7 +16040,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

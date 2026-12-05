@@ -155,6 +155,7 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
+  hasDirectDeviceTools,
   oniAcpPromptWithInstructions,
   type OniAcpInstructionState,
 } from "@onicode/provider-core/server/orchestrationInstructions";
@@ -12059,7 +12060,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
+            hasDeviceTools: hasDirectDeviceTools(mcpSession?.capabilities),
             hasCodeMode: mcpSession?.capabilities?.has("code-mode") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies OniAcpInstructionState;

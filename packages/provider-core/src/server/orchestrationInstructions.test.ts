@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  hasDirectDeviceTools,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -123,6 +124,13 @@ describe("Onicode device instructions", () => {
     });
     assert.notInclude(codeMode, browserText);
     assert.include(codeMode, ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+  });
+
+  it("leave the direct-tool guidance out of code-mode sessions, which withhold device_*", () => {
+    assert.isTrue(hasDirectDeviceTools(new Set(["device"])));
+    assert.isFalse(hasDirectDeviceTools(new Set(["device", "code-mode"])));
+    assert.isFalse(hasDirectDeviceTools(new Set(["code-mode"])));
+    assert.isFalse(hasDirectDeviceTools(undefined));
   });
 
   it("send ACP commands verbatim but instruct a prompt that opens with a path", () => {

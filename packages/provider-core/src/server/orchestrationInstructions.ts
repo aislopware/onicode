@@ -84,6 +84,10 @@ const ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## Onicode interaction mode: Pl
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Onicode supplies a different interaction-mode instruction.`;
 
+/** Code mode withholds the direct `device_*` tools, so their guidance would name missing tools. */
+export const hasDirectDeviceTools = (capabilities: ReadonlySet<string> | undefined) =>
+  capabilities?.has("device") === true && !capabilities.has("code-mode");
+
 export interface OniAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasOniMcp: boolean;
