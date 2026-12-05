@@ -6941,3 +6941,4 @@ e651b12522	take	fix(server): isolate passive Git status reads (#49270)
 b87b8aa91d	take	adapted: omitted absent dev-share.{ts,test.ts}, kept Onicode already-pinned 127.0.0.1 vite.config.ts & dev-runner.ts, used FORWARDS_HELD=oni-device-forwards-held in SshDeviceHost.ts, kept claude.png in tablePng.browser.test.ts
 51c0a9dd8c	take	adapted: preserved tmp_objdir-onicode-, hasAlternates, publishPrivateObjects, and statusSealedRefusals alongside sshEnv in GitVcsDriverCore.ts
 7183ecbaaa	take	Renumbered migration 130_CleanMessageSearchIndex to 142_CleanMessageSearchIndex, omitted absent apps/mobile-nitro/ files, preserved payloadField in ProjectionStore, useSidebarThreadSearchResults in Sidebar, projectIconFallbacks and threadTitleText in CommandPalette/ThreadCommandSubtitle/ThreadLinkPicker.
+7f0d9a7e1a	skip	apps/marketing/ not present in Onicode
