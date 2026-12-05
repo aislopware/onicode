@@ -1607,46 +1607,6 @@
       }
     ]
   ],
-  "e5d7d2c18e70447b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade MCP-servrar ", ["count"], " gång"],
-        "other": ["Listade MCP-servrar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "5df3b7afcee734e6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista MCP-servrar ", ["count"], " gång"],
-        "other": ["Försökte lista MCP-servrar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "945d3c24f87f15ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade MCP-servrar ", ["count"], " gång"],
-        "other": ["Uppdaterade MCP-servrar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "8f7a7ee3ac9c4355": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera MCP-servrar ", ["count"], " gång"],
-        "other": ["Försökte uppdatera MCP-servrar ", ["count"], " gånger"]
-      }
-    ]
-  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -1684,6 +1644,66 @@
       {
         "one": ["Försökte välja tema ", ["count"], " gång"],
         "other": ["Försökte välja tema ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade MCP-servrar ", ["count"], " gång"],
+        "other": ["Kontrollerade MCP-servrar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera MCP-servrar ", ["count"], " gång"],
+        "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konfigurerade ", ["count"], " MCP-server"],
+        "other": ["Konfigurerade ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte konfigurera ", ["count"], " MCP-server"],
+        "other": ["Försökte konfigurera ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " MCP-server"],
+        "other": ["Tog bort ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " MCP-server"],
+        "other": ["Försökte ta bort ", ["count"], " MCP-servrar"]
       }
     ]
   ],
@@ -5222,34 +5242,6 @@
       }
     ]
   ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listade MCP-servrar",
-        "declined": "Avböjde att lista MCP-servrar",
-        "failed": "Kunde inte lista MCP-servrar",
-        "inProgress": "Listar MCP-servrar",
-        "other": "Listar MCP-servrar",
-        "stopped": "Slutade lista MCP-servrar"
-      }
-    ]
-  ],
-  "9f7314f7fa274436": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Uppdaterade en MCP-server",
-        "declined": "Avböjde att uppdatera en MCP-server",
-        "failed": "Kunde inte uppdatera en MCP-server",
-        "inProgress": "Uppdaterar en MCP-server",
-        "other": "Uppdaterar en MCP-server",
-        "stopped": "Slutade uppdatera en MCP-server"
-      }
-    ]
-  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5303,6 +5295,48 @@
         "inProgress": "Importerar en tråd från en annan miljö",
         "other": "Importerar en tråd från en annan miljö",
         "stopped": "Slutade importera en tråd från en annan miljö"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade MCP-servrar",
+        "declined": "Avböjde att lista MCP-servrar",
+        "failed": "Kunde inte lista MCP-servrar",
+        "inProgress": "Listar MCP-servrar",
+        "other": "Listar MCP-servrar",
+        "stopped": "Slutade lista MCP-servrar"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Konfigurerade en MCP-server",
+        "declined": "Avböjde att konfigurera en MCP-server",
+        "failed": "Kunde inte konfigurera en MCP-server",
+        "inProgress": "Konfigurerar en MCP-server",
+        "other": "Konfigurerar en MCP-server",
+        "stopped": "Slutade konfigurera en MCP-server"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en MCP-server",
+        "declined": "Avböjde att ta bort en MCP-server",
+        "failed": "Kunde inte ta bort en MCP-server",
+        "inProgress": "Tar bort en MCP-server",
+        "other": "Tar bort en MCP-server",
+        "stopped": "Slutade ta bort en MCP-server"
       }
     ]
   ],
@@ -5773,10 +5807,11 @@
   "5c45e4a749201072": "Be om att länka en miljö",
   "a8522353343a1b62": "Glöm en länkad miljö",
   "4dd1e2dd1d52ded5": "Uppdatera miljöinställningar",
-  "97c5edf5963a188d": "Lista MCP-servrar",
-  "98970e54cf345728": "Uppdatera en MCP-server",
   "ed540e076c53684e": "Läs teman",
   "d2adc348f98c2ee6": "Välj tema",
+  "97c5edf5963a188d": "Lista MCP-servrar",
+  "eb9a5eca00ab1289": "Konfigurera en MCP-server",
+  "8c543c73a3b7c3f5": "Ta bort en MCP-server",
   "5d0073f8f89c6872": "Starta en projekttråd",
   "4409a4deca3eda41": "Lista projekt",
   "f9e808763f69d497": "Läs ett projekt",
@@ -6349,9 +6384,12 @@
   "887ada5ce3e05577": "Ta bort bilagor från inmatningsfältet innan du redigerar meddelandet.",
   "47405be6479f2642": "Tråd",
   "39727ba5f67a4a40": ["Tråd på ", ["label"]],
+  "6c268814a463830b": "Kunde inte bifoga foto eller video",
+  "150c59747cd2f473": "Kunde inte bifoga filen",
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
   "803b8be95bc84f86": ["Sparad i ", ["folder"]],
+  "3326a14ee3ac5341": "Lägg till i chatten",
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "a8d56811af708de0": "Kopiera relativ sökväg",
   "e3c66e03f487e479": "Kopiera URL",
@@ -6719,8 +6757,6 @@
   "a51e035ce74eef1f": "Behåll",
   "8da2cb2319c96a81": "Kasta",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
-  "6c268814a463830b": "Kunde inte bifoga foto eller video",
-  "150c59747cd2f473": "Kunde inte bifoga filen",
   "646d46d0975c2a7b": "Kunde inte klistra in bilder",
   "97275f1e88685cc7": "Kunde inte bifoga inklistrad text",
   "25ea9413fd563724": "Kunde inte parkoppla med miljön.",
@@ -6768,6 +6804,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
+  "023ea5007bca3f66": "Vänta tills ändringarna i utkastet är klara innan du sparar.",
   "452f59906fb9d03b": "Lägg till ett meddelande",
   "bbc3826324ee9807": "Ett köat meddelande får inte vara tomt.",
   "42e35a6d1296e101": "För många bilagor",
@@ -6780,8 +6818,6 @@
     ["btw"],
     " för att spara det."
   ],
-  "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
-  "023ea5007bca3f66": "Vänta tills ändringarna i utkastet är klara innan du sparar.",
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
   "6523120a122f473a": "För mycket kontext",
@@ -7522,7 +7558,6 @@
   "2ced1fc7ca23d453": "Öppnar ZIP…",
   "2677b2dcc81ecb76": "Visa källa",
   "c308e920ea5b5be3": "Visa förhandsvisning",
-  "3326a14ee3ac5341": "Lägg till i chatten",
   "875b2caa1031dd9a": "Spara fil",
   "6df2107ecf71b549": "För stor för förhandsvisning",
   "c2907381c6545c71": "Kunde inte läsa filen",

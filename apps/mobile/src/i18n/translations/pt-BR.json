@@ -1609,46 +1609,6 @@
       }
     ]
   ],
-  "e5d7d2c18e70447b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listou os servidores MCP ", ["count"], " vez"],
-        "other": ["Listou os servidores MCP ", ["count"], " vezes"]
-      }
-    ]
-  ],
-  "5df3b7afcee734e6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou listar os servidores MCP ", ["count"], " vez"],
-        "other": ["Tentou listar os servidores MCP ", ["count"], " vezes"]
-      }
-    ]
-  ],
-  "945d3c24f87f15ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Atualizou servidores MCP ", ["count"], " vez"],
-        "other": ["Atualizou servidores MCP ", ["count"], " vezes"]
-      }
-    ]
-  ],
-  "8f7a7ee3ac9c4355": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou atualizar servidores MCP ", ["count"], " vez"],
-        "other": ["Tentou atualizar servidores MCP ", ["count"], " vezes"]
-      }
-    ]
-  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -1686,6 +1646,66 @@
       {
         "one": ["Tentou definir o tema ", ["count"], " vez"],
         "other": ["Tentou definir o tema ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verificou os servidores MCP ", ["count"], " vez"],
+        "other": ["Verificou os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar os servidores MCP ", ["count"], " vez"],
+        "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configurou ", ["count"], " servidor MCP"],
+        "other": ["Configurou ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou configurar ", ["count"], " servidor MCP"],
+        "other": ["Tentou configurar ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removeu ", ["count"], " servidor MCP"],
+        "other": ["Removeu ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou remover ", ["count"], " servidor MCP"],
+        "other": ["Tentou remover ", ["count"], " servidores MCP"]
       }
     ]
   ],
@@ -5253,34 +5273,6 @@
       }
     ]
   ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listou os servidores MCP",
-        "declined": "Recusou-se a listar os servidores MCP",
-        "failed": "Falha ao listar os servidores MCP",
-        "inProgress": "Listando os servidores MCP",
-        "other": "Listando os servidores MCP",
-        "stopped": "Parou de listar os servidores MCP"
-      }
-    ]
-  ],
-  "9f7314f7fa274436": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Atualizou um servidor MCP",
-        "declined": "Recusou-se a atualizar um servidor MCP",
-        "failed": "Falha ao atualizar um servidor MCP",
-        "inProgress": "Atualizando um servidor MCP",
-        "other": "Atualizando um servidor MCP",
-        "stopped": "Parou de atualizar um servidor MCP"
-      }
-    ]
-  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5334,6 +5326,48 @@
         "inProgress": "Importando uma thread de outro ambiente",
         "other": "Importando uma thread de outro ambiente",
         "stopped": "Parou de importar uma thread de outro ambiente"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou os servidores MCP",
+        "declined": "Recusou-se a listar os servidores MCP",
+        "failed": "Falha ao listar os servidores MCP",
+        "inProgress": "Listando os servidores MCP",
+        "other": "Listando os servidores MCP",
+        "stopped": "Parou de listar os servidores MCP"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configurou um servidor MCP",
+        "declined": "Configuração de servidor MCP recusada",
+        "failed": "Não foi possível configurar um servidor MCP",
+        "inProgress": "Configurando um servidor MCP",
+        "other": "Configurando um servidor MCP",
+        "stopped": "Configuração de servidor MCP interrompida"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removeu um servidor MCP",
+        "declined": "Remoção de servidor MCP recusada",
+        "failed": "Não foi possível remover um servidor MCP",
+        "inProgress": "Removendo um servidor MCP",
+        "other": "Removendo um servidor MCP",
+        "stopped": "Remoção de servidor MCP interrompida"
       }
     ]
   ],
@@ -5804,10 +5838,11 @@
   "5c45e4a749201072": "Pedir para vincular um ambiente",
   "a8522353343a1b62": "Esquecer um ambiente vinculado",
   "4dd1e2dd1d52ded5": "Atualizar as preferências do ambiente",
-  "97c5edf5963a188d": "Listar servidores MCP",
-  "98970e54cf345728": "Atualizar um servidor MCP",
   "ed540e076c53684e": "Ler os temas",
   "d2adc348f98c2ee6": "Definir o tema",
+  "97c5edf5963a188d": "Listar servidores MCP",
+  "eb9a5eca00ab1289": "Configurar um servidor MCP",
+  "8c543c73a3b7c3f5": "Remover um servidor MCP",
   "5d0073f8f89c6872": "Iniciar uma thread de projeto",
   "4409a4deca3eda41": "Listar os projetos",
   "f9e808763f69d497": "Ler um projeto",
@@ -6384,9 +6419,12 @@
   "887ada5ce3e05577": "Remova os anexos do editor de mensagens antes de editar esta mensagem.",
   "47405be6479f2642": "Thread",
   "39727ba5f67a4a40": ["Thread em ", ["label"]],
+  "6c268814a463830b": "Não foi possível anexar a foto ou o vídeo",
+  "150c59747cd2f473": "Não foi possível anexar o arquivo",
   "adf5b34fa8c2558e": "Não foi possível salvar o vídeo",
   "5d9ec13a4496fad2": "Não foi possível salvar a imagem",
   "803b8be95bc84f86": ["Salvo em ", ["folder"]],
+  "3326a14ee3ac5341": "Adicionar ao chat",
   "3751256d2cd6d469": "Copiar caminho completo",
   "a8d56811af708de0": "Copiar caminho relativo",
   "e3c66e03f487e479": "Copiar URL",
@@ -6754,8 +6792,6 @@
   "a51e035ce74eef1f": "Manter",
   "8da2cb2319c96a81": "Descartar",
   "49413c094f376c9d": "Este ambiente não conseguiu informar o uso.",
-  "6c268814a463830b": "Não foi possível anexar a foto ou o vídeo",
-  "150c59747cd2f473": "Não foi possível anexar o arquivo",
   "646d46d0975c2a7b": "Não foi possível colar as imagens",
   "97275f1e88685cc7": "Não foi possível anexar o texto colado",
   "25ea9413fd563724": "Falha ao parear com o ambiente.",
@@ -6803,6 +6839,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
+  "023ea5007bca3f66": "Aguarde a conclusão das alterações no rascunho antes de salvar.",
   "452f59906fb9d03b": "Adicione uma mensagem",
   "bbc3826324ee9807": "Uma mensagem da fila não pode ficar vazia.",
   "42e35a6d1296e101": "Anexos demais",
@@ -6815,8 +6853,6 @@
     ["btw"],
     " para salvá-la."
   ],
-  "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
-  "023ea5007bca3f66": "Aguarde a conclusão das alterações no rascunho antes de salvar.",
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
   "38e12614234123c2": "Ela pode já ter começado. Sua edição continua no editor de mensagens.",
   "6523120a122f473a": "Contexto demais",
@@ -7560,7 +7596,6 @@
   "2ced1fc7ca23d453": "Abrindo ZIP…",
   "2677b2dcc81ecb76": "Mostrar código-fonte",
   "c308e920ea5b5be3": "Mostrar pré-visualização",
-  "3326a14ee3ac5341": "Adicionar ao chat",
   "875b2caa1031dd9a": "Salvar arquivo",
   "6df2107ecf71b549": "Grande demais para pré-visualizar",
   "c2907381c6545c71": "Não foi possível ler este arquivo",

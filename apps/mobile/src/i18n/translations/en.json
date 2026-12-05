@@ -1589,46 +1589,6 @@
       }
     ]
   ],
-  "e5d7d2c18e70447b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listed MCP servers ", ["count"], " time"],
-        "other": ["Listed MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
-  "5df3b7afcee734e6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to list MCP servers ", ["count"], " time"],
-        "other": ["Tried to list MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
-  "945d3c24f87f15ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Updated MCP servers ", ["count"], " time"],
-        "other": ["Updated MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
-  "8f7a7ee3ac9c4355": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to update MCP servers ", ["count"], " time"],
-        "other": ["Tried to update MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -1666,6 +1626,66 @@
       {
         "one": ["Tried to set the theme ", ["count"], " time"],
         "other": ["Tried to set the theme ", ["count"], " times"]
+      }
+    ]
+  ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked MCP servers ", ["count"], " time"],
+        "other": ["Checked MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check MCP servers ", ["count"], " time"],
+        "other": ["Tried to check MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set up ", ["count"], " MCP server"],
+        "other": ["Set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set up ", ["count"], " MCP server"],
+        "other": ["Tried to set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removed ", ["count"], " MCP server"],
+        "other": ["Removed ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to remove ", ["count"], " MCP server"],
+        "other": ["Tried to remove ", ["count"], " MCP servers"]
       }
     ]
   ],
@@ -5162,34 +5182,6 @@
       }
     ]
   ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed MCP servers",
-        "declined": "Declined to list MCP servers",
-        "failed": "Failed to list MCP servers",
-        "inProgress": "Listing MCP servers",
-        "other": "Listing MCP servers",
-        "stopped": "Stopped listing MCP servers"
-      }
-    ]
-  ],
-  "9f7314f7fa274436": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Updated an MCP server",
-        "declined": "Declined to update an MCP server",
-        "failed": "Failed to update an MCP server",
-        "inProgress": "Updating an MCP server",
-        "other": "Updating an MCP server",
-        "stopped": "Stopped updating an MCP server"
-      }
-    ]
-  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5243,6 +5235,48 @@
         "inProgress": "Importing a thread from another environment",
         "other": "Importing a thread from another environment",
         "stopped": "Stopped importing a thread from another environment"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed MCP servers",
+        "declined": "Declined to list MCP servers",
+        "failed": "Failed to list MCP servers",
+        "inProgress": "Listing MCP servers",
+        "other": "Listing MCP servers",
+        "stopped": "Stopped listing MCP servers"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Set up an MCP server",
+        "declined": "Declined to set up an MCP server",
+        "failed": "Failed to set up an MCP server",
+        "inProgress": "Setting up an MCP server",
+        "other": "Setting up an MCP server",
+        "stopped": "Stopped setting up an MCP server"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removed an MCP server",
+        "declined": "Declined to remove an MCP server",
+        "failed": "Failed to remove an MCP server",
+        "inProgress": "Removing an MCP server",
+        "other": "Removing an MCP server",
+        "stopped": "Stopped removing an MCP server"
       }
     ]
   ],
@@ -5713,10 +5747,11 @@
   "5c45e4a749201072": "Ask to link an environment",
   "a8522353343a1b62": "Forget a linked environment",
   "4dd1e2dd1d52ded5": "Update environment preferences",
-  "97c5edf5963a188d": "List MCP servers",
-  "98970e54cf345728": "Update an MCP server",
   "ed540e076c53684e": "Read themes",
   "d2adc348f98c2ee6": "Set the theme",
+  "97c5edf5963a188d": "List MCP servers",
+  "eb9a5eca00ab1289": "Set up an MCP server",
+  "8c543c73a3b7c3f5": "Remove an MCP server",
   "5d0073f8f89c6872": "Launch a project thread",
   "4409a4deca3eda41": "List projects",
   "f9e808763f69d497": "Read a project",
@@ -6276,9 +6311,12 @@
   "887ada5ce3e05577": "Remove attachments from the composer before editing this message.",
   "47405be6479f2642": "Thread",
   "39727ba5f67a4a40": ["Thread on ", ["label"]],
+  "6c268814a463830b": "Could not attach photo or video",
+  "150c59747cd2f473": "Could not attach file",
   "adf5b34fa8c2558e": "Could not save video",
   "5d9ec13a4496fad2": "Could not save image",
   "803b8be95bc84f86": ["Saved to ", ["folder"]],
+  "3326a14ee3ac5341": "Add to chat",
   "3751256d2cd6d469": "Copy full path",
   "a8d56811af708de0": "Copy relative path",
   "e3c66e03f487e479": "Copy URL",
@@ -6646,8 +6684,6 @@
   "a51e035ce74eef1f": "Keep",
   "8da2cb2319c96a81": "Discard",
   "49413c094f376c9d": "This environment could not report usage.",
-  "6c268814a463830b": "Could not attach photo or video",
-  "150c59747cd2f473": "Could not attach file",
   "646d46d0975c2a7b": "Could not paste images",
   "97275f1e88685cc7": "Could not attach pasted text",
   "25ea9413fd563724": "Failed to pair with the environment.",
@@ -6695,6 +6731,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Could not save the queued message",
+  "023ea5007bca3f66": "Wait for draft changes to finish before saving.",
   "452f59906fb9d03b": "Add a message",
   "bbc3826324ee9807": "A queued message cannot be left empty.",
   "42e35a6d1296e101": "Too many attachments",
@@ -6707,8 +6745,6 @@
     ["btw"],
     " to save it."
   ],
-  "ee73f305272c8fa9": "Could not save the queued message",
-  "023ea5007bca3f66": "Wait for draft changes to finish before saving.",
   "bec1ad1f8e0c8823": "Your edit is still in the composer.",
   "38e12614234123c2": "It may have already started. Your edit is still in the composer.",
   "6523120a122f473a": "Too much context",
@@ -7435,7 +7471,6 @@
   "2ced1fc7ca23d453": "Opening ZIP…",
   "2677b2dcc81ecb76": "Show source",
   "c308e920ea5b5be3": "Show preview",
-  "3326a14ee3ac5341": "Add to chat",
   "875b2caa1031dd9a": "Save file",
   "6df2107ecf71b549": "Too big to preview",
   "c2907381c6545c71": "Couldn't read this file",
