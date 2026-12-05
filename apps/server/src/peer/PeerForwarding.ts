@@ -105,6 +105,34 @@ const refusesArgument = (toolName: string, argument: string) => {
 export const refusesBeforePosition = refusesArgument("oni_thread_read", "beforePosition");
 const refusesGenerateTitle = refusesArgument("oni_thread_launch", "generateTitle");
 const refusesCancelQueued = refusesArgument("oni_thread_interrupt", "cancelQueued");
+const refusesAcknowledge = refusesArgument("oni_thread_read", "acknowledge");
+
+const peerTooOld = new OrchestratorMcpFailure({
+  code: "peer_too_old",
+  message:
+    "The linked environment runs an older Onicode that marks a child's result delivered on every read. Update Onicode there to read it without acknowledging.",
+});
+
+/**
+ * A read's `acknowledge` on a peer without it: `true` is what that peer always does, so the read
+ * goes without it; `false` fails, since dropping it would turn the read into an acknowledging write.
+ */
+export const readOrRetryWithoutAcknowledge = Effect.fn(
+  "PeerForwarding.readOrRetryWithoutAcknowledge",
+)(function* <A>(
+  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
+  params: unknown,
+) {
+  if (typeof params !== "object" || params === null || !("acknowledge" in params)) {
+    return yield* read(params);
+  }
+  const { acknowledge, ...acknowledging } = params;
+  return yield* read(params).pipe(
+    Effect.catchIf(refusesAcknowledge, () =>
+      acknowledge === false ? Effect.fail(peerTooOld) : read(acknowledging),
+    ),
+  );
+});
 
 /** A launch asking for a generated title, retried with its given title on a peer without the option. */
 export const launchOrRetryWithoutGeneratedTitle = Effect.fn(
@@ -268,12 +296,16 @@ const make = Effect.gen(function* () {
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
-    forward<OrchestratorMcpThreadReadResult>(
-      scope,
-      "oni_thread_read",
-      OrchestratorMcpThreadReadInput,
-      OrchestratorMcpThreadReadResult,
-      environmentId,
+    readOrRetryWithoutAcknowledge(
+      (args) =>
+        forward<OrchestratorMcpThreadReadResult>(
+          scope,
+          "oni_thread_read",
+          OrchestratorMcpThreadReadInput,
+          OrchestratorMcpThreadReadResult,
+          environmentId,
+          args,
+        ),
       input,
     );
 
@@ -318,10 +350,14 @@ const make = Effect.gen(function* () {
   );
 
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
-    const forwardTool = (
+    const forwardOnce = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+    const forwardTool =
+      tool.name === "oni_thread_read"
+        ? (args: unknown) => readOrRetryWithoutAcknowledge(forwardOnce, args)
+        : forwardOnce;
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
