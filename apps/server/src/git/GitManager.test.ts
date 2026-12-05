@@ -676,6 +676,8 @@ function makeManager(input?: {
   sourceControlProvider?: SourceControlProvider["Service"];
   /** Provider resolution fails once the host has created a change request. */
   resolveFailsAfterCreate?: boolean;
+  /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
+  providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -792,8 +794,16 @@ function makeManager(input?: {
       Effect.map((provider) =>
         SourceControlProviderRegistry.SourceControlProviderRegistry.of({
           resolveLink: (input) => provider.resolveLink?.(input),
-          get: () => Effect.succeed(provider),
-          resolveHandle: () => Effect.succeed({ provider, context: null }),
+          get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
+          resolveHandle: (handleInput) => {
+            const kind = handleInput.context?.provider.kind;
+            const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
+            return Effect.succeed(
+              other === undefined
+                ? { provider, context: null }
+                : { provider: other, context: handleInput.context ?? null },
+            );
+          },
           resolve: ({ cwd }) =>
             input?.resolveFailsAfterCreate === true && created(providerCalls).length > 0
               ? Effect.fail(
@@ -8176,6 +8186,97 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("onicode-git-manager-");
+      yield* initRepo(repoDir);
+      const url = "https://source.tanstack.com/@aislopware/onicode/pull/49038";
+      const source = createFakeSourceControlProvider({
+        kind: "tanstack-source",
+        pullRequest: {
+          number: 49038,
+          title: "Private fix",
+          url,
+          baseRefName: "main",
+          headRefName: "onicode/fix",
+          state: "open",
+        },
+      });
+      const { manager, providerCalls } = yield* makeManager({
+        providersByKind: { "tanstack-source": source.service },
+      });
+      const { pullRequest } = yield* manager.resolvePullRequest({ cwd: repoDir, reference: url });
+      expect(pullRequest.url).toBe(url);
+      expect(source.calls.map((call) => call.operation)).toContain("getChangeRequest");
+      expect(providerCalls).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "finds a branch's TanStack Source PR when it tracks a Source remote in a GitHub checkout",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("onicode-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        const companionDir = yield* createBareRemote();
+        const companionUrl = "https://source.tanstack.com/@aislopware/onicode.private.git";
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          "https://github.com/aislopware/onicode.git",
+          originDir,
+        );
+        yield* runGit(repoDir, ["push", "origin", "main"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "aislopware",
+          companionUrl,
+          companionDir,
+        );
+        yield* runGit(repoDir, [
+          "config",
+          "remote.aislopware.fetch",
+          "+refs/heads/*:refs/remotes/aislopware/*",
+        ]);
+        yield* runGit(repoDir, ["checkout", "-b", "onicode/private-fix"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "private.txt"), "private\n");
+        yield* runGit(repoDir, ["add", "private.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Private fix"]);
+        yield* runGit(repoDir, ["push", "-u", "aislopware", "onicode/private-fix"]);
+        const url = "https://source.tanstack.com/@aislopware/onicode/pull/42";
+        const source = createFakeSourceControlProvider({
+          kind: "tanstack-source",
+          prListOtherwise: [
+            {
+              number: 42,
+              title: "Private fix",
+              url,
+              baseRefName: "main",
+              headRefName: "onicode/private-fix",
+              state: "open",
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: "aislopware/onicode.private",
+              headRepositoryOwnerLogin: "aislopware",
+            },
+          ],
+        });
+        const { manager, providerCalls } = yield* makeManager({
+          providersByKind: {
+            "tanstack-source": {
+              ...source.service,
+              // Source spells the owner `@owner` in its URLs; its provider reads past that.
+              repositoryNameFromRemoteUrl: (remoteUrl) =>
+                remoteUrl === companionUrl ? "aislopware/onicode.private" : null,
+            },
+          },
+        });
+        const remote = yield* manager.remoteStatus({ cwd: repoDir });
+        expect(remote?.pr).toMatchObject({ number: 42, url });
+        expect(providerCalls.some((call) => call.operation === "listChangeRequests")).toBe(false);
+      }),
+  );
+
   it.effect.each([
     { mode: "local", url: "malformed pull request URL" },
     { mode: "worktree", url: "malformed pull request URL" },
@@ -8242,6 +8343,73 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "fork head\n",
         );
       }),
+  );
+
+  // regression: a Source PR synced from a fork names its head only by Source's pull ref, and the
+  // same number on a GitHub checkout's origin is an unrelated pull request
+  it.effect("fetches a Source pull ref head from Source in a GitHub checkout's worktree", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("onicode-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const sourceDir = yield* createBareRemote();
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/acme/web.git",
+        originDir,
+      );
+      yield* runGit(repoDir, ["push", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "github-pr-42"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "github.txt"), "unrelated\n");
+      yield* runGit(repoDir, ["add", "github.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Unrelated GitHub PR"]);
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/42/head"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "source-pr-42"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "source.txt"), "source head\n");
+      yield* runGit(repoDir, ["add", "source.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Source PR head"]);
+      const expectedHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      const sourceUrl = "https://source.tanstack.com/@acme/web.git";
+      yield* runGit(repoDir, ["config", `url.${sourceDir}.insteadOf`, sourceUrl]);
+      yield* runGit(repoDir, ["push", sourceUrl, "HEAD:refs/pull/42/head"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["branch", "-D", "github-pr-42", "source-pr-42"]);
+
+      const url = "https://source.tanstack.com/@acme/web/pull/42";
+      const source = createFakeSourceControlProvider({
+        kind: "tanstack-source",
+        pullRequest: {
+          number: 42,
+          title: "Synced fork PR",
+          url,
+          baseRefName: "main",
+          headRefName: "refs/pull/42/head",
+          state: "open",
+          isCrossRepository: true,
+          headRepositoryNameWithOwner: "fork/web",
+          headRepositoryOwnerLogin: "fork",
+        },
+        repositoryCloneUrls: {
+          "source.tanstack.com/acme/web": { url: sourceUrl, sshUrl: sourceUrl },
+          "source.tanstack.com/fork/web": { url: sourceUrl, sshUrl: sourceUrl },
+        },
+      });
+      const { manager } = yield* makeManager({
+        providersByKind: { "tanstack-source": source.service },
+      });
+      const result = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: url,
+        mode: "worktree",
+      });
+      const head = (yield* runGit(result.worktreePath ?? repoDir, [
+        "rev-parse",
+        "HEAD",
+      ])).stdout.trim();
+      expect(head).toBe(expectedHead);
+    }),
   );
 
   const setUpLocalCheckoutPullRequest = Effect.fnUntraced(function* (
