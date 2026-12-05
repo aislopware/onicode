@@ -6899,3 +6899,4 @@ d4cb8efacd	skip	All 11 files are under apps/marketing/, which does not exist in 
 12220af989	take	fix(web): let modified arrows reach the editor when composer suggestions are open (#49197)
 7fcd24cbd7	take	fix(web): keep workflow issue subjects from looking like pull requests (#49219)
 54b25f7f42	take	clean take: preserved WEBHOOK_ROUTE_PREFIX alongside directRunFireKey in ScheduledTaskService.ts
+524f2d4d00	take	fix(web): links to a hidden spreadsheet cell select the merged cell they land in (#49196)
