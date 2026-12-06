@@ -229,7 +229,11 @@ describe("CuaSessions", () => {
           permissions: { accessibility: false, screenRecording: true },
         };
         const error = yield* call().pipe(Effect.flip);
-        expect(error).toMatchObject({ code: "permission_denied", reason: "host_authorization" });
+        expect(error).toMatchObject({
+          code: "permission_denied",
+          reason: "host_authorization",
+          hint: expect.stringContaining("Settings → Devices → Computer"),
+        });
       }),
     ),
   );

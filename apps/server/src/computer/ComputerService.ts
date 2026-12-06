@@ -38,7 +38,10 @@ export class ComputerService extends Context.Service<
     /** Installs and starts the driver when needed. None when it cannot run on this machine. */
     readonly mcpServer: Effect.Effect<Option.Option<McpStdioServer>>;
     readonly status: Effect.Effect<ComputerAccessStatus>;
-    /** The running daemon, started when needed, for clients Onicode drives itself. */
+    /**
+     * The running daemon, started when needed, for clients Onicode drives itself. It is never
+     * restarted to pick up a new macOS grant; `status` and `mcpServer` do that.
+     */
     readonly daemonEndpoint: Effect.Effect<DaemonEndpoint, ComputerDriverStartError>;
     /**
      * Emits on every start, stop and unexpected exit the newest generation no client may use:
@@ -264,7 +267,14 @@ export const make = Effect.gen(function* () {
       : Effect.void;
   });
 
-  const ensureRunning = Effect.fn("ComputerService.ensureRunning")(function* () {
+  /**
+   * macOS answers a process from the grants it had at launch, so only a new daemon sees new
+   * grants. `recheckGrants` replaces one that lacks a grant; a restart drops every client of the
+   * old daemon, so code mode's per-call path never asks for it.
+   */
+  const ensureRunning = Effect.fn("ComputerService.ensureRunning")(function* (
+    grants: "recheck" | "keep",
+  ) {
     const executable = yield* driver.executable;
     return yield* gate.withPermit(
       Effect.gen(function* () {
@@ -273,8 +283,8 @@ export const make = Effect.gen(function* () {
           daemon._tag === "running" &&
           daemon.executable === executable &&
           daemon.permissionMode === permissionMode &&
-          // macOS answers a process from the grants it had at launch; a new daemon sees new grants.
-          (daemon.permissions === null ||
+          (grants === "keep" ||
+            daemon.permissions === null ||
             (daemon.permissions.accessibility && daemon.permissions.screenRecording))
         ) {
           return daemon;
@@ -298,7 +308,7 @@ export const make = Effect.gen(function* () {
     function* (next: ServerSettingsSnapshot) {
       if (!computerAccessEnabledAnywhere(next)) return yield* gate.withPermit(stopLocked);
       if (daemon._tag === "running" && daemon.permissionMode !== next.agentComputerPermissionMode) {
-        return yield* ensureRunning().pipe(Effect.asVoid);
+        return yield* ensureRunning("recheck").pipe(Effect.asVoid);
       }
       // Download ahead of the first session that needs the driver.
       yield* driver.executable;
@@ -320,7 +330,7 @@ export const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() => gate.withPermit(stopLocked));
 
-  const mcpServer = ensureRunning().pipe(
+  const mcpServer = ensureRunning("recheck").pipe(
     Effect.map((running) =>
       Option.some<McpStdioServer>({
         command: running.executable,
@@ -355,7 +365,7 @@ export const make = Effect.gen(function* () {
       install = yield* driver.state;
     }
     // A failed start is kept in `daemon`, which is what this reports.
-    if (enabled && install.state === "installed") yield* Effect.ignore(ensureRunning());
+    if (enabled && install.state === "installed") yield* Effect.ignore(ensureRunning("recheck"));
     const current = daemon;
     return {
       driverVersion: driver.version,
@@ -373,7 +383,7 @@ export const make = Effect.gen(function* () {
     } satisfies ComputerAccessStatus;
   }).pipe(Effect.withSpan("ComputerService.status"));
 
-  const daemonEndpoint = ensureRunning().pipe(
+  const daemonEndpoint = ensureRunning("keep").pipe(
     Effect.map((running): DaemonEndpoint => ({
       executable: running.executable,
       endpoint: running.endpoint,

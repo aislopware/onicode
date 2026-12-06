@@ -181,7 +181,8 @@ const make = Effect.gen(function* () {
         "cua-driver needs Accessibility and Screen Recording permission on this Mac.",
         {
           reason: "host_authorization",
-          hint: "grant them in System Settings → Privacy & Security",
+          // The daemon keeps the grants it started with; that settings page starts a new one.
+          hint: "grant them in System Settings → Privacy & Security, then open Onicode's Settings → Devices → Computer so the driver picks them up",
         },
       );
     const previous = seen.get(input.threadId);

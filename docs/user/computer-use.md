@@ -17,7 +17,9 @@ and change the same switch.
 
 On macOS the driver uses the permissions of the app that runs the server.
 **Permissions** shows whether Accessibility and Screen Recording are allowed,
-and **Grant access** asks for them when you are at that Mac. Linux and Windows
+and **Grant access** asks for them when you are at that Mac. The driver keeps
+the permissions it started with: after you allow one in System Settings, come
+back to this page, which restarts the driver so it sees the change. Linux and Windows
 need no permission step, but the server has to run inside your desktop
 session. On Linux under Wayland, the compositor asks before each screen
 capture.
