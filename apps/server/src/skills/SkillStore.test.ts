@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import type { PlatformError } from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
@@ -135,6 +136,43 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           yield* store.applyUpdate("deploy", check.token!);
           assert.include((yield* store.read("deploy")).text, "Version two.");
           assert.isTrue((yield* store.checkUpdate("deploy")).upToDate);
+
+          // A held update expires like a preview, and a description the source dropped goes.
+          yield* fs.writeFileString(
+            path.join(folder, "SKILL.md"),
+            "---\nname: deploy\n---\n\nVersion three.\n",
+          );
+          const late = yield* store.checkUpdate("deploy");
+          yield* TestClock.adjust("16 minutes");
+          const expired = yield* store.applyUpdate("deploy", late.token!).pipe(Effect.flip);
+          assert.strictEqual(expired.reason, "stale-token");
+          yield* store.applyUpdate("deploy", (yield* store.checkUpdate("deploy")).token!);
+          assert.isUndefined((yield* store.list)[0]?.description);
+        }),
+      );
+    }),
+  );
+
+  it.effect("takes back what landed when an install fails part way, and can install again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-source-" });
+      yield* writeSkill(path.join(source, "skills", "alpha"), "alpha");
+      yield* writeSkill(path.join(source, "skills", "beta"), "beta");
+      yield* withStore((store, root) =>
+        Effect.gen(function* () {
+          const preview = yield* store.preview({ source });
+          // A file where beta's folder goes makes the second skill fail to land.
+          yield* fs.writeFileString(path.join(root, "beta"), "in the way");
+          const failed = yield* store.install({ token: preview.token }).pipe(Effect.flip);
+          assert.strictEqual(failed.reason, "io");
+          assert.isFalse(yield* fs.exists(path.join(root, "alpha")));
+          assert.deepStrictEqual(yield* store.list, []);
+
+          yield* fs.remove(path.join(root, "beta"));
+          const installed = yield* store.install({ token: preview.token });
+          assert.deepStrictEqual(installed.installed.toSorted(), ["alpha", "beta"]);
         }),
       );
     }),

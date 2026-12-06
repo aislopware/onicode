@@ -1,9 +1,13 @@
 import { type ProjectId, SkillsError } from "@onicode/contracts";
 import { isSkillDisabled } from "@onicode/shared/agentTools";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSettingsService from "../serverSettings.ts";
 import { recordSkillAction } from "./skillTelemetry.ts";
+
+// Each switch rewrites the whole list; two at once must not drop one.
+const switchLock = Semaphore.makeUnsafe(1);
 
 const writeSkillSwitch = Effect.fnUntraced(
   function* (input: {
@@ -48,7 +52,7 @@ export const setSkillEnabled = Effect.fn("Skills.setEnabled")(function* (input: 
   readonly enabled: boolean;
   readonly projectId?: ProjectId | undefined;
 }) {
-  return yield* writeSkillSwitch(input).pipe(
-    recordSkillAction(input.enabled ? "enable" : "disable"),
-  );
+  return yield* switchLock
+    .withPermit(writeSkillSwitch(input))
+    .pipe(recordSkillAction(input.enabled ? "enable" : "disable"));
 });
