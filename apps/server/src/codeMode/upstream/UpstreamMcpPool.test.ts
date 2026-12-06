@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the real SafeHttpFetch reads bodies as Node streams.
+import * as NodeStream from "node:stream";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { type McpHttpTransport, type ResolvedMcpServer, ThreadId } from "@onicode/contracts";
@@ -186,6 +189,40 @@ const makeStdioSpawner = (
   return { spawner, spawned, killed };
 };
 
+/** The real `SafeHttpFetch` whose one connection per request goes to the fake upstreams. */
+const realSafeHttp = (
+  fetch: (input: string, init?: RequestInit) => Promise<Response>,
+  dns: Readonly<Record<string, ReadonlyArray<string>>>,
+) =>
+  SafeHttpFetch.make({
+    resolve: async (host) => dns[host] ?? [],
+    ownPorts: () => [],
+    ownAddresses: () => [],
+    transport: (request) =>
+      new Promise((done, fail) =>
+        request.lookup(request.url.hostname, { all: true }, (error) => {
+          if (error) return fail(error);
+          void fetch(request.url.href, {
+            method: request.method,
+            headers: request.headers,
+            ...(request.body === undefined ? {} : { body: Buffer.from(request.body) }),
+          }).then((response) =>
+            done({
+              status: response.status,
+              statusText: response.statusText,
+              headers: [...response.headers.entries()],
+              body:
+                response.body === null
+                  ? NodeStream.Readable.from([])
+                  : NodeStream.Readable.fromWeb(
+                      response.body as Parameters<typeof NodeStream.Readable.fromWeb>[0],
+                    ),
+            }),
+          );
+        }),
+      ),
+  });
+
 /** Onicode's sign-in as a scripted token sequence; `refused` is the token the server turned away. */
 const tokenOAuth = (next: (refused: string | undefined) => string | undefined) =>
   Layer.mock(McpClientOAuth.McpClientOAuth)({
@@ -196,6 +233,8 @@ const setup = Effect.fnUntraced(function* (options: {
   readonly http?: Record<string, ReadonlyArray<AnyProtocol>>;
   readonly stdioProtocols?: ReadonlyArray<AnyProtocol>;
   readonly oauth?: (refused: string | undefined) => string | undefined;
+  /** The production address and credential rules over the fake upstreams, names resolved here. */
+  readonly safeHttp?: { readonly dns: Readonly<Record<string, ReadonlyArray<string>>> };
 }) {
   const gate = yield* Deferred.make<void>();
   const entered = yield* Deferred.make<void>();
@@ -211,18 +250,23 @@ const setup = Effect.fnUntraced(function* (options: {
       Layer.provide(tokenOAuth(options.oauth ?? (() => undefined))),
       // The fake upstreams answer in place of the network; SafeHttpFetch's own rules have their tests.
       Layer.provide(
-        Layer.effect(
-          SafeHttpFetch.SafeHttpFetch,
-          Effect.map(HttpClient.HttpClient, (client) =>
-            SafeHttpFetch.SafeHttpFetch.of({
-              fetch: () => Effect.die("unused"),
-              httpClient: () => client,
-            }),
-          ),
-        ).pipe(
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
-        ),
+        options.safeHttp === undefined
+          ? Layer.effect(
+              SafeHttpFetch.SafeHttpFetch,
+              Effect.map(HttpClient.HttpClient, (client) =>
+                SafeHttpFetch.SafeHttpFetch.of({
+                  fetch: () => Effect.die("unused"),
+                  httpClient: () => client,
+                }),
+              ),
+            ).pipe(
+              Layer.provide(FetchHttpClient.layer),
+              Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
+            )
+          : Layer.succeed(
+              SafeHttpFetch.SafeHttpFetch,
+              realSafeHttp(upstreams.fetch, options.safeHttp.dns),
+            ),
       ),
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, stdio.spawner)),
       Layer.provideMerge(
@@ -374,6 +418,39 @@ it.effect(
           .get("auth")
           ?.tools.map((tool) => tool.name),
         ["echo", "wait"],
+      );
+      yield* pool.forgetThread(thread);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a configured Authorization header reaches a plain-http LAN server; Onicode's token does not",
+  () =>
+    Effect.gen(function* () {
+      const { pool, hits } = yield* setup({
+        http: { "ha.lan:8123": [McpProtocol.v2025_11_25] },
+        oauth: () => "onicode-token",
+        safeHttp: { dns: { "ha.lan": ["192.168.1.5"] } },
+      });
+      yield* pool.prime(
+        thread,
+        [
+          http("ha", "ha.lan:8123", [
+            { name: "Authorization", value: "Bearer long-lived", sensitive: true },
+          ]),
+          http("open", "ha.lan:8123"),
+        ],
+        "/work",
+      );
+      const tools = yield* pool.tools(thread, "ha");
+      assert.deepEqual(
+        tools.map((tool) => tool.name),
+        ["echo", "wait"],
+      );
+      yield* pool.tools(thread, "open");
+      assert.deepEqual(
+        [...new Set(hits.map((hit) => hit.authorization))],
+        ["Bearer long-lived", null],
       );
       yield* pool.forgetThread(thread);
     }).pipe(Effect.scoped),

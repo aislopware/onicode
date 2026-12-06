@@ -442,20 +442,25 @@ describe("SafeHttpFetch npm profile", () => {
 });
 
 describe("SafeHttpFetch mcp profile", () => {
-  it.effect("returns a redirect without following it, and keeps a credential off plain http", () =>
+  it.effect("returns a redirect without following it, and sends configured headers as given", () =>
     Effect.gen(function* () {
-      const net = fakeNet({ "mcp.test": ["93.184.216.34"], "nas.lan": ["192.168.1.5"] }, () => ({
-        status: 307,
-        headers: [["location", "https://elsewhere.test/"]],
-      }));
+      const net = fakeNet({ "mcp.test": ["93.184.216.34"], "nas.lan": ["192.168.1.5"] }, (url) =>
+        url.hostname === "mcp.test"
+          ? { status: 307, headers: [["location", "https://elsewhere.test/"]] }
+          : { body: "{}" },
+      );
       const client = fetchWith(net).httpClient("mcp");
       const response = yield* client.get("https://mcp.test/mcp");
       expect(response.status).toBe(307);
-      const withToken = yield* Effect.exit(
-        client.get("http://nas.lan/mcp", { headers: { authorization: "Bearer t" } }),
-      );
-      assert.isTrue(Exit.isFailure(withToken));
-      expect(net.connections.map((connection) => connection.url)).toEqual(["https://mcp.test/mcp"]);
+      const lan = yield* client.get("http://nas.lan/mcp", {
+        headers: { authorization: "Bearer configured" },
+      });
+      expect(lan.status).toBe(200);
+      expect(net.connections.map((connection) => connection.url)).toEqual([
+        "https://mcp.test/mcp",
+        "http://nas.lan/mcp",
+      ]);
+      expect(net.connections[1]!.headers.authorization).toBe("Bearer configured");
     }),
   );
 });

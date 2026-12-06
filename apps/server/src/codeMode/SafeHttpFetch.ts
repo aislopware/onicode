@@ -28,7 +28,6 @@ import {
   isPrivateOrTailnetAddress,
 } from "../mcp/McpWebhookTransport.ts";
 import { ServerConfig } from "../config.ts";
-import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 
 const FETCH_TIMEOUT_MS = 120_000;
 const FETCH_MAX_REDIRECTS = 5;
@@ -612,8 +611,9 @@ export const make = (options: {
 
   /**
    * An Effect `HttpClient` with a profile's address rules: `mcp` refuses redirects (as the MCP
-   * gateway does) and sends a credential only where `parseCredentialDestination` allows; `npm`
-   * reaches only globally routable `https:` hosts, redirects included.
+   * gateway does) and sends the headers it is given, the owner's configured ones included, as a
+   * direct connection would (Onicode's own token is the pool's to withhold); `npm` reaches only
+   * globally routable `https:` hosts, redirects included.
    */
   const httpClient = (profile: "mcp" | "npm"): HttpClient.HttpClient =>
     HttpClient.make((request, url) =>
@@ -621,14 +621,6 @@ export const make = (options: {
         if (profile === "npm" && !url.href.startsWith(`${NPM_REGISTRY_ORIGIN}/`)) {
           return yield* new SafeHttpRefused({
             message: `npm requests start at ${NPM_REGISTRY_ORIGIN}.`,
-          });
-        }
-        const credential = Object.keys(request.headers).some(
-          (name) => name.toLowerCase() === "authorization",
-        );
-        if (profile === "mcp" && credential && parseCredentialDestination(url.href) === undefined) {
-          return yield* new SafeHttpRefused({
-            message: `${url.origin} may not receive a credential.`,
           });
         }
         const body = yield* requestBody(request);
