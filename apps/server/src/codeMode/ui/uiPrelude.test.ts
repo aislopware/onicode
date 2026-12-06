@@ -160,6 +160,30 @@ describe("browser prelude", () => {
       }),
   );
 
+  it.effect("a text match whose pattern does not compile fails its decode, before any run", () =>
+    Effect.gen(function* () {
+      const ran: Array<string> = [];
+      const record = (op: string) =>
+        browserOp(op, () => Effect.sync(() => ran.push(op)).pipe(Effect.as(null)));
+      const ops = [record("browser.expect.toHaveText"), record("browser.locator.selectOption")];
+      yield* Effect.gen(function* () {
+        const result = yield* runScript(`
+          const p = browser.page();
+          const reasons = [];
+          for (const attempt of [
+            () => expect(p.getByRole("status")).toHaveText({ re: "[", flags: "" }),
+            () => p.getByRole("combobox").selectOption(["a", { re: "a", flags: "zz" }]),
+          ]) {
+            try { await attempt(); } catch (error) { reasons.push(error.reason); }
+          }
+          return reasons;
+        `);
+        assert.deepEqual(result.value, ["decode_failed", "decode_failed"]);
+        assert.deepEqual(ran, []);
+      }).pipe(Effect.provide(layerFor(ops)));
+    }),
+  );
+
   it.effect("lastDialog() is the page's last reported dialog, and op results drop it", () =>
     Effect.gen(function* () {
       const ops = [
