@@ -235,13 +235,44 @@ layer("InstructionsService", (it) => {
       assert.strictEqual((yield* plan()).plan.type, "send");
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'run:1'`;
 
+      // The provider dropped the run's last turn before recording its prompt: nothing landed.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_run_attempts (
+          attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json
+        ) VALUES ('attempt:1', ${threadId}, 'run:1', 1, 'node:1', 'claude', 'provider-thread:main', 'completed', '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns (
+          provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json
+        ) VALUES ('provider-turn:1', ${threadId}, 'provider-thread:main', 'node:1', 'attempt:1', 1, 'completed', '{"promptDropped":true}')
+      `;
+      assert.strictEqual((yield* plan()).plan.type, "send");
+      // A later turn of the same run that was delivered carried it.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns (
+          provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json
+        ) VALUES ('provider-turn:2', ${threadId}, 'provider-thread:main', 'node:1', 'attempt:1', 2, 'completed', '{}')
+      `;
+      assert.strictEqual((yield* plan()).plan.type, "none");
+      // A turn with no prompt gets only the standing block, whatever was delivered.
+      const promptless = yield* service.planDelivery({
+        projectId: null,
+        providerThread,
+        prompted: false,
+      });
+      assert.deepEqual([promptless.plan.type, promptless.standing.includes("Use pnpm.")], [
+        "none",
+        true,
+      ]);
+
       // Removing the text revokes it in the conversation that saw it, once.
       yield* service.write({ scope: { type: "environment" }, text: "" });
       const revoked = yield* plan();
       assert.deepEqual([revoked.plan.type, revoked.standing], ["send", ""]);
-      assert.isTrue(yield* service.mayDeliver({ threadId, projectId: null }));
+      assert.isTrue((yield* service.prepareTurn({ threadId, projectId: null })).mayDeliver);
       assert.isFalse(
-        yield* service.mayDeliver({ threadId: ThreadId.make("thread:other"), projectId: null }),
+        (yield* service.prepareTurn({ threadId: ThreadId.make("thread:other"), projectId: null }))
+          .mayDeliver,
       );
     }),
   );

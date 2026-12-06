@@ -1180,9 +1180,18 @@ const make = Effect.gen(function* () {
     } satisfies PluginToolsSnapshot;
   }).pipe(Effect.withSpan("PluginService.sessionTools"));
 
+  // Installed plugin directories never change in place, so the rules change only with `records`.
+  let rulesCache:
+    | {
+        readonly records: ReadonlyArray<Plugins.PluginRecord>;
+        readonly rules: ReadonlyArray<{ readonly origin: string; readonly text: string }>;
+      }
+    | undefined;
   const rules = Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(records);
+    if (rulesCache?.records === current) return rulesCache.rules;
     const result: Array<{ origin: string; text: string }> = [];
-    for (const record of yield* SubscriptionRef.get(records)) {
+    for (const record of current) {
       if (!record.enabled || record.session.ruleFiles.length === 0) continue;
       const parts: Array<string> = [];
       for (const file of record.session.ruleFiles) {
@@ -1194,7 +1203,8 @@ const make = Effect.gen(function* () {
       if (parts.length === 0) continue;
       result.push({ origin: record.name, text: parts.join("\n\n").slice(0, MAX_RULES_CHARS) });
     }
-    return result;
+    rulesCache = { records: current, rules: result };
+    return result as ReadonlyArray<{ readonly origin: string; readonly text: string }>;
   }).pipe(Effect.withSpan("PluginService.rules"));
 
   // Skills of plugins installed before this run, for the store.

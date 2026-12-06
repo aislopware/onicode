@@ -37,6 +37,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts";
 import { backgroundSubagentRunId, readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
@@ -586,6 +587,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           message: "Proposing instructions needs an active run in the calling thread.",
         });
       }
+      yield* assertNotLinked(context, "propose changes to this environment's instructions");
       const proposals = yield* InstructionsProposals.InstructionsProposals;
       return yield* proposals
         .propose({

@@ -89,10 +89,16 @@ export class InstructionsService extends Context.Service<
     readonly resolve: (input: {
       readonly projectId: ProjectId | null;
     }) => Effect.Effect<ResolvedInstructions | null, InstructionsError>;
-    /** What the next prompted turn of this provider conversation must carry. */
+    /**
+     * What the next prompted turn of this provider conversation must carry. `resolved` reuses
+     * `prepareTurn`'s resolution; `prompted: false` is a turn with no prompt to carry a block,
+     * which only gets the standing block for native subagents.
+     */
     readonly planDelivery: (input: {
       readonly projectId: ProjectId | null;
       readonly providerThread: OrchestrationV2ProviderThread;
+      readonly resolved?: ResolvedInstructions | null;
+      readonly prompted?: boolean;
     }) => Effect.Effect<InstructionsTurnDelivery, InstructionsError>;
     /** Notes that the provider accepted a turn that carried `hash`. */
     readonly recordDelivery: (input: {
@@ -101,11 +107,17 @@ export class InstructionsService extends Context.Service<
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly hash: string;
     }) => Effect.Effect<void, InstructionsError>;
-    /** Whether any instructions exist or any conversation of the thread was sent some. */
-    readonly mayDeliver: (input: {
+    /**
+     * Resolves a turn's instructions once. `mayDeliver`: any exist, or a conversation of the
+     * thread was sent some it may now need revoked.
+     */
+    readonly prepareTurn: (input: {
       readonly threadId: ThreadId;
       readonly projectId: ProjectId | null;
-    }) => Effect.Effect<boolean, InstructionsError>;
+    }) => Effect.Effect<
+      { readonly resolved: ResolvedInstructions | null; readonly mayDeliver: boolean },
+      InstructionsError
+    >;
     readonly deleteProject: (projectId: ProjectId) => Effect.Effect<void, InstructionsError>;
   }
 >()("onicode/instructions/InstructionsService") {}
@@ -214,9 +226,18 @@ const make = Effect.gen(function* () {
     function* (input: {
       readonly projectId: ProjectId | null;
       readonly providerThread: OrchestrationV2ProviderThread;
+      readonly resolved?: ResolvedInstructions | null;
+      readonly prompted?: boolean;
     }) {
       const provider = FeatureMetrics.providerKind(input.providerThread.driver);
-      const current = yield* resolve({ projectId: input.projectId });
+      const current =
+        input.resolved === undefined
+          ? yield* resolve({ projectId: input.projectId })
+          : input.resolved;
+      const standing = current === null ? "" : renderInstructionsBlock(current.body, false);
+      if (input.prompted === false) {
+        return { plan: { type: "none" }, standing } satisfies InstructionsTurnDelivery;
+      }
       const delivery = yield* repository
         .getDelivery(input.providerThread.id)
         .pipe(Effect.mapError(storeFailed));
@@ -225,7 +246,6 @@ const make = Effect.gen(function* () {
         delivery: Option.getOrUndefined(delivery),
         nativeThreadId: input.providerThread.nativeThreadRef?.nativeId ?? null,
       });
-      const standing = current === null ? "" : renderInstructionsBlock(current.body, false);
       const sentBytes = plan.type === "send" ? FeatureMetrics.utf8Bytes(plan.block) : 0;
       const standingBytes = FeatureMetrics.utf8Bytes(standing);
       yield* Effect.annotateCurrentSpan({
@@ -276,12 +296,15 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(storeFailed));
   });
 
-  const mayDeliver = Effect.fn("InstructionsService.mayDeliver")(function* (input: {
+  const prepareTurn = Effect.fn("InstructionsService.prepareTurn")(function* (input: {
     readonly threadId: ThreadId;
     readonly projectId: ProjectId | null;
   }) {
-    if ((yield* resolve({ projectId: input.projectId })) !== null) return true;
-    return yield* repository.hasDeliveries(input.threadId).pipe(Effect.mapError(storeFailed));
+    const resolved = yield* resolve({ projectId: input.projectId });
+    const mayDeliver =
+      resolved !== null ||
+      (yield* repository.hasDeliveries(input.threadId).pipe(Effect.mapError(storeFailed)));
+    return { resolved, mayDeliver };
   });
 
   const deleteProject = Effect.fn("InstructionsService.deleteProject")(function* (
@@ -297,7 +320,7 @@ const make = Effect.gen(function* () {
     resolve,
     planDelivery,
     recordDelivery,
-    mayDeliver,
+    prepareTurn,
     deleteProject,
   });
 });
