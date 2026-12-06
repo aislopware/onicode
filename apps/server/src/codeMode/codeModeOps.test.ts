@@ -121,6 +121,15 @@ describe("code mode op rows", () => {
     },
   );
 
+  it("keeps every field that writes out of the read side of oni_thread_configure", () => {
+    const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.threads.configuration")!;
+    const writes = Object.keys(
+      fieldsOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.parametersSchema as Schema.Top),
+    ).filter((key) => key !== "environmentId" && key !== "threadId");
+    expect(writes.length).toBeGreaterThan(0);
+    for (const key of writes) expect(jsonKeysOf(row.docsSchema), key).not.toContain(key);
+  });
+
   it("keeps each kept parameter's own schema, checks included", () => {
     for (const row of CODE_MODE_OP_ROWS) {
       const parameters = fieldsOf(

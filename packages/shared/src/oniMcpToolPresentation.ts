@@ -611,10 +611,12 @@ export function resolveOniMcpToolDefinition(
 const ACTION_SUMMARIES: Readonly<
   Record<string, (input: SummaryInput) => OniMcpToolSummaryAction | undefined>
 > = {
-  oni_thread_configure: ({ modelSelection, toolOverrides }) =>
+  oni_thread_configure: ({ modelSelection, toolOverrides, revokeServerAllows, clearScriptState }) =>
     modelSelection !== undefined
       ? "thread-configure"
-      : toolOverrides !== undefined
+      : toolOverrides !== undefined ||
+          (Array.isArray(revokeServerAllows) && revokeServerAllows.length > 0) ||
+          clearScriptState === true
         ? "thread-update"
         : "thread-configuration",
   schedule_task: ({ scheduledTaskId }) =>

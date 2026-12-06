@@ -72,6 +72,12 @@ describe("resolveOniMcpSummaryAction", () => {
     expect(
       resolveOniMcpSummaryAction("oni_thread_configure", { toolOverrides: { skills: {} } }),
     ).toBe("thread-update");
+    expect(resolveOniMcpSummaryAction("oni_thread_configure", { clearScriptState: true })).toBe(
+      "thread-update",
+    );
+    expect(
+      resolveOniMcpSummaryAction("oni_thread_configure", { revokeServerAllows: ["github"] }),
+    ).toBe("thread-update");
     expect(resolveOniMcpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );

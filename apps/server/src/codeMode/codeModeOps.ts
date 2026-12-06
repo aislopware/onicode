@@ -208,7 +208,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.threads.interrupt", "oni_thread_interrupt"),
   write("oni.threads.handoff", "oni_thread_handoff", { directOnly: true }),
   read("oni.threads.configuration", "oni_thread_configure", {
-    omit: ["modelSelection", "toolOverrides"],
+    omit: ["modelSelection", "toolOverrides", "revokeServerAllows", "clearScriptState"],
   }),
   write("oni.threads.configure", "oni_thread_configure"),
   write("oni.threads.transfer.fork", "oni_thread_transfer", { fixed: { action: "fork" } }),
