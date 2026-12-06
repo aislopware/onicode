@@ -747,7 +747,8 @@ export const claudeQueryOptions = (
     cwd: null,
     mcpServers: { onicode: { type: "http", url: launch.mcpUrl } },
     environment: {},
-    deviceToolsAvailable: device,
+    // As hasDirectDeviceTools: code mode withholds the direct device tools and their text.
+    deviceToolsAvailable: device && !codeMode,
     browserToolsAvailable: browser,
     ...(codeMode ? { codeMode: { hooks: {}, directories: [] } } : {}),
   };
@@ -2341,7 +2342,11 @@ export const cannedOutput = (sample: Sample, command: string) =>
 // One private Claude config dir for every CLI shell-simulator call in this process.
 let shellConfigDir: string | undefined;
 const cliShellConfigDir = () => {
-  shellConfigDir ??= NodeFS.mkdtempSync("/private/tmp/oni-eval-shell-");
+  if (shellConfigDir === undefined) {
+    const dir = NodeFS.mkdtempSync("/private/tmp/oni-eval-shell-");
+    process.once("exit", () => NodeFS.rmSync(dir, { recursive: true, force: true }));
+    shellConfigDir = dir;
+  }
   return shellConfigDir;
 };
 
