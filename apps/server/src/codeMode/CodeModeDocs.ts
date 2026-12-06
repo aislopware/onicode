@@ -366,7 +366,10 @@ export interface CodeModeDocFiles {
 /** The typings, one file per namespace and surface; the hash names their directory. */
 export const buildDocFiles = (): CodeModeDocFiles => {
   const paths = new Map<string, string>();
-  for (const row of CODE_MODE_OP_ROWS) if (!paths.has(row.tool)) paths.set(row.tool, row.op);
+  // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
+  for (const row of CODE_MODE_OP_ROWS) {
+    if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);
+  }
   const escapeDoc = docRewriter(paths);
   const files: Record<string, string> = { "core.d.ts": CORE_DTS };
   for (const [file, ops] of typingOps()) {
@@ -414,7 +417,7 @@ export const buildIndex = (
   mcpDocsRoot: string,
 ) => {
   const index = [
-    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data. An Onicode tool name in a note or result, such as `task_status`, means its op (`oni.tasks.status`).",
+    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data. An Onicode tool name in a note or result, such as `task_status`, means its op (`oni.tasks.status`); a direct tool such as `request_secret` has no op and is called directly.",
     "",
     "The sandbox has no files, network, shell or `process`. `setTimeout`, `setInterval` and `AbortController` work as on the web.",
     "",

@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import * as CodeModeDocs from "./CodeModeDocs.ts";
 
 const layer = CodeModeDocs.layer.pipe(
@@ -38,8 +39,14 @@ describe("CodeModeDocs", () => {
     assert.notInclude(snapshotInput, "save");
     assert.match(preview, /image\?: ImageRef/);
     assert.notMatch(preview, /\bdata\??: string/);
-    // MCP names in docs are rewritten to code paths.
+    // MCP names in docs are rewritten to code paths, except direct tools, which have no op.
     assert.notInclude(threads, "oni_thread_wait");
+    const directOnly = CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly);
+    assert.isNotEmpty(directOnly);
+    for (const [file, text] of Object.entries(files)) {
+      for (const op of directOnly) assert.notInclude(text, op.op, `${file} names ${op.op}`);
+    }
+    assert.include(files["oni.mcpServers.d.ts"]!, "request_secret");
   });
 
   it("keeps the index within 4,000 characters, with one line per namespace", () => {
@@ -57,6 +64,7 @@ describe("CodeModeDocs", () => {
     assert.include(index, "/state/code-mode-docs/hash");
     assert.include(index, "one parallel batch");
     assert.include(index, "`task_status`, means its op (`oni.tasks.status`)");
+    assert.include(index, "a direct tool such as `request_secret` has no op");
     assert.include(index, "under `/state/code-mode-mcp-docs`");
   });
 

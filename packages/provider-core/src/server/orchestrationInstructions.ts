@@ -20,7 +20,7 @@ export const onicodeOrchestrationSections = (
 
 ${PRECEDENCE}
 
-Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`run_code\` script, as its index lists them; names without \`oni.\` are direct tools.
+Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`run_code\` script, as its index lists them; names without \`oni.\` here are direct tools.
 
 - ${
     nativeSubagents
