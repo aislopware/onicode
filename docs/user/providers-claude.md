@@ -102,6 +102,9 @@ on a page that fails to load. Copy that page's address and paste it in Onicode t
 memory files, output styles, hooks, permission rules, and installed plugins and
 marketplaces. These views are read-only. To change a setting, ask the agent to do it.
 
+Claude Code's auto memory is off in Onicode threads. Agents use Onicode's
+[memory](./memory.md) instead, which imports your existing Claude Code memory notes.
+
 All of these views read the thread's running Claude session, so send a message first if
 the thread has none. A command followed by arguments, such as `/mcp reconnect github`,
 goes to Claude as a normal command.

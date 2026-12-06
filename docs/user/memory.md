@@ -1,0 +1,73 @@
+# Memory
+
+Agents in Onicode share one memory. When an agent learns something worth keeping, such as how you
+like commits written, a correction you made, or where a project's staging database lives, it saves
+a short note. Later threads see those notes, whichever provider runs them.
+
+Memory is always on. There is nothing to set up.
+
+## What agents see
+
+Each note has a title, a one-line description, a body, and a kind: **About you**, **Feedback**,
+**Project**, or **Reference**. Notes belong either to a repository or to **All projects**:
+
+- A repository's notes are shared by every project and worktree of that repository, on this
+  environment. A folder without a Git remote counts as its own repository.
+- Notes under **All projects** reach every thread.
+
+At the start of each turn, the agent gets an index of the notes for its project: one line per
+note with its title and description. It reads a full note when the line looks relevant. When a note
+changes, the next turn gets the new index. Agents can also search memory together with your
+earlier threads, including archived threads and subagent threads.
+
+## Your provider's own memory
+
+In Onicode threads, Claude Code's auto memory and Codex memories are turned off, so the
+provider's memory does not drift away from Onicode's. Notes you already have are copied into
+Onicode:
+
+- Claude Code memory for a project goes to that project's repository.
+- Codex memories go to **All projects**.
+
+New notes in those folders are copied in later as well. Onicode never changes or deletes the
+originals, and the provider's memory still works when you run it outside Onicode. A note you
+deleted in Onicode is not copied in again.
+
+## Undo a save
+
+When an agent saves or updates a note, its row in the transcript shows **Memory saved** with
+**Undo**. Undo puts the note back the way it was, or removes it if the agent created it.
+
+## Settings → Memory
+
+**Settings → Memory**, also in the command palette, lists notes by repository on the desktop app
+and on mobile. You can:
+
+- write a note yourself, or edit any note;
+- **Confirm** a note to mark that you checked it; an agent's later edit clears the mark;
+- open **History** to see earlier versions, and **Restore** one (the current version stays in
+  history);
+- **Delete** a note; it moves to **Deleted**, where you can restore it or **Delete forever**;
+- **Move to instructions**: the note becomes a standing instruction for every thread in the
+  project, or in the environment for **All projects**, and leaves memory.
+
+The page also shows the folder that holds the notes, `userdata/memory` in the Onicode home. Each
+note is a Markdown file.
+
+## Tidy memory nightly
+
+Over time, notes repeat each other or go stale. Turn on **Tidy memory nightly** for a repository
+and an agent runs at 4:00 each night, using the project's default model. It merges duplicates and
+fixes or removes notes that no longer hold. It is a [scheduled task](./project-settings.md), so it
+uses your provider subscription like any other thread.
+
+## What agents cannot do
+
+- Agents cannot save secrets. A note that looks like a key, token, or password is refused; the
+  agent is asked to save where the secret lives instead.
+- Saves are refused in plan mode, in workflow runs and scheduled tasks (other than the nightly
+  tidy), in threads started from a [linked environment](./remote-access.md), and from
+  [outside agents](./outside-agents.md). Outside agents can still read and search notes under
+  **All projects**.
+- A turn can save at most 20 notes, and a repository holds at most 2,000.
+- Invisible and direction-changing characters are removed from notes before they are saved.
