@@ -2283,6 +2283,7 @@ export const layer: Layer.Layer<
           input.run.threadId,
           input.run.id,
           input.appThread.projectId,
+          input.providerThread.driver,
         );
         const turnInput = {
           appThread: input.appThread,

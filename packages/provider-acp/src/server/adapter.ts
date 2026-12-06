@@ -529,6 +529,10 @@ export interface OnicodeApprovalCard {
   readonly extraOptions?: ReadonlyArray<ProviderApprovalOption>;
 }
 
+/** Whether `onDecision`'s answer lets the call run. */
+export const isAcceptedDecision = (decision: ProviderApprovalDecision) =>
+  decision === "accept" || decision === "acceptForSession";
+
 export type OnicodePermissionDecision =
   | undefined
   | { readonly _tag: "Allow" }
@@ -536,8 +540,11 @@ export type OnicodePermissionDecision =
   | {
       readonly _tag: "Ask";
       readonly card: OnicodeApprovalCard;
-      /** `forThread`: the person chose the card's `acceptForSession` option. */
-      readonly onDecision: (accepted: boolean, forThread?: boolean) => Effect.Effect<void>;
+      /**
+       * The person's answer; `acceptForSession` is the card's thread-wide option, and `cancel`
+       * also reports a wait that ended unanswered.
+       */
+      readonly onDecision: (decision: ProviderApprovalDecision) => Effect.Effect<void>;
     };
 
 export interface AcpAdapterV2Flavor {
@@ -9965,6 +9972,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const onDecision = admitted.value.onDecision;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
+                Effect.onInterrupt(() => onDecision?.("cancel") ?? Effect.void),
                 Effect.ensuring(
                   runRuntimeCallbackAtGeneration(
                     handlerGeneration,
@@ -10006,12 +10014,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? ({ outcome: { outcome: "cancelled" } } as const)
                   : ({ outcome: { outcome: "selected", optionId } } as const);
               })();
-              if (onDecision !== undefined) {
-                yield* onDecision(
-                  decision === "accept" || decision === "acceptForSession",
-                  decision === "acceptForSession",
-                );
-              }
+              if (onDecision !== undefined) yield* onDecision(decision);
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.succeed(response),

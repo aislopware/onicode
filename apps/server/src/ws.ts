@@ -3025,7 +3025,7 @@ export const layerWsRpc = (
           });
         }),
         [WS_METHODS.skillsList]: (input) =>
-          skillsTarget(input).pipe(Effect.flatMap((target) => listSkills(target))),
+          skillsTarget(input).pipe(Effect.flatMap((target) => listSkills(target, "user"))),
         [WS_METHODS.skillsSubscribe]: (input) =>
           skillsTarget(input).pipe(Effect.flatMap(watchSkills), Stream.unwrap),
         [WS_METHODS.skillsRead]: ({ name, file, ...input }) =>

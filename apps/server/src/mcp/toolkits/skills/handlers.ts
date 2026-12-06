@@ -41,7 +41,7 @@ const target = Effect.fn("SkillsToolkit.target")(function* (input: {
 export const layer = McpToolAccess.toLayer(SkillsToolkit, {
   oni_skills_list: McpToolAccess.reads(({ threadId, projectId }) =>
     target({ threadId, projectId }).pipe(
-      Effect.flatMap((resolved) => listSkills(resolved)),
+      Effect.flatMap((resolved) => listSkills(resolved, "agent")),
       Effect.mapError(failure),
     ),
   ),

@@ -78,12 +78,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "table",
   ),
   widget("Instructions proposals", FeatureMetrics.instructionsProposals, ["outcome"], "bar"),
-  widget("Skills", FeatureMetrics.skillActions, ["action", "outcome"], "table"),
+  widget("Skills", FeatureMetrics.skillActions, ["action", "actor", "outcome"], "table"),
   widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "table"),
   widget("Plugins", FeatureMetrics.pluginActions, ["action", "outcome", "stage"], "table"),
   widget("Native MCP import", FeatureMetrics.nativeMcpImports, ["provider", "outcome"], "table"),
   widget("Repository MCP trust", FeatureMetrics.repositoryMcpTrust, ["outcome", "actor"], "bar"),
-  widget("Context Onicode adds per turn", FeatureMetrics.contextBytes, ["part"]),
+  widget("Context Onicode adds per delivery", FeatureMetrics.contextBytes, ["part"]),
   widget("Context by provider", FeatureMetrics.contextBytes, ["provider", "part"], "table"),
 ];
 

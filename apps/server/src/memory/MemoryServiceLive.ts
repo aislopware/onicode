@@ -459,7 +459,10 @@ export const make = Effect.gen(function* () {
     return (yield* projectScope(agent.projectId)).scope;
   });
 
-  const indexFor = Effect.fn("MemoryService.indexFor")(function* (projectId: ProjectId) {
+  const indexFor = Effect.fn("MemoryService.indexFor")(function* (
+    projectId: ProjectId,
+    driver?: string,
+  ) {
     yield* importCodex;
     const resolved = yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
     const repoNotes =
@@ -485,7 +488,10 @@ export const make = Effect.gen(function* () {
       "memory.index.notes": repoNotes.length + globalNotes.length,
     });
     // Adapters send it again only when it changed; this is its size on every turn that asks.
-    yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, bytes, { part: "memory_index" });
+    yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, bytes, {
+      ...(driver === undefined ? {} : { provider: FeatureMetrics.providerKind(driver) }),
+      part: "memory_index",
+    });
     return index;
   });
 

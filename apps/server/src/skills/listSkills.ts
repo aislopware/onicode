@@ -260,15 +260,21 @@ const buildList = Effect.fnUntraced(function* (
   });
 });
 
-/** What clients and agents list: for a thread, its folder's skills and its own switches. */
-export const listSkills = Effect.fn("Skills.list")(function* (target: SkillsListTarget) {
-  const list = yield* buildList(target);
-  yield* Effect.annotateCurrentSpan({
-    "skills.count": list.skills.length,
-    "skills.enabled_count": list.skills.filter((skill) => skill.enabled).length,
-  });
-  return list;
-}, recordSkillAction("list"));
+/**
+ * What clients and agents list: for a thread, its folder's skills and its own switches. `actor`
+ * tells an agent's tool call from a client's view, for the list metric.
+ */
+export const listSkills = Effect.fn("Skills.list")(
+  function* (target: SkillsListTarget, _actor: "agent" | "user") {
+    const list = yield* buildList(target);
+    yield* Effect.annotateCurrentSpan({
+      "skills.count": list.skills.length,
+      "skills.enabled_count": list.skills.filter((skill) => skill.enabled).length,
+    });
+    return list;
+  },
+  (effect, _target, actor) => recordSkillAction<SkillsList>("list", undefined, actor)(effect),
+);
 
 const decoder = new TextDecoder();
 
@@ -385,7 +391,7 @@ export const watchSkills = Effect.fn("Skills.watch")(function* (target: SkillsLi
       { concurrency: "unbounded" },
     );
     return Stream.concat(
-      Stream.fromEffect(listSkills(target)),
+      Stream.fromEffect(listSkills(target, "user")),
       changes.pipe(
         Stream.debounce("200 millis"),
         Stream.mapEffect(() => buildList(target, { rescan: false })),

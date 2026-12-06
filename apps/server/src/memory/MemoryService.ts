@@ -81,7 +81,8 @@ export class MemoryService extends Context.Service<
   MemoryService,
   {
     /** The `onicode_memory` note every turn in `projectId` carries. */
-    readonly indexFor: (projectId: ProjectId) => Effect.Effect<string>;
+    /** `driver`: the provider whose turn the index goes to, for its size metric. */
+    readonly indexFor: (projectId: ProjectId, driver?: string) => Effect.Effect<string>;
     readonly agentSave: (
       agent: MemoryAgent,
       input: AgentSaveInput,

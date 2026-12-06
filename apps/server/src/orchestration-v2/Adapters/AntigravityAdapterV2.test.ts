@@ -429,10 +429,10 @@ describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)
           "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?",
         pushHooks: { branch: "tools", files: [".husky/pre-push"], commands: [] },
       });
-      yield* decision.onDecision(false);
+      yield* decision.onDecision("decline");
       const grant = { threadId, cwd: "/workspace/repo-tools", digest: "digest-1" };
       assert.isFalse(yield* grants.consumePushHooks(grant));
-      yield* decision.onDecision(true);
+      yield* decision.onDecision("accept");
       assert.isTrue(yield* grants.consumePushHooks(grant));
     }).pipe(Effect.provide(CodeModeGrants.layer)),
   );
@@ -630,14 +630,14 @@ describe("AntigravityAdapterV2 run_code", () => {
           { decision: "acceptForSession", label: "Allow linear in this thread" },
         ]);
         assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision(false, true);
+        yield* decision.onDecision("decline");
         assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision(true);
+        yield* decision.onDecision("accept");
         const grant = yield* grants.peek(keyFor(READ));
         assert.strictEqual(grant?.stage, "approved");
         assert.strictEqual(grant?.source, "user_card");
         assert.deepEqual(allowed, []);
-        yield* decision.onDecision(true, true);
+        yield* decision.onDecision("acceptForSession");
         assert.deepEqual(allowed, ["linear"]);
         assert.isTrue(
           yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
