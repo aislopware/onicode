@@ -41,6 +41,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { byNewest, fitIndex, indexLine, parseNote } from "./MemoryFiles.ts";
@@ -50,7 +51,13 @@ import {
   MEMORY_CONSOLIDATION_TITLE,
   MEMORY_INDEX_HEADER,
 } from "./memoryPrompts.ts";
-import { GLOBAL_SCOPE, type MemoryConfig, MemoryStore, repoKeyOf } from "./MemoryStore.ts";
+import {
+  GLOBAL_SCOPE,
+  type MemoryConfig,
+  MemoryStore,
+  type MemoryStoreError,
+  repoKeyOf,
+} from "./MemoryStore.ts";
 
 import {
   type AgentNote,
@@ -182,6 +189,50 @@ export const scoreNote = (
 const storeFailure = (cause: { readonly message: string }) =>
   new MemoryError({ code: "unavailable", message: cause.message });
 
+type MemoryAction = NonNullable<
+  FeatureMetrics.FeatureAttributes<typeof FeatureMetrics.memoryActions.attributes>["action"]
+>;
+
+/**
+ * Counts the operation by outcome. `unavailable` is the store failing, a bug rather than a
+ * refusal, so it also goes to Sentry, grouped by the action.
+ */
+const measured =
+  <Result = unknown>(
+    action: MemoryAction,
+    actor: "agent" | "user",
+    outcomeOf?: (result: Result) => "hit" | "empty",
+  ) =>
+  <A extends Result, R>(effect: Effect.Effect<A, MemoryError, R>) =>
+    effect.pipe(
+      Effect.tap((result) =>
+        FeatureMetrics.count(FeatureMetrics.memoryActions, {
+          action,
+          actor,
+          outcome: outcomeOf?.(result) ?? "ok",
+        }),
+      ),
+      Effect.tapError((error) =>
+        Effect.andThen(
+          error.code === "unavailable"
+            ? Effect.logError(`MemoryError: memory ${action} failed`, { error })
+            : Effect.void,
+          FeatureMetrics.count(FeatureMetrics.memoryActions, {
+            action,
+            actor,
+            outcome: "failed",
+            errorCode: error.code,
+          }),
+        ),
+      ),
+    );
+
+/** Reads that degrade to nothing still report the store failing. */
+const loggedStoreFailure =
+  <A>(fallback: A) =>
+  (error: MemoryStoreError) =>
+    Effect.logError("MemoryStoreError: memory read failed", { error }).pipe(Effect.as(fallback));
+
 export const make = Effect.gen(function* () {
   const store = yield* MemoryStore;
   const projects = yield* MemoryProjects;
@@ -232,6 +283,7 @@ export const make = Effect.gen(function* () {
    * there, stays as Onicode has it. Re-reads the directory only when its listing changes.
    */
   const importNative = Effect.fn("MemoryService.importNative")(function* (
+    source: "claude" | "codex",
     dir: string,
     scope: MemoryScopeId,
     readNotes: () => Effect.Effect<ReadonlyArray<MemoryNote>>,
@@ -246,6 +298,8 @@ export const make = Effect.gen(function* () {
     const deleted = yield* store.deleted(scope).pipe(Effect.orElseSucceed(() => []));
     const known = new Set([...live, ...deleted].map((note) => note.name));
     let count = live.length;
+    let imported = 0;
+    let failed = 0;
     const at = yield* now;
     for (const note of candidates) {
       if (known.has(note.name) || count >= MEMORY_NOTES_PER_SCOPE_MAX) continue;
@@ -263,11 +317,38 @@ export const make = Effect.gen(function* () {
         )
         .pipe(
           Effect.as(true),
-          Effect.orElseSucceed(() => false),
+          Effect.catch((error) =>
+            Effect.logError("MemoryStoreError: memory import failed", { error }).pipe(
+              Effect.as(false),
+            ),
+          ),
         );
-      if (!written) continue;
+      if (!written) {
+        failed += 1;
+        continue;
+      }
       known.add(note.name);
       count += 1;
+      imported += 1;
+    }
+    yield* Effect.annotateCurrentSpan({
+      "memory.import.candidates": candidates.length,
+      "memory.import.imported": imported,
+      "memory.import.failed": failed,
+    });
+    if (imported > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.memoryActions,
+        { action: "import", outcome: "ok", source },
+        imported,
+      );
+    }
+    if (failed > 0) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.memoryActions,
+        { action: "import", outcome: "failed", source, errorCode: "unavailable" },
+        failed,
+      );
     }
     importedAt.set(`${scope}\n${dir}`, mtime);
   });
@@ -305,7 +386,7 @@ export const make = Effect.gen(function* () {
 
   const importCodex = Effect.gen(function* () {
     const dir = yield* projects.codexMemoryDirectory;
-    yield* importNative(dir, GLOBAL_SCOPE, () => codexNotes(dir));
+    yield* importNative("codex", dir, GLOBAL_SCOPE, () => codexNotes(dir));
   }).pipe(Effect.withSpan("MemoryService.importCodex"));
 
   /** A project's scope, moving its notes from the `local:` scope once its repository has a remote. */
@@ -324,7 +405,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError(storeFailure));
     const claudeDir = yield* claudeDirFor(resolved.workspaceRoot);
     if (claudeDir !== undefined) {
-      yield* importNative(claudeDir, resolved.scope, () =>
+      yield* importNative("claude", claudeDir, resolved.scope, () =>
         readDirNotes(claudeDir, "import:claude"),
       );
     }
@@ -350,8 +431,8 @@ export const make = Effect.gen(function* () {
     const repoNotes =
       resolved === undefined
         ? []
-        : yield* store.notes(resolved.scope).pipe(Effect.orElseSucceed(() => []));
-    const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.orElseSucceed(() => []));
+        : yield* store.notes(resolved.scope).pipe(Effect.catch(loggedStoreFailure([])));
+    const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.catch(loggedStoreFailure([])));
     const body = fitIndex(
       [
         {
@@ -363,7 +444,15 @@ export const make = Effect.gen(function* () {
       { maxBytes: MEMORY_INDEX_MAX_BYTES, maxLines: MEMORY_INDEX_MAX_LINES },
     );
     // Delivery fences and escapes it as `<external_onicode_memory>` (provider-core externalContext).
-    return `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
+    const index = `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
+    const bytes = FeatureMetrics.utf8Bytes(index);
+    yield* Effect.annotateCurrentSpan({
+      "memory.index.bytes": bytes,
+      "memory.index.notes": repoNotes.length + globalNotes.length,
+    });
+    // Adapters send it again only when it changed; this is its size on every turn that asks.
+    yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, bytes, { part: "memory_index" });
+    return index;
   });
 
   const consolidationTaskFor = Effect.fn("MemoryService.consolidationTaskFor")(function* (
@@ -428,98 +517,105 @@ export const make = Effect.gen(function* () {
       ? Effect.succeed(name)
       : Effect.fail(invalid("A note name is lowercase letters, digits and dashes, at most 64."));
 
-  const agentSave = Effect.fn("MemoryService.agentSave")(function* (
-    agent: MemoryAgent,
-    input: AgentSaveInput,
-  ) {
-    const scope = yield* agentScope(agent, input.scope);
-    yield* checkWriter(agent, scope);
-    const text = yield* screen({
-      title: input.title ?? input.name ?? "",
-      description: input.description,
-      body: input.body,
-    });
-    const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
-    const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
-    if (notes.some((note) => note.name === name)) {
-      return yield* new MemoryError({
-        code: "conflict",
-        message: `A note named ${name} exists. Read it, then change it with oni_memory_update, or save under another name.`,
+  const agentSave = Effect.fn("MemoryService.agentSave")(
+    function* (agent: MemoryAgent, input: AgentSaveInput) {
+      const scope = yield* agentScope(agent, input.scope);
+      yield* checkWriter(agent, scope);
+      const text = yield* screen({
+        title: input.title ?? input.name ?? "",
+        description: input.description,
+        body: input.body,
       });
-    }
-    if (notes.length >= MEMORY_NOTES_PER_SCOPE_MAX) {
-      return yield* new MemoryError({
-        code: "limit",
-        message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Merge or delete some before saving more.`,
+      const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
+      const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
+      if (notes.some((note) => note.name === name)) {
+        return yield* new MemoryError({
+          code: "conflict",
+          message: `A note named ${name} exists. Read it, then change it with oni_memory_update, or save under another name.`,
+        });
+      }
+      if (notes.length >= MEMORY_NOTES_PER_SCOPE_MAX) {
+        return yield* new MemoryError({
+          code: "limit",
+          message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Merge or delete some before saving more.`,
+        });
+      }
+      const at = yield* now;
+      const result = yield* store
+        .write(
+          scope,
+          {
+            name,
+            type: input.type,
+            ...text,
+            writer: "agent",
+            ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
+            ...(agent.providerInstanceId === undefined
+              ? {}
+              : { provider: agent.providerInstanceId }),
+            createdAt: at,
+            updatedAt: at,
+          },
+          "save",
+        )
+        .pipe(Effect.mapError(storeFailure));
+      const ref = { scope, name, ...result } satisfies MemoryWriteRef;
+      recordWrite(agent, ref);
+      return ref;
+    },
+    measured("save", "agent"),
+  );
+
+  const agentUpdate = Effect.fn("MemoryService.agentUpdate")(
+    function* (agent: MemoryAgent, input: AgentUpdateInput) {
+      const scope = yield* agentScope(agent, input.scope);
+      yield* checkWriter(agent, scope);
+      const current = yield* store.read(scope, input.name).pipe(Effect.mapError(storeFailure));
+      if (current === undefined) return yield* notFound(input.name);
+      const text = yield* screen({
+        title: input.title ?? current.title,
+        description: input.description ?? current.description,
+        body: input.body ?? current.body,
       });
-    }
-    const at = yield* now;
-    const result = yield* store
-      .write(
-        scope,
-        {
-          name,
-          type: input.type,
-          ...text,
-          writer: "agent",
-          ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
-          ...(agent.providerInstanceId === undefined ? {} : { provider: agent.providerInstanceId }),
-          createdAt: at,
-          updatedAt: at,
-        },
-        "save",
-      )
-      .pipe(Effect.mapError(storeFailure));
-    const ref = { scope, name, ...result } satisfies MemoryWriteRef;
-    recordWrite(agent, ref);
-    return ref;
-  });
+      const result = yield* store
+        .write(
+          scope,
+          {
+            ...unconfirmed(current),
+            ...text,
+            type: input.type ?? current.type,
+            writer: "agent",
+            ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
+            ...(agent.providerInstanceId === undefined
+              ? {}
+              : { provider: agent.providerInstanceId }),
+            updatedAt: yield* now,
+          },
+          "update",
+        )
+        .pipe(Effect.mapError(storeFailure));
+      const ref = { scope, name: input.name, ...result } satisfies MemoryWriteRef;
+      recordWrite(agent, ref);
+      return ref;
+    },
+    measured("edit", "agent"),
+  );
 
-  const agentUpdate = Effect.fn("MemoryService.agentUpdate")(function* (
-    agent: MemoryAgent,
-    input: AgentUpdateInput,
-  ) {
-    const scope = yield* agentScope(agent, input.scope);
-    yield* checkWriter(agent, scope);
-    const current = yield* store.read(scope, input.name).pipe(Effect.mapError(storeFailure));
-    if (current === undefined) return yield* notFound(input.name);
-    const text = yield* screen({
-      title: input.title ?? current.title,
-      description: input.description ?? current.description,
-      body: input.body ?? current.body,
-    });
-    const result = yield* store
-      .write(
-        scope,
-        {
-          ...unconfirmed(current),
-          ...text,
-          type: input.type ?? current.type,
-          writer: "agent",
-          ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
-          ...(agent.providerInstanceId === undefined ? {} : { provider: agent.providerInstanceId }),
-          updatedAt: yield* now,
-        },
-        "update",
-      )
-      .pipe(Effect.mapError(storeFailure));
-    const ref = { scope, name: input.name, ...result } satisfies MemoryWriteRef;
-    recordWrite(agent, ref);
-    return ref;
-  });
-
-  const agentDelete = Effect.fn("MemoryService.agentDelete")(function* (
-    agent: MemoryAgent,
-    input: { readonly scope?: AgentScopeChoice | undefined; readonly name: string },
-  ) {
-    const scope = yield* agentScope(agent, input.scope);
-    yield* checkWriter(agent, scope);
-    const revisionId = yield* store.remove(scope, input.name).pipe(Effect.mapError(storeFailure));
-    if (revisionId === undefined) return yield* notFound(input.name);
-    const ref = { scope, name: input.name, revisionId, created: false } satisfies MemoryWriteRef;
-    recordWrite(agent, ref, false);
-    return ref;
-  });
+  const agentDelete = Effect.fn("MemoryService.agentDelete")(
+    function* (
+      agent: MemoryAgent,
+      input: { readonly scope?: AgentScopeChoice | undefined; readonly name: string },
+    ) {
+      const scope = yield* agentScope(agent, input.scope);
+      yield* checkWriter(agent, scope);
+      const revisionId = yield* store.remove(scope, input.name).pipe(Effect.mapError(storeFailure));
+      if (revisionId === undefined) return yield* notFound(input.name);
+      const ref = { scope, name: input.name, revisionId, created: false } satisfies MemoryWriteRef;
+      recordWrite(agent, ref, false);
+      return ref;
+    },
+    measured("delete", "agent"),
+  );
 
   const agentProjectScope = Effect.fn("MemoryService.agentProjectScope")(function* (
     projectId: ProjectId | undefined,
@@ -530,70 +626,86 @@ export const make = Effect.gen(function* () {
       : yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
   });
 
-  const agentRead = Effect.fn("MemoryService.agentRead")(function* (
-    agent: MemoryAgent,
-    input: {
-      readonly names: ReadonlyArray<string>;
-      readonly scope?: AgentScopeChoice | undefined;
+  const agentRead = Effect.fn("MemoryService.agentRead")(
+    function* (
+      agent: MemoryAgent,
+      input: {
+        readonly names: ReadonlyArray<string>;
+        readonly scope?: AgentScopeChoice | undefined;
+      },
+    ) {
+      if (input.names.length > NOTE_READS_MAX) {
+        return yield* invalid(`Read at most ${NOTE_READS_MAX} notes at once.`);
+      }
+      const resolved = yield* agentProjectScope(agent.projectId);
+      const scopes: ReadonlyArray<MemoryScopeId> =
+        input.scope === "global" || resolved === undefined
+          ? [GLOBAL_SCOPE]
+          : input.scope === "project"
+            ? [resolved.scope]
+            : [resolved.scope, GLOBAL_SCOPE];
+      const notes: Array<AgentNote> = [];
+      const missing: Array<string> = [];
+      for (const name of input.names) {
+        let found: AgentNote | undefined;
+        for (const scope of scopes) {
+          const note = yield* store.read(scope, name).pipe(Effect.mapError(storeFailure));
+          if (note !== undefined) {
+            found = { ...note, scope };
+            break;
+          }
+        }
+        if (found === undefined) missing.push(name);
+        else notes.push(found);
+      }
+      return { notes, missing };
     },
-  ) {
-    if (input.names.length > NOTE_READS_MAX) {
-      return yield* invalid(`Read at most ${NOTE_READS_MAX} notes at once.`);
-    }
-    const resolved = yield* agentProjectScope(agent.projectId);
-    const scopes: ReadonlyArray<MemoryScopeId> =
-      input.scope === "global" || resolved === undefined
+    measured("recall", "agent", (result: { readonly notes: ReadonlyArray<unknown> }) =>
+      result.notes.length > 0 ? "hit" : "empty",
+    ),
+  );
+
+  const agentSearch = Effect.fn("MemoryService.agentSearch")(
+    function* (
+      agent: MemoryAgent,
+      input: { readonly query: string; readonly limit?: number | undefined },
+    ) {
+      const tokens = tokensOf(input.query);
+      const resolved = yield* agentProjectScope(agent.projectId);
+      const candidates: Array<AgentNote> = [];
+      for (const scope of resolved === undefined
         ? [GLOBAL_SCOPE]
-        : input.scope === "project"
-          ? [resolved.scope]
-          : [resolved.scope, GLOBAL_SCOPE];
-    const notes: Array<AgentNote> = [];
-    const missing: Array<string> = [];
-    for (const name of input.names) {
-      let found: AgentNote | undefined;
-      for (const scope of scopes) {
-        const note = yield* store.read(scope, name).pipe(Effect.mapError(storeFailure));
-        if (note !== undefined) {
-          found = { ...note, scope };
-          break;
+        : [resolved.scope, GLOBAL_SCOPE]) {
+        for (const note of yield* store.notes(scope).pipe(Effect.mapError(storeFailure))) {
+          candidates.push({ ...note, scope });
         }
       }
-      if (found === undefined) missing.push(name);
-      else notes.push(found);
-    }
-    return { notes, missing };
-  });
-
-  const agentSearch = Effect.fn("MemoryService.agentSearch")(function* (
-    agent: MemoryAgent,
-    input: { readonly query: string; readonly limit?: number | undefined },
-  ) {
-    const tokens = tokensOf(input.query);
-    const resolved = yield* agentProjectScope(agent.projectId);
-    const candidates: Array<AgentNote> = [];
-    for (const scope of resolved === undefined ? [GLOBAL_SCOPE] : [resolved.scope, GLOBAL_SCOPE]) {
-      for (const note of yield* store.notes(scope).pipe(Effect.mapError(storeFailure))) {
-        candidates.push({ ...note, scope });
-      }
-    }
-    const limit = Math.min(Math.max(input.limit ?? 10, 1), 50);
-    const hits = candidates
-      .map((note) => ({ note, score: scoreNote(note, tokens) }))
-      .filter((hit) => hit.score > 0)
-      .sort((left, right) => right.score - left.score || byNewest(left.note, right.note))
-      .slice(0, limit)
-      .map(({ note }) => {
-        const { body: _body, ...hit } = note;
-        return hit;
+      const limit = Math.min(Math.max(input.limit ?? 10, 1), 50);
+      const hits = candidates
+        .map((note) => ({ note, score: scoreNote(note, tokens) }))
+        .filter((hit) => hit.score > 0)
+        .sort((left, right) => right.score - left.score || byNewest(left.note, right.note))
+        .slice(0, limit)
+        .map(({ note }) => {
+          const { body: _body, ...hit } = note;
+          return hit;
+        });
+      yield* Effect.annotateCurrentSpan({
+        "memory.search.candidates": candidates.length,
+        "memory.search.hits": hits.length,
       });
-    const projectIds =
-      resolved === undefined
-        ? []
-        : (yield* projects.all)
-            .filter((project) => project.scope === resolved.scope)
-            .map((project) => project.projectId);
-    return { notes: hits, projectIds };
-  });
+      const projectIds =
+        resolved === undefined
+          ? []
+          : (yield* projects.all)
+              .filter((project) => project.scope === resolved.scope)
+              .map((project) => project.projectId);
+      return { notes: hits, projectIds };
+    },
+    measured("search", "agent", (result: { readonly notes: ReadonlyArray<unknown> }) =>
+      result.notes.length > 0 ? "hit" : "empty",
+    ),
+  );
 
   const takeExecWrites = (execId: ExecId) =>
     Effect.sync(() => {
@@ -666,54 +778,61 @@ export const make = Effect.gen(function* () {
     return { note, live: current !== undefined, revisions } satisfies MemoryReadResult;
   });
 
-  const write = Effect.fn("MemoryService.write")(function* (input: MemoryWriteInput) {
-    const text = yield* screen(input);
-    const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
-    const current = yield* store.read(input.scope, name).pipe(Effect.mapError(storeFailure));
-    if (input.name === undefined && current !== undefined) {
-      return yield* new MemoryError({
-        code: "conflict",
-        message: `A note named ${name} exists. Pick another title.`,
-      });
-    }
-    if (current === undefined) {
-      const count = (yield* store.notes(input.scope).pipe(Effect.mapError(storeFailure))).length;
-      if (count >= MEMORY_NOTES_PER_SCOPE_MAX) {
+  const write = Effect.fn("MemoryService.write")(
+    function* (input: MemoryWriteInput) {
+      const text = yield* screen(input);
+      const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
+      const current = yield* store.read(input.scope, name).pipe(Effect.mapError(storeFailure));
+      if (input.name === undefined && current !== undefined) {
         return yield* new MemoryError({
-          code: "limit",
-          message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Delete some first.`,
+          code: "conflict",
+          message: `A note named ${name} exists. Pick another title.`,
         });
       }
-    }
-    const at = yield* now;
-    const result = yield* store
-      .write(
-        input.scope,
-        {
-          ...current,
-          name,
-          type: input.type,
-          ...text,
-          writer: current?.writer ?? "user",
-          createdAt: current?.createdAt ?? at,
-          updatedAt: at,
-          confirmed: true,
-        },
-        current === undefined ? "save" : "update",
-      )
-      .pipe(Effect.mapError(storeFailure));
-    return { scope: input.scope, name, ...result } satisfies MemoryMutationResult;
-  });
+      if (current === undefined) {
+        const count = (yield* store.notes(input.scope).pipe(Effect.mapError(storeFailure))).length;
+        if (count >= MEMORY_NOTES_PER_SCOPE_MAX) {
+          return yield* new MemoryError({
+            code: "limit",
+            message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Delete some first.`,
+          });
+        }
+      }
+      const at = yield* now;
+      const result = yield* store
+        .write(
+          input.scope,
+          {
+            ...current,
+            name,
+            type: input.type,
+            ...text,
+            writer: current?.writer ?? "user",
+            createdAt: current?.createdAt ?? at,
+            updatedAt: at,
+            confirmed: true,
+          },
+          current === undefined ? "save" : "update",
+        )
+        .pipe(Effect.mapError(storeFailure));
+      return { scope: input.scope, name, ...result } satisfies MemoryMutationResult;
+    },
+    (effect, input: MemoryWriteInput) =>
+      measured(input.name === undefined ? "save" : "edit", "user")(effect),
+  );
 
-  const remove = Effect.fn("MemoryService.remove")(function* (input: MemoryNoteRef) {
-    const revisionId = yield* store
-      .remove(input.scope, input.name)
-      .pipe(Effect.mapError(storeFailure));
-    if (revisionId === undefined) return yield* notFound(input.name);
-    return { ...input, revisionId } satisfies MemoryMutationResult;
-  });
+  const remove = Effect.fn("MemoryService.remove")(
+    function* (input: MemoryNoteRef) {
+      const revisionId = yield* store
+        .remove(input.scope, input.name)
+        .pipe(Effect.mapError(storeFailure));
+      if (revisionId === undefined) return yield* notFound(input.name);
+      return { ...input, revisionId } satisfies MemoryMutationResult;
+    },
+    measured("delete", "user"),
+  );
 
-  const restore = Effect.fn("MemoryService.restore")(function* (input: MemoryRestoreInput) {
+  const restoreRevision = Effect.fnUntraced(function* (input: MemoryRestoreInput) {
     const revision = yield* store
       .readRevision(input.scope, input.name, input.revisionId)
       .pipe(Effect.mapError(storeFailure));
@@ -726,63 +845,84 @@ export const make = Effect.gen(function* () {
     return { scope: input.scope, name: input.name, ...result } satisfies MemoryMutationResult;
   });
 
-  const undo = Effect.fn("MemoryService.undo")(function* (input: MemoryUndoInput) {
-    if (input.revisionId !== undefined) {
-      return yield* restore({ ...input, revisionId: input.revisionId });
-    }
-    // The save created the note: undoing it removes the note again (restorable from Deleted).
-    const revisionId = yield* store
-      .remove(input.scope, input.name)
-      .pipe(Effect.mapError(storeFailure));
-    return {
-      scope: input.scope,
-      name: input.name,
-      ...(revisionId === undefined ? {} : { revisionId }),
-    } satisfies MemoryMutationResult;
-  });
+  const restore = Effect.fn("MemoryService.restore")(
+    function* (input: MemoryRestoreInput) {
+      return yield* restoreRevision(input);
+    },
+    measured("restore", "user"),
+  );
 
-  const purge = Effect.fn("MemoryService.purge")(function* (input: MemoryNoteRef) {
-    yield* store.purge(input.scope, input.name).pipe(Effect.mapError(storeFailure));
-    return { ...input } satisfies MemoryMutationResult;
-  });
+  const undo = Effect.fn("MemoryService.undo")(
+    function* (input: MemoryUndoInput) {
+      if (input.revisionId !== undefined) {
+        return yield* restoreRevision({ ...input, revisionId: input.revisionId });
+      }
+      // The save created the note: undoing it removes the note again (restorable from Deleted).
+      const revisionId = yield* store
+        .remove(input.scope, input.name)
+        .pipe(Effect.mapError(storeFailure));
+      return {
+        scope: input.scope,
+        name: input.name,
+        ...(revisionId === undefined ? {} : { revisionId }),
+      } satisfies MemoryMutationResult;
+    },
+    measured("undo", "user"),
+  );
 
-  const confirm = Effect.fn("MemoryService.confirm")(function* (input: MemoryConfirmInput) {
-    const current = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
-    if (current === undefined) return yield* notFound(input.name);
-    const result = yield* store
-      .write(
-        input.scope,
-        input.confirmed ? { ...current, confirmed: true } : unconfirmed(current),
-        "confirm",
-      )
-      .pipe(Effect.mapError(storeFailure));
-    return { scope: input.scope, name: input.name, ...result } satisfies MemoryMutationResult;
-  });
+  const purge = Effect.fn("MemoryService.purge")(
+    function* (input: MemoryNoteRef) {
+      yield* store.purge(input.scope, input.name).pipe(Effect.mapError(storeFailure));
+      return { ...input } satisfies MemoryMutationResult;
+    },
+    measured("purge", "user"),
+  );
 
-  const promote = Effect.fn("MemoryService.promote")(function* (input: MemoryPromoteInput) {
-    const note = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
-    if (note === undefined) return yield* notFound(input.name);
-    // One paragraph, so appending the same note twice adds it once.
-    const body = note.body.replace(/\n\s*\n/gu, "\n").trim();
-    yield* instructions
-      .append({
-        scope:
-          input.projectId === undefined
-            ? { type: "environment" }
-            : { type: "project", projectId: input.projectId },
-        text: body.length > 0 ? `${note.description}\n${body}` : note.description,
-      })
-      .pipe(Effect.mapError((error) => unavailable(error.message)));
-    // Once it is an instruction, the note would only repeat it.
-    const revisionId = yield* store
-      .remove(input.scope, input.name)
-      .pipe(Effect.mapError(storeFailure));
-    return {
-      scope: input.scope,
-      name: input.name,
-      ...(revisionId === undefined ? {} : { revisionId }),
-    } satisfies MemoryMutationResult;
-  });
+  const confirm = Effect.fn("MemoryService.confirm")(
+    function* (input: MemoryConfirmInput) {
+      const current = yield* store
+        .read(input.scope, input.name)
+        .pipe(Effect.mapError(storeFailure));
+      if (current === undefined) return yield* notFound(input.name);
+      const result = yield* store
+        .write(
+          input.scope,
+          input.confirmed ? { ...current, confirmed: true } : unconfirmed(current),
+          "confirm",
+        )
+        .pipe(Effect.mapError(storeFailure));
+      return { scope: input.scope, name: input.name, ...result } satisfies MemoryMutationResult;
+    },
+    measured("confirm", "user"),
+  );
+
+  const promote = Effect.fn("MemoryService.promote")(
+    function* (input: MemoryPromoteInput) {
+      const note = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
+      if (note === undefined) return yield* notFound(input.name);
+      // One paragraph, so appending the same note twice adds it once.
+      const body = note.body.replace(/\n\s*\n/gu, "\n").trim();
+      yield* instructions
+        .append({
+          scope:
+            input.projectId === undefined
+              ? { type: "environment" }
+              : { type: "project", projectId: input.projectId },
+          text: body.length > 0 ? `${note.description}\n${body}` : note.description,
+        })
+        .pipe(Effect.mapError((error) => unavailable(error.message)));
+      // Once it is an instruction, the note would only repeat it.
+      const revisionId = yield* store
+        .remove(input.scope, input.name)
+        .pipe(Effect.mapError(storeFailure));
+      return {
+        scope: input.scope,
+        name: input.name,
+        ...(revisionId === undefined ? {} : { revisionId }),
+      } satisfies MemoryMutationResult;
+    },
+    measured("promote", "user"),
+  );
 
   const defaultModelSelection = Effect.fn("MemoryService.defaultModelSelection")(function* (
     projectId: ProjectId,

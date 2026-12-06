@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
@@ -136,6 +137,18 @@ const withMemory = <A, E>(
     return yield* run;
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
+const recordingSink = () => {
+  const counts: Array<Record<string, string | boolean>> = [];
+  const samples: Array<readonly [string, number, Record<string, string | boolean>]> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, value, { attributes }) => {
+      if (name === "memory.action") counts.push({ ...attributes, value: String(value) });
+    },
+    distribution: (name, value, { attributes }) => samples.push([name, value, attributes]),
+  };
+  return { sink, counts, samples };
+};
+
 const writeFile = (file: string, contents: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -195,8 +208,9 @@ describe("scoreNote", () => {
 });
 
 describe("MemoryService", () => {
-  it.effect("saves in Claude's format, indexes it, and undoes the save", () =>
-    withMemory((fixture) =>
+  it.effect("saves in Claude's format, indexes it, and undoes the save", () => {
+    const metrics = recordingSink();
+    return withMemory((fixture) =>
       Effect.gen(function* () {
         const memory = yield* MemoryService;
         const fs = yield* FileSystem.FileSystem;
@@ -234,9 +248,19 @@ describe("MemoryService", () => {
           scope?.deleted.map((entry) => entry.name),
           ["run-focused-checks"],
         );
+        assert.deepStrictEqual(metrics.counts, [
+          { action: "save", actor: "agent", outcome: "ok", value: "1" },
+          { action: "save", actor: "agent", outcome: "ok", value: "1" },
+          { action: "delete", actor: "agent", outcome: "ok", value: "1" },
+          { action: "undo", actor: "user", outcome: "ok", value: "1" },
+        ]);
+        assert.deepStrictEqual(
+          metrics.samples.map(([name, bytes, attributes]) => [name, bytes, attributes]),
+          [["context.bytes", new TextEncoder().encode(index).byteLength, { part: "memory_index" }]],
+        );
       }),
-    ),
-  );
+    ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+  });
 
   it.effect("keeps revisions, restores one, and purges every trace", () =>
     withMemory(() =>
@@ -268,8 +292,9 @@ describe("MemoryService", () => {
     ),
   );
 
-  it.effect("refuses gated writers, secrets, duplicates and the per-turn excess", () =>
-    withMemory(() =>
+  it.effect("refuses gated writers, secrets, duplicates and the per-turn excess", () => {
+    const metrics = recordingSink();
+    return withMemory(() =>
       Effect.gen(function* () {
         const memory = yield* MemoryService;
         const code = <A>(effect: Effect.Effect<A, MemoryError>) =>
@@ -303,9 +328,25 @@ describe("MemoryService", () => {
         );
         // The next turn starts with a fresh count.
         yield* memory.agentSave(agent({ turnKey: "thread-1:run-2" }), note({ name: "one-more" }));
+        yield* memory.agentSearch(agent(), { query: "focused checks" });
+        yield* memory.agentSearch(agent(), { query: "kubernetes" });
+        assert.deepStrictEqual(
+          metrics.counts
+            .filter((entry) => entry.outcome !== "ok")
+            .map(({ action, outcome, errorCode }) => [action, outcome, errorCode]),
+          [
+            ["save", "failed", "refused"],
+            ["save", "failed", "refused"],
+            ["save", "failed", "invalid"],
+            ["save", "failed", "conflict"],
+            ["save", "failed", "limit"],
+            ["search", "hit", undefined],
+            ["search", "empty", undefined],
+          ],
+        );
       }),
-    ),
-  );
+    ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+  });
 
   it.effect(
     "imports Claude Code's notes once, keeps the source, and never brings a deleted one back",
@@ -355,8 +396,9 @@ describe("MemoryService", () => {
       ),
   );
 
-  it.effect("imports Codex memories into the global scope, without its raw extractions", () =>
-    withMemory((fixture) =>
+  it.effect("imports Codex memories into the global scope, without its raw extractions", () => {
+    const metrics = recordingSink();
+    return withMemory((fixture) =>
       Effect.gen(function* () {
         const memory = yield* MemoryService;
         yield* writeFile(
@@ -370,9 +412,12 @@ describe("MemoryService", () => {
           global?.notes.map((note) => [note.name, note.description, note.writer]),
           [["codex-memory-summary", "Prefers small diffs.", "import:codex"]],
         );
+        assert.deepStrictEqual(metrics.counts, [
+          { action: "import", outcome: "ok", source: "codex", value: "1" },
+        ]);
       }),
-    ),
-  );
+    ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+  });
 
   it.effect("moves a repository's notes when it gains a remote", () =>
     withMemory((fixture) =>

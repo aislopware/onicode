@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Plugins from "../persistence/Plugins.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { PluginSkillTarget } from "./PluginContributions.ts";
 import * as PluginService from "./PluginService.ts";
@@ -91,6 +92,20 @@ const withStore = <A, E, R>(
     Effect.provideService(HostProcess.Environment, {}),
   );
 
+/** `action outcome [stage errorCode]` for each plugins.action count. */
+const pluginMetrics = () => {
+  const counts: Array<string> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) => {
+      if (name !== "plugins.action") return;
+      const { action, outcome, source, stage, errorCode } = attributes;
+      counts.push([action, outcome, source, stage, errorCode].filter(Boolean).join(" "));
+    },
+    distribution: () => {},
+  };
+  return { sink, counts };
+};
+
 const tempDirs = Effect.fn("tempDirs")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -108,6 +123,7 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
   describe("local plugins", () => {
     it.effect("installs when the skill store refuses its skills", () =>
       Effect.gen(function* () {
+        const metrics = pluginMetrics();
         const { home, base, source } = yield* tempDirs();
         yield* writeTree(source, KIT_FILES);
         yield* withStore(
@@ -124,7 +140,8 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               assert.deepStrictEqual(summary.surfaces.skills, ["review"]);
             }),
           { failSkills: true },
-        );
+        ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+        assert.deepStrictEqual(metrics.counts, ["inspect ok local", "install ok local"]);
       }),
     );
 
@@ -233,6 +250,7 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
 
     it.effect("leaves nothing behind when an install fails part way", () =>
       Effect.gen(function* () {
+        const metrics = pluginMetrics();
         const { fs, path, home, base, source } = yield* tempDirs();
         yield* writeTree(source, KIT_FILES);
         yield* withStore(home, base, ({ plugins, stateDir }) =>
@@ -250,16 +268,23 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               [],
             );
           }),
-        );
+        ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+        assert.deepStrictEqual(metrics.counts, [
+          "inspect ok local",
+          "install failed write storage",
+        ]);
       }),
     );
 
-    it.effect("expires a review after an hour", () =>
+    it.effect("expires a review after an hour, and counts reviews closed without installing", () =>
       Effect.gen(function* () {
+        const metrics = pluginMetrics();
         const { home, base, source } = yield* tempDirs();
         yield* writeTree(source, KIT_FILES);
         yield* withStore(home, base, ({ plugins }) =>
           Effect.gen(function* () {
+            const declined = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.discardStaging(declined.stagingId);
             const inspection = yield* plugins.inspect({ type: "local", path: source });
             yield* TestClock.adjust(PluginService.PLUGIN_STAGING_TTL_MS + 1);
             const error = yield* Effect.flip(
@@ -267,7 +292,14 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
             );
             assert.strictEqual(error.reason, "staging_expired");
           }),
-        );
+        ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+        assert.deepStrictEqual(metrics.counts, [
+          "inspect ok local",
+          "install declined local",
+          "inspect ok local",
+          "install expired local",
+          "install failed staging staging_expired",
+        ]);
       }),
     );
   });
