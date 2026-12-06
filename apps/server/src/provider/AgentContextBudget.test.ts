@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@onicode/contracts";
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
+import { CodeModeGrants } from "@onicode/provider-core/server/CodeModeGrants";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,6 +13,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { HubExecControl } from "../codeMode/HubExecControl.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -76,6 +78,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
+  Layer.mock(CodeModeGrants)({}),
+  Layer.mock(HubExecControl)({}),
   ThreadViewers.layer,
   Layer.mock(OrchestratorV2)({}),
   Layer.mock(PeerForwarding)({}),
@@ -150,12 +154,39 @@ it.effect(
       const alwaysLoad = mcp.tools
         .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
         .map(({ tool }) => [tool.name, tool._meta]);
+      const both = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
       expect(alwaysLoad).toEqual([
-        ["oni_background_wait", { "anthropic/alwaysLoad": true }],
-        ["request_secret", { "anthropic/alwaysLoad": true }],
-        ["send_to_user", { "anthropic/alwaysLoad": true }],
+        ["oni_background_wait", both],
+        ["request_secret", both],
+        ["send_to_user", both],
       ]);
     }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+// agy loads these from Onicode's plugin server up front; the rest wait behind its lazy schemas.
+it.effect("agy's eager tools are the delegation and messaging core, under 10 KB of schema", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const eager = mcp.tools.filter(
+      ({ tool }) => tool._meta?.["antigravity/alwaysLoad"] !== undefined,
+    );
+    expect(eager.map(({ tool }) => tool.name).toSorted()).toEqual([
+      "delegate_task",
+      "oni_background_wait",
+      "orchestrator_capabilities",
+      "request_secret",
+      "send_to_user",
+      "task_status",
+    ]);
+    const schemaText = JSON.stringify(
+      eager.map(({ tool }) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      })),
+    );
+    expect(utf8Bytes(schemaText)).toBeLessThan(10_000);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
 // Growth costs every thread's context. Raise these values only with a reason in the PR, and

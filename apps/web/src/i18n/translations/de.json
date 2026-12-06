@@ -1257,6 +1257,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skript ausgeführt"],
+        "other": [["count"], " Skripte ausgeführt"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skript auszuführen"],
+        "other": ["Versucht, ", ["count"], " Skripte auszuführen"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3586,6 +3606,23 @@
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Skript-Genehmigung",
+  "fa01365a5054cb28": "Dieses Skript ausführen?",
+  "42d7e49094677979": "Weitere Aufrufe werden nicht angezeigt.",
+  "ebb7620d5be1052e": ["", ["servers"], " in diesem Thread erlauben"],
+  "6002aad08203a189": "Liest",
+  "9abcf28cde896569": "Ändert",
+  "348932aa7cbb0216": "Plant",
+  "1629e29d244649dd": "Gespeicherte Werte",
+  "d02b63ef65ca79ac": ["aus ", ["exec"]],
+  "9839af7c98778f74": ["aus #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Gespeicherte Funktionen",
+  "198717d445e6cbf1": "npm-Pakete",
+  "c809d64f6ec58833": "Nicht vertrauenswürdige Inhalte",
+  "3a7db4b8920a8a11": ["Liest ", ["sources"], " und veröffentlicht dann mit ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Hintergrund",
+  "0976c71cb6c8778d": "Läuft nach diesem Turn bis zu 6 Stunden weiter.",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
   "bf542c83b78ca890": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. Onicode kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
@@ -5589,6 +5626,20 @@
         "inProgress": "Nachricht wird gesendet",
         "other": "Nachricht wird gesendet",
         "stopped": "Senden einer Nachricht abgebrochen"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skript ausgeführt",
+        "declined": "Ausführen eines Skripts abgelehnt",
+        "failed": "Skript konnte nicht ausgeführt werden",
+        "inProgress": "Skript wird ausgeführt",
+        "other": "Skript wird ausgeführt",
+        "stopped": "Ausführen eines Skripts abgebrochen"
       }
     ]
   ],
@@ -8565,6 +8616,7 @@
   "c3f232dde5df8094": "Alle Projekte anzeigen",
   "67e4f470a455ad23": ["Nach ", ["project"], " filtern"],
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
+  "369efa3060356fc6": "Skriptzustand löschen…",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
@@ -9231,6 +9283,7 @@
   "b6ef047cb7b6c0dd": "Monitor",
   "c3395b0598ed5d35": "Hintergrundaufgabe",
   "87d9fff2bd603dde": "Befehl",
+  "4dc43b20d105a2d7": "In der Warteschlange",
   "014fa4b777e09303": "Wartet",
   "d3287679a6193a80": "Läuft",
   "2188eee8f81b0f51": "Subagent öffnen",
@@ -9360,6 +9413,10 @@
     }
   ],
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
+  "e8d429770e168b94": "Hintergrundskript stoppen",
+  "0be6b2546df12f66": "Stoppen",
+  "9f7112bc45024f69": "Fragt nach",
+  "d01a61c25f20ed3f": "Ganzes Skript anzeigen",
   "410ca2b79a82f31f": [
     "Ausgabe konnte nicht geladen werden: ",
     {
@@ -10099,9 +10156,11 @@
   "9f51faa3dba214e3": "Agenten anzeigen",
   "3f307590332875aa": [["server"], " konnte nicht aktualisiert werden"],
   "6d395572447e63c8": ["Anmeldung bei ", ["server"], " konnte nicht abgeschlossen werden"],
+  "548b1bc3d309ba01": "Über den Code-Modus genutzt",
   "3e93242e22a2d838": [["server"], " aktivieren"],
   "f65632b9b8b6d3ac": [["server"], " deaktivieren"],
   "79041c11efe7d5b1": ["Nicht gestartet: Setze ", ["variables"], " dort, wo Onicode läuft."],
+  "0149e7cd56e46893": [["server"], " in diesem Thread widerrufen"],
   "25c81742ca5d0b57": ["Anmeldeadresse für ", ["server"]],
   "731705cab354061f": "Bei Bedarf geladen",
   "82db242f36c41f16": "Kontextfenster",
@@ -10110,6 +10169,8 @@
   "1f5fd4f9dcf5161f": "Server, die der Agent dieses Threads geladen hat. Ausschalten und Abmelden werden in den Einstellungen von Claude Code gespeichert und gelten daher auch außerhalb von Onicode.",
   "157e8180182ccbf1": "Es sind keine MCP-Server konfiguriert.",
   "78a1a02732fc74e8": "Abmelden",
+  "475b0e26e6a166e0": "In diesem Thread erlaubt",
+  "224e9839195b63b2": "Widerrufen",
   "9a423665060e4bf5": "Schließe die Anmeldung in deinem Browser ab. Wenn sie auf einer Seite endet, die nicht lädt, füge die Adresse dieser Seite hier ein.",
   "72e7894896456738": "Senden",
   "3c51037d13118ac9": [
@@ -10734,6 +10795,12 @@
   "81b1680c7d256484": ["Worktree von ", ["name"], " wird hinzugefügt…"],
   "e89974d6fdbe5552": "Aus diesem Thread entfernen",
   "562eeedc0de805fe": "Keine weiteren Repositorys",
+  "d553ec2f1eab7fcc": ["Skriptzustand · ", ["size"]],
+  "21a1c280094144b5": "Skriptzustand löschen",
+  "5d951bbad16901a1": "Angeheftet",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Skriptzustand löschen",
+  "d28e35bba0d23a5f": "Deklaration",
   "261dc1d79b08bab9": ["Port ", ["port"], " konnte nicht weitergeleitet werden"],
   "b59db11faa0ed7ac": "Vorschau kann nicht geöffnet werden",
   "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
@@ -10838,6 +10905,18 @@
   "1879b8ed43369156": "Nutzungslimit erreicht.",
   "f6d3932712b66fe8": [["label"], ", Tool-Aufruf fehlgeschlagen"],
   "e294915783acc627": "Tool-Aufruf fehlgeschlagen",
+  "cd0af7f2bb84fae5": "In der Warteschlange",
+  "642b740546ce4fc4": "Läuft",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läuft · ", ["count"], " Aufruf"],
+        "other": ["Läuft · ", ["count"], " Aufrufe"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": [["title"], " öffnen"],
   "bbe34284050132a0": "Erstellten Thread öffnen",
   "8fb2556815ae2a75": "Subagenten-Thread öffnen",
@@ -11150,6 +11229,10 @@
   "908cb49cd4195300": "Sie wurde möglicherweise entfernt. Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
   "93df0db4a795b0c2": "Das Zitat bezieht sich nicht auf eine Antwort des Assistenten",
   "8b12cec191057d09": "Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
+  "056c43c2cb2c46c6": "Skriptzustand dieses Threads löschen?",
+  "78ad7b9b879112c6": "Spätere Skripte in diesem Thread starten ohne die Werte, Funktionen und Pakete, die frühere gespeichert haben.",
+  "80d607b7d1551dbf": "Skriptzustand gelöscht",
+  "af45ec83ba959d2e": "Skriptzustand konnte nicht gelöscht werden",
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "6aa6204471bcf63b": "Der Kontext wird bei Bedarf automatisch komprimiert.",
   "599230b637e5b1a8": "Warte auf den Server, bevor Dateianhänge gesendet werden können",
@@ -11204,6 +11287,7 @@
   "4a5b2fa42b4f00e5": "Branch und Pull Request",
   "aa3c0b142e86e0b7": "Änderungen",
   "89b47ad6c14843e3": "Server",
+  "9491b58daea8d982": "Skriptzustand",
   "bc3eb65b3b8e1dd9": "Abstammung",
   "ae019410a77801db": "Aufgaben des Agenten",
   "8adb8d5bf0dd8021": "Rechnerauslastung",
@@ -11830,7 +11914,6 @@
   "b25636e34aa41729": "Festlegen",
   "f21eb735087bb231": "Löschen",
   "d1d5cdab2a13c3de": "Erteilen",
-  "224e9839195b63b2": "Widerrufen",
   "8bea51fa3b1f895e": "Zurücksetzen",
   "9ee41ab9bd4f0d86": "Ereignisprotokoll",
   "ea2c2eef08b6ce84": "Noch keine Ereignisse.",
@@ -16946,6 +17029,8 @@
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "830cf538cac08412": "Auf einem Mac neue Worktrees aus einem im Onicode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
+  "3a904b2cc3249b88": "Lässt Claude- und Antigravity-Agents Onicode-Toolaufrufe in einem Skript bündeln. Jeder Aufruf behält die Genehmigung, die er allein bräuchte; PreToolUse-Hooks sehen nur das ganze Skript. Gilt für neue Sitzungen.",
+  "d8511017f9d132dc": "Code-Modus",
   "bff0033ea41eb38e": [
     "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
     " ",
@@ -17196,7 +17281,6 @@
   "4da9ab93c5161448": "Aufnahme pausieren",
   "69ec1271f1d3fabd": "Aufnahme abspielen",
   "ff2669e4562b9ec4": "Wiedergabeposition der Aufnahme",
-  "0be6b2546df12f66": "Stoppen",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
   "2dcba0f5e6947c5a": [
@@ -18786,7 +18870,20 @@
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
   "e164e8883d084536": "Wähle die Links für die Seitenleiste. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " an"
+  ],
   "f9f538bd9cc68303": "Lege fest, was Thread-Karten in der Seitenleiste zeigen und wo.",
   "333f3ccf5decfe2b": "Thread-Zeilen der Seitenleiste auf Standard zurücksetzen",
   "5493cf82a84deb83": [["item"], " entfernt."],
@@ -19453,6 +19550,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotierte Logs",
   "d2ec244eb75fd586": "Browser-Artefakte",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          ": was Skripte in ",
+          ["count"],
+          " Thread gespeichert haben. Der Zustand eines archivierten Threads wird nach 7 Tagen gelöscht."
+        ],
+        "other": [
+          ["environment"],
+          ": was Skripte in ",
+          ["count"],
+          " Threads gespeichert haben. Der Zustand eines archivierten Threads wird nach 7 Tagen gelöscht."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19976,18 +20093,6 @@
   "fa7d4ad3c25e571f": "Wähle, was die Thread-Details-Karte zeigt. Auf der Karte öffnet ein Rechtsklick diese Liste, und du kannst ein Element ziehen, um es zu verschieben.",
   "924e03e2b25540c1": "Thread-Details auf Standard zurücksetzen",
   "6376ba05eace0f70": ["Thread-Details: ", ["enabled"], " von ", ["total"], " an"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " von ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " an"
-  ],
   "101fae6e491fcc9e": "Wird an den Prompt für neue und neu generierte Thread-Titel angehängt.",
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
@@ -20011,16 +20116,19 @@
   "cdbde8a55afbeccc": "Füge hier einen hinzu oder übernimm unten einen Server, den deine Agenten nutzen.",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
   "9ec433045537acfc": "Check again",
+  "b8257bc9f5c14ec7": "Über den Code-Modus genutzt: Skripte rufen ihn über Onicode auf.",
   "37059d149bb3450b": "Agenten erhalten ihn nicht mehr über Onicode, und Onicode meldet sich von ihm ab.",
   "8c5c52778b03ca0e": "Agenten erhalten ihn nicht mehr über Onicode.",
   "93f4645eb48bd182": "In den Einstellungen deaktiviert. Onicode ist weiterhin angemeldet.",
   "3c68f10b11e4853c": "In den Einstellungen deaktiviert.",
   "17362e8085667426": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
   "259290ed61a804d3": "Unverschlüsseltes HTTP zu einem anderen Rechner; Onicode sendet keine Anmeldung dorthin.",
-  "473f599abfbde3ca": "Angemeldet. Aktiviere Labs → MCP-Gateway, damit Agenten ihn nutzen.",
-  "541922f7002fad01": "Aktiviere Labs → MCP-Gateway, um dich hier anzumelden.",
+  "53a663e74e5b06db": "Angemeldet. Aktiviere Labs → MCP-Gateway oder Code-Modus, damit Agenten ihn nutzen.",
+  "991d8599f518ded8": "Aktiviere Labs → MCP-Gateway oder Code-Modus, um dich hier anzumelden.",
   "5a2660440cf95f2f": "Angemeldet. Jeder Agent erreicht ihn über Onicode.",
+  "5a9d1b9636951ad3": "Angemeldet.",
   "b693502ec1a40dde": "Meldet sich per OAuth an. Einmal anmelden, dann kann ihn jeder Agent nutzen.",
+  "9501bbc3e1ac5d8a": "Meldet sich per OAuth an.",
   "42c76af5160f47ba": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "eda816c2b93ad4bc": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
   "881e38e7ede78c94": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
@@ -20458,6 +20566,7 @@
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
+  "b2800db0433ffcc8": "beta code-modus run_code skript toolaufrufe bündeln claude antigravity agy",
   "7980d0b2268783f3": "mikrofon audio senden diktat ziel sprache spracheingabe stt transkription umgebung rechner einwilligung datenschutz cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon eingabe audio gerät reihenfolge priorität bevorzugt",
   "a2fbf8687257120c": "sprache spracheingabe tastatur hotkey halten umschalten auto",
@@ -20778,7 +20887,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Angeheftet",
   "3c63a2b469ed60dc": [
     [
       "count",
@@ -22144,6 +22252,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

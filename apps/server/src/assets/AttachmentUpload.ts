@@ -64,7 +64,8 @@ function decodeClaims(encodedPayload: string): AttachmentUploadClaims | null {
   }
 }
 
-export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
+/** A new pending upload's claims, before anything is signed or stored. */
+export const pendingAttachmentClaims = Effect.fn("AttachmentUpload.pendingClaims")(function* (
   input: AttachmentCreateUploadUrlInput,
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -92,28 +93,32 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
   const attachmentId = createPendingAttachmentId(
     attachmentType === "file" ? attachmentFileExtension(name) : undefined,
   );
-  const expiresAt = nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS;
-  const encodedPayload = base64UrlEncode(
-    encodeAttachmentUploadClaims({
-      version: 1,
-      kind: "attachment-upload",
-      type: attachmentType,
-      attachmentId,
-      name,
-      mimeType: input.mimeType,
-      sizeBytes: input.sizeBytes,
-      expiresAt,
-    }),
-  );
+  return {
+    version: 1,
+    kind: "attachment-upload",
+    type: attachmentType,
+    attachmentId,
+    name,
+    mimeType: input.mimeType,
+    sizeBytes: input.sizeBytes,
+    expiresAt: nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS,
+  } satisfies AttachmentUploadClaims;
+});
+
+export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
+  input: AttachmentCreateUploadUrlInput,
+) {
+  const claims = yield* pendingAttachmentClaims(input);
+  const encodedPayload = base64UrlEncode(encodeAttachmentUploadClaims(claims));
 
   const signer = yield* AssetSigner.AssetSigner;
   const signature = yield* signer
     .sign(encodedPayload)
     .pipe(Effect.mapError((cause) => new AttachmentUploadSigningKeyError({ cause })));
   return {
-    attachmentId,
+    attachmentId: claims.attachmentId,
     relativeUrl: `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
-    expiresAt,
+    expiresAt: claims.expiresAt,
   };
 });
 

@@ -2,7 +2,11 @@
 // Only the bytes pass through, never Onicode's schemas, so foreign payloads and SSE reach the agent
 // as the upstream sent them. The session's Onicode bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
-import { mcpServerVariableRecord, type ThreadId } from "@onicode/contracts";
+import {
+  mcpServerVariableRecord,
+  type ServerSettings as Settings,
+  type ThreadId,
+} from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,12 +22,15 @@ import {
 } from "effect/http";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import { canonicalJson, sha256Hex } from "../codeMode/codeModeHash.ts";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import { withLoginShellMemo } from "./mcpEnvironmentReferences.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 
@@ -302,13 +309,45 @@ const makeHandler = Effect.gen(function* () {
   );
 });
 
-/** Settings changes end open relays; their next request is checked against the new settings. */
-const layerPolicyWatch = Layer.effectDiscard(
+/** What code mode's pool reads from settings; a change elsewhere leaves its servers as they are. */
+const codeModeServersDigest = (settings: Settings) =>
+  sha256Hex(
+    canonicalJson([
+      settings.codeMode,
+      settings.mcpServers,
+      Object.entries(settings.projectSettingsOverrides).map(([id, entry]) => [
+        id,
+        entry.mcpServers,
+      ]),
+    ]),
+  );
+
+/**
+ * Settings changes end open relays; their next request is checked against the new settings. Code
+ * mode's connections to the same servers follow the changes that touch them, reading the login
+ * shell once for all threads.
+ */
+export const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const gateway = yield* McpGateway.McpGateway;
-    yield* settings.streamChanges.pipe(
-      Stream.runForEach(() => gateway.policyChanged),
+    const pool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
+    const changes = yield* settings.subscribeChanges;
+    let digest = yield* settings.getSettings.pipe(
+      Effect.map(codeModeServersDigest),
+      Effect.orElseSucceed(() => undefined),
+    );
+    yield* changes.pipe(
+      Stream.runForEach((next) =>
+        Effect.gen(function* () {
+          yield* gateway.policyChanged;
+          if (Option.isNone(pool)) return;
+          const changed = codeModeServersDigest(next);
+          if (changed === digest) return;
+          digest = changed;
+          yield* withLoginShellMemo(pool.value.policyChanged);
+        }),
+      ),
       Effect.forkScoped,
     );
   }),

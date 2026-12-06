@@ -1,3 +1,4 @@
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import {
   CommandId,
   MessageId,
@@ -553,6 +554,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const webhookOrigins = yield* ScheduledTaskWebhookOrigins;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const hubExecControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -1958,6 +1960,13 @@ export const layer = Layer.effect(
       return { task: (yield* findTask(id)) ?? task };
     });
 
+    // A disabled or deleted task's background script stops with it.
+    const stopScheduledScripts = (taskId: ScheduledTaskId) =>
+      Option.match(hubExecControl, {
+        onNone: () => Effect.void,
+        onSome: (hub) => hub.stopScheduled(taskId),
+      });
+
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
@@ -2001,6 +2010,7 @@ export const layer = Layer.effect(
       if (updated.length === 0) {
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
+      if (!input.enabled) yield* stopScheduledScripts(input.id);
       yield* notifyChanged;
       return {
         task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
@@ -2042,6 +2052,7 @@ export const layer = Layer.effect(
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
       deleteRow(input.id).pipe(
         Effect.andThen(forgetWebhookTask(input.id)),
+        Effect.andThen(stopScheduledScripts(input.id)),
         Effect.andThen(notifyChanged),
         Effect.as({ id: input.id }),
       );
@@ -2068,9 +2079,12 @@ export const layer = Layer.effect(
             taskError("Could not delete thread's schedule tasks.", { cause }),
           ),
         );
-      yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
-        discard: true,
-      });
+      yield* Effect.forEach(
+        removed,
+        ({ task_id }) =>
+          forgetWebhookTask(task_id).pipe(Effect.andThen(stopScheduledScripts(task_id))),
+        { discard: true },
+      );
       if (removed.length > 0) yield* notifyChanged;
     });
 

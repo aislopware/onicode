@@ -28,11 +28,11 @@ const handlers = {
       return yield* service.delegateTask(scope, input);
     }),
   ),
-  task_status: McpToolAccess.actsAsCaller(({ taskId }) =>
+  task_status: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.taskStatus(scope, taskId);
+      return yield* service.taskStatus(scope, input);
     }),
   ),
   task_cancel: McpToolAccess.actsAsCaller((input) =>
@@ -55,7 +55,9 @@ const handlers = {
                 code:
                   cause.reason === "unavailable" || cause.reason === "stop-failed"
                     ? "orchestration_error"
-                    : "invalid_request",
+                    : cause.reason === "not-running"
+                      ? "conflict"
+                      : "invalid_request",
                 message: cause.message,
               }),
           ),

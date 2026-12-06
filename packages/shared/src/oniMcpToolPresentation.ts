@@ -93,7 +93,8 @@ export type OniMcpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "run-code";
 
 export interface OniMcpToolDefinition {
   readonly displayName: string;
@@ -111,13 +112,15 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode.
+// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode; agy names the server
+// from Onicode's profile plugin "onicode_onicode".
 const ONICODE_MCP_SERVER_ALIASES = new Set([
   "onicode",
   "oni_code",
   "onicode-direct",
   "onicode_direct",
   "oni_code_direct",
+  "onicode_onicode",
 ]);
 
 // `server: null` removes the server, so that call reads as a removal.
@@ -477,6 +480,7 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  run_code: tool(["Run", "Running", "Ran", "a script"], "run-code"),
 };
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
@@ -538,16 +542,17 @@ function parseOniMcpToolName(value: string): string | null {
   }
 
   const namespaceMatch =
-    /^(?<server>onicode[-_]direct|oni_code_direct|onicode|oni_code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>onicode[-_]direct|oni_code_direct|onicode_onicode|onicode|oni_code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?(?:onicode|oni[-_ ]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
-    label,
-  );
+  const prefixed =
+    /^(?:mcp[-_]{1,2})?(?:onicode(?:_onicode)?|oni[-_ ]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
+      label,
+    );
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(ONICODE_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
@@ -606,10 +611,12 @@ export function resolveOniMcpToolDefinition(
 const ACTION_SUMMARIES: Readonly<
   Record<string, (input: SummaryInput) => OniMcpToolSummaryAction | undefined>
 > = {
-  oni_thread_configure: ({ modelSelection, toolOverrides }) =>
+  oni_thread_configure: ({ modelSelection, toolOverrides, revokeServerAllows, clearScriptState }) =>
     modelSelection !== undefined
       ? "thread-configure"
-      : toolOverrides !== undefined
+      : toolOverrides !== undefined ||
+          (Array.isArray(revokeServerAllows) && revokeServerAllows.length > 0) ||
+          clearScriptState === true
         ? "thread-update"
         : "thread-configuration",
   schedule_task: ({ scheduledTaskId }) =>

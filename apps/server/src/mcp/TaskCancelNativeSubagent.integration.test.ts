@@ -570,7 +570,7 @@ const cancelBackgroundOnlyTask = (
           assert.equal(delegated.status, "starting");
           return undefined;
         }
-        const before = yield* service.taskStatus(scope, task.id);
+        const before = yield* service.taskStatus(scope, { taskId: task.id });
         assert.equal(before.status, "running");
         // The child's run completes when its turn ends, before its checkpoint capture runs.
         assert.equal(
@@ -684,7 +684,7 @@ const cancelBackgroundOnlyTask = (
           ],
         );
 
-        const after = yield* service.taskStatus(scope, task.id);
+        const after = yield* service.taskStatus(scope, { taskId: task.id });
         assert.equal(after.status, "interrupted");
         assert.equal(after.workState, "result_available");
         const settledTask = yield* parentTask;
@@ -706,7 +706,7 @@ const cancelBackgroundOnlyTask = (
         const task = (yield* orchestrator.getThreadProjection(
           stopped.scope.thread!.threadId,
         )).subagents.find((entry) => entry.id === stopped.taskId);
-        const status = yield* service.taskStatus(stopped.scope, stopped.taskId);
+        const status = yield* service.taskStatus(stopped.scope, { taskId: stopped.taskId });
         assert.equal(status.status, "interrupted");
         assert.equal(status.summary, task?.result);
         assert.equal(task?.status, "interrupted");

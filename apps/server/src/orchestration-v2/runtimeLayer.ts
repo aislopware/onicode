@@ -1,3 +1,4 @@
+import * as CodeExecRecorder from "../codeMode/CodeExecRecorder.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -57,6 +58,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
+import * as HubApprovalRegistry from "../codeMode/HubApprovalRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -80,7 +82,7 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
-const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
+export const layerRuntimePolicy = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(ProjectStore.layer),
 );
@@ -201,7 +203,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
-      layerRuntimePolicyProvided,
+      layerRuntimePolicy,
       TurnItemPositionStore.layer,
       layerThreadWorktreeRestoreProvided,
     ),
@@ -218,9 +220,6 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
     ),
   ),
 );
-const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
-);
 const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -231,7 +230,7 @@ const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.p
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
       ThreadCommandExecutor.layer,
-      layerRuntimePolicyProvided,
+      layerRuntimePolicy,
     ),
   ),
 );
@@ -266,7 +265,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       // Reuse the continuation worker's layer reference so memoization shares one request queue.
       ProviderContinuationRequests.layer,
       layerProviderEventIngestorProvided,
-      layerRuntimePolicyProvided,
+      layerRuntimePolicy,
       layerProviderSessionManagerProvided,
       layerProviderSwitchServiceProvided,
       layerRunExecutionServiceProvided,
@@ -310,6 +309,23 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
       layerThreadWorktreeRestoreProvided,
+    ),
+  ),
+);
+// Background code-mode scripts record their `exec:` items through it; the code-mode graph reads it.
+const layerCodeExecRecorderProvided = CodeExecRecorder.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
+// Code-mode input cards dispatch through thread management and answer through the request service.
+const layerHubApprovalRegistryProvided = HubApprovalRegistry.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
+const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+      layerHubApprovalRegistryProvided,
     ),
   ),
 );
@@ -449,11 +465,13 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
+  layerHubApprovalRegistryProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerProviderSessionRequestsProvided,
   layerMcpSignInProvided,
   layerThreadManagementProvided,
+  layerCodeExecRecorderProvided,
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,
   layerProviderAuthServiceProvided,

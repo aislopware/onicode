@@ -1136,6 +1136,29 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "run-code": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Ran ${{ count }} script`,
+                other: part`Ran ${{ count }} scripts`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to run ${{ count }} script`,
+                other: part`Tried to run ${{ count }} scripts`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

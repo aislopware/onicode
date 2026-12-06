@@ -2457,14 +2457,16 @@ describe("locating a device id across hosts", () => {
   const threadId = ThreadId.make("thread-locate");
   const thisMachine = { id: LOCAL_DEVICE_HOST_ID, label: "This machine" };
   const macMini = { id: "mac-mini", label: "Mac Mini" };
+  const isAndroid = (id: string) => id.startsWith("Pixel") || id.startsWith("emulator-");
   const listingHost = (
     host: { readonly id: string; readonly label: string },
     ids: ReadonlyArray<string>,
   ): DeviceHost.DeviceHost["Service"] => {
     const devices = ids.map((id) => ({
       id,
-      name: id,
-      platform: id.startsWith("Pixel") ? ("android" as const) : ("ios" as const),
+      // A booted emulator is listed by its serial and named by its AVD.
+      name: id === "emulator-5554" ? "Pixel_11" : id,
+      platform: isAndroid(id) ? ("android" as const) : ("ios" as const),
       version: "test",
       booted: true,
       physical: false,
@@ -2510,7 +2512,7 @@ describe("locating a device id across hosts", () => {
     Effect.gen(function* () {
       const service = yield* DeviceService.makeWithHosts(
         new Map([
-          [thisMachine.id, listingHost(thisMachine, ["Pixel_10"])],
+          [thisMachine.id, listingHost(thisMachine, ["Pixel_10", "emulator-5554"])],
           [macMini.id, listingHost(macMini, ["MAC-UDID", "Pixel_10"])],
         ]),
       ).pipe(Effect.provide(NodeCrypto.layer));
@@ -2527,7 +2529,7 @@ describe("locating a device id across hosts", () => {
       threadId: thread,
       hostId,
       deviceId: DeviceId.make(deviceId),
-      platform: deviceId.startsWith("Pixel") ? "android" : "ios",
+      platform: isAndroid(deviceId) ? "android" : "ios",
     });
 
   it.effect("finds a device id that exists only on another host", () =>
@@ -2607,6 +2609,19 @@ describe("locating a device id across hosts", () => {
           host: thisMachine,
           hosts: [macMini],
         });
+      }),
+    ),
+  );
+
+  it.effect("finds an open emulator by the AVD name it was opened with", () =>
+    withTwoHosts((service) =>
+      Effect.gen(function* () {
+        yield* open(service, LOCAL_DEVICE_HOST_ID, "emulator-5554");
+        const located = yield* service.locateSession({
+          threadId,
+          deviceId: DeviceId.make("Pixel_11"),
+        });
+        expect(Option.getOrUndefined(located)).toMatchObject({ deviceId: "emulator-5554" });
       }),
     ),
   );
@@ -3000,5 +3015,287 @@ describe("Android boot and stream readiness", () => {
         reason: "launch_failed",
       });
     }),
+  );
+});
+
+describe("agentBinding", () => {
+  const deviceId = DeviceId.make("44444444-4444-4444-4444-444444444444");
+  const otherDeviceId = DeviceId.make("55555555-5555-5555-5555-555555555555");
+  const agentHost = (kind: "local" | "ssh" | "eas" | "simlock") => {
+    const http = HttpClient.make((request) =>
+      Effect.sync(() =>
+        new URL(request.url).pathname === "/api/devices"
+          ? HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                emulators: [],
+                simulators: [deviceId, otherDeviceId].map((id) => ({
+                  id,
+                  name: "iPhone",
+                  platform: "ios",
+                  version: "26",
+                  physical: false,
+                  booted: true,
+                })),
+              }),
+            )
+          : HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: deviceId })),
+      ),
+    );
+    const run = () => Effect.succeed({ code: 0, stdout: "", stderr: "" });
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http,
+      run,
+      platformAvailable: () => Effect.succeed(true),
+    });
+    const ready: DeviceHost.DeviceHostAgentReady = {
+      nodePath: process.execPath,
+      hub: { origin: "http://device.test" },
+      devices:
+        kind === "eas"
+          ? {
+              ...operations,
+              agentEndpoint: (id) =>
+                Effect.succeed({
+                  baseUrl: `http://agent.test/${id}`,
+                  token: "eas-token",
+                  agentDeviceId: `remote-${id}`,
+                  stateDir: "/state/eas",
+                  installDirectory: "/work/eas",
+                }),
+            }
+          : kind === "simlock"
+            ? {
+                ...operations,
+                agentEndpoint: () =>
+                  Effect.succeed({
+                    baseUrl: "http://gateway.test",
+                    token: "lease-token",
+                    agentDeviceId: null,
+                    session: "lease-session",
+                  }),
+              }
+            : operations,
+      helpers: { serveSimAxSettings: null, serveSimCli: null },
+      run,
+      agentDevice:
+        kind === "local" || kind === "ssh"
+          ? { baseUrl: "http://127.0.0.1:4100", token: "local-token", entryPath: "/agent.mjs" }
+          : null,
+    };
+    const host: DeviceHost.DeviceHost["Service"] = {
+      id: LOCAL_DEVICE_HOST_ID,
+      label: "Host",
+      summary: Effect.succeed(
+        kind === "local" || kind === "ssh"
+          ? {
+              id: LOCAL_DEVICE_HOST_ID,
+              kind,
+              label: "Host",
+              platforms: [{ platform: "ios", available: true }],
+              hubInstalled: true,
+              agentDeviceInstalled: true,
+            }
+          : kind === "eas"
+            ? {
+                id: LOCAL_DEVICE_HOST_ID,
+                kind,
+                label: "Host",
+                platforms: [{ platform: "ios", available: true }],
+                hubInstalled: true,
+                agentDeviceInstalled: true,
+                projectId: "project",
+              }
+            : {
+                id: LOCAL_DEVICE_HOST_ID,
+                kind,
+                label: "Host",
+                platforms: [{ platform: "ios", available: true }],
+                hubInstalled: true,
+                agentDeviceInstalled: true,
+              },
+      ),
+      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+      ensureReady: () => Effect.succeed(ready),
+      ensureAgentReady: () => Effect.succeed(ready),
+      current: Effect.succeed(ready),
+      stopAgent: Effect.void,
+      stop: Effect.void,
+    };
+    return host;
+  };
+  const makeService = Effect.fn("test.agentBindingService")(function* (
+    kind: "local" | "ssh" | "eas" | "simlock",
+    withLaunchers: boolean,
+  ) {
+    const released: string[] = [];
+    const service = yield* DeviceService.makeWithHosts(
+      new Map([[LOCAL_DEVICE_HOST_ID, agentHost(kind)]]),
+      undefined,
+      () => Effect.succeed("agent-device.json"),
+      undefined,
+      withLaunchers
+        ? {
+            bind: ({ session }) => Effect.succeed(`launcher-${session}`),
+            prune: () => Effect.void,
+            release: (launcher) => Effect.sync(() => void released.push(launcher)),
+          }
+        : undefined,
+    ).pipe(Effect.provide(NodeCrypto.layer));
+    return { service, released };
+  });
+  const target = (threadId: ThreadId, device = deviceId) => ({
+    threadId,
+    hostId: LOCAL_DEVICE_HOST_ID,
+    deviceId: device,
+  });
+  const ownSession = (threadId: ThreadId, device = deviceId) =>
+    agentDeviceSession(threadId, LOCAL_DEVICE_HOST_ID, device).pipe(
+      Effect.provide(NodeCrypto.layer),
+    );
+  const agentSettings = ServerSettings.layerTest({
+    enableDeviceSupport: true,
+    enableAgentDeviceAccess: true,
+  });
+
+  it.effect.each([
+    {
+      kind: "local",
+      endpoint: { baseUrl: "http://127.0.0.1:4100", token: "local-token" },
+      agentDeviceId: deviceId,
+      shared: false,
+    },
+    {
+      kind: "ssh",
+      endpoint: { baseUrl: "http://127.0.0.1:4100", token: "local-token" },
+      agentDeviceId: deviceId,
+      shared: false,
+    },
+    {
+      kind: "eas",
+      endpoint: {
+        baseUrl: `http://agent.test/${deviceId}`,
+        token: "eas-token",
+        stateDir: "/state/eas",
+        installDirectory: "/work/eas",
+      },
+      agentDeviceId: `remote-${deviceId}`,
+      shared: false,
+    },
+    {
+      kind: "simlock",
+      endpoint: { baseUrl: "http://gateway.test", token: "lease-token" },
+      agentDeviceId: null,
+      shared: true,
+    },
+  ] as const)("binds a $kind device with its endpoint, session and pin", (row) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeService(row.kind, false);
+      const threadId = ThreadId.make(`binding-${row.kind}`);
+      yield* service.open({ threadId, deviceId, platform: "ios" });
+      const binding = yield* service.agentBinding(target(threadId));
+      expect(binding).toEqual({
+        ...row.endpoint,
+        agentDeviceId: row.agentDeviceId,
+        session: row.shared ? "lease-session" : yield* ownSession(threadId),
+        platform: "ios",
+        hostKind: row.kind,
+      });
+    }).pipe(Effect.provide(agentSettings)),
+  );
+
+  it.effect(
+    "counts a code-mode binding in another thread's claims, and prune keeps it while open",
+    () =>
+      Effect.gen(function* () {
+        const { service, released } = yield* makeService("local", true);
+        const [a, b, c] = [
+          ThreadId.make("bind-a"),
+          ThreadId.make("bind-b"),
+          ThreadId.make("bind-c"),
+        ];
+        for (const threadId of [a, b]) yield* service.open({ threadId, deviceId, platform: "ios" });
+        expect(yield* service.agentClaims(target(b))).toEqual([]);
+        yield* service.agentBinding(target(a));
+        const claimsOf = (threadId: ThreadId) =>
+          service
+            .agentClaims(target(threadId))
+            .pipe(Effect.map((claims) => claims.map((x) => x.threadId)));
+        expect(yield* claimsOf(b)).toEqual([a]);
+        // Another session retiring prunes; the live binding stays a claim.
+        yield* service.open({ threadId: c, deviceId: otherDeviceId, platform: "ios" });
+        yield* service.close({ threadId: c });
+        expect(yield* claimsOf(b)).toEqual([a]);
+        // A binding has no launcher, so closing it releases nothing through a launcher.
+        yield* service.close({ threadId: a, shutdown: false });
+        yield* service.open({ threadId: a, deviceId, platform: "ios" });
+        expect(yield* claimsOf(b)).toEqual([]);
+        expect(released).toEqual([]);
+      }).pipe(Effect.provide(agentSettings)),
+  );
+
+  it.effect("retires a binding on a service without launchers", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeService("local", false);
+      const [a, b] = [ThreadId.make("bare-a"), ThreadId.make("bare-b")];
+      for (const threadId of [a, b]) yield* service.open({ threadId, deviceId, platform: "ios" });
+      yield* service.agentBinding(target(a));
+      expect((yield* service.agentClaims(target(b))).map((claim) => claim.threadId)).toEqual([a]);
+      yield* service.close({ threadId: a });
+      // Reopened only in the panel: no claim until it binds again.
+      yield* service.open({ threadId: a, deviceId, platform: "ios" });
+      expect(yield* service.agentClaims(target(b))).toEqual([]);
+    }).pipe(Effect.provide(agentSettings)),
+  );
+
+  it.effect("never passes a binding to launcher release, also on a shutdown close", () =>
+    Effect.gen(function* () {
+      const { service, released } = yield* makeService("local", true);
+      const [a, b] = [ThreadId.make("release-a"), ThreadId.make("release-b")];
+      for (const threadId of [a, b]) yield* service.open({ threadId, deviceId, platform: "ios" });
+      yield* service.agentBinding(target(a));
+      yield* service.agentLauncher({ ...target(b), targetArgs: [] });
+      yield* service.close({ threadId: a, shutdown: true });
+      expect(released).toEqual([`launcher-${yield* ownSession(b)}`]);
+    }).pipe(Effect.provide(agentSettings)),
+  );
+
+  it.effect("keys a simlock binding by the thread's session, never reported as a claim", () =>
+    Effect.gen(function* () {
+      const { service, released } = yield* makeService("simlock", true);
+      const [a, b, c] = [
+        ThreadId.make("lease-a"),
+        ThreadId.make("lease-b"),
+        ThreadId.make("lease-c"),
+      ];
+      for (const threadId of [a, b]) yield* service.open({ threadId, deviceId, platform: "ios" });
+      expect((yield* service.agentBinding(target(a))).session).toBe("lease-session");
+      const agent = yield* service.agentTarget(target(b));
+      yield* service.agentLauncher({ ...target(b), targetArgs: agent.args });
+      expect(yield* service.agentClaims(target(b))).toEqual([]);
+      expect(yield* service.agentClaims(target(a))).toEqual([]);
+      yield* service.open({ threadId: c, deviceId: otherDeviceId, platform: "ios" });
+      yield* service.close({ threadId: c });
+      expect(yield* service.agentClaims(target(b))).toEqual([]);
+      yield* service.close({ threadId: a });
+      yield* service.close({ threadId: b });
+      // The lease belongs to the host: neither thread's close ends it.
+      expect(released).toEqual([]);
+    }).pipe(Effect.provide(agentSettings)),
+  );
+
+  it.effect("refuses a binding for a device the thread has not open", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeService("local", false);
+      const threadId = ThreadId.make("not-open");
+      const error = yield* service.agentBinding(target(threadId)).pipe(Effect.flip);
+      expect(error._tag).toBe("DeviceNotFoundError");
+      yield* service.open({ threadId: ThreadId.make("someone-else"), deviceId, platform: "ios" });
+      expect((yield* service.agentBinding(target(threadId)).pipe(Effect.flip))._tag).toBe(
+        "DeviceNotFoundError",
+      );
+    }).pipe(Effect.provide(agentSettings)),
   );
 });

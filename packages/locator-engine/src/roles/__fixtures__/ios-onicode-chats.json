@@ -1,0 +1,354 @@
+{
+  "nodes": [
+    {
+      "index": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "Onicode Dev",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 440,
+        "height": 956
+      },
+      "enabled": true,
+      "depth": 0,
+      "pid": 26602,
+      "hittable": false,
+      "ref": "e1",
+      "kind": "application"
+    },
+    {
+      "index": 1,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "identifier": "adaptive-workspace-layout",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 440,
+        "height": 956
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e2",
+      "kind": "other"
+    },
+    {
+      "index": 2,
+      "parentIndex": 1,
+      "type": "NavigationBar",
+      "role": "RNSStackNavigationBar",
+      "subrole": "UINavigationBar",
+      "identifier": "Chats",
+      "rect": {
+        "x": 0,
+        "y": 62,
+        "width": 440,
+        "height": 54
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e3",
+      "kind": "navigation-bar"
+    },
+    {
+      "index": 3,
+      "parentIndex": 2,
+      "type": "StaticText",
+      "role": "RNSHeaderItemWrapperView",
+      "subrole": "UIView",
+      "label": "Chats",
+      "rect": {
+        "x": 20,
+        "y": 68,
+        "width": 344,
+        "height": 32
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e4",
+      "kind": "text"
+    },
+    {
+      "index": 4,
+      "parentIndex": 3,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Onicode, Chats",
+      "rect": {
+        "x": 20,
+        "y": 70.33333325386047,
+        "width": 138.6666717529297,
+        "height": 27.66666603088379
+      },
+      "enabled": true,
+      "depth": 4,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e5",
+      "kind": "other"
+    },
+    {
+      "index": 5,
+      "parentIndex": 2,
+      "type": "Button",
+      "role": "_UIButtonBarButton",
+      "label": "Search",
+      "rect": {
+        "x": 380,
+        "y": 66,
+        "width": 36,
+        "height": 36
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e6",
+      "kind": "button"
+    },
+    {
+      "index": 6,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "No projects found",
+      "rect": {
+        "x": 127.66666412353516,
+        "y": 473.3333435058594,
+        "width": 184.3333282470703,
+        "height": 28.33333396911621
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e7",
+      "kind": "text"
+    },
+    {
+      "index": 7,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "The connected environment did not report any projects.",
+      "rect": {
+        "x": 60,
+        "y": 508.66667556762695,
+        "width": 320,
+        "height": 48.33333206176758
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e8",
+      "kind": "text"
+    },
+    {
+      "index": 8,
+      "parentIndex": 1,
+      "type": "Toolbar",
+      "role": "_UIFloatingBarContainerView",
+      "label": "Toolbar",
+      "identifier": "Toolbar",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 440,
+        "height": 956
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e9",
+      "kind": "toolbar"
+    },
+    {
+      "index": 9,
+      "parentIndex": 1,
+      "type": "TabBar",
+      "role": "_TtC17OniNativeControlsP33_50A4CA9DF9D2AB4A8DB76FB75043A50415WorkspaceTabBar",
+      "subrole": "UITabBar",
+      "label": "Tab Bar",
+      "rect": {
+        "x": 8,
+        "y": 873,
+        "width": 356,
+        "height": 83
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e10",
+      "kind": "tab-bar"
+    },
+    {
+      "index": 10,
+      "parentIndex": 9,
+      "type": "Button",
+      "role": "_UITabButton",
+      "label": "Chats",
+      "identifier": "workspace-tab-threads",
+      "rect": {
+        "x": 33,
+        "y": 877,
+        "width": 94,
+        "height": 54
+      },
+      "enabled": true,
+      "selected": true,
+      "depth": 3,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e11",
+      "kind": "button"
+    },
+    {
+      "index": 11,
+      "parentIndex": 9,
+      "type": "Button",
+      "role": "_UITabButton",
+      "label": "PRs",
+      "identifier": "workspace-tab-pullRequests",
+      "rect": {
+        "x": 103.66666666666667,
+        "y": 877,
+        "width": 94.00000000000001,
+        "height": 54
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e12",
+      "kind": "button"
+    },
+    {
+      "index": 12,
+      "parentIndex": 9,
+      "type": "Button",
+      "role": "_UITabButton",
+      "label": "Usage",
+      "identifier": "workspace-tab-usage",
+      "rect": {
+        "x": 174.33333333333334,
+        "y": 877,
+        "width": 94.00000000000003,
+        "height": 54
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e13",
+      "kind": "button"
+    },
+    {
+      "index": 13,
+      "parentIndex": 9,
+      "type": "Button",
+      "role": "_UITabButton",
+      "label": "Settings",
+      "identifier": "workspace-tab-settings",
+      "rect": {
+        "x": 245,
+        "y": 877,
+        "width": 94,
+        "height": 54
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e14",
+      "kind": "button"
+    },
+    {
+      "index": 14,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIButton",
+      "label": "New chat",
+      "rect": {
+        "x": 355,
+        "y": 873,
+        "width": 62,
+        "height": 62
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e15",
+      "kind": "button"
+    },
+    {
+      "index": 15,
+      "parentIndex": 1,
+      "type": "Toolbar",
+      "role": "_UIFloatingBarContainerView",
+      "label": "Toolbar",
+      "identifier": "Toolbar",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 440,
+        "height": 956
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 26602,
+      "hittable": true,
+      "ref": "e16",
+      "kind": "toolbar"
+    }
+  ],
+  "truncated": false,
+  "appName": "dev.aislopware.onicode.dev",
+  "appBundleId": "dev.aislopware.onicode.dev",
+  "viewport": {
+    "width": 440,
+    "height": 956
+  },
+  "presentedSurface": "absent",
+  "visibility": {
+    "partial": false,
+    "visibleNodeCount": 16,
+    "totalNodeCount": 16,
+    "reasons": []
+  },
+  "snapshotDiagnostics": {
+    "stats": {
+      "count": 1,
+      "p50Ms": 954,
+      "p95Ms": 954,
+      "maxMs": 954,
+      "slowThresholdMs": 1500,
+      "platform": "ios",
+      "backends": {
+        "xctest": 1
+      }
+    }
+  },
+  "refsGeneration": 225369,
+  "identifiers": {
+    "session": "oni-tailnet",
+    "appId": "dev.aislopware.onicode.dev",
+    "appBundleId": "dev.aislopware.onicode.dev"
+  }
+}

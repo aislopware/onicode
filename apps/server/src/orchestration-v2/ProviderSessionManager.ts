@@ -1,4 +1,5 @@
 import { AgentScope } from "@onicode/shared/AgentScope";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import {
@@ -57,6 +58,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as BrowserUseService from "../browserUse/BrowserUseService.ts";
+import { desktopRolesFinal } from "../codeMode/ui/desktopSurface.ts";
 import * as ComputerService from "../computer/ComputerService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
@@ -64,6 +66,7 @@ import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
@@ -96,6 +99,8 @@ const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+// A replaced credential a live process was spawned with outlives its longest call (3900 s).
+const PINNED_CREDENTIAL_GRACE = Duration.minutes(65);
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -576,6 +581,7 @@ export const layerWithOptions = (
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const computerService = yield* Effect.serviceOption(ComputerService.ComputerService);
+      const platform = yield* HostProcess.Platform;
       const browserUseService = yield* Effect.serviceOption(BrowserUseService.BrowserUseService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -608,6 +614,13 @@ export const layerWithOptions = (
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
             Effect.map((settings) => settings.promptSuggestionsEnabled),
+            Effect.orElseSucceed(() => false),
+          );
+      // Labs code mode: unreadable settings keep it off.
+      const codeModeEnabled = Option.isNone(serverSettings)
+        ? Effect.succeed(false)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.codeMode),
             Effect.orElseSucceed(() => false),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
@@ -826,6 +839,33 @@ export const layerWithOptions = (
           });
         },
       );
+      // Provided below the runtime with the gateway; graphs without it give every thread its servers.
+      const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
+      /** Threads whose last prepare gave the user's servers to code mode's hub. */
+      const hubRoutedThreads = new Set<ThreadId>();
+      /** One route per server: a code-mode thread's scripts reach them all, its provider none. */
+      const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
+        codeModeThread && Option.isSome(upstreamPool)
+          ? { direct: agentTools([], tools.disabledSkills, tools.leftOut), hub: tools.servers }
+          : { direct: tools, hub: undefined };
+      /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
+      const routeToHub = Effect.fn("ProviderSessionManagerV2.routeToHub")(function* (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+        cwd: string,
+        hub: McpProviderSessionTools["servers"] | undefined,
+      ) {
+        if (Option.isNone(upstreamPool)) return;
+        if (hub === undefined) {
+          if (hubRoutedThreads.delete(threadId)) yield* upstreamPool.value.forgetThread(threadId);
+          return;
+        }
+        hubRoutedThreads.add(threadId);
+        const current = agentAccessSettings(threadId, providerInstanceId).pipe(
+          Effect.map(({ tools }) => splitUserServers(true, tools).hub ?? []),
+        );
+        yield* upstreamPool.value.prime(threadId, hub, cwd, current);
+      });
       const gatewaySignInRequiredFor = (threadId: ThreadId) =>
         Option.isNone(mcpGateway)
           ? {}
@@ -833,11 +873,44 @@ export const layerWithOptions = (
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
             };
+      const revokeCredential = (providerSessionId: string) =>
+        mcpSessionRegistry
+          .revokeProviderSession(providerSessionId)
+          .pipe(
+            Effect.andThen(
+              Option.isSome(mcpGateway)
+                ? mcpGateway.value.revokeCredential(providerSessionId)
+                : Effect.void,
+            ),
+          );
+      /**
+       * A pinned credential serves its live process until the process restarts and lists its
+       * tools, or until the grace ends. An intermediate credential no process holds ends now. A
+       * restarted process that has not listed yet keeps its credential through a grace of its own.
+       */
+      const revokeReplacedCredentials = Effect.fn(
+        "ProviderSessionManagerV2.revokeReplacedCredentials",
+      )(function* (threadId: ThreadId, replacedId: string | undefined) {
+        const pinned = yield* mcpSessions.pinnedCredential(threadId);
+        if (pinned === undefined) return yield* mcpSessionRegistry.revokeThread(threadId);
+        if (replacedId !== undefined && replacedId !== pinned) {
+          yield* revokeCredential(replacedId);
+        }
+        const deadline =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(PINNED_CREDENTIAL_GRACE);
+        if (!(yield* mcpSessions.deferRevocation(threadId, pinned, deadline))) return;
+        yield* Effect.sleep(PINNED_CREDENTIAL_GRACE).pipe(
+          Effect.andThen(revokeCredential(pinned)),
+          Effect.forkIn(layerScope),
+        );
+      });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        /** The session's working directory, where a code-mode thread's stdio servers start. */
+        cwd: string,
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
           ? mcpSessions
@@ -866,10 +939,18 @@ export const layerWithOptions = (
                     ? browserUseAllowed
                     : undefined;
                 const drivesPanel = browserUse?.target === "panel";
+                // An obu without data mode cannot run `browser.*`, so code mode keeps the direct
+                // `browser` server there.
+                const codeModeBrowserUse =
+                  browserUse !== undefined &&
+                  Option.isSome(browserUseService) &&
+                  browserUseService.value.dataMode;
                 const browserMcpServerFor = (
                   scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope,
                 ) =>
-                  browserUse !== undefined && Option.isSome(browserUseService)
+                  browserUse !== undefined &&
+                  !scope.capabilities.has("browser-use") &&
+                  Option.isSome(browserUseService)
                     ? browserUseService.value
                         .mcpServer({ scope, ...browserUse })
                         .pipe(Effect.map(Option.getOrUndefined))
@@ -880,14 +961,48 @@ export const layerWithOptions = (
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (drivesPanel) capabilities.add("preview-driver");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+                const toolCapabilities = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+                  Effect.map((adapter) => adapter.tools),
                   Effect.option,
+                );
+                const backgroundWait = Option.map(
+                  toolCapabilities,
+                  (tools) => tools.supportsBackgroundWait === true,
                 );
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
+                const codeModeSetting = yield* codeModeEnabled;
+                const codeMode = Option.map(
+                  toolCapabilities,
+                  (tools) => codeModeSetting && tools.supportsCodeMode === true,
+                );
+                // A failed read takes code-mode from the credential it replaces (below), so a flaky
+                // read never drops it from a thread that had it.
+                let carriedCodeMode = false;
+                // Code mode drives the browser through `browser.*`, so the direct `browser` server
+                // stays out and a user's server by that name stays masked.
+                // `computer.*` replaces the direct server only where the OS's role table is final.
+                const codeModeComputer =
+                  computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
+                const codeModeSession = (
+                  granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
+                ) => {
+                  const browser = granted.has("browser-use") && codeModeBrowserUse;
+                  const computer = granted.has("computer");
+                  const suppressedStdioServerNames = [
+                    ...(browser ? ["browser"] : []),
+                    ...(computer ? ["computer"] : []),
+                  ];
+                  return {
+                    ...(computerMcpServer && !computer ? { computerMcpServer } : {}),
+                    ...(suppressedStdioServerNames.length > 0
+                      ? { suppressedStdioServerNames }
+                      : {}),
+                    ...(browser ? { browserUse } : {}),
+                  };
+                };
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -910,13 +1025,28 @@ export const layerWithOptions = (
                   if (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
+                    resolved.thread.providerInstanceId === providerInstanceId
+                  ) {
+                    carriedCodeMode = codeModeSetting && resolved.capabilities.has("code-mode");
+                  }
+                  if (
+                    resolved !== undefined &&
+                    resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("preview-driver") === drivesPanel &&
+                    // Other threads swap browser use in place; a code-mode credential carries it.
+                    resolved.capabilities.has("browser-use") ===
+                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeBrowserUse) &&
+                    resolved.capabilities.has("computer") ===
+                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeComputer) &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
+                    // Labs on or off re-issues, which is how run_code appears and goes away.
+                    (Option.isNone(codeMode) ||
+                      resolved.capabilities.has("code-mode") === codeMode.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
@@ -929,18 +1059,25 @@ export const layerWithOptions = (
                       const {
                         computerMcpServer: _computer,
                         browserMcpServer: _browser,
+                        suppressedStdioServerNames: _suppressed,
+                        browserUse: _browserUse,
                         ...kept
                       } = existing;
+                      const { direct, hub } = splitUserServers(
+                        resolved.capabilities.has("code-mode"),
+                        tools,
+                      );
                       const routedTools = yield* routeThroughGateway(
                         threadId,
                         providerInstanceId,
                         existing,
-                        tools,
+                        direct,
                       );
+                      yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                       yield* mcpSessions.set({
                         ...kept,
-                        ...(computerMcpServer ? { computerMcpServer } : {}),
                         ...(browserMcpServer ? { browserMcpServer } : {}),
+                        ...codeModeSession(resolved.capabilities),
                         ...gatewaySignInRequiredFor(threadId),
                         tools: routedTools,
                       });
@@ -957,16 +1094,19 @@ export const layerWithOptions = (
                 }
                 // The old bearer's gateway routes end with it, before routing the new one can be
                 // interrupted, so its open relays don't outlive the revocation.
-                yield* mcpSessionRegistry
-                  .revokeThread(threadId)
-                  .pipe(
-                    Effect.andThen(
-                      Option.isSome(mcpGateway)
-                        ? mcpGateway.value.forgetThread(threadId)
-                        : Effect.void,
-                    ),
-                    Effect.uninterruptible,
-                  );
+                yield* revokeReplacedCredentials(threadId, existing?.providerSessionId).pipe(
+                  Effect.andThen(
+                    Option.isSome(mcpGateway)
+                      ? mcpGateway.value.forgetThread(threadId)
+                      : Effect.void,
+                  ),
+                  Effect.uninterruptible,
+                );
+                if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
+                  capabilities.add("code-mode");
+                  if (codeModeBrowserUse) capabilities.add("browser-use");
+                  if (codeModeComputer) capabilities.add("computer");
+                }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,
@@ -980,17 +1120,20 @@ export const layerWithOptions = (
                 );
                 const browserMcpServer =
                   issuedScope === undefined ? undefined : yield* browserMcpServerFor(issuedScope);
+                const { direct, hub } = splitUserServers(capabilities.has("code-mode"), tools);
+                const routedTools = yield* routeThroughGateway(
+                  threadId,
+                  providerInstanceId,
+                  credential.config,
+                  direct,
+                );
+                yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                 yield* mcpSessions.set({
                   ...credential.config,
-                  ...(computerMcpServer ? { computerMcpServer } : {}),
                   ...(browserMcpServer ? { browserMcpServer } : {}),
+                  ...codeModeSession(capabilities),
                   ...gatewaySignInRequiredFor(threadId),
-                  tools: yield* routeThroughGateway(
-                    threadId,
-                    providerInstanceId,
-                    credential.config,
-                    tools,
-                  ),
+                  tools: routedTools,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
@@ -1018,8 +1161,17 @@ export const layerWithOptions = (
               ),
               Effect.tap(() =>
                 Effect.gen(function* () {
-                  if ((yield* mcpSessions.read(threadId))?.providerSessionId === mcpCredentialId) {
-                    yield* mcpSessions.clear(threadId);
+                  if ((yield* mcpSessions.read(threadId))?.providerSessionId !== mcpCredentialId) {
+                    return;
+                  }
+                  // The released session's process was the last to hold a pinned or rotated-out one.
+                  const held = new Set([
+                    yield* mcpSessions.pinnedCredential(threadId),
+                    yield* mcpSessions.pendingRevocation(threadId),
+                  ]);
+                  yield* mcpSessions.clear(threadId);
+                  for (const id of held) {
+                    if (id !== undefined && id !== mcpCredentialId) yield* revokeCredential(id);
                   }
                 }),
               ),
@@ -2348,7 +2500,11 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                attached.providerSession.cwd,
+              );
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -4135,6 +4291,8 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                // Adapters start the provider here when the policy names no folder.
+                cwd ?? process.cwd(),
               );
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;

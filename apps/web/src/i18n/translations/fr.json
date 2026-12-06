@@ -1257,6 +1257,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " script exécuté"],
+        "other": [["count"], " scripts exécutés"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’exécution de ", ["count"], " script"],
+        "other": ["Tentative d’exécution de ", ["count"], " scripts"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3578,6 +3598,23 @@
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Approbation du script",
+  "fa01365a5054cb28": "Exécuter ce script ?",
+  "42d7e49094677979": "Les autres appels ne sont pas affichés.",
+  "ebb7620d5be1052e": ["Autoriser ", ["servers"], " dans ce fil"],
+  "6002aad08203a189": "Lit",
+  "9abcf28cde896569": "Modifie",
+  "348932aa7cbb0216": "Planifie",
+  "1629e29d244649dd": "Valeurs enregistrées",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "9839af7c98778f74": ["de #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Fonctions enregistrées",
+  "198717d445e6cbf1": "Paquets npm",
+  "c809d64f6ec58833": "Contenu non fiable",
+  "3a7db4b8920a8a11": ["Lit ", ["sources"], ", puis publie avec ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Arrière-plan",
+  "0976c71cb6c8778d": "Continue jusqu’à 6 heures après ce tour.",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
   "bf542c83b78ca890": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. Onicode ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
@@ -5561,6 +5598,20 @@
         "inProgress": "Envoi d’un message",
         "other": "Envoi d’un message",
         "stopped": "Arrêt de l’envoi d’un message"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Script exécuté",
+        "declined": "Refus d’exécuter un script",
+        "failed": "Impossible d’exécuter un script",
+        "inProgress": "Exécution d’un script",
+        "other": "Exécution d’un script",
+        "stopped": "Arrêt de l’exécution d’un script"
       }
     ]
   ],
@@ -8567,6 +8618,7 @@
   "c3f232dde5df8094": "Afficher tous les projets",
   "67e4f470a455ad23": ["Filtrer par ", ["project"]],
   "be9c6f9e4e9bd781": "Transformer en projet",
+  "369efa3060356fc6": "Effacer l’état des scripts…",
   "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
@@ -9213,6 +9265,7 @@
   "b6ef047cb7b6c0dd": "moniteur",
   "c3395b0598ed5d35": "tâche en arrière-plan",
   "87d9fff2bd603dde": "Commande",
+  "4dc43b20d105a2d7": "En file d’attente",
   "014fa4b777e09303": "En attente",
   "d3287679a6193a80": "En cours",
   "2188eee8f81b0f51": "Ouvrir le sous-agent",
@@ -9342,6 +9395,10 @@
     }
   ],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
+  "e8d429770e168b94": "Arrêter le script en arrière-plan",
+  "0be6b2546df12f66": "Arrêter",
+  "9f7112bc45024f69": "Demande",
+  "d01a61c25f20ed3f": "Afficher tout le script",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
     {
@@ -10082,9 +10139,11 @@
   "9f51faa3dba214e3": "Afficher les agents",
   "3f307590332875aa": ["Impossible de mettre à jour ", ["server"]],
   "6d395572447e63c8": ["Impossible de terminer la connexion à ", ["server"]],
+  "548b1bc3d309ba01": "Utilisé via le mode code",
   "3e93242e22a2d838": ["Activer ", ["server"]],
   "f65632b9b8b6d3ac": ["Désactiver ", ["server"]],
   "79041c11efe7d5b1": ["Non démarré : définissez ", ["variables"], " là où Onicode s’exécute."],
+  "0149e7cd56e46893": ["Révoquer ", ["server"], " dans ce fil"],
   "25c81742ca5d0b57": ["Adresse de connexion pour ", ["server"]],
   "731705cab354061f": "Chargé à l’usage",
   "82db242f36c41f16": "Fenêtre de contexte",
@@ -10093,6 +10152,8 @@
   "1f5fd4f9dcf5161f": "Serveurs chargés par l’agent de ce fil. La désactivation et la déconnexion sont enregistrées dans les réglages de Claude Code, et s’appliquent donc aussi en dehors d’Onicode.",
   "157e8180182ccbf1": "Aucun serveur MCP n’est configuré.",
   "78a1a02732fc74e8": "Se déconnecter",
+  "475b0e26e6a166e0": "Autorisé dans ce fil",
+  "224e9839195b63b2": "Révoquer",
   "9a423665060e4bf5": "Terminez la connexion dans votre navigateur. Si elle aboutit à une page qui ne se charge pas, collez ici l’adresse de cette page.",
   "72e7894896456738": "Envoyer",
   "3c51037d13118ac9": [
@@ -10690,6 +10751,12 @@
   "81b1680c7d256484": ["Ajout d’un worktree de ", ["name"], "…"],
   "e89974d6fdbe5552": "Retirer de ce fil",
   "562eeedc0de805fe": "Aucun autre dépôt",
+  "d553ec2f1eab7fcc": ["État des scripts · ", ["size"]],
+  "21a1c280094144b5": "Effacer l’état des scripts",
+  "5d951bbad16901a1": "Épinglés",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Effacer l’état des scripts",
+  "d28e35bba0d23a5f": "déclaration",
   "261dc1d79b08bab9": ["Impossible de rediriger le port ", ["port"]],
   "b59db11faa0ed7ac": "Impossible d’ouvrir l’aperçu",
   "db2ab9179ba7afa9": "Impossible d’arrêter le serveur",
@@ -10794,6 +10861,18 @@
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
   "e294915783acc627": "Échec de l’appel d’outil",
+  "cd0af7f2bb84fae5": "En file d’attente",
+  "642b740546ce4fc4": "En cours",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En cours · ", ["count"], " appel"],
+        "other": ["En cours · ", ["count"], " appels"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "bbe34284050132a0": "Ouvrir le fil créé",
   "8fb2556815ae2a75": "Ouvrir le fil du sous-agent",
@@ -11106,6 +11185,10 @@
   "908cb49cd4195300": "Elle a peut-être été supprimée. Le texte sélectionné reste enregistré dans votre citation.",
   "93df0db4a795b0c2": "La citation ne renvoie pas à une réponse de l’assistant",
   "8b12cec191057d09": "Le texte sélectionné reste enregistré dans votre citation.",
+  "056c43c2cb2c46c6": "Effacer l’état des scripts de ce fil ?",
+  "78ad7b9b879112c6": "Les scripts suivants de ce fil démarrent sans les valeurs, fonctions et paquets que les précédents ont enregistrés.",
+  "80d607b7d1551dbf": "État des scripts effacé",
+  "af45ec83ba959d2e": "Impossible d’effacer l’état des scripts",
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "Le contexte est compacté automatiquement si nécessaire.",
   "599230b637e5b1a8": "En attente du serveur avant de pouvoir envoyer les pièces jointes",
@@ -11160,6 +11243,7 @@
   "4a5b2fa42b4f00e5": "Branche et pull request",
   "aa3c0b142e86e0b7": "Modifications",
   "89b47ad6c14843e3": "Serveurs",
+  "9491b58daea8d982": "État des scripts",
   "bc3eb65b3b8e1dd9": "Lignée",
   "ae019410a77801db": "Tâches de l’agent",
   "8adb8d5bf0dd8021": "Charge de la machine",
@@ -11796,7 +11880,6 @@
   "b25636e34aa41729": "Définir",
   "f21eb735087bb231": "Effacer",
   "d1d5cdab2a13c3de": "Accorder",
-  "224e9839195b63b2": "Révoquer",
   "8bea51fa3b1f895e": "Réinitialiser",
   "9ee41ab9bd4f0d86": "Journal des événements",
   "ea2c2eef08b6ce84": "Aucun événement pour l’instant.",
@@ -16967,6 +17050,8 @@
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "830cf538cac08412": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Onicode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
+  "3a904b2cc3249b88": "Permet aux agents Claude et Antigravity de regrouper les appels d’outils Onicode dans un seul script. Chaque appel garde l’approbation qu’il demanderait seul ; les hooks PreToolUse ne voient que le script entier. S’applique aux nouvelles sessions.",
+  "d8511017f9d132dc": "Mode code",
   "bff0033ea41eb38e": [
     "Permet aux agents d’ici de travailler sur vos autres machines, et aux leurs de travailler ici. Activez l’option sur chaque machine, puis associez-les dans",
     " ",
@@ -17223,7 +17308,6 @@
   "4da9ab93c5161448": "Mettre l’enregistrement en pause",
   "69ec1271f1d3fabd": "Lire l’enregistrement",
   "ff2669e4562b9ec4": "Position de lecture de l’enregistrement",
-  "0be6b2546df12f66": "Arrêter",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
   "2dcba0f5e6947c5a": [
@@ -18841,7 +18925,20 @@
   "df39fd80b3b9e7e7": "Résultats de la recherche dans les paramètres",
   "be82bbfef472ab44": "Aucun paramètre trouvé",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " activés"
+  ],
   "f9f538bd9cc68303": "Choisissez ce qu’affichent les cartes de fil de la barre latérale, et où.",
   "333f3ccf5decfe2b": "Réinitialiser les lignes de fil de la barre latérale",
   "5493cf82a84deb83": [["item"], " retiré."],
@@ -19504,6 +19601,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Journaux archivés",
   "d2ec244eb75fd586": "Artefacts du navigateur",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          " : ce que les scripts ont enregistré dans ",
+          ["count"],
+          " fil. Celui d’un fil archivé est supprimé après 7 jours."
+        ],
+        "other": [
+          ["environment"],
+          " : ce que les scripts ont enregistré dans ",
+          ["count"],
+          " fils. Celui d’un fil archivé est supprimé après 7 jours."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -20036,18 +20153,6 @@
   "fa7d4ad3c25e571f": "Choisissez ce qu’affiche la carte des détails du fil. Sur la carte, faites un clic droit pour cette liste ou faites glisser un élément pour le déplacer.",
   "924e03e2b25540c1": "Réinitialiser les détails du fil à la valeur par défaut",
   "6376ba05eace0f70": ["Détails du fil : ", ["enabled"], " sur ", ["total"], " activés"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " activés"
-  ],
   "101fae6e491fcc9e": "Ajouté au prompt pour les titres de fil nouveaux ou régénérés.",
   "c8d5543577ecec87": "Réinitialiser les instructions de titre des fils à la valeur par défaut",
   "4a1a459e284d0d3e": "Limiter les titres à quelques mots. Commencer par le sujet principal.",
@@ -20071,16 +20176,19 @@
   "cdbde8a55afbeccc": "Ajoutez-en un ici, ou depuis les serveurs de vos agents ci-dessous.",
   "ce3e67b64d87bb9c": "Déconnexion…",
   "9ec433045537acfc": "Check again",
+  "b8257bc9f5c14ec7": "Utilisé via le mode code : les scripts l’appellent par Onicode.",
   "37059d149bb3450b": "Les agents ne le reçoivent plus de Onicode, et Onicode s’y déconnecte.",
   "8c5c52778b03ca0e": "Les agents ne le reçoivent plus de Onicode.",
   "93f4645eb48bd182": "Désactivé dans les paramètres. Onicode conserve sa connexion.",
   "3c68f10b11e4853c": "Désactivé dans les paramètres.",
   "17362e8085667426": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
   "259290ed61a804d3": "HTTP non chiffré vers une autre machine ; Onicode n'y enverra pas de connexion.",
-  "473f599abfbde3ca": "Connecté. Activez Labs → Passerelle MCP pour que les agents l'utilisent.",
-  "541922f7002fad01": "Activez Labs → Passerelle MCP pour vous connecter ici.",
+  "53a663e74e5b06db": "Connecté. Activez Labs → Passerelle MCP ou Mode code pour que les agents l'utilisent.",
+  "991d8599f518ded8": "Activez Labs → Passerelle MCP ou Mode code pour vous connecter ici.",
   "5a2660440cf95f2f": "Connecté. Chaque agent y accède via Onicode.",
+  "5a9d1b9636951ad3": "Connecté.",
   "b693502ec1a40dde": "Se connecte avec OAuth. Connectez-vous une fois et chaque agent pourra l’utiliser.",
+  "9501bbc3e1ac5d8a": "Se connecte avec OAuth.",
   "42c76af5160f47ba": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
   "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit.",
@@ -20517,6 +20625,7 @@
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
   "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",
   "53893f6abff70b43": "bêta rapide worktree extraction clone apfs copie sur écriture cache macos vitesse",
+  "b2800db0433ffcc8": "bêta mode code run_code script appels outils regrouper claude antigravity agy",
   "7980d0b2268783f3": "envoyer microphone audio dictée destination parole voix stt transcription environnement machine consentement confidentialité cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micro entrée audio appareil ordre priorité préféré",
   "a2fbf8687257120c": "parole voix clavier raccourci maintenir basculer auto",
@@ -20831,7 +20940,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Épinglés",
   "3c63a2b469ed60dc": [
     [
       "count",
@@ -22202,6 +22310,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

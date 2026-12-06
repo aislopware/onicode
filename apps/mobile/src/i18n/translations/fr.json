@@ -1257,6 +1257,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " script exécuté"],
+        "other": [["count"], " scripts exécutés"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’exécution de ", ["count"], " script"],
+        "other": ["Tentative d’exécution de ", ["count"], " scripts"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3578,6 +3598,23 @@
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Approbation du script",
+  "fa01365a5054cb28": "Exécuter ce script ?",
+  "42d7e49094677979": "Les autres appels ne sont pas affichés.",
+  "ebb7620d5be1052e": ["Autoriser ", ["servers"], " dans ce fil"],
+  "6002aad08203a189": "Lit",
+  "9abcf28cde896569": "Modifie",
+  "348932aa7cbb0216": "Planifie",
+  "1629e29d244649dd": "Valeurs enregistrées",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "9839af7c98778f74": ["de #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Fonctions enregistrées",
+  "198717d445e6cbf1": "Paquets npm",
+  "c809d64f6ec58833": "Contenu non fiable",
+  "3a7db4b8920a8a11": ["Lit ", ["sources"], ", puis publie avec ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Arrière-plan",
+  "0976c71cb6c8778d": "Continue jusqu’à 6 heures après ce tour.",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
   "bf542c83b78ca890": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. Onicode ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
@@ -5561,6 +5598,20 @@
         "inProgress": "Envoi d’un message",
         "other": "Envoi d’un message",
         "stopped": "Arrêt de l’envoi d’un message"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Script exécuté",
+        "declined": "Refus d’exécuter un script",
+        "failed": "Impossible d’exécuter un script",
+        "inProgress": "Exécution d’un script",
+        "other": "Exécution d’un script",
+        "stopped": "Arrêt de l’exécution d’un script"
       }
     ]
   ],
@@ -8000,6 +8051,8 @@
   "d06b4f34bb41ab30": "Copier le lien de la PR ou le fil",
   "37217296b2d03faf": "Déplacer vers un projet…",
   "338147cdb95ab166": "Continuer sur une autre machine",
+  "9491b58daea8d982": "État des scripts",
+  "369efa3060356fc6": "Effacer l’état des scripts…",
   "4e5476e3ca5fb3ab": ["Nouveau fil · ", ["environment"]],
   "f101ed3586e8039c": "Fermer la palette de commandes",
   "fc080539514cc277": "Rechercher des commandes, des projets et des fils",
@@ -10511,6 +10564,8 @@
   "c7bf5f50c9f01bd4": "Permet aux agents d’une machine de travailler sur vos autres machines, et aux leurs de travailler sur celle-ci. Activez l’option sur chaque machine. Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "830cf538cac08412": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Onicode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
+  "d8511017f9d132dc": "Mode code",
+  "0fda20e90895c7e2": "Permet aux agents Claude et Antigravity de regrouper les appels d’outils Onicode dans un seul script. Chaque appel garde l’approbation qu’il demanderait seul ; les hooks PreToolUse ne voient que le script entier. À activer sur chaque machine. S’applique aux nouvelles sessions.",
   "053874d81eaeaa89": "Limites d’utilisation",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
@@ -10839,6 +10894,8 @@
   "a9030c9eba6d00fd": "associer une machine",
   "ff10e831e3611536": "checkout rapide des worktrees",
   "1760c55a7a195c2c": "cache de clonage",
+  "41ce4f4620c63c06": "mode code",
+  "70deff46e26b263a": "script",
   "d4f8c09b90b099fd": "mises à jour",
   "d35062d3bf8aee3b": "mises à jour des fournisseurs",
   "231fe0fdc5cf87a1": "redémarrer",
@@ -10960,6 +11017,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Arrêter",
+  "e8d429770e168b94": "Arrêter le script en arrière-plan",
   "43c5fbd02c6f330a": "Afficher moins",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "9291d0f6e8eeb956": "Photothèque",
@@ -11394,9 +11453,11 @@
     ],
     " Le texte se termine par :"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · demande"],
   "3554fbab5a8480ce": "Approbation requise",
   "a5060e6a344b5097": "Le processus du fournisseur pour cette demande n’est plus disponible. Interrompez ou redémarrez l’exécution pour continuer.",
   "72eea7fa7943b0d7": "Cette connexion ne peut pas répondre aux approbations.",
+  "d01a61c25f20ed3f": "Afficher tout le script",
   "87b0fa38f9b4a6f9": "Arrêter",
   "6f4adb92c63e4dd7": [
     [
@@ -11495,9 +11556,13 @@
   "7acbbca42cc7672d": "Une fois l’accès approuvé, le navigateur ouvre une page qui ne se charge pas. Copiez l’adresse de cette page et collez-la ici.",
   "eb84517c95dccad2": "Envoyer",
   "6d395572447e63c8": ["Impossible de terminer la connexion à ", ["server"]],
+  "548b1bc3d309ba01": "Utilisé via le mode code",
   "3e93242e22a2d838": ["Activer ", ["server"]],
   "f65632b9b8b6d3ac": ["Désactiver ", ["server"]],
   "79041c11efe7d5b1": ["Non démarré : définissez ", ["variables"], " là où Onicode s’exécute."],
+  "60212d4d567e4978": "Autorisé dans ce fil",
+  "c3634a39f8c033a6": "Révoquer",
+  "0149e7cd56e46893": ["Révoquer ", ["server"], " dans ce fil"],
   "02af0d53a39cabae": "Coller l’adresse de connexion",
   "6af68a174ef7fe5e": [
     [
@@ -11610,6 +11675,7 @@
   "56a4f42d7088ad75": "Surveillance",
   "51501c6c2d5a471e": "Tâche en arrière-plan",
   "a3a757da09429992": "Travail en arrière-plan",
+  "5fd3e9d8430ef53c": "En file d’attente",
   "f23bdd9e60895d3b": ["Ouvrir le sous-agent ", ["label"]],
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "ea582287833b8fde": "Mettre en file d’attente",
@@ -11942,6 +12008,13 @@
   "6dc6e15aee107fc5": ["Depuis ", ["origin"]],
   "41205c2f80ac7c09": "Impossible de reprendre le fil",
   "d775066d1e25943a": "Impossible de restaurer le brouillon",
+  "dc7d83f76bc1da2c": ["Autorise ", ["servers"]],
+  "5c50e406679be776": ["État des scripts : ", ["summary"]],
+  "d553ec2f1eab7fcc": ["État des scripts · ", ["size"]],
+  "5d951bbad16901a1": "Épinglé",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "ac895052cc83f7e5": "Les scripts de ce fil n’ont rien enregistré.",
+  "d28e35bba0d23a5f": "déclaration",
   "aaefb2f83f151149": "Par défaut",
   "0487e070e5500e83": "Ancien",
   "d034ec1ac1e1d7ae": "Masqué",
@@ -12073,6 +12146,10 @@
   "10521545b6e92148": "Le projet sélectionné n’est pas disponible. Reconnectez-vous et réessayez.",
   "d34728de093178e2": "Le serveur n’a pas indiqué si ce projet est à la racine du dépôt, ce worktree ne peut donc pas être réutilisé en toute sécurité. Mettez à jour le serveur ou choisissez une autre branche.",
   "19884bc2089327b0": "Ce projet est un sous-répertoire du dépôt. Choisissez une autre branche ou ajoutez la racine du dépôt comme projet pour réutiliser ce worktree.",
+  "056c43c2cb2c46c6": "Effacer l’état des scripts de ce fil ?",
+  "78ad7b9b879112c6": "Les scripts suivants de ce fil démarrent sans les valeurs, fonctions et paquets que les précédents ont enregistrés.",
+  "6dc0b766fcf1afbd": "Effacer",
+  "af45ec83ba959d2e": "Impossible d’effacer l’état des scripts",
   "f79e35cb72c72980": "Mettre en file d’attente",
   "106be1e8dc6f2be8": "Réorienter",
   "c09ec4b564598a2f": "Redémarrer",
@@ -12292,6 +12369,18 @@
   "ab6c733017464571": "Ouvre la connexion. Appuyez longuement pour copier.",
   "27846e85774afe71": "Touchez deux fois pour masquer tous les détails. Appuyez longuement pour copier.",
   "cb17ac36a6e97019": "Touchez deux fois pour afficher tous les détails. Appuyez longuement pour copier.",
+  "cd0af7f2bb84fae5": "En file d’attente",
+  "642b740546ce4fc4": "En cours",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["En cours · ", ["count"], " appel"],
+        "other": ["En cours · ", ["count"], " appels"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",
@@ -13101,6 +13190,17 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Que doit faire l’agent à chaque fois ?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "Ce que les scripts ont enregistré pour leurs prochaines exécutions. Celui d’un fil archivé est supprimé après 7 jours.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " dans ", ["count"], " fil"],
+        "other": [["size"], " dans ", ["count"], " fils"]
+      }
+    ]
+  ],
   "640ef61ba6165793": ["Réordonner ", ["item"]],
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
   "2cc08647bf57a097": [

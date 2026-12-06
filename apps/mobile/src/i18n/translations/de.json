@@ -1257,6 +1257,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skript ausgeführt"],
+        "other": [["count"], " Skripte ausgeführt"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skript auszuführen"],
+        "other": ["Versucht, ", ["count"], " Skripte auszuführen"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3586,6 +3606,23 @@
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Skript-Genehmigung",
+  "fa01365a5054cb28": "Dieses Skript ausführen?",
+  "42d7e49094677979": "Weitere Aufrufe werden nicht angezeigt.",
+  "ebb7620d5be1052e": ["", ["servers"], " in diesem Thread erlauben"],
+  "6002aad08203a189": "Liest",
+  "9abcf28cde896569": "Ändert",
+  "348932aa7cbb0216": "Plant",
+  "1629e29d244649dd": "Gespeicherte Werte",
+  "d02b63ef65ca79ac": ["aus ", ["exec"]],
+  "9839af7c98778f74": ["aus #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Gespeicherte Funktionen",
+  "198717d445e6cbf1": "npm-Pakete",
+  "c809d64f6ec58833": "Nicht vertrauenswürdige Inhalte",
+  "3a7db4b8920a8a11": ["Liest ", ["sources"], " und veröffentlicht dann mit ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Hintergrund",
+  "0976c71cb6c8778d": "Läuft nach diesem Turn bis zu 6 Stunden weiter.",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
   "bf542c83b78ca890": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. Onicode kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
@@ -5589,6 +5626,20 @@
         "inProgress": "Nachricht wird gesendet",
         "other": "Nachricht wird gesendet",
         "stopped": "Senden einer Nachricht abgebrochen"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skript ausgeführt",
+        "declined": "Ausführen eines Skripts abgelehnt",
+        "failed": "Skript konnte nicht ausgeführt werden",
+        "inProgress": "Skript wird ausgeführt",
+        "other": "Skript wird ausgeführt",
+        "stopped": "Ausführen eines Skripts abgebrochen"
       }
     ]
   ],
@@ -8020,6 +8071,8 @@
   "d06b4f34bb41ab30": "PR-Link oder Thread kopieren",
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "338147cdb95ab166": "Auf einem anderen Rechner fortsetzen",
+  "9491b58daea8d982": "Skriptzustand",
+  "369efa3060356fc6": "Skriptzustand löschen…",
   "4e5476e3ca5fb3ab": ["Neuer Thread · ", ["environment"]],
   "f101ed3586e8039c": "Befehlspalette schließen",
   "fc080539514cc277": "Befehle, Projekte und Threads durchsuchen",
@@ -10481,6 +10534,8 @@
   "c7bf5f50c9f01bd4": "Lass Agenten auf einem Rechner auf deinen anderen Rechnern arbeiten und deren Agenten auf ihm. Schalte es für jeden Rechner ein. Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "830cf538cac08412": "Auf einem Mac neue Worktrees aus einem im Onicode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "d8511017f9d132dc": "Code-Modus",
+  "0fda20e90895c7e2": "Lässt Claude- und Antigravity-Agents Onicode-Toolaufrufe in einem Skript bündeln. Jeder Aufruf behält die Genehmigung, die er allein bräuchte; PreToolUse-Hooks sehen nur das ganze Skript. Für jeden Rechner einzeln einschalten. Gilt für neue Sitzungen.",
   "053874d81eaeaa89": "Nutzungslimits",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
@@ -10814,6 +10869,8 @@
   "a9030c9eba6d00fd": "rechner verknüpfen",
   "ff10e831e3611536": "schneller worktree-checkout",
   "1760c55a7a195c2c": "klon-cache",
+  "41ce4f4620c63c06": "Code-Modus",
+  "70deff46e26b263a": "Skript",
   "d4f8c09b90b099fd": "updates",
   "d35062d3bf8aee3b": "anbieter-updates",
   "231fe0fdc5cf87a1": "neustart",
@@ -10935,6 +10992,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Stoppen",
+  "e8d429770e168b94": "Hintergrundskript stoppen",
   "43c5fbd02c6f330a": "Weniger anzeigen",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
   "9291d0f6e8eeb956": "Fotomediathek",
@@ -11370,9 +11429,11 @@
     ],
     " Der Text endet mit:"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · fragt nach"],
   "3554fbab5a8480ce": "Genehmigung erforderlich",
   "a5060e6a344b5097": "Der Anbieterprozess für diese Anfrage ist nicht mehr verfügbar. Unterbrich den Lauf oder starte ihn neu, um fortzufahren.",
   "72eea7fa7943b0d7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
+  "d01a61c25f20ed3f": "Ganzes Skript anzeigen",
   "87b0fa38f9b4a6f9": "Stoppen",
   "6f4adb92c63e4dd7": [
     [
@@ -11471,9 +11532,13 @@
   "7acbbca42cc7672d": "Nachdem du den Zugriff erlaubt hast, öffnet der Browser eine Seite, die nicht lädt. Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "eb84517c95dccad2": "Senden",
   "6d395572447e63c8": ["Anmeldung bei ", ["server"], " konnte nicht abgeschlossen werden"],
+  "548b1bc3d309ba01": "Über den Code-Modus genutzt",
   "3e93242e22a2d838": [["server"], " aktivieren"],
   "f65632b9b8b6d3ac": [["server"], " deaktivieren"],
   "79041c11efe7d5b1": ["Nicht gestartet: Setze ", ["variables"], " dort, wo Onicode läuft."],
+  "60212d4d567e4978": "In diesem Thread erlaubt",
+  "c3634a39f8c033a6": "Widerrufen",
+  "0149e7cd56e46893": [["server"], " in diesem Thread widerrufen"],
   "02af0d53a39cabae": "Anmeldeadresse einfügen",
   "6af68a174ef7fe5e": [
     [
@@ -11588,6 +11653,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Hintergrundaufgabe",
   "a3a757da09429992": "Hintergrundarbeit",
+  "5fd3e9d8430ef53c": "In der Warteschlange",
   "f23bdd9e60895d3b": ["Subagent ", ["label"], " öffnen"],
   "c3ae82e703d6e80b": "Im Hintergrund läuft nichts.",
   "ea582287833b8fde": "Einreihen",
@@ -11936,6 +12002,13 @@
   "6dc6e15aee107fc5": ["Von ", ["origin"]],
   "41205c2f80ac7c09": "Thread konnte nicht fortgesetzt werden",
   "d775066d1e25943a": "Entwurf konnte nicht wiederhergestellt werden",
+  "dc7d83f76bc1da2c": ["Erlaubt ", ["servers"]],
+  "5c50e406679be776": ["Skriptzustand: ", ["summary"]],
+  "d553ec2f1eab7fcc": ["Skriptzustand · ", ["size"]],
+  "5d951bbad16901a1": "Angeheftet",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "ac895052cc83f7e5": "Skripte in diesem Thread haben nichts gespeichert.",
+  "d28e35bba0d23a5f": "Deklaration",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Veraltet",
   "d034ec1ac1e1d7ae": "Ausgeblendet",
@@ -12067,6 +12140,10 @@
   "10521545b6e92148": "Das ausgewählte Projekt ist nicht verfügbar. Verbinde dich erneut und versuch es noch einmal.",
   "d34728de093178e2": "Der Server hat nicht gemeldet, ob dieses Projekt im Repository-Stammverzeichnis liegt, daher kann dieser Worktree nicht sicher wiederverwendet werden. Aktualisiere den Server oder wähle einen anderen Branch.",
   "19884bc2089327b0": "Dieses Projekt ist ein Unterverzeichnis eines Repositorys. Wähle einen anderen Branch oder füge das Repository-Stammverzeichnis als Projekt hinzu, um diesen Worktree wiederzuverwenden.",
+  "056c43c2cb2c46c6": "Skriptzustand dieses Threads löschen?",
+  "78ad7b9b879112c6": "Spätere Skripte in diesem Thread starten ohne die Werte, Funktionen und Pakete, die frühere gespeichert haben.",
+  "6dc0b766fcf1afbd": "Löschen",
+  "af45ec83ba959d2e": "Skriptzustand konnte nicht gelöscht werden",
   "f79e35cb72c72980": "Einreihen",
   "106be1e8dc6f2be8": "Umlenken",
   "c09ec4b564598a2f": "Neu starten",
@@ -12286,6 +12363,18 @@
   "ab6c733017464571": "Öffnet die Anmeldung. Lange drücken zum Kopieren.",
   "27846e85774afe71": "Doppeltippen, um alle Details auszublenden. Lange drücken zum Kopieren.",
   "cb17ac36a6e97019": "Doppeltippen, um alle Details anzuzeigen. Lange drücken zum Kopieren.",
+  "cd0af7f2bb84fae5": "In der Warteschlange",
+  "642b740546ce4fc4": "Läuft",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läuft · ", ["count"], " Aufruf"],
+        "other": ["Läuft · ", ["count"], " Aufrufe"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",
@@ -13095,6 +13184,17 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Was soll der Agent jedes Mal tun?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "Was Skripte für spätere Läufe gespeichert haben. Der Zustand eines archivierten Threads wird nach 7 Tagen gelöscht.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " in ", ["count"], " Thread"],
+        "other": [["size"], " in ", ["count"], " Threads"]
+      }
+    ]
+  ],
   "640ef61ba6165793": [["item"], " neu anordnen"],
   "cad1b4daa85f3b10": "Umgebungen und Projekte der Einstellungen filtern",
   "2cc08647bf57a097": [

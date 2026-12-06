@@ -387,7 +387,7 @@ function McpServerRow(props: {
   const [showTools, setShowTools] = useState(false);
   const disabled = server.status === "disabled";
   // Onicode left it out of the session, so the provider can't act on it.
-  const leftOut = server.missingVariables !== undefined;
+  const leftOut = server.missingVariables !== undefined || server.usedThroughCodeMode === true;
 
   const run = async (action: ProviderMcpServerAction) => {
     setBusy(true);
@@ -444,7 +444,11 @@ function McpServerRow(props: {
             {server.name}
           </Text>
           <Muted>
-            {[messages(STATUS_LABEL[server.status]), server.scope, server.transport]
+            {[
+              messages(STATUS_LABEL[server.status]),
+              server.usedThroughCodeMode ? gt`Used through code mode` : server.scope,
+              server.transport,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </Muted>
@@ -495,6 +499,19 @@ function McpServerRow(props: {
               onPress={() => void run("authenticate")}
             />
           )
+        ) : null}
+        {server.allowedInThread ? (
+          <View className="flex-row items-center gap-2">
+            <Muted>{gt`Allowed in this thread`}</Muted>
+            <Button
+              label={gt`Revoke`}
+              accessibilityLabel={gt`Revoke ${{ server: server.name }} in this thread`}
+              size="compact"
+              tone="text"
+              disabled={busy}
+              onPress={() => void run("revoke-thread-allow")}
+            />
+          </View>
         ) : null}
         {awaitingCallback ? (
           <Button

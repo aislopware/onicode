@@ -215,6 +215,10 @@
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"
     },
+    "./secretDestination": {
+      "types": "./src/secretDestination.ts",
+      "import": "./src/secretDestination.ts"
+    },
     "./backgroundActivitySettings": {
       "types": "./src/backgroundActivitySettings.ts",
       "import": "./src/backgroundActivitySettings.ts"
@@ -626,6 +630,10 @@
     "./mcpResponsePayloads": {
       "types": "./src/mcpResponsePayloads.ts",
       "import": "./src/mcpResponsePayloads.ts"
+    },
+    "./mcpSse": {
+      "types": "./src/mcpSse.ts",
+      "import": "./src/mcpSse.ts"
     },
     "./PtyAdapter": {
       "types": "./src/PtyAdapter.ts",

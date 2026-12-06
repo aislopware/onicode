@@ -209,6 +209,9 @@ export default defineConfig({
       "apps/mobile/modules/oni-highlights/cpp/generated/**",
       "apps/mobile/modules/oni-highlights/nitrogen/generated/**",
       "*.icon/**",
+      // Vendored Playwright locator internals and the page bundle built from them.
+      "packages/locator-engine/src/dom/vendor/**",
+      "packages/locator-engine/src/bundle.generated.ts",
     ],
     sortPackageJson: {},
     overrides: [
@@ -236,6 +239,8 @@ export default defineConfig({
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
+      "packages/locator-engine/src/dom/vendor/**",
+      "packages/locator-engine/src/bundle.generated.ts",
     ],
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: ["./oxlint-plugin-onicode/index.ts", "@shadcn/lint"],
@@ -504,6 +509,35 @@ export default defineConfig({
                   ],
                   message:
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        // The page matcher runs inside the browser page: it bundles only its own DOM code and the
+        // shared matcher, never Effect, contracts or Node.
+        files: ["packages/locator-engine/src/dom/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: [
+                    "../*",
+                    "../../**",
+                    "!../text.ts",
+                    "!../match.ts",
+                    "effect",
+                    "effect/*",
+                    "@onicode/*",
+                    "node:*",
+                  ],
+                  allowTypeImports: true,
+                  message:
+                    "Page code may import only src/dom/**, src/text.ts and src/match.ts (types from anywhere in the package).",
                 },
               ],
             },

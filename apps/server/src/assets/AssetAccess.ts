@@ -18,6 +18,7 @@ import {
   NativeAppIconReference,
   TurnItemId,
   EnvironmentThemeId,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@onicode/contracts";
 import {
   hostPreviewMimeTypeFromExtension,
@@ -51,7 +52,12 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import {
+  parseAttachmentFileExtension,
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPathById,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -313,9 +319,38 @@ const readToolOutputImage = Effect.fn("AssetAccess.readToolOutputImage")(functio
   const item = yield* orchestrator.getTurnItem(input);
   const image =
     item?.type === "dynamic_tool" ? toolOutputImages(item.output)[input.index] : undefined;
-  return image?.data === undefined || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH
-    ? null
-    : { mimeType: image.mimeType, bytes: Buffer.from(image.data, "base64") };
+  if (image?.data !== undefined) {
+    return image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH
+      ? null
+      : { mimeType: image.mimeType, bytes: Buffer.from(image.data, "base64") };
+  }
+  // A run_code image without data is served from the store, and only from the item's own thread.
+  if (
+    image?.attachmentId === undefined ||
+    parseThreadSegmentFromAttachmentId(image.attachmentId) !==
+      toSafeThreadAttachmentSegment(input.threadId)
+  ) {
+    return null;
+  }
+  const config = yield* ServerConfig.ServerConfig;
+  const filePath = resolveAttachmentPathById({
+    attachmentsDir: config.attachmentsDir,
+    attachmentId: image.attachmentId,
+  });
+  if (filePath === null) return null;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const chunks = yield* Stream.runCollect(
+    fileSystem.stream(filePath, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 }),
+  );
+  const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
+  if (size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) return null;
+  const bytes = new Uint8Array(size);
+  let position = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, position);
+    position += chunk.byteLength;
+  }
+  return { mimeType: image.mimeType, bytes };
 });
 
 // The response streams the descriptor the path checks approved, not what the path names later.

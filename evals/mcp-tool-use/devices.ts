@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line onicode/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as HubExecControl from "../../apps/server/src/codeMode/HubExecControl.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as AgentDeviceShim from "../../apps/server/src/device/AgentDeviceShim.ts";
 import {
@@ -784,6 +785,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Layer.provideMerge(
         Layer.mergeAll(
           liveThreadsLayer,
+          // Eval worlds run no scripts, so no thread holds a device through a background exec.
+          Layer.mock(HubExecControl.HubExecControl)({ hasActiveExec: () => Effect.succeed(false) }),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
           ServerSettingsService.layerTest({
             enableDeviceSupport: true,

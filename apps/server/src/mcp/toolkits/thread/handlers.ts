@@ -31,7 +31,77 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import { CodeModeStateStore } from "../../../codeMode/CodeModeStateStore.ts";
+import { CodeModeServerAllows } from "../../../codeMode/upstream/CodeModeServerAllows.ts";
 import { ThreadToolkit } from "./tools.ts";
+
+const threadConfiguration = Effect.fn("ThreadToolkit.threadConfiguration")(function* (
+  thread: OrchestrationV2ThreadProjection["thread"],
+) {
+  const tools = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
+    Effect.mapError(unavailable),
+  );
+  const scriptState = yield* Effect.serviceOption(CodeModeStateStore).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.undefined,
+        onSome: (store) => store.summary(thread.id).pipe(Effect.mapError(unavailable)),
+      }),
+    ),
+  );
+  const allowedServers = scriptState?.allowedServers ?? [];
+  return {
+    threadId: thread.id,
+    modelSelection: thread.modelSelection,
+    runtimeMode: thread.runtimeMode,
+    interactionMode: thread.interactionMode,
+    tools: {
+      mcpServers: tools.mcpServers.map(
+        ({ summary: _summary, definedBy: _definedBy, ...server }) => server,
+      ),
+      skills: tools.skills.map(({ name, settingsEnabled, enabled }) => ({
+        name,
+        settingsEnabled,
+        enabled,
+      })),
+    },
+    ...(scriptState === undefined || (scriptState.totalBytes === 0 && allowedServers.length === 0)
+      ? {}
+      : { scriptState: { totalBytes: scriptState.totalBytes, allowedServers } }),
+  };
+});
+
+/** Checks the script-state writes up front and returns them to run once the thread's own commands landed. */
+const checkScriptStateWrites = Effect.fn("ThreadToolkit.checkScriptStateWrites")(function* (
+  threadId: ThreadId,
+  input: {
+    readonly revokeServerAllows?: ReadonlyArray<string> | undefined;
+    readonly clearScriptState?: boolean | undefined;
+  },
+) {
+  const revoke = [...new Set(input.revokeServerAllows ?? [])];
+  if (revoke.length === 0 && input.clearScriptState !== true) return Effect.void;
+  const store = yield* Effect.serviceOption(CodeModeStateStore);
+  const allows = yield* Effect.serviceOption(CodeModeServerAllows);
+  if (Option.isNone(store) || Option.isNone(allows)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "This environment has no code mode script state.",
+    });
+  }
+  const allowed = new Set(yield* allows.value.list(threadId));
+  const unknown = revoke.find((server) => !allowed.has(server));
+  if (unknown !== undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "not_found",
+      message: `This thread allows no server named ${unknown}.`,
+    });
+  }
+  return Effect.gen(function* () {
+    for (const server of revoke) yield* allows.value.revoke(threadId, server);
+    if (input.clearScriptState === true) yield* store.value.clear(threadId);
+  }).pipe(Effect.mapError(unavailable));
+});
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -86,12 +156,12 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   );
   if (request === undefined || item?.type !== "user_input_request")
     return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
+      code: "not_found",
       message: "The pending user-input request was not found.",
     });
   if (request.status !== "pending")
     return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
+      code: "conflict",
       message:
         request.status === "resolved"
           ? "The user-input request was already answered."
@@ -120,7 +190,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
       if (!tasks.some((task) => task.id === input.taskId))
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
+          code: "not_found",
           message: "The scheduled task was not found.",
         });
       const { task, threadId } = yield* scheduler
@@ -223,31 +293,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   oni_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined && input.toolOverrides === undefined,
+    (input) =>
+      input.modelSelection === undefined &&
+      input.toolOverrides === undefined &&
+      (input.revokeServerAllows ?? []).length === 0 &&
+      input.clearScriptState !== true,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
           projection: { thread },
         } = yield* readThread(input.threadId);
-        const tools = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
-          Effect.mapError(unavailable),
-        );
-        return {
-          threadId: thread.id,
-          modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
-          interactionMode: thread.interactionMode,
-          tools: {
-            mcpServers: tools.mcpServers.map(
-              ({ summary: _summary, definedBy: _definedBy, ...server }) => server,
-            ),
-            skills: tools.skills.map(({ name, settingsEnabled, enabled }) => ({
-              name,
-              settingsEnabled,
-              enabled,
-            })),
-          },
-        };
+        return yield* threadConfiguration(thread);
       }),
     ),
     writesThread((input) =>
@@ -256,6 +312,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        const scriptStateWrites = yield* checkScriptStateWrites(thread.id, input);
         let sequence: number | undefined;
         if (input.toolOverrides !== undefined) {
           const listed = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
@@ -264,7 +321,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const next = withThreadToolSwitches(listed, thread.toolOverrides, input.toolOverrides);
           if ("unknown" in next) {
             return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
+              code: "not_found",
               message: `This thread has no MCP server or skill named ${next.unknown}.`,
             });
           }
@@ -277,30 +334,37 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             })
             .pipe(Effect.mapError(dispatchFailure))).sequence;
         }
-        if (input.modelSelection === undefined) return { sequence: sequence! };
-        // The thread runs in this folder, whose own provider config can add models.
-        const cwd =
-          thread.worktreePath ??
-          (yield* Project.ProjectService.pipe(
-            Effect.flatMap((projects) => projects.getById(thread.projectId)),
-            Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-            Effect.orElseSucceed(() => undefined),
-          ));
-        const requested = input.modelSelection;
-        const modelSelection = yield* OrchestrationMcp.validateModelSelection(requested, cwd, {
-          agentMode: {
-            callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-            held:
-              thread.modelSelection.instanceId === requested.instanceId
-                ? thread.modelSelection.options
-                : undefined,
-          },
-        });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-        const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        if (input.modelSelection !== undefined) {
+          // The thread runs in this folder, whose own provider config can add models.
+          const cwd =
+            thread.worktreePath ??
+            (yield* Project.ProjectService.pipe(
+              Effect.flatMap((projects) => projects.getById(thread.projectId)),
+              Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+              Effect.orElseSucceed(() => undefined),
+            ));
+          const requested = input.modelSelection;
+          const modelSelection = yield* OrchestrationMcp.validateModelSelection(requested, cwd, {
+            agentMode: {
+              callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+              held:
+                thread.modelSelection.instanceId === requested.instanceId
+                  ? thread.modelSelection.options
+                  : undefined,
+            },
+          });
+          const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+          sequence = (yield* threads
+            .dispatch({
+              type,
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              modelSelection,
+            })
+            .pipe(Effect.mapError(dispatchFailure))).sequence;
+        }
+        yield* scriptStateWrites;
+        return sequence === undefined ? yield* threadConfiguration(thread) : { sequence };
       }),
     ),
   ),
@@ -395,7 +459,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return (
           queueEntry(projection, queuedRunId, 16000) ??
           (yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
+            code: "not_found",
             message: "The queued message was not found.",
           }))
         );

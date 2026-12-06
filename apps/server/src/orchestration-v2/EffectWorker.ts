@@ -700,12 +700,18 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           // Archive and delete queue this one per-thread teardown, so it also releases the
-          // thread's device claims; the devices stay booted for other threads.
+          // thread's device claims, its scripts and its code-mode desktop session; devices and the
+          // cua daemon stay up for other threads.
           case "terminal.cleanup":
             return Effect.partition(
               [
                 resourceCleanup.cleanupTerminals(effect.threadId),
                 resourceCleanup.cleanupDevices(effect.threadId),
+                resourceCleanup.cleanupCodeMode(
+                  effect.threadId,
+                  effect.request.threadDeleted === true ? "delete" : "archive",
+                ),
+                resourceCleanup.cleanupComputerSessions(effect.threadId),
               ],
               (cleanup) => cleanup,
             ).pipe(
@@ -758,7 +764,16 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            // The purge deletes the state rows anyway; a failed cleanup only leaves blobs for the
+            // orphan sweep, so it never holds the purge back.
+            return resourceCleanup.cleanupCodeModeState(effect.threadId).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("code-mode state cleanup failed", {
+                  threadId: effect.threadId,
+                  cause,
+                }),
+              ),
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

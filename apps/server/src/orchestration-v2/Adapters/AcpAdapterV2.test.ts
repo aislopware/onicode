@@ -25,6 +25,7 @@ import { assert, beforeAll, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
+  ExecId,
   MessageId,
   type ModelSelection,
   ProviderDriverKind,
@@ -33,12 +34,14 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderOptionDescriptor,
   type ProviderUserInputAnswers,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { toolOutputImages } from "@onicode/shared/toolOutput";
 import { deriveBlockedOnThreadWait } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { resolveSelfInvocation } from "@onicode/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
@@ -9248,6 +9251,333 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  /**
+   * A flavor that decides calls of one tool on Onicode's own card, as agy's push hooks and code
+   * mode do; `threadAllow` adds code mode's "Allow <server> in this thread" option.
+   */
+  const claimingFlavor = (input: {
+    readonly onicodeCalls: { count: number };
+    readonly decisions: Array<readonly [accepted: boolean, forThread: boolean]>;
+    readonly threadAllow?: boolean;
+  }) =>
+    ({
+      claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
+        request.toolCall.toolCallId === "tracked-tool-call",
+      answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
+        request.toolCall.toolCallId === "tracked-tool-call"
+          ? request.options.filter((option) => option.kind !== "allow_always")
+          : request.options,
+      approvalOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
+        request.options.map((option) =>
+          option.kind === "allow_once"
+            ? { decision: "accept" as const, label: "Allow once" }
+            : option.kind === "allow_always"
+              ? { decision: "acceptForSession" as const, label: "Allow for this thread" }
+              : { decision: "decline" as const, label: "Deny" },
+        ),
+      onicodePermission: () =>
+        Effect.sync(() => {
+          input.onicodeCalls.count += 1;
+          return {
+            _tag: "Ask" as const,
+            card: {
+              prompt: "Push tools and run this repository's hook file .husky/pre-push?",
+              pushHooks: { branch: "tools", files: [".husky/pre-push"], commands: [] },
+              ...(input.threadAllow === true
+                ? {
+                    extraOptions: [
+                      {
+                        decision: "acceptForSession" as const,
+                        label: "Allow linear in this thread",
+                      },
+                    ],
+                  }
+                : {}),
+            },
+            onDecision: (accepted: boolean, forThread = false) =>
+              Effect.sync(() => void input.decisions.push([accepted, forThread])),
+          };
+        }),
+    }) satisfies Partial<AcpAdapterV2Flavor>;
+  const claimedOptions = [
+    { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+    { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+    { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+  ] as const;
+
+  it.effect.each([
+    { case: "a stale client's", threadAllow: false },
+    { case: "the card's thread allow", threadAllow: true },
+  ] as const)(
+    'asks a claimed request on Onicode\'s card; $case "this thread" answers allow_once',
+    ({ threadAllow }) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let createTerminal: Parameters<RuntimeService["handleCreateTerminal"]>[0] | undefined;
+        let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+        const makeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          environment: { ONICODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" },
+          wrapRuntime: (runtime) => ({
+            ...runtime,
+            handleRequestPermission: (handler) =>
+              Effect.sync(() => {
+                requestPermission = handler;
+              }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+            handleCreateTerminal: (handler) =>
+              Effect.sync(() => {
+                createTerminal = handler;
+              }).pipe(Effect.andThen(runtime.handleCreateTerminal(handler))),
+          }),
+        });
+        const onicodeCalls = { count: 0 };
+        const decisions: Array<readonly [boolean, boolean]> = [];
+        const instanceId = ProviderInstanceId.make("acp-test-claimed-permission");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            interruptPromptOnCancel: true,
+            ...claimingFlavor({ onicodeCalls, decisions, threadAllow }),
+            makeRuntime: (input) =>
+              Effect.sync(() => {
+                runtimeInput = input;
+              }).pipe(Effect.andThen(makeRuntime(input))),
+          },
+          selfInvocation,
+          clientTerminals: {},
+        });
+        const threadId = ThreadId.make("thread-acp-claimed-permission");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-claimed-permission"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const turnFiber = yield* runtime
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        if (requestPermission === undefined || createTerminal === undefined) {
+          return yield* Effect.die("ACP runtime must register permission and terminal handlers");
+        }
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
+          ),
+          Stream.runHead,
+        );
+
+        const permissionFiber = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "tracked-tool-call",
+              title: "Run pull_request_create?",
+              kind: "execute",
+            },
+            options: claimedOptions,
+          },
+          { requestId: "claimed-permission-request", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped);
+        const approvalEvent = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (
+          approvalEvent.type !== "turn_item.updated" ||
+          approvalEvent.turnItem.type !== "approval_request" ||
+          approvalEvent.turnItem.providerTurnId === null
+        ) {
+          return yield* Effect.die("Expected an ACP approval request");
+        }
+        const approval = approvalEvent.turnItem;
+        const providerTurnId = approvalEvent.turnItem.providerTurnId;
+        assert.deepEqual(
+          {
+            requestKind: approval.requestKind,
+            prompt: approval.prompt,
+            pushHooks: approval.pushHooks,
+            decisions: approval.options?.map((option) => option.decision),
+          },
+          {
+            requestKind: "permission",
+            prompt: "Push tools and run this repository's hook file .husky/pre-push?",
+            pushHooks: { branch: "tools", files: [".husky/pre-push"], commands: [] },
+            decisions: threadAllow
+              ? ["accept", "acceptForSession", "decline"]
+              : ["accept", "decline"],
+          },
+        );
+        // Either way agy hears allow_once; only an offered thread allow reaches the flavor as one.
+        const responseFiber = yield* runtime
+          .respondToRuntimeRequest({ requestId: approval.requestId, decision: "acceptForSession" })
+          .pipe(Effect.forkScoped);
+        assert.deepEqual((yield* Fiber.join(permissionFiber)).outcome, {
+          outcome: "selected",
+          optionId: "allow-once",
+        });
+        if (runtimeInput?.onOutgoingResponse === undefined) {
+          return yield* Effect.die("ACP runtime must expose native response acknowledgements");
+        }
+        yield* runtimeInput.onOutgoingResponse("claimed-permission-request");
+        yield* Fiber.join(responseFiber);
+        assert.deepEqual(
+          { onicodeCalls: onicodeCalls.count, decisions },
+          {
+            onicodeCalls: 1,
+            decisions: [[true, threadAllow]],
+          },
+        );
+
+        // Approving the execute-kind card did not approve commands for the turn.
+        const terminalExit = yield* createTerminal(
+          { sessionId: "mock-session-1", command: process.execPath, args: ["-e", ""] },
+          { requestId: "claimed-permission-terminal", method: "terminal/create" },
+        ).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(terminalExit));
+
+        yield* runtime.interruptTurn({ providerThread, providerTurnId });
+        yield* Fiber.join(turnFiber);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("holds a claimed request for the agent's turn where the flavor follows its work", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const onicodeCalls = { count: 0 };
+      const offered = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("acp-test-claimed-permission-idle");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          followAgentWorkState: true,
+          ...claimingFlavor({ onicodeCalls, decisions: [] }),
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleRequestPermission: (handler) =>
+                Effect.sync(() => {
+                  requestPermission = handler;
+                }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdate = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              // The agent goes idle while its prompt RPC stays open, which ends the turn.
+              prompt: () => Effect.never,
+            }),
+          }),
+        },
+        selfInvocation,
+        continuationRequests: {
+          offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+        },
+      });
+      const threadId = ThreadId.make("thread-acp-claimed-permission-idle");
+      // Full access would allow the call at once; a claimed one is still Onicode's to decide.
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-claimed-idle"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const terminal = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      if (requestPermission === undefined || sessionUpdate === undefined) {
+        return yield* Effect.die("ACP runtime must register its handlers");
+      }
+      yield* sessionUpdate({
+        sessionId: "mock-session-1",
+        update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "echo" } },
+      });
+      yield* sessionUpdate({
+        sessionId: "mock-session-1",
+        update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" },
+      });
+      yield* Fiber.join(terminal);
+
+      yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: {
+            toolCallId: "tracked-tool-call",
+            title: "Run pull_request_create?",
+            kind: "execute",
+          },
+          options: claimedOptions,
+        },
+        { requestId: "claimed-idle-request", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped);
+      // The request asked for a run to answer it in, and is not decided before that run starts.
+      yield* Deferred.await(offered);
+      assert.equal(onicodeCalls.count, 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   const startAutoAcceptEditsTurn = Effect.fn(function* (
     name: string,
     agentEnvironment?: (folders: {
@@ -16843,6 +17173,321 @@ describe("AcpAdapterV2", () => {
         assert.isUndefined(cutOff?.phase);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
+
+  describe("code mode", () => {
+    const instanceId = ProviderInstanceId.make("acp-test-code-mode");
+    const threadId = ThreadId.make("thread-acp-code-mode");
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: process.cwd(),
+    });
+    const modelSelection = { instanceId, model: "default" } as const;
+    type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+    type UpdateHandler = Parameters<RuntimeService["handleSessionUpdate"]>[0];
+
+    /** An adapter whose prompts emit the updates a test supplies, over the mock agent's session. */
+    const openScripted = Effect.fnUntraced(function* (input: {
+      readonly prompt: (
+        handler: UpdateHandler,
+        ordinal: number,
+      ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
+      readonly flavor?: Partial<AcpAdapterV2Flavor>;
+      /** The mode the runtime reports, which the agent's own updates would change. */
+      readonly mode?: { current: string };
+    }) {
+      let handler: UpdateHandler | undefined;
+      let prompts = 0;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          ...input.flavor,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (next) =>
+                Effect.sync(() => {
+                  handler = next;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+              ...(input.mode === undefined
+                ? {}
+                : {
+                    getModeState: Effect.sync(() => ({
+                      currentModeId: input.mode!.current,
+                      availableModes: [],
+                    })),
+                  }),
+              prompt: (_payload, options) =>
+                (options?.dispatched === undefined
+                  ? Effect.void
+                  : Deferred.succeed(options.dispatched, undefined)
+                ).pipe(Effect.andThen(Effect.suspend(() => input.prompt(handler!, ++prompts)))),
+            }),
+          }),
+        },
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-code-mode"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      return { adapter, runtime, providerThread, prompts: () => prompts };
+    });
+
+    const image = (execId: string) => ({
+      type: "image" as const,
+      mimeType: "image/png",
+      attachmentId: `run-code-${execId}`,
+      name: "chart.png",
+      sizeBytes: 4,
+    });
+    const runCodeUpdates = (
+      toolCallId: string,
+      status: "completed" | "failed",
+      envelope: Record<string, unknown>,
+    ): ReadonlyArray<EffectAcpSchema.SessionUpdate> => [
+      {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "run_code",
+        status: "in_progress",
+        rawInput: { server: "onicode", tool: "run_code", arguments: { code: "return 1;" } },
+        _meta: { is_mcp_tool_call: true },
+      },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status,
+        // agy reports an inline copy of an image it kept; the item shows the store's instead.
+        rawOutput: {
+          content: [
+            { type: "text", text: JSON.stringify(envelope) },
+            { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+          ],
+        },
+      },
+    ];
+    const approvalRequired = (execId: string, data?: Record<string, unknown>) => ({
+      ok: false,
+      execId,
+      error: {
+        code: "permission_denied",
+        reason: "approval_required",
+        message: "The script needs approval before it runs.",
+        ...(data === undefined ? {} : { data }),
+      },
+    });
+
+    it.effect(
+      "shows a script's stored images, one error notice for a withdrawal, and one unclaimed warning",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-ok") }, [
+            image("exec-ok"),
+          ]);
+          yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-gone") }, [
+            image("exec-gone"),
+          ]);
+          const withdrawn =
+            "Code mode is off for Antigravity 1.2.3: Onicode no longer recognises its approval requests.";
+          const updates = [
+            ...runCodeUpdates("call-ok", "completed", { ok: true, execId: "exec-ok", text: "1" }),
+            ...runCodeUpdates("call-gone", "failed", {
+              ok: false,
+              execId: "exec-gone",
+              error: { code: "unavailable", reason: "code_mode_withdrawn", message: withdrawn },
+            }),
+            ...runCodeUpdates(
+              "call-unclaimed-1",
+              "failed",
+              approvalRequired("exec-u1", { unclaimed: true }),
+            ),
+            ...runCodeUpdates(
+              "call-unclaimed-2",
+              "failed",
+              approvalRequired("exec-u2", { unclaimed: true }),
+            ),
+            ...runCodeUpdates("call-claimed", "failed", approvalRequired("exec-c")),
+          ];
+          const { runtime, providerThread } = yield* openScripted({
+            prompt: (handler) =>
+              Effect.gen(function* () {
+                for (const update of updates)
+                  yield* handler({ sessionId: "mock-session-1", update });
+                return { stopReason: "end_turn" as const };
+              }),
+          });
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 1,
+            }),
+          );
+          const items = Array.from(
+            yield* runtime.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runCollect,
+            ),
+          ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+          const outputs = new Map(
+            items.flatMap((item) =>
+              "output" in item && typeof item.nativeItemRef?.nativeId === "string"
+                ? [[item.nativeItemRef.nativeId, item.output] as const]
+                : [],
+            ),
+          );
+          const imagesOf = (toolCallId: string) =>
+            [...outputs].flatMap(([nativeId, output]) =>
+              nativeId.endsWith(toolCallId)
+                ? toolOutputImages(output).map((block) => block.attachmentId)
+                : [],
+            );
+          assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
+          assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
+          assert.deepEqual(
+            items.flatMap((item) =>
+              item.type === "system_notice" ? [{ level: item.level, message: item.message }] : [],
+            ),
+            [
+              { level: "error", message: withdrawn },
+              {
+                level: "warning",
+                message:
+                  "Antigravity ran a script that needs approval without asking. Scripts that need approval run in a mode other than auto.",
+              },
+            ],
+          );
+        }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect("Send now stops the script once and never sends the steer again", () =>
+      Effect.gen(function* () {
+        const steerNow: Array<ThreadId> = [];
+        const release = yield* Deferred.make<void>();
+        const steerSent = yield* Deferred.make<void>();
+        const { runtime, providerThread, prompts } = yield* openScripted({
+          flavor: {
+            steersWithPrompt: () => true,
+            // agy holds a steer until its reply reaches a boundary; Send now is for that wait.
+            promptSteerBoundary: () => ({
+              onSteerQueued: () => "defer",
+              onSessionUpdate: () => "none",
+            }),
+            onSteerNow: (id) => Effect.sync(() => void steerNow.push(id)),
+          },
+          prompt: (_handler, ordinal) =>
+            Effect.gen(function* () {
+              if (ordinal === 2) yield* Deferred.succeed(steerSent, undefined);
+              yield* Deferred.await(release);
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        let providerTurnId: OrchestrationV2ProviderTurn["id"] | undefined;
+        while (providerTurnId === undefined) {
+          const event = yield* Queue.take(events);
+          if (event.type === "provider_turn.updated") providerTurnId = event.providerTurn.id;
+        }
+        const messageId = MessageId.make("steer-send-now");
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId,
+            text: "use the other file",
+            attachments: [],
+          },
+        });
+        yield* Deferred.await(steerSent);
+        assert.isDefined(runtime.sendSteerNow);
+        yield* runtime.sendSteerNow!({
+          providerThread,
+          providerTurnId,
+          messageId: MessageId.make("steer-unknown"),
+        });
+        assert.deepEqual(steerNow, []);
+        yield* runtime.sendSteerNow!({ providerThread, providerTurnId, messageId });
+        assert.deepEqual(steerNow, [threadId]);
+        assert.strictEqual(prompts(), 2);
+        yield* Deferred.succeed(release, undefined);
+        while ((yield* Queue.take(events)).type !== "turn.terminal");
+        assert.strictEqual(prompts(), 2);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect("records the mode the agent reports, at session start and on a mode update", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mode = { current: "ask" };
+        const { runtime, providerThread } = yield* openScripted({
+          mode,
+          prompt: (handler) =>
+            Effect.sync(() => {
+              mode.current = "architect";
+            }).pipe(
+              Effect.andThen(
+                handler({
+                  sessionId: "mock-session-1",
+                  update: { sessionUpdate: "current_mode_update", currentModeId: "architect" },
+                }),
+              ),
+              Effect.as({ stopReason: "end_turn" as const }),
+            ),
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const before = yield* mcpSessions.liveSessionMode(threadId);
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        assert.strictEqual(before, "ask");
+        assert.strictEqual(yield* mcpSessions.liveSessionMode(threadId), "architect");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+  });
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {

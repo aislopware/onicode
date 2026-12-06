@@ -403,6 +403,21 @@ function CleanupResults({
           />
         );
       })}
+      {report.codeModeState !== undefined && report.codeModeState.bytes > 0 && (
+        <SettingsRow
+          title={gt`Script state`}
+          description={
+            <span className="block wrap-anywhere">
+              {gt`${plural({ count: report.codeModeState.threads }, { one: part`${{ environment: environmentLabel }}: what scripts saved in ${{ count: report.codeModeState.threads.toLocaleString(locale) }} thread. An archived thread's goes after 7 days.`, other: part`${{ environment: environmentLabel }}: what scripts saved in ${{ count: report.codeModeState.threads.toLocaleString(locale) }} threads. An archived thread's goes after 7 days.` })}`}
+            </span>
+          }
+          control={
+            <span className="text-xs text-muted-foreground">
+              {formatBytes(report.codeModeState.bytes, locale, messages)}
+            </span>
+          }
+        />
+      )}
       {report.omittedCount > 0 && (
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           {gt`${plural({ omitted: report.omittedCount }, { one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`, other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.` })}`}

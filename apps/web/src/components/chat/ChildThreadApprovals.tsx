@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@onicode/contracts";
 import type { ChildThreadApproval } from "@onicode/client-runtime/state/thread-requests";
 import {
+  approvalOptions,
+  CODE_MODE_APPROVAL_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@onicode/client-runtime/state/thread-requests";
@@ -15,6 +17,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
+import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
@@ -36,10 +39,16 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
-      {approval.pushHooks ? (
+      {approval.codeMode ? (
+        <>
+          <p className="mb-1">{messages(CODE_MODE_APPROVAL_QUESTION)}</p>
+          <CodeModeApprovalDetails card={approval.codeMode} />
+          {approval.pushHooksByCwd ? <PushHooksApprovalDetails approval={approval} /> : null}
+        </>
+      ) : approval.pushHooks || approval.pushHooksByCwd ? (
         <>
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
-          <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
+          <PushHooksApprovalDetails approval={approval} />
         </>
       ) : (
         <ApprovalText text={approval.detail || approval.requestKind} />
@@ -62,7 +71,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
-          options={approval.options}
+          options={approvalOptions(approval, messages)}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
             setResponding(true);

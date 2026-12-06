@@ -30,6 +30,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { CodeModeStateStore } from "../../codeMode/CodeModeStateStore.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -129,9 +130,28 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
+  const scriptState = yield* Effect.serviceOption(CodeModeStateStore);
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+
+  /** Script state stays here; the agent there learns which saved values it left behind. */
+  const scriptStateNote = (threadId: ThreadId) =>
+    Option.match(scriptState, {
+      onNone: () => Effect.succeed(""),
+      onSome: (store) =>
+        store.list(threadId).pipe(
+          Effect.map((values) =>
+            values.length === 0
+              ? ""
+              : `\n\nSaved script values stayed on the previous machine and are not here: ${values
+                  .slice(0, 50)
+                  .map((value) => value.name)
+                  .join(", ")}.`,
+          ),
+          Effect.orElseSucceed(() => ""),
+        ),
+    });
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -451,10 +471,10 @@ const make = Effect.gen(function* () {
           interactionMode: thread.interactionMode,
           messages: yield* conversation(threadId),
           continuationPrompt:
-            handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
+            (handoff.continuationPrompt ??
+              (packed === undefined
+                ? "This thread was moved here with its conversation. Continue where it left off."
+                : DEFAULT_CONTINUATION)) + (yield* scriptStateNote(threadId)),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {

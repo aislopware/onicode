@@ -47,6 +47,11 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
+import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
@@ -415,6 +420,15 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
+  Layer.provideMerge(McpBridgeReadiness.layer),
+  Layer.provideMerge(
+    Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+      revokeProviderSession: () => Effect.void,
+    }),
+  ),
+  Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+  Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
 );
 const layerTest = ProviderHostLive.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
@@ -601,9 +615,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           },
         ]);
 
-        // The agy CLI rejects `yolo` and `auto_edit`; it stays in `default` and Onicode answers its requests.
+        // agy rejects `yolo`, so Full access stays in `default` and Onicode answers its requests.
         h.controls.selected = yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" });
-        for (const runtimeMode of ["full-access", "auto-accept-edits"] as const) {
+        for (const [runtimeMode, agyMode] of [
+          ["full-access", "default"],
+          ["auto-accept-edits", "accept-edits"],
+        ] as const) {
           const requestsBefore = (yield* h.readRequests).length;
           const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
           const cliPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -638,7 +655,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
                   request.params?.configId === "mode",
               )
               .map((request) => request.params?.value),
-          ).toEqual(["default"]);
+          ).toEqual([agyMode]);
         }
       }),
   );

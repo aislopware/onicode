@@ -1,0 +1,54 @@
+{
+  "name": "@onicode/locator-engine",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./expression": {
+      "types": "./src/expression.ts",
+      "import": "./src/expression.ts"
+    },
+    "./text": {
+      "types": "./src/text.ts",
+      "import": "./src/text.ts"
+    },
+    "./match": {
+      "types": "./src/match.ts",
+      "import": "./src/match.ts"
+    },
+    "./tree": {
+      "types": "./src/tree/view.ts",
+      "import": "./src/tree/view.ts"
+    },
+    "./engine": {
+      "types": "./src/engine/LocatorEngine.ts",
+      "import": "./src/engine/LocatorEngine.ts"
+    },
+    "./driver": {
+      "types": "./src/engine/UiDriver.ts",
+      "import": "./src/engine/UiDriver.ts"
+    },
+    "./roles/*": {
+      "types": "./src/roles/*.ts",
+      "import": "./src/roles/*.ts"
+    },
+    "./bundle": {
+      "types": "./src/bundle.generated.ts",
+      "import": "./src/bundle.generated.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "locator:bundle": "node scripts/bundle.ts"
+  },
+  "dependencies": {
+    "@onicode/contracts": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@onicode/shared": "workspace:*",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

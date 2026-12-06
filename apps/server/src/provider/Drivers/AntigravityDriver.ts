@@ -1,3 +1,4 @@
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import {
   AntigravitySettings,
@@ -46,6 +47,15 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
+import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
+import * as CodeModeWithdrawals from "../../codeMode/CodeModeWithdrawals.ts";
+import * as HubExecControl from "../../codeMode/HubExecControl.ts";
+import { antigravitySupportsCodeMode } from "../../orchestration-v2/Adapters/AntigravityCodeMode.ts";
+import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   ANTIGRAVITY_ACP_DIRECTORY_NAME,
   ANTIGRAVITY_TOKEN_FILE_NAMES,
@@ -62,6 +72,7 @@ import {
 import {
   antigravityModelOptions,
   antigravityServesOnicode,
+  antigravityServesPluginMcp,
   antigravitySessionMode,
   antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
@@ -69,6 +80,7 @@ import {
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
+import type { AcpOnicodeDelivery } from "@onicode/provider-acp/server/adapter";
 import { readNativeProcessTable } from "@onicode/provider-core/server/processDescendants";
 import type { ServerProviderDraft } from "@onicode/provider-core/server/snapshotProbe";
 import {
@@ -175,14 +187,23 @@ export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
+  | CodeModeBoundary.CodeModeBoundary
+  | CodeModeDirs.CodeModeDirs
+  | CodeModeGrants.CodeModeGrants
+  | CodeModeWithdrawals.CodeModeWithdrawals
   | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | GitVcsDriver.GitVcsDriver
+  | HubExecControl.HubExecControl
   | IdAllocator.IdAllocatorV2
+  | McpBridgeReadiness.McpBridgeReadiness
   | McpProviderSessions.McpProviderSessions
+  | McpSessionRegistry.McpSessionRegistry
   | ModelCatalog.ModelCatalog
   | Path.Path
-  | ProviderEventLoggers.ProviderEventLoggers;
+  | ProviderEventLoggers.ProviderEventLoggers
+  | PullRequestPushTarget.PullRequestPushTarget;
 
 export const AntigravityDriver: ProviderDriver<
   AntigravitySettings,
@@ -220,6 +241,16 @@ export const AntigravityDriver: ProviderDriver<
             AcpSessionRuntime.readDarwinProcessTable(spawner),
           );
     const host = yield* ProviderHost.ProviderHost;
+    const pushTarget = yield* PullRequestPushTarget.PullRequestPushTarget;
+    const gitCore = yield* GitVcsDriver.GitVcsDriver;
+    const codeModeGrants = yield* CodeModeGrants.CodeModeGrants;
+    const codeModeBoundary = yield* CodeModeBoundary.CodeModeBoundary;
+    const codeModeDirs = yield* CodeModeDirs.CodeModeDirs;
+    const codeModeWithdrawals = yield* CodeModeWithdrawals.CodeModeWithdrawals;
+    const hubExecControl = yield* HubExecControl.HubExecControl;
+    const bridgeReadiness = yield* McpBridgeReadiness.McpBridgeReadiness;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -973,6 +1004,19 @@ export const AntigravityDriver: ProviderDriver<
     onProfilePrepared = ensureTokenWatch();
     yield* ensureTokenWatch();
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    // An external CLI is asked for its version; one that names none keeps the session route.
+    // Resolving takes the managed runtime's lock, so a spawn and the reads around it share one answer.
+    const onicodeDelivery = yield* installation
+      .resolve(settings.binaryPath, processEnvironment)
+      .pipe(
+        Effect.flatMap(AntigravityInstallation.antigravityExecutableVersion),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.map((version): AcpOnicodeDelivery =>
+          antigravityServesPluginMcp(version) ? "plugin" : "session",
+        ),
+        Effect.orElseSucceed((): AcpOnicodeDelivery => "session"),
+        Effect.cachedWithTTL("30 seconds"),
+      );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -986,6 +1030,21 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      pushTarget,
+      gitCore,
+      codeModeGrants,
+      onicodeDelivery,
+      bridgeReadiness,
+      mcpSessions,
+      codeModeBoundary,
+      hubExecControl,
+      codeModeThread: codeModeDirs.forThread,
+      supportsCodeMode: antigravitySupportsCodeMode({
+        delivery: onicodeDelivery,
+        version: provider.snapshot.getSnapshot.pipe(Effect.map((snapshot) => snapshot.version)),
+        withdrawals: codeModeWithdrawals,
+      }),
+      revokeProviderSession: mcpSessionRegistry.revokeProviderSession,
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

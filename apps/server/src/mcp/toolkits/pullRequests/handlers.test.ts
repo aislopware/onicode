@@ -32,7 +32,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 
+import * as ForgeRetryKeys from "../../../codeMode/ForgeRetryKeys.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
@@ -49,6 +51,7 @@ import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { PushHooksPolicy } from "../../PushHooksPolicy.ts";
 import { listThreadPullRequests } from "./handlers.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
 import { CHILD_PULL_REQUEST_REPORT_NEXT, PullRequestsToolkit } from "./tools.ts";
@@ -188,8 +191,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       yield* Ref.update(commands, (recorded) => [...recorded, command]);
       return { sequence: 1, storedEvents: [] };
     });
+  const grants = yield* CodeModeGrants.CodeModeGrants.pipe(Effect.provide(CodeModeGrants.layer));
   const layerDependencies = Layer.mergeAll(
+    Layer.succeed(CodeModeGrants.CodeModeGrants, grants),
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    ForgeRetryKeys.layer,
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
@@ -269,7 +275,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, call, grants };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -2275,6 +2281,83 @@ describe("source control tools", () => {
       }),
     );
 
+    describe("under code mode's refuse policy", () => {
+      const own = "/workspace/worktree";
+      const sibling = "/workspace/sibling-worktree";
+      /** Hooks at `cwd` (the thread's own when absent); attempt n meets `digests[n]`, the last after. */
+      const hookedAt = (cwd: string | undefined, digests: ReadonlyArray<string>) => {
+        const attempts: Array<PushHooks> = [];
+        const createPullRequest: GitManager.GitManager["Service"]["createPullRequest"] = (input) =>
+          Effect.suspend(() => {
+            const digest = digests[Math.min(attempts.length, digests.length - 1)]!;
+            attempts.push(input.pushHooks);
+            const hooks = input.pushHooks;
+            return hooks === undefined || hooks === "off" || hooks.approvedDigest === digest
+              ? Effect.succeed(opened(input.title))
+              : Effect.fail(
+                  new GitManager.GitPushHooksUnapprovedError({
+                    ...(cwd === undefined ? {} : { cwd }),
+                    branch: "tools",
+                    files: [`${cwd ?? own}/.husky/pre-push`],
+                    commands: [],
+                    digest,
+                  }),
+                );
+          });
+        return { attempts, createPullRequest };
+      };
+
+      it.effect.each([
+        ["pushes with the digest approved for its cwd", undefined, ["d1"], { [own]: "d1" }, true],
+        [
+          "pushes a sibling worktree's head with its digest approved under that worktree",
+          sibling,
+          ["d1"],
+          { [sibling]: "d1" },
+          true,
+        ],
+        ["refuses a digest approved under another cwd", sibling, ["d1"], { [own]: "d1" }, false],
+        ["refuses hooks edited after the approval", undefined, ["d2"], { [own]: "d1" }, false],
+        [
+          "refuses hooks edited between its two pushes",
+          undefined,
+          ["d1", "d2"],
+          { [own]: "d1" },
+          false,
+        ],
+        ["refuses when nothing was approved", undefined, ["d1"], {}, false],
+      ] as const)("%s", ([, cwd, digests, approvedDigests, pushes]) =>
+        Effect.gen(function* () {
+          const git = hookedAt(cwd, digests);
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          // An accepting reply is never read: refuse asks nothing and takes no answer.
+          const client = asClient(true, { action: "accept", state: `${digests[0]} 1` });
+          const call = harness
+            .call("pull_request_create", {
+              ...args,
+              ...(cwd === undefined ? {} : { head: "feature/sibling" }),
+            })
+            .pipe(
+              client.provide,
+              Effect.provideService(PushHooksPolicy, { _tag: "refuse", approvedDigests }),
+            );
+          if (pushes) {
+            expect(yield* call).toMatchObject({ number: 43, created: true });
+            expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "d1" }]);
+          } else {
+            expect(yield* Effect.flip(call)).toMatchObject({
+              _tag: "PullRequestForgeError",
+              reason: "push-hooks-unapproved",
+            });
+            expect(git.attempts).not.toContain("off");
+            expect(git.attempts).not.toContain(undefined);
+            expect(yield* Ref.get(harness.commands)).toEqual([]);
+          }
+          expect(Ref.getUnsafe(client.request)).toBeUndefined();
+        }),
+      );
+    });
+
     it.effect("pushes without a prompt when the push would run no hook", () =>
       Effect.gen(function* () {
         const attempts: Array<PushHooks> = [];
@@ -2317,6 +2400,108 @@ describe("source control tools", () => {
         expect(git.attempts).toEqual([{ approvedDigest: null }, "off"]);
       }),
     );
+
+    describe("a thread client that answers every form unseen (agy, #965)", () => {
+      const UNCONFIRMED =
+        "Onicode has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
+      const cancelling = McpSchema.McpServerClient.of({
+        clientId: 1,
+        clientCapabilities: { elicitation: {} },
+        clientInfo: { name: "antigravity", version: "1.5.25" },
+        protocolVersion: "2025-06-18",
+        initializePayload: {
+          protocolVersion: "2025-06-18",
+          capabilities: { elicitation: {} },
+          clientInfo: { name: "antigravity", version: "1.5.25" },
+        },
+        getClient: Effect.succeed({
+          listRoots: () => Effect.die("unused"),
+          createMessage: () => Effect.die("unused"),
+          elicit: () => Effect.succeed({ action: "cancel" as const }),
+        }),
+      });
+
+      it.effect.each([
+        [
+          "its client cancels the form",
+          <A, E, R>(call: Effect.Effect<A, E, R>) =>
+            Effect.gen(function* () {
+              const sessions = yield* McpProviderSessions.McpProviderSessions;
+              return yield* call.pipe(
+                Effect.provideService(McpSchema.McpServerClient, cancelling),
+                Effect.provideService(McpClientInput.McpClientInput, {
+                  request: Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined),
+                  sessions,
+                }),
+                asClient(true).provide,
+              );
+            }),
+        ],
+        [
+          "its call cannot carry a form",
+          <A, E, R>(call: Effect.Effect<A, E, R>) =>
+            call.pipe(
+              Effect.provideService(
+                McpSchema.McpRequestContext,
+                McpSchema.McpRequestContext.of({
+                  clientId: 1,
+                  protocolVersion: "2026-07-28",
+                  clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+                }),
+              ),
+            ),
+        ],
+      ] as const)("pushes nothing, and never with hooks off, when %s", ([, provide]) =>
+        Effect.gen(function* () {
+          const git = hooked(() => "digest-1");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          const error = yield* provide(harness.call("pull_request_create", args)).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "PullRequestForgeError", message: UNCONFIRMED });
+          expect(git.attempts).toEqual([{ approvedDigest: null }]);
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+        }).pipe(Effect.provide(McpProviderSessions.layer)),
+      );
+
+      it.effect("pushes with the hooks a person approved on Onicode's card, once", () =>
+        Effect.gen(function* () {
+          const git = hooked(() => "digest-1");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          yield* harness.grants.putPushHooks({
+            threadId: THREAD_ID,
+            cwd: "/workspace/worktree",
+            digest: "digest-1",
+          });
+          const client = asClient(true);
+          const result = yield* harness.call("pull_request_create", args).pipe(client.provide);
+          expect(result).toMatchObject({ number: 43, created: true });
+          expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);
+          expect(Ref.getUnsafe(client.request)).toBeUndefined();
+          expect(
+            yield* harness.grants.consumePushHooks({
+              threadId: THREAD_ID,
+              cwd: "/workspace/worktree",
+              digest: "digest-1",
+            }),
+          ).toBe(false);
+        }),
+      );
+
+      it.effect("asks as before when the card approved other hooks", () =>
+        Effect.gen(function* () {
+          const git = hooked(() => "digest-2");
+          const harness = yield* makeHarness({ thread: lowerThread(), git });
+          yield* harness.grants.putPushHooks({
+            threadId: THREAD_ID,
+            cwd: "/workspace/worktree",
+            digest: "digest-1",
+          });
+          const client = asClient(true);
+          yield* harness.call("pull_request_create", args).pipe(client.provide, Effect.flip);
+          expect(git.attempts).toEqual([{ approvedDigest: null }]);
+          expect(Ref.getUnsafe(client.request)?.requestState).toBe("digest-2 1");
+        }),
+      );
+    });
 
     describe("in a thread whose adapter shows the request to the person", () => {
       const UNCONFIRMED =

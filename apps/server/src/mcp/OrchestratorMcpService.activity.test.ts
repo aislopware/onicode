@@ -1253,7 +1253,7 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
 
   await Effect.gen(function* () {
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const result = yield* service.taskStatus(makeScope(), taskId);
+    const result = yield* service.taskStatus(makeScope(), { taskId });
     expect(result.providerInstanceId).toBe(customCodexInstanceId);
     expect(result.providerInstanceId).not.toBe(ProviderInstanceId.make(String(codexDriver)));
     expect(result.status).toBe("running");

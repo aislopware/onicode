@@ -1,4 +1,7 @@
 import {
+  approvalOptions,
+  CODE_MODE_APPROVAL_LABEL,
+  CODE_MODE_APPROVAL_QUESTION,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -11,6 +14,7 @@ import { type PendingApproval } from "../../session-logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
+import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
@@ -53,8 +57,19 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
-  const { pushHooks } = approval;
-  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
+  const { codeMode } = approval;
+  // A script's pushes asked about apart from its card read as a push hooks question.
+  const asksPushHooks = !codeMode && (approval.pushHooks ?? approval.pushHooksByCwd) !== undefined;
+  const question = asksPushHooks
+    ? PUSH_HOOKS_APPROVAL_QUESTION
+    : codeMode
+      ? CODE_MODE_APPROVAL_QUESTION
+      : undefined;
+  const label = asksPushHooks
+    ? PUSH_HOOKS_APPROVAL_LABEL
+    : codeMode
+      ? CODE_MODE_APPROVAL_LABEL
+      : presentation.label;
   const canRespond = approval.responseCapability === "live";
   return (
     <WorkLogRow
@@ -65,15 +80,15 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       icon={
         <ToolActivityIconView
           icon={undefined}
-          fallbackName={pushHooks ? "terminal" : presentation.icon}
+          fallbackName={asksPushHooks ? "terminal" : codeMode ? "code" : presentation.icon}
           className="block size-4 shrink-0 stroke-2 text-icon-muted"
           muted
         />
       }
       label={
-        pushHooks ? (
+        question ? (
           <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
-            {m(PUSH_HOOKS_APPROVAL_QUESTION)}
+            {m(question)}
           </span>
         ) : (
           <ApprovalText
@@ -84,7 +99,10 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       }
     >
       <div className="ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs">
-        {pushHooks ? <PushHooksApprovalDetails pushHooks={pushHooks} /> : null}
+        {codeMode ? <CodeModeApprovalDetails card={codeMode} /> : null}
+        {approval.pushHooks || approval.pushHooksByCwd ? (
+          <PushHooksApprovalDetails approval={approval} />
+        ) : null}
         {approval.appName ? (
           <span className="text-muted-foreground wrap-anywhere">{approval.appName}</span>
         ) : null}
@@ -105,7 +123,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                     disabled={!canOperateThread}
                     isResponding={respondingRequestIds.includes(approval.requestId)}
                     canRespond={canRespond}
-                    options={approval.options}
+                    options={approvalOptions(approval, m)}
                     onRespondToApproval={onRespondToApproval}
                   />
                 </div>

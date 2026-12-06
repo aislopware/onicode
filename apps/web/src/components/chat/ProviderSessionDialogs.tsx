@@ -682,7 +682,7 @@ function McpServerRow(props: {
   const badge = STATUS_BADGE[server.status];
   const disabled = server.status === "disabled";
   // Onicode left it out of the session, so the provider can't act on it.
-  const leftOut = server.missingVariables !== undefined;
+  const leftOut = server.missingVariables !== undefined || server.usedThroughCodeMode === true;
 
   const run = async (action: ProviderMcpServerAction) => {
     setBusy(action);
@@ -738,7 +738,12 @@ function McpServerRow(props: {
           {messages(badge.label)}
         </Badge>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {[server.scope, server.transport].filter(Boolean).join(" · ")}
+          {[
+            server.usedThroughCodeMode ? gt`Used through code mode` : server.scope,
+            server.transport,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
         {leftOut ? null : (
           <Switch
@@ -803,6 +808,22 @@ function McpServerRow(props: {
               <T>Sign in</T>
             </Button>
           )
+        ) : null}
+        {server.allowedInThread ? (
+          <>
+            <span className="text-xs text-muted-foreground">
+              <T>Allowed in this thread</T>
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={gt`Revoke ${{ server: server.name }} in this thread`}
+              disabled={busy !== null}
+              onClick={() => void run("revoke-thread-allow")}
+            >
+              <T>Revoke</T>
+            </Button>
+          </>
         ) : null}
       </div>
       {awaitingCallback ? (

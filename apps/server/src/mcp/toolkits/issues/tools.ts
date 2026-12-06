@@ -18,6 +18,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as IssueService from "../../../issue/IssueService.ts";
+import { ForgeRetryInFlightError } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -135,6 +136,7 @@ export const IssueToolError = Schema.Union([
   IssueThreadNotFoundError,
   IssueProjectNotFoundError,
   IssueLinkFailedError,
+  ForgeRetryInFlightError,
 ]);
 export type IssueToolError = typeof IssueToolError.Type;
 
@@ -307,6 +309,7 @@ const CreateIssueTool = Tool.make("create_issue", {
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
     assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+    clientRequestId: Schema.optional(Schema.String),
   }),
   success: CreateIssueResult,
   failure: IssueToolError,
@@ -330,6 +333,7 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
           "Only where read_issue shows commentAudiences, defaulting to internal; leave it out elsewhere. public replies to the customer; set it only when the user asked to reply to them.",
       }),
     ),
+    clientRequestId: Schema.optional(Schema.String),
   }),
   success: IssueWriteResult,
   failure: IssueToolError,

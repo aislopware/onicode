@@ -203,6 +203,8 @@ export const extractAntigravityElicitationForm: NonNullable<
   AcpAdapterV2Flavor["extractElicitationForm"]
 > = (request) => {
   if (request.mode !== "form" || !isAskQuestionForm(request.requestedSchema)) return undefined;
+  // A form with no question (Onicode's own consent form) would be a card nobody can answer.
+  if (Object.keys(request.requestedSchema.properties).length === 0) return undefined;
   const form = parseElicitationForm(request.requestedSchema, request.message);
   if (form === undefined) return undefined;
   const { properties } = request.requestedSchema;

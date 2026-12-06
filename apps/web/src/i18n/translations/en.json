@@ -1229,6 +1229,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " script"],
+        "other": ["Ran ", ["count"], " scripts"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " script"],
+        "other": ["Tried to run ", ["count"], " scripts"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3494,6 +3514,23 @@
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Script approval",
+  "fa01365a5054cb28": "Run this script?",
+  "42d7e49094677979": "More calls are not shown.",
+  "ebb7620d5be1052e": ["Allow ", ["servers"], " in this thread"],
+  "6002aad08203a189": "Reads",
+  "9abcf28cde896569": "Changes",
+  "348932aa7cbb0216": "Plans",
+  "1629e29d244649dd": "Saved values",
+  "d02b63ef65ca79ac": ["from ", ["exec"]],
+  "9839af7c98778f74": ["from #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Saved functions",
+  "198717d445e6cbf1": "npm packages",
+  "c809d64f6ec58833": "Untrusted content",
+  "3a7db4b8920a8a11": ["Reads ", ["sources"], ", then publishes with ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Background",
+  "0976c71cb6c8778d": "Runs for up to 6 hours after this turn.",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
   "bf542c83b78ca890": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Onicode can't turn these off, so check the request and approve it if it's what you expect.",
@@ -5459,6 +5496,20 @@
         "inProgress": "Sending a message",
         "other": "Sending a message",
         "stopped": "Stopped sending a message"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran a script",
+        "declined": "Declined to run a script",
+        "failed": "Failed to run a script",
+        "inProgress": "Running a script",
+        "other": "Running a script",
+        "stopped": "Stopped running a script"
       }
     ]
   ],
@@ -8413,6 +8464,7 @@
   "c3f232dde5df8094": "Show all projects",
   "67e4f470a455ad23": ["Filter by ", ["project"]],
   "be9c6f9e4e9bd781": "Turn into project",
+  "369efa3060356fc6": "Clear script state…",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "8f769eaef1b7d7e8": "Never",
@@ -9051,6 +9103,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "background task",
   "87d9fff2bd603dde": "Command",
+  "4dc43b20d105a2d7": "Queued",
   "014fa4b777e09303": "Waiting",
   "d3287679a6193a80": "Running",
   "2188eee8f81b0f51": "Open subagent",
@@ -9180,6 +9233,10 @@
     }
   ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
+  "e8d429770e168b94": "Stop background script",
+  "0be6b2546df12f66": "Stop",
+  "9f7112bc45024f69": "Asks",
+  "d01a61c25f20ed3f": "Show the whole script",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",
     {
@@ -9892,9 +9949,11 @@
   "9f51faa3dba214e3": "Show agents",
   "3f307590332875aa": ["Could not update ", ["server"]],
   "6d395572447e63c8": ["Could not finish signing in to ", ["server"]],
+  "548b1bc3d309ba01": "Used through code mode",
   "3e93242e22a2d838": ["Enable ", ["server"]],
   "f65632b9b8b6d3ac": ["Disable ", ["server"]],
   "79041c11efe7d5b1": ["Not started: set ", ["variables"], " where Onicode runs."],
+  "0149e7cd56e46893": ["Revoke ", ["server"], " in this thread"],
   "25c81742ca5d0b57": ["Sign-in address for ", ["server"]],
   "731705cab354061f": "Loaded on use",
   "82db242f36c41f16": "Context window",
@@ -9903,6 +9962,8 @@
   "1f5fd4f9dcf5161f": "Servers this thread's agent loaded. Turning one off and signing out are saved in Claude Code's settings, so they also apply outside Onicode.",
   "157e8180182ccbf1": "No MCP servers are configured.",
   "78a1a02732fc74e8": "Sign out",
+  "475b0e26e6a166e0": "Allowed in this thread",
+  "224e9839195b63b2": "Revoke",
   "9a423665060e4bf5": "Finish signing in in your browser. If it ends on a page that fails to load, paste that page's address here.",
   "72e7894896456738": "Submit",
   "3c51037d13118ac9": ["Open provider setup to install ", ["provider"], " on this environment."],
@@ -10486,6 +10547,12 @@
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "e89974d6fdbe5552": "Remove from this thread",
   "562eeedc0de805fe": "No other repositories",
+  "d553ec2f1eab7fcc": ["Script state · ", ["size"]],
+  "21a1c280094144b5": "Clear script state",
+  "5d951bbad16901a1": "Pinned",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Clear script state",
+  "d28e35bba0d23a5f": "declaration",
   "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "b59db11faa0ed7ac": "Unable to open preview",
   "db2ab9179ba7afa9": "Could not stop server",
@@ -10590,6 +10657,18 @@
   "1879b8ed43369156": "Usage limit reached.",
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
   "e294915783acc627": "Tool call failed",
+  "cd0af7f2bb84fae5": "Queued",
+  "642b740546ce4fc4": "Running",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Running · ", ["count"], " call"],
+        "other": ["Running · ", ["count"], " calls"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Open ", ["title"]],
   "bbe34284050132a0": "Open created thread",
   "8fb2556815ae2a75": "Open subagent thread",
@@ -10902,6 +10981,10 @@
   "908cb49cd4195300": "It may have been removed. The selected text is still saved in your citation.",
   "93df0db4a795b0c2": "The citation does not refer to an assistant response",
   "8b12cec191057d09": "The selected text is still saved in your citation.",
+  "056c43c2cb2c46c6": "Clear this thread's script state?",
+  "78ad7b9b879112c6": "Later scripts in this thread start without the values, functions and packages earlier ones saved.",
+  "80d607b7d1551dbf": "Script state cleared",
+  "af45ec83ba959d2e": "Could not clear script state",
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "Context compacts automatically when needed.",
   "599230b637e5b1a8": "Waiting for the server before file attachments can send",
@@ -10956,6 +11039,7 @@
   "4a5b2fa42b4f00e5": "Branch and pull request",
   "aa3c0b142e86e0b7": "Changes",
   "89b47ad6c14843e3": "Servers",
+  "9491b58daea8d982": "Script state",
   "bc3eb65b3b8e1dd9": "Lineage",
   "ae019410a77801db": "Agent tasks",
   "8adb8d5bf0dd8021": "Machine load",
@@ -11557,7 +11641,6 @@
   "b25636e34aa41729": "Set",
   "f21eb735087bb231": "Clear",
   "d1d5cdab2a13c3de": "Grant",
-  "224e9839195b63b2": "Revoke",
   "8bea51fa3b1f895e": "Reset",
   "9ee41ab9bd4f0d86": "Event log",
   "ea2c2eef08b6ce84": "No events yet.",
@@ -16720,6 +16803,8 @@
   "a9a30551ce8c448f": "Simlock device hosts",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
+  "3a904b2cc3249b88": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Takes effect in new sessions.",
+  "d8511017f9d132dc": "Code mode",
   "bff0033ea41eb38e": [
     "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
     " ",
@@ -16963,7 +17048,6 @@
   "4da9ab93c5161448": "Pause recording",
   "69ec1271f1d3fabd": "Play recording",
   "ff2669e4562b9ec4": "Recording playback position",
-  "0be6b2546df12f66": "Stop",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
   "2dcba0f5e6947c5a": [
@@ -18562,7 +18646,20 @@
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
   "6dc60d2bf74253b3": "Show all navigation entries",
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " on"
+  ],
   "f9f538bd9cc68303": "Choose what sidebar thread cards show, and where.",
   "333f3ccf5decfe2b": "Reset sidebar thread rows to default",
   "5493cf82a84deb83": ["Removed ", ["item"], "."],
@@ -19225,6 +19322,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotated logs",
   "d2ec244eb75fd586": "Browser artifacts",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          ": what scripts saved in ",
+          ["count"],
+          " thread. An archived thread's goes after 7 days."
+        ],
+        "other": [
+          ["environment"],
+          ": what scripts saved in ",
+          ["count"],
+          " threads. An archived thread's goes after 7 days."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19724,18 +19841,6 @@
   "fa7d4ad3c25e571f": "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
   "924e03e2b25540c1": "Reset thread details to default",
   "6376ba05eace0f70": ["Thread details: ", ["enabled"], " of ", ["total"], " on"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " of ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " on"
-  ],
   "101fae6e491fcc9e": "Appended to the prompt for new and regenerated thread titles.",
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
@@ -19759,16 +19864,19 @@
   "cdbde8a55afbeccc": "Add one here, or from the servers your agents use below.",
   "ce3e67b64d87bb9c": "Signing out…",
   "9ec433045537acfc": "Check again",
+  "b8257bc9f5c14ec7": "Used through code mode: scripts call it through Onicode.",
   "37059d149bb3450b": "Agents stop getting it from Onicode, and Onicode signs out of it.",
   "8c5c52778b03ca0e": "Agents stop getting it from Onicode.",
   "93f4645eb48bd182": "Turned off in settings. Onicode still holds its sign-in.",
   "3c68f10b11e4853c": "Turned off in settings.",
   "17362e8085667426": "Runs on this machine; agents start it themselves.",
   "259290ed61a804d3": "Plain HTTP to another machine; Onicode won't send it a sign-in.",
-  "473f599abfbde3ca": "Signed in. Turn on Labs → MCP gateway for agents to use it.",
-  "541922f7002fad01": "Turn on Labs → MCP gateway to sign in here.",
+  "53a663e74e5b06db": "Signed in. Turn on Labs → MCP gateway or Code mode for agents to use it.",
+  "991d8599f518ded8": "Turn on Labs → MCP gateway or Code mode to sign in here.",
   "5a2660440cf95f2f": "Signed in. Every agent reaches it through Onicode.",
+  "5a9d1b9636951ad3": "Signed in.",
   "b693502ec1a40dde": "Signs in with OAuth. Sign in once and every agent can use it.",
+  "9501bbc3e1ac5d8a": "Signs in with OAuth.",
   "42c76af5160f47ba": "Couldn't reach it to check for a sign-in.",
   "eda816c2b93ad4bc": "Uses the headers set here. Every agent gets it.",
   "881e38e7ede78c94": "Needs no sign-in. Every agent gets it.",
@@ -20192,6 +20300,7 @@
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
+  "b2800db0433ffcc8": "beta code mode run_code script tool calls batch claude antigravity agy",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mic input audio device order priority preferred",
   "a2fbf8687257120c": "speech voice keyboard hotkey hold toggle auto",
@@ -20505,7 +20614,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Pinned",
   "3c63a2b469ed60dc": [
     [
       "count",
@@ -21857,6 +21965,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

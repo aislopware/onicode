@@ -4,12 +4,6 @@ import { Argument, Command } from "effect/cli";
 import { runAcpMcpCliFastPath } from "../mcp/AcpMcpStdioBridge.ts";
 
 /** The credential stays in the environment, never on the command line. */
-export const acpMcpBridgeCommand = Command.make("acp-mcp-bridge").pipe(
-  Command.withDescription("Bridge Onicode's MCP endpoint to stdio for ACP agents."),
-  Command.unlisted,
-  Command.withHandler(() => Effect.promise(() => runAcpMcpCliFastPath("acp-mcp-bridge", []))),
-);
-
 export const acpMcpCallCommand = Command.make("acp-mcp-call", {
   tool: Argument.String("tool"),
   argumentsJson: Argument.String("arguments-json"),

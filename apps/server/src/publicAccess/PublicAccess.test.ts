@@ -133,9 +133,12 @@ it.effect("publishes the public listener through Funnel and withdraws it on shut
     assert.strictEqual(enabled.op, "enable");
     assert.strictEqual(enabled.target.localHost, "127.0.0.1");
     assert.strictEqual(enabled.target.funnelPort, 8443);
+    const access = yield* PublicAccess.PublicAccess;
+    assert.strictEqual(access.listenerPort(), enabled.target.localPort);
 
     yield* Fiber.interrupt(runner);
     assert.deepStrictEqual(yield* Queue.take(calls), { op: "disable", target: enabled.target });
+    assert.isNull(access.listenerPort());
   }).pipe(Effect.scoped, Effect.provide(layerBase())),
 );
 

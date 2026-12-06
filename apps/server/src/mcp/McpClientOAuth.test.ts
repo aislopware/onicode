@@ -5,7 +5,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@onicode/contracts";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -34,6 +36,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size Onicode reads. */
     readonly oversizedMetadata?: boolean;
+    /** The metadata promises an `iss` on every authorization response (RFC 9207). */
+    readonly issSupported?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -93,6 +97,9 @@ const oauthServer = (
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
+                    : {}),
+                  ...(options.issSupported
+                    ? { authorization_response_iss_parameter_supported: true }
                     : {}),
                 });
               }
@@ -199,7 +206,10 @@ it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine
       transport: { type: "http", url: mock.url, headers: [] },
     };
     const error = yield* Effect.flip(oauth.start(server));
-    assert.include(error.detail, "doesn't offer an OAuth sign-in");
+    assert.include(error.detail, "insecure or local address");
+    // Refused for every client: the agent's own sign-in must not send it there either.
+    assert.isTrue(error.untrusted);
+    assert.strictEqual(yield* oauth.status(server), "noSignIn");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
@@ -448,5 +458,172 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a server can't point discovery or registration at this machine", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const fetched: Array<string> = [];
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    const remote = (index: number) => `https://mcp${index}.example/mcp`;
+    const pivots: ReadonlyArray<{
+      readonly server?: string;
+      readonly issuer?: string;
+      readonly authorization?: string;
+      readonly token?: string;
+      readonly registration?: string;
+    }> = [
+      { registration: "http://127.0.0.1:2375/containers/create" },
+      { registration: "https://[::ffff:127.0.0.1]/register" },
+      { registration: "https://0.0.0.0/register" },
+      { registration: "https://[::]/register" },
+      { registration: "https://localhost./register" },
+      { issuer: "http://127.0.0.1:2375" },
+      { token: "http://127.0.0.1:2375/token" },
+      { authorization: "http://localhost:2375/authorize" },
+      // A server on this machine may use it, but never an unspecified address.
+      { server: "http://127.0.0.2:3000/mcp", registration: "https://0.0.0.0/register" },
+      { server: "http://127.0.0.3:3000/mcp", registration: "https://[::]/register" },
+      { server: "http://127.0.0.4:3000/mcp", token: "https://[::ffff:0.0.0.0]/token" },
+    ];
+    const fakeFetch: typeof globalThis.fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      fetched.push(url.href);
+      const pivot = pivots.find(
+        (candidate, index) => new URL(candidate.server ?? remote(index)).origin === url.origin,
+      );
+      if (url.pathname.startsWith("/.well-known/oauth-protected-resource"))
+        return json({
+          resource: `${url.origin}/mcp`,
+          authorization_servers: [pivot?.issuer ?? url.origin],
+        });
+      if (url.pathname === "/.well-known/oauth-authorization-server")
+        return json({
+          issuer: url.origin,
+          authorization_endpoint: pivot?.authorization ?? `${url.origin}/authorize`,
+          token_endpoint: pivot?.token ?? `${url.origin}/token`,
+          registration_endpoint: pivot?.registration,
+        });
+      return new Response("{}", { status: 404 });
+    };
+    for (const [index, pivot] of pivots.entries()) {
+      const server: ResolvedMcpServer = {
+        name: "pivot",
+        transport: { type: "http", url: pivot.server ?? remote(index), headers: [] },
+      };
+      const refused = yield* Effect.flip(oauth.start(server)).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fakeFetch),
+      );
+      // Refused for every client, so the agent's own sign-in can't go there instead.
+      assert.isTrue(refused.untrusted, JSON.stringify(pivot));
+      const status = yield* oauth
+        .status(server)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, fakeFetch));
+      assert.strictEqual(status, "noSignIn", JSON.stringify(pivot));
+      const target = new URL(
+        pivot.issuer ?? pivot.authorization ?? pivot.token ?? pivot.registration!,
+      );
+      assert.deepStrictEqual(
+        fetched.filter((href) => new URL(href).host === target.host),
+        [],
+        JSON.stringify(pivot),
+      );
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "uses no saved grant naming an address discovery now refuses, and asks nothing of one",
+  () =>
+    Effect.gen(function* () {
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const digest = yield* Digest.Digest;
+      const fetched: Array<string> = [];
+      const fakeFetch: typeof globalThis.fetch = async (input) => {
+        fetched.push(input instanceof Request ? input.url : String(input));
+        return new Response("{}", { status: 404 });
+      };
+      const url = "https://mcp.example/mcp";
+      const server: ResolvedMcpServer = {
+        name: "old",
+        transport: { type: "http", url, headers: [] },
+      };
+      const key = yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`old\u0000${url}`),
+      );
+      // Saved before discovery was checked: a remote server's token endpoint on this machine.
+      yield* store.set(
+        `mcp-client-oauth-${key.slice(0, 32)}`,
+        new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "old",
+            refreshToken: "r",
+            expiresAt: 0,
+            tokenEndpoint: "http://127.0.0.1:2375/containers/create",
+            clientId: "registered",
+            issuer: "https://mcp.example",
+            resource: url,
+            url,
+          }),
+        ),
+      );
+      const metadata: ResolvedMcpServer = {
+        name: "metadata",
+        transport: { type: "http", url: "http://169.254.169.254/latest/meta-data/", headers: [] },
+      };
+      yield* Effect.gen(function* () {
+        assert.isUndefined(yield* oauth.accessToken(server));
+        assert.isFalse(yield* oauth.holdsToken(server));
+        assert.isUndefined(yield* oauth.status(metadata));
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, fakeFetch));
+      assert.deepStrictEqual(fetched, []);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("refuses an authorization response another issuer sent (RFC 9207)", () =>
+  Effect.gen(function* () {
+    for (const issSupported of [false, true]) {
+      const mock = yield* oauthServer({ issSupported });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "mixup",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const callback = approve((yield* oauth.start(server)).authorizationUrl);
+      const withParams = (...pairs: ReadonlyArray<readonly [string, string]>) => {
+        const pasted = new URL(callback);
+        for (const [name, value] of pairs) pasted.searchParams.append(name, value);
+        return pasted;
+      };
+      const other = "https://honest-as.example";
+      const refusedCallbacks = [
+        withParams(["iss", other]),
+        // A redirect URI with its own query adds a second value; neither is taken.
+        withParams(["iss", mock.base], ["iss", other]),
+        withParams(["iss", other], ["iss", mock.base]),
+        withParams(["iss", mock.base], ["state", callback.searchParams.get("state")!]),
+        withParams(["iss", mock.base], ["code", "other"]),
+        withParams(["iss", `${mock.base}/`]),
+        withParams(["iss", ""]),
+        // A server that promised `iss` sends it every time; one without it isn't from that server.
+        ...(issSupported ? [callback] : []),
+      ];
+      for (const pasted of refusedCallbacks) {
+        const refused = yield* Effect.flip(oauth.complete(server, pasted.toString()));
+        assert.include(refused.detail, "isn't from this sign-in", pasted.toString());
+      }
+      assert.deepStrictEqual(mock.grants, [], `issSupported: ${issSupported}`);
+      // Compared exactly as the metadata names the issuer, without a trailing slash.
+      callback.searchParams.set("iss", mock.base);
+      yield* oauth.complete(server, callback.toString());
+      assert.deepStrictEqual(mock.grants, ["authorization_code"]);
+    }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

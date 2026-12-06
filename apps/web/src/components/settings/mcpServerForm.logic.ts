@@ -4,6 +4,7 @@ import {
   type McpServerTransport,
   type McpServerVariable,
 } from "@onicode/contracts";
+import { secretDestination } from "@onicode/shared/secretDestination";
 import * as Schema from "effect/Schema";
 
 /** An environment variable or header being edited. */
@@ -28,6 +29,12 @@ export interface McpServerDraft {
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
   readonly oauth: McpOAuthDraft;
+  /** Where the saved secrets of the server being edited go; the server drops them at new ones. */
+  readonly savedAddresses?: {
+    readonly url: string;
+    readonly issuer: string | undefined;
+    readonly tokenEndpoint: string | undefined;
+  };
 }
 
 export interface McpOAuthDraft {
@@ -69,6 +76,15 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
+    ...(transport?.type === "http"
+      ? {
+          savedAddresses: {
+            url: transport.url,
+            issuer: transport.oauth?.issuer,
+            tokenEndpoint: transport.oauth?.tokenEndpoint,
+          },
+        }
+      : {}),
   };
 }
 
@@ -86,9 +102,25 @@ function oauthDraftOf(
   };
 }
 
+const sameAddress = (saved: string | undefined, typed: string) =>
+  secretDestination(saved) === secretDestination(typed.trim() || undefined);
+
+/** Saved headers go only to the server's address they were saved for. */
+const savedAddressStays = (draft: McpServerDraft) =>
+  draft.savedAddresses === undefined || sameAddress(draft.savedAddresses.url, draft.url);
+
 /** A saved secret the user hasn't replaced: the server keeps it when it comes back empty. */
-export const keepsSavedValue = (variable: McpVariableDraft) =>
-  variable.savedAs !== undefined && variable.value.length === 0;
+export const keepsSavedValue = (draft: McpServerDraft, variable: McpVariableDraft) =>
+  variable.savedAs !== undefined && variable.value.length === 0 && savedAddressStays(draft);
+
+/** A saved client secret also goes only to the issuer and token endpoint it was saved for. */
+export const keepsSavedClientSecret = (draft: McpServerDraft) =>
+  draft.oauth.secretSaved &&
+  draft.oauth.clientSecret.length === 0 &&
+  savedAddressStays(draft) &&
+  (draft.savedAddresses === undefined ||
+    (sameAddress(draft.savedAddresses.issuer, draft.oauth.issuer) &&
+      sameAddress(draft.savedAddresses.tokenEndpoint, draft.oauth.tokenEndpoint)));
 
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
@@ -143,17 +175,17 @@ export function draftProblem(
     const key = draft.kind === "http" ? variableName.toLowerCase() : variableName;
     if (seen.has(key)) return { field: "variable", id: variable.id, reason: "duplicate" };
     seen.add(key);
-    if (variable.value.length === 0 && variable.sensitive && !keepsSavedValue(variable)) {
+    if (variable.value.length === 0 && variable.sensitive && !keepsSavedValue(draft, variable)) {
       return { field: "variable", id: variable.id, reason: "value" };
     }
   }
   return undefined;
 }
 
-function variableOf(serverName: string, variable: McpVariableDraft): McpServerVariable {
+function variableOf(draft: McpServerDraft, variable: McpVariableDraft): McpServerVariable {
   const name = variable.name.trim();
   const { savedAs } = variable;
-  if (savedAs === undefined || variable.value.length > 0) {
+  if (savedAs === undefined || !keepsSavedValue(draft, variable)) {
     return { name, value: variable.value, sensitive: variable.sensitive };
   }
   return {
@@ -162,18 +194,19 @@ function variableOf(serverName: string, variable: McpVariableDraft): McpServerVa
     sensitive: true,
     valueRedacted: true,
     // A renamed variable tells the server where its secret was saved, so the save moves it.
-    ...(savedAs === name ? {} : { storedAs: { server: serverName, variable: savedAs } }),
+    ...(savedAs === name ? {} : { storedAs: { server: draft.name.trim(), variable: savedAs } }),
   };
 }
 
 /** The registered client, or none: Onicode then registers one itself when the server allows it. */
-function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
+function oauthOf(draft: McpServerDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
+  const { oauth } = draft;
   const clientId = oauth.clientId.trim();
   if (!oauth.manual || clientId.length === 0) return undefined;
   const clientSecret =
     oauth.clientSecret.length > 0
       ? { value: oauth.clientSecret, sensitive: true }
-      : oauth.secretSaved
+      : keepsSavedClientSecret(draft)
         ? { value: "", sensitive: true, valueRedacted: true }
         : undefined;
   return {
@@ -188,8 +221,7 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
 
 /** The config to save. `previous` is the server being edited: its on/off switch carries over. */
 export function configOf(draft: McpServerDraft, previous?: McpServerConfig): McpServerConfig {
-  const savedUnder = draft.name.trim();
-  const variables = draft.variables.map((variable) => variableOf(savedUnder, variable));
+  const variables = draft.variables.map((variable) => variableOf(draft, variable));
   const transport: McpServerTransport =
     draft.kind === "stdio"
       ? {
@@ -207,7 +239,7 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
           url: draft.url.trim(),
           headers: variables,
           ...(() => {
-            const oauth = oauthOf(draft.oauth);
+            const oauth = oauthOf(draft);
             return oauth === undefined ? {} : { oauth };
           })(),
         };

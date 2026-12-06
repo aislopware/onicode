@@ -44,9 +44,11 @@ In a Claude thread, `/mcp` shows it as not started and names the variable; agent
 
 A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
 line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
-ask an agent to set its keys again. Onicode reads a value you write as written: a key typed into the
-file reaches the server as written. Header values and OAuth client secrets show hidden in the app,
-and the next settings save moves them to the secret store.
+ask an agent to set its keys again. Changing a server's `url` in the app or through an agent clears
+its saved headers and OAuth client secret too, so they never reach the new address; changing its
+OAuth issuer or token endpoint clears the client secret. Onicode reads a value you write as written:
+a key typed into the file reaches the server as written. Header values and OAuth client secrets show
+hidden in the app, and the next settings save moves them to the secret store.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
@@ -71,6 +73,13 @@ agent like any other key:
 With **Settings → Labs → MCP gateway** on, Onicode signs in to such servers itself, and every agent
 that gets your servers reaches them through Onicode, which keeps the sign-in out of the agent's
 config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+
+With **Settings → Labs → [Code mode](./code-mode.md)** on, Onicode also signs in to them for code
+mode, whose scripts call your servers through Onicode. A script that calls one of your servers may
+ask before it runs; **Allow `server` in this thread** on its card lets later scripts in that thread
+use the server without asking. **Script state** in Thread details lists those servers, as does
+**Script state** in a thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp`
+lists them too.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
 `onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,

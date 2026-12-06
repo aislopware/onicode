@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -19,6 +20,7 @@ import * as ComputerService from "./ComputerService.ts";
 const FAKE_DRIVER = `#!/bin/sh
 if [ "$1" = "serve" ]; then
   echo "$*" > "$0.serve"
+  echo $$ > "$0.pid"
   echo "Cua Driver daemon listening on fixture" >&2
   exec sleep 600
 fi
@@ -73,7 +75,19 @@ const makeHarness = Effect.fn("test.makeComputerService")(function* (
     grant,
     endpoint,
     serveArguments: fs.readFileString(`${executable}.serve`),
+    daemonPid: fs.readFileString(`${executable}.pid`).pipe(Effect.map((pid) => Number(pid.trim()))),
   };
+});
+
+const collectChanges = Effect.fn("test.collectChanges")(function* (
+  service: ComputerService.ComputerService["Service"],
+) {
+  const changes = yield* Queue.unbounded<number>();
+  yield* service.changes.pipe(
+    Stream.runForEach((generation) => Queue.offer(changes, generation)),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return changes;
 });
 
 const layer = (overrides: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]) =>
@@ -117,10 +131,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("ComputerServic
       yield* grant(false);
 
       const first = yield* endpoint;
+      // Code mode's calls keep it: a restart per call would drop every thread's cua client.
+      const kept = yield* Effect.all([
+        service.daemonEndpoint,
+        service.daemonEndpoint,
+        service.daemonEndpoint,
+      ]);
+      expect(kept.map((daemon) => daemon.endpoint)).toEqual([first, first, first]);
+      expect(kept[0]?.permissions).toEqual({ accessibility: true, screenRecording: false });
       expect((yield* service.status).daemon).toMatchObject({
         permissions: { accessibility: true, screenRecording: false },
       });
       yield* grant(true);
+      expect((yield* service.daemonEndpoint).permissions).toMatchObject({ screenRecording: false });
 
       expect((yield* service.status).daemon).toMatchObject({
         permissions: { accessibility: true, screenRecording: true },
@@ -151,5 +174,73 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("ComputerServic
 
       expect((yield* service.status).daemon).toEqual({ state: "stopped" });
     }).pipe(Effect.scoped, Effect.provide(layer({ enableAgentComputerAccess: true }))),
+  );
+
+  it.live("bumps the daemon generation on a mode change and reports every start and stop", () =>
+    Effect.gen(function* () {
+      const { service, settings, executable } = yield* makeHarness();
+      const changes = yield* collectChanges(service);
+
+      const first = yield* service.daemonEndpoint;
+      expect(first).toMatchObject({
+        executable,
+        permissionMode: "standard",
+        permissions: { accessibility: true, screenRecording: true },
+      });
+      expect(yield* Queue.take(changes)).toBe(first.generation - 1);
+
+      yield* settings.updateSettings({ agentComputerPermissionMode: "unrestricted" });
+      const second = yield* service.daemonEndpoint;
+
+      expect(second.generation).toBe(first.generation + 1);
+      expect(second.endpoint).not.toBe(first.endpoint);
+      expect(second.permissionMode).toBe("unrestricted");
+      expect(yield* Queue.take(changes)).toBe(first.generation);
+      expect(yield* Queue.take(changes)).toBe(second.generation - 1);
+      // The direct server and code mode share one daemon, which keeps run_script for both.
+      expect(Option.getOrThrow(yield* service.mcpServer).env).toEqual({
+        CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
+        CUA_DRIVER_RS_UPDATE_CHECK: "false",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer({ enableAgentComputerAccess: true }))),
+  );
+
+  it.live("reports a daemon that exits on its own, then starts the next generation", () =>
+    Effect.gen(function* () {
+      const { service, daemonPid } = yield* makeHarness();
+      const changes = yield* collectChanges(service);
+      const first = yield* service.daemonEndpoint;
+      expect(yield* Queue.take(changes)).toBe(first.generation - 1);
+
+      process.kill(yield* daemonPid, "SIGKILL");
+
+      expect(yield* Queue.take(changes)).toBe(first.generation);
+      const next = yield* service.daemonEndpoint;
+      expect(next.generation).toBe(first.generation + 1);
+      expect(yield* Queue.take(changes)).toBe(first.generation);
+    }).pipe(Effect.scoped, Effect.provide(layer({ enableAgentComputerAccess: true }))),
+  );
+
+  it.live("fails daemonEndpoint with a start error when the driver cannot install", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const service = yield* ComputerService.make.pipe(
+        Effect.provideService(
+          ComputerDriver.ComputerDriver,
+          ComputerDriver.ComputerDriver.of({
+            version: "1.2.3",
+            state: Effect.succeed({ state: "missing" }),
+            executable: Effect.fail(
+              new ComputerDriver.ComputerDriverUnsupportedError({ platform: "aix", arch: "ppc" }),
+            ),
+          }),
+        ),
+        Effect.provideService(ServerSettings.ServerSettingsService, settings),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      );
+      const error = yield* service.daemonEndpoint.pipe(Effect.flip);
+      expect(error._tag).toBe("ComputerDriverStartError");
+      expect(error.cause).toBeInstanceOf(ComputerDriver.ComputerDriverUnsupportedError);
+    }).pipe(Effect.scoped, Effect.provide(layer({ enableAgentComputerAccess: false }))),
   );
 });

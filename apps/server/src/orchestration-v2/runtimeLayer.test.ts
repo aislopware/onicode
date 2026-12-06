@@ -16,6 +16,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
@@ -25,6 +26,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   EventId,
+  ExecId,
   IssueTrackerKind,
   MessageId,
   NodeId,
@@ -70,6 +72,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as CodeModeDirs from "../codeMode/CodeModeDirs.ts";
+import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
+import { codeModeThreadDirs } from "../codeMode/codeModePaths.ts";
+import { makeCells } from "../codeMode/CodeModeContext.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -484,6 +491,13 @@ const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
       Layer.mock(TerminalManager.TerminalManager)({ close: () => Effect.void }),
     ),
   ),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      HubExecControl.layer,
+      CodeModeGrants.layer,
+      CodeModeDirs.layer.pipe(Layer.provide(Layer.mock(CodeModeDocs.CodeModeDocs)({}))),
+    ),
+  ),
 );
 
 const layerProjectDeletionTest = Layer.mergeAll(
@@ -657,7 +671,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
   );
 
   it.effect.each(["archive", "thread delete", "project delete"] as const)(
-    "%s releases the thread's devices and keeps them booted",
+    "%s releases the thread's devices, keeps them booted and ends its scripts",
     (lifecycle) =>
       Effect.gen(function* () {
         const projects = yield* ProjectService.ProjectService;
@@ -692,6 +706,29 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           yield* devices.open({ threadId: id, deviceId: "phone", platform: "ios" });
         }
         const otherSessions = yield* devices.sessionsForThread(otherThreadId);
+        const execs = yield* HubExecControl.HubExecControl;
+        const grants = yield* CodeModeGrants.CodeModeGrants;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { spills, mcpDocs } = codeModeThreadDirs(
+          (yield* ServerConfig.ServerConfig).stateDir,
+          threadId,
+        );
+        yield* fileSystem.makeDirectory(spills, { recursive: true });
+        yield* fileSystem.writeFileString(`${spills}/result.json`, "{}");
+        yield* fileSystem.makeDirectory(mcpDocs, { recursive: true });
+        yield* fileSystem.writeFileString(`${mcpDocs}/index.d.ts`, "");
+        const hooks = { threadId, cwd: "/work/device-cleanup", digest: "hooks" };
+        yield* grants.putPushHooks(hooks);
+        const script = yield* execs.launch(
+          {
+            execId: ExecId.make(`exec:${lifecycle}`),
+            threadId,
+            runId: RunId.make(`run:${lifecycle}`),
+            cells: makeCells({ background: false, capabilities: new Set() }),
+            threadClosed: Effect.undefined,
+          },
+          Effect.never,
+        );
 
         const commandId = CommandId.make(`device-cleanup:${lifecycle}`);
         if (lifecycle === "project delete") {
@@ -708,6 +745,10 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
         assert.isTrue((yield* devices.state).devices[0]?.booted);
+        assert.equal((yield* Effect.flip(script)).reason, "stopped");
+        assert.isFalse(yield* fileSystem.exists(spills));
+        assert.isFalse(yield* fileSystem.exists(mcpDocs));
+        assert.isFalse(yield* grants.consumePushHooks(hooks));
       }),
   );
 

@@ -3,6 +3,7 @@ import { threadKey } from "./entities.ts";
 import {
   EnvironmentId,
   EventId,
+  ExecId,
   MessageId,
   ThreadId,
   type ScopedThreadRef,
@@ -12,6 +13,7 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@onicode/contracts";
+import { type M, mFallback } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -26,7 +28,12 @@ import {
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
+  approvalPushHooksRows,
   pushHooksApprovalRows,
+  approvalOptions,
+  codeModeApprovalRows,
+  codeModeCardNotes,
+  codeModeScriptPreview,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -142,7 +149,33 @@ describe("a push hooks approval", () => {
     files: [".husky/pre-push"],
     commands: [{ name: "checks", command: "pnpm run checks" }],
   };
-  const pending = (item: { readonly pushHooks: typeof pushHooks } | { readonly appName: string }) =>
+  const codeMode = {
+    script: "const t = await oni.threads.read({ threadId });",
+    manifest: [
+      {
+        op: "oni.threads.read",
+        tool: "oni_thread_read",
+        access: "read" as const,
+        disposition: "allow" as const,
+      },
+      {
+        op: "oni.git.push",
+        tool: "oni_git_push",
+        access: "write" as const,
+        disposition: "ask" as const,
+        cwd: "/work/app",
+      },
+    ],
+  };
+  const pending = (
+    item:
+      | { readonly pushHooks: typeof pushHooks }
+      | { readonly appName: string }
+      | {
+          readonly codeMode: typeof codeMode;
+          readonly pushHooksByCwd: Record<string, typeof pushHooks>;
+        },
+  ) =>
     derivePendingThreadRequests({
       runtimeRequests: [{ ...projection.runtimeRequests[0]!, kind: "mcp-elicitation" }],
       turnItems: [
@@ -181,6 +214,89 @@ describe("a push hooks approval", () => {
     const other = pending({ appName: "deploys" });
     expect(other.appName).toBe("deploys");
     expect(other).not.toHaveProperty("pushHooks");
+    expect(other).not.toHaveProperty("codeMode");
+
+    const script = pending({ codeMode, pushHooksByCwd: { "/work/app": pushHooks } });
+    expect(script.codeMode).toEqual(codeMode);
+    expect(script.pushHooksByCwd).toEqual({ "/work/app": pushHooks });
+  });
+
+  it("names a script card's thread allow in the client's language", () => {
+    const options = [
+      { decision: "accept" as const, label: "Approve" },
+      { decision: "acceptForSession" as const, label: "Allow linear, sentry in this thread" },
+    ];
+    expect(approvalOptions({ options, codeMode })).toBe(options);
+    const resolve = ((message, options) => `[${mFallback(message, options)}]`) as M;
+    expect(
+      approvalOptions(
+        { options, codeMode: { ...codeMode, offerServers: ["linear", "sentry"] } },
+        resolve,
+      ),
+    ).toEqual([
+      { decision: "accept", label: "Approve" },
+      { decision: "acceptForSession", label: "[Allow linear, sentry in this thread]" },
+    ]);
+  });
+
+  it("lists a script's calls with what each does and where", () => {
+    expect(codeModeApprovalRows(codeMode)).toEqual([
+      { op: "oni.threads.read", access: "Reads", asks: false },
+      { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
+    ]);
+    const newer = {
+      op: "oni.net.scan",
+      tool: "oni_net_scan",
+      access: "network",
+      disposition: "review",
+    };
+    expect(codeModeApprovalRows({ ...codeMode, manifest: [newer] })).toEqual([
+      { op: "oni.net.scan", access: "network", asks: false },
+    ]);
+  });
+
+  it("notes a script's saved state, packages, untrusted reads and background run", () => {
+    expect(codeModeCardNotes(codeMode)).toEqual([]);
+    expect(
+      codeModeCardNotes({
+        ...codeMode,
+        background: true,
+        hydrated: {
+          from: ExecId.make("exec-7"),
+          names: ["rows", "cfg"],
+          declarations: [{ name: "parseRow", execId: ExecId.make("exec-3") }],
+        },
+        packages: [{ name: "yaml", version: "2.9.1", integrity: "sha512-x" }],
+        taint: { sources: ["oni.fetch"], sinks: ["oni.git.push"] },
+      }),
+    ).toEqual([
+      { label: "Saved values", items: ["rows", "cfg"], detail: "from exec-7" },
+      { label: "Saved functions", items: ["parseRow"] },
+      { label: "npm packages", items: ["yaml@2.9.1"] },
+      {
+        label: "Untrusted content",
+        items: [],
+        detail: "Reads oni.fetch, then publishes with oni.git.push.",
+      },
+      { label: "Background", items: [], detail: "Runs for up to 6 hours after this turn." },
+    ]);
+  });
+
+  it("names the exec saved values come from by its place in the thread when the server knows it", () => {
+    const hydrated = { from: ExecId.make("exec-7"), names: ["rows"], declarations: [] };
+    expect(
+      codeModeCardNotes({ ...codeMode, hydrated: { ...hydrated, fromOrdinal: 3 } })[0]?.detail,
+    ).toBe("from #3");
+  });
+
+  it("collapses a script past twenty lines until expanded", () => {
+    const lines = Array.from({ length: 21 }, (_, index) => `line ${index + 1}`);
+    expect(codeModeScriptPreview(lines.slice(0, 20).join("\n"), false).hiddenLines).toBe(0);
+    expect(codeModeScriptPreview(lines.join("\n"), false)).toEqual({
+      text: lines.slice(0, 20).join("\n"),
+      hiddenLines: 1,
+    });
+    expect(codeModeScriptPreview(lines.join("\n"), true).hiddenLines).toBe(0);
   });
 
   it("lists the branch, then each hook file and configured hook", () => {
@@ -189,6 +305,15 @@ describe("a push hooks approval", () => {
       { label: "Hook file", code: ".husky/pre-push" },
       { label: "Configured hook", name: "checks", code: "pnpm run checks" },
     ]);
+    // A script's pushes: each checkout, in order, then what its push runs.
+    expect(
+      approvalPushHooksRows({ pushHooksByCwd: { "/work/b": pushHooks, "/work/a": pushHooks } }),
+    ).toEqual(
+      ["/work/a", "/work/b"].flatMap((cwd) => [
+        { label: "Checkout", code: cwd },
+        ...pushHooksApprovalRows(pushHooks),
+      ]),
+    );
   });
 });
 

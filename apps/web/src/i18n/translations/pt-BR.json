@@ -1249,6 +1249,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Executou ", ["count"], " script"],
+        "other": ["Executou ", ["count"], " scripts"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou executar ", ["count"], " script"],
+        "other": ["Tentou executar ", ["count"], " scripts"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3567,6 +3587,23 @@
   "a27e1df3756e7612": "Executar os hooks de push deste repositório?",
   "cd0fd292769f4198": "Arquivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Aprovação de script",
+  "fa01365a5054cb28": "Executar este script?",
+  "42d7e49094677979": "As demais chamadas não são mostradas.",
+  "ebb7620d5be1052e": ["Permitir ", ["servers"], " nesta thread"],
+  "6002aad08203a189": "Lê",
+  "9abcf28cde896569": "Altera",
+  "348932aa7cbb0216": "Planeja",
+  "1629e29d244649dd": "Valores salvos",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "9839af7c98778f74": ["de #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Funções salvas",
+  "198717d445e6cbf1": "Pacotes npm",
+  "c809d64f6ec58833": "Conteúdo não confiável",
+  "3a7db4b8920a8a11": ["Lê ", ["sources"], " e depois publica com ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Em segundo plano",
+  "0976c71cb6c8778d": "Continua por até 6 horas depois deste turno.",
   "983f531acc51c3c2": "Por que estou recebendo esta pergunta?",
   "2f74dfe54d8347e3": "O acesso total ignora as aprovações, mas uma regra de pergunta nas configurações do próprio agente corresponde a esta ação, então ele ainda pergunta. Remova ou restrinja essa regra para parar esses pedidos.",
   "bf542c83b78ca890": "O acesso total ignora as aprovações, mas o agente ainda para em algumas verificações de segurança próprias que nenhuma configuração ignora, como uma exclusão cujo caminho ele não consegue verificar. O Onicode não consegue desativá-las, então confira a solicitação e aprove se for o que você espera.",
@@ -5550,6 +5587,20 @@
         "inProgress": "Enviando uma mensagem",
         "other": "Enviando uma mensagem",
         "stopped": "Parou de enviar uma mensagem"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Executou um script",
+        "declined": "Recusou-se a executar um script",
+        "failed": "Falha ao executar um script",
+        "inProgress": "Executando um script",
+        "other": "Executando um script",
+        "stopped": "Parou de executar um script"
       }
     ]
   ],
@@ -8572,6 +8623,7 @@
   "c3f232dde5df8094": "Mostrar todos os projetos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Transformar em projeto",
+  "369efa3060356fc6": "Limpar o estado dos scripts…",
   "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "8f769eaef1b7d7e8": "Nunca",
@@ -9215,6 +9267,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "tarefa em segundo plano",
   "87d9fff2bd603dde": "Comando",
+  "4dc43b20d105a2d7": "Na fila",
   "014fa4b777e09303": "Aguardando",
   "d3287679a6193a80": "Executando",
   "2188eee8f81b0f51": "Abrir subagente",
@@ -9344,6 +9397,10 @@
     }
   ],
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
+  "e8d429770e168b94": "Parar o script em segundo plano",
+  "0be6b2546df12f66": "Parar",
+  "9f7112bc45024f69": "Pede permissão",
+  "d01a61c25f20ed3f": "Mostrar o script inteiro",
   "410ca2b79a82f31f": [
     "Não foi possível carregar a saída: ",
     {
@@ -10067,9 +10124,11 @@
   "9f51faa3dba214e3": "Mostrar agentes",
   "3f307590332875aa": ["Não foi possível atualizar ", ["server"]],
   "6d395572447e63c8": ["Não foi possível concluir o login em ", ["server"]],
+  "548b1bc3d309ba01": "Usado pelo modo de código",
   "3e93242e22a2d838": ["Ativar ", ["server"]],
   "f65632b9b8b6d3ac": ["Desativar ", ["server"]],
   "79041c11efe7d5b1": ["Não iniciado: defina ", ["variables"], " onde o Onicode é executado."],
+  "0149e7cd56e46893": ["Revogar ", ["server"], " nesta thread"],
   "25c81742ca5d0b57": ["Endereço de login de ", ["server"]],
   "731705cab354061f": "Carregado ao usar",
   "82db242f36c41f16": "Janela de contexto",
@@ -10078,6 +10137,8 @@
   "1f5fd4f9dcf5161f": "Servidores que o agente deste thread carregou. Desativar um servidor e sair ficam salvos nas configurações do Claude Code, então também valem fora do Onicode.",
   "157e8180182ccbf1": "Nenhum servidor MCP configurado.",
   "78a1a02732fc74e8": "Sair",
+  "475b0e26e6a166e0": "Permitido nesta thread",
+  "224e9839195b63b2": "Revogar",
   "9a423665060e4bf5": "Conclua o login no seu navegador. Se terminar em uma página que não carrega, cole aqui o endereço dessa página.",
   "72e7894896456738": "Enviar",
   "3c51037d13118ac9": [
@@ -10668,6 +10729,12 @@
   "81b1680c7d256484": ["Adicionando um worktree de ", ["name"], "…"],
   "e89974d6fdbe5552": "Remover desta thread",
   "562eeedc0de805fe": "Nenhum outro repositório",
+  "d553ec2f1eab7fcc": ["Estado dos scripts · ", ["size"]],
+  "21a1c280094144b5": "Limpar o estado dos scripts",
+  "5d951bbad16901a1": "Fixadas",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Limpar o estado dos scripts",
+  "d28e35bba0d23a5f": "declaração",
   "261dc1d79b08bab9": ["Não foi possível encaminhar a porta ", ["port"]],
   "b59db11faa0ed7ac": "Não foi possível abrir a pré-visualização",
   "db2ab9179ba7afa9": "Não foi possível parar o servidor",
@@ -10772,6 +10839,18 @@
   "1879b8ed43369156": "Limite de uso atingido.",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
   "e294915783acc627": "Falha na chamada de ferramenta",
+  "cd0af7f2bb84fae5": "Na fila",
+  "642b740546ce4fc4": "Em execução",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Em execução · ", ["count"], " chamada"],
+        "other": ["Em execução · ", ["count"], " chamadas"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir a thread criada",
   "8fb2556815ae2a75": "Abrir a thread do subagente",
@@ -11084,6 +11163,10 @@
   "908cb49cd4195300": "Ela pode ter sido removida. O texto selecionado continua salvo na sua citação.",
   "93df0db4a795b0c2": "A citação não se refere a uma resposta do assistente",
   "8b12cec191057d09": "O texto selecionado continua salvo na sua citação.",
+  "056c43c2cb2c46c6": "Limpar o estado dos scripts desta conversa?",
+  "78ad7b9b879112c6": "Os próximos scripts desta conversa começam sem os valores, funções e pacotes que os anteriores salvaram.",
+  "80d607b7d1551dbf": "Estado dos scripts limpo",
+  "af45ec83ba959d2e": "Não foi possível limpar o estado dos scripts",
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "O contexto é compactado automaticamente quando necessário.",
   "599230b637e5b1a8": "Aguardando o servidor para poder enviar anexos de arquivo",
@@ -11138,6 +11221,7 @@
   "4a5b2fa42b4f00e5": "Branch e pull request",
   "aa3c0b142e86e0b7": "Alterações",
   "89b47ad6c14843e3": "Servidores",
+  "9491b58daea8d982": "Estado dos scripts",
   "bc3eb65b3b8e1dd9": "Linhagem",
   "ae019410a77801db": "Tarefas do agente",
   "8adb8d5bf0dd8021": "Carga da máquina",
@@ -11760,7 +11844,6 @@
   "b25636e34aa41729": "Definir",
   "f21eb735087bb231": "Limpar",
   "d1d5cdab2a13c3de": "Conceder",
-  "224e9839195b63b2": "Revogar",
   "8bea51fa3b1f895e": "Redefinir",
   "9ee41ab9bd4f0d86": "Log de eventos",
   "ea2c2eef08b6ce84": "Nenhum evento ainda.",
@@ -16932,6 +17015,8 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "830cf538cac08412": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta Onicode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
+  "3a904b2cc3249b88": "Permite que agentes do Claude e do Antigravity agrupem chamadas de ferramentas do Onicode em um único script. Cada chamada mantém a aprovação que exigiria sozinha; hooks PreToolUse veem apenas o script inteiro. Vale para novas sessões.",
+  "d8511017f9d132dc": "Modo código",
   "bff0033ea41eb38e": [
     "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
     " ",
@@ -17184,7 +17269,6 @@
   "4da9ab93c5161448": "Pausar gravação",
   "69ec1271f1d3fabd": "Reproduzir gravação",
   "ff2669e4562b9ec4": "Posição de reprodução da gravação",
-  "0be6b2546df12f66": "Parar",
   "7dbd7e8943e8931f": "Abrindo microfone…",
   "efa31f38b611e912": "Não foi possível reproduzir esta gravação. Tente gravar novamente.",
   "2dcba0f5e6947c5a": [
@@ -18788,7 +18872,20 @@
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ativados"
+  ],
   "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
   "333f3ccf5decfe2b": "Redefinir as linhas de thread da barra lateral para o padrão",
   "5493cf82a84deb83": [["item"], " removido."],
@@ -19451,6 +19548,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Logs rotacionados",
   "d2ec244eb75fd586": "Artefatos do navegador",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          ": o que os scripts salvaram em ",
+          ["count"],
+          " conversa. O de uma conversa arquivada é removido após 7 dias."
+        ],
+        "other": [
+          ["environment"],
+          ": o que os scripts salvaram em ",
+          ["count"],
+          " conversas. O de uma conversa arquivada é removido após 7 dias."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19963,18 +20080,6 @@
   "fa7d4ad3c25e571f": "Escolha o que o cartão de detalhes da conversa mostra. No cartão, clique com o botão direito para ver esta lista ou arraste um item para movê-lo.",
   "924e03e2b25540c1": "Redefinir os detalhes da thread para o padrão",
   "6376ba05eace0f70": ["Detalhes da thread: ", ["enabled"], " de ", ["total"], " ativados"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ativados"
-  ],
   "101fae6e491fcc9e": "Acrescentado ao prompt de títulos de threads novos e regenerados.",
   "c8d5543577ecec87": "Redefinir as instruções de título da thread para o padrão",
   "4a1a459e284d0d3e": "Mantenha os títulos com poucas palavras. Comece pelo assunto principal.",
@@ -19998,16 +20103,19 @@
   "cdbde8a55afbeccc": "Adicione um aqui ou a partir dos servidores que seus agentes usam, abaixo.",
   "ce3e67b64d87bb9c": "Saindo…",
   "9ec433045537acfc": "Check again",
+  "b8257bc9f5c14ec7": "Usado pelo modo de código: os scripts o chamam pelo Onicode.",
   "37059d149bb3450b": "Os agentes deixam de recebê-lo do Onicode, e o Onicode sai da conta nele.",
   "8c5c52778b03ca0e": "Os agentes deixam de recebê-lo do Onicode.",
   "93f4645eb48bd182": "Desativado nas configurações. O Onicode ainda mantém o login.",
   "3c68f10b11e4853c": "Desativado nas configurações.",
   "17362e8085667426": "Roda nesta máquina; os agentes o iniciam por conta própria.",
   "259290ed61a804d3": "HTTP sem criptografia para outra máquina; o Onicode não envia login para ele.",
-  "473f599abfbde3ca": "Conectado. Ative Labs → Gateway MCP para os agentes usarem.",
-  "541922f7002fad01": "Ative Labs → Gateway MCP para entrar aqui.",
+  "53a663e74e5b06db": "Conectado. Ative Labs → Gateway MCP ou Modo código para os agentes usarem.",
+  "991d8599f518ded8": "Ative Labs → Gateway MCP ou Modo código para entrar aqui.",
   "5a2660440cf95f2f": "Login feito. Todo agente o acessa pelo Onicode.",
+  "5a9d1b9636951ad3": "Conectado.",
   "b693502ec1a40dde": "Faz login com OAuth. Faça login uma vez e todo agente poderá usá-lo.",
+  "9501bbc3e1ac5d8a": "Faz login com OAuth.",
   "42c76af5160f47ba": "Não foi possível acessá-lo para verificar se pede login.",
   "eda816c2b93ad4bc": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
   "881e38e7ede78c94": "Não precisa de login. Todo agente o recebe.",
@@ -20446,6 +20554,7 @@
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
+  "b2800db0433ffcc8": "beta modo código run_code script chamadas ferramentas agrupar claude antigravity agy",
   "7980d0b2268783f3": "enviar áudio do microfone ditado destino fala voz stt transcrição ambiente máquina consentimento privacidade nuvem OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "microfone entrada áudio dispositivo ordem prioridade preferido",
   "a2fbf8687257120c": "fala voz teclado atalho manter pressionado alternar automático",
@@ -20760,7 +20869,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Fixadas",
   "3c63a2b469ed60dc": [
     [
       "count",
@@ -22127,6 +22235,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

@@ -248,16 +248,44 @@ it.effect("oni_mcp_server_update saves a secretRef as a secret and never shows i
   );
 });
 
-it.effect("oni_mcp_server_update refuses to keep a secret across a change of transport", () =>
+it.effect("oni_mcp_server_update refuses to keep a secret it would drop", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
-    const result = yield* toolkit
-      .handle("oni_mcp_server_update", {
-        name: "linear",
-        server: { command: "linear-mcp", env: { Authorization: { stored: true } } },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect);
-    expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    const elsewhere = "https://elsewhere.example/mcp";
+    for (const [server, code, message] of [
+      [
+        { command: "linear-mcp", env: { Authorization: { stored: true } } },
+        "not_found",
+        "No secret is stored",
+      ],
+      // Saved keys go only to the address they were saved for, and a client secret to its client.
+      [
+        { url: elsewhere, headers: { Authorization: { stored: true } } },
+        "invalid_request",
+        "stays with the old `url`",
+      ],
+      [
+        { url: elsewhere, oauth: { clientId: "lin", clientSecret: { stored: true } } },
+        "invalid_request",
+        "stays with the old `url`",
+      ],
+      [
+        {
+          url: "https://mcp.linear.app/mcp",
+          oauth: { clientId: "other", clientSecret: { stored: true } },
+        },
+        "invalid_request",
+        "belongs to the old `clientId`",
+      ],
+    ] as const) {
+      const result = yield* toolkit
+        .handle("oni_mcp_server_update", { name: "linear", server })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(result.at(-1)?.result).toMatchObject({
+        code,
+        message: expect.stringContaining(message),
+      });
+    }
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
@@ -275,6 +303,7 @@ it.effect("oni_mcp_server_update refuses to keep a secret across a change of tra
                     headers: [
                       { name: "Authorization", value: "Bearer lin-secret", sensitive: true },
                     ],
+                    oauth: { clientId: "lin", clientSecret: { value: "s", sensitive: true } },
                   },
                 },
               },
@@ -285,6 +314,85 @@ it.effect("oni_mcp_server_update refuses to keep a secret across a change of tra
       ),
     ),
   ),
+);
+
+it.effect(
+  "oni_mcp_server_update keeps the issuer and token endpoint pinned for that client",
+  () => {
+    const saved: Array<ServerSettingsPatch> = [];
+    const url = "https://gmailmcp.googleapis.com/mcp/v1";
+    const pins = {
+      issuer: "https://accounts.google.com",
+      tokenEndpoint: "https://oauth2.googleapis.com/token",
+    };
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const save = (server: { readonly url: string; readonly clientId: string }, keep = false) =>
+        toolkit
+          .handle("oni_mcp_server_update", {
+            name: "gmail",
+            server: {
+              url: server.url,
+              headers: keep ? { Authorization: { stored: true } } : { "X-Team": "a" },
+              oauth: {
+                clientId: server.clientId,
+                ...(keep ? { clientSecret: { stored: true } } : {}),
+              },
+            },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+      const oauthOf = (patch: ServerSettingsPatch | undefined) => {
+        const transport = patch?.mcpServers?.gmail?.transport;
+        return transport?.type === "http" ? transport.oauth : undefined;
+      };
+      // Another spelling of the same address keeps the saved keys and the pins.
+      yield* save({ url: "https://GMAILMCP.googleapis.com/mcp/v1/", clientId: "cid" }, true);
+      expect(oauthOf(saved.at(-1))).toMatchObject(pins);
+      // They belong to that client at that server: a new client or address starts without them.
+      for (const moved of [
+        { url: "https://elsewhere.example/mcp", clientId: "cid" },
+        { url, clientId: "other" },
+      ]) {
+        yield* save(moved);
+        expect(oauthOf(saved.at(-1))).not.toHaveProperty("issuer");
+        expect(oauthOf(saved.at(-1))).not.toHaveProperty("tokenEndpoint");
+      }
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                mcpServers: {
+                  gmail: {
+                    enabled: true,
+                    transport: {
+                      type: "http",
+                      url,
+                      headers: [{ name: "Authorization", value: "Bearer g", sensitive: true }],
+                      oauth: {
+                        clientId: "cid",
+                        ...pins,
+                        clientSecret: { value: "s", sensitive: true },
+                      },
+                    },
+                  },
+                },
+              },
+              updateSettings: (patch) =>
+                Effect.sync(() => {
+                  saved.push(patch);
+                  return DEFAULT_SERVER_SETTINGS;
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
 );
 
 it.effect(
@@ -349,7 +457,7 @@ it.effect(
         },
       ]);
       expect(missing.at(-1)?.result).toMatchObject({
-        code: "invalid_request",
+        code: "not_found",
         message: "No server by that name; give `command` or `url` to add one.",
       });
       expect(oauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });

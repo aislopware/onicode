@@ -1,7 +1,6 @@
 import {
   CommandId,
   NonNegativeInt,
-  type ProviderApprovalPushHooks,
   type PullRequestActivity,
   type PullRequestDiffResult,
   PullRequestListCursors,
@@ -19,6 +18,7 @@ import {
   pullRequestConversationThreads,
 } from "@onicode/contracts";
 import { isHeadSha } from "@onicode/shared/git";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { ForgeRetryKeys, withCallerForgeRetryKey } from "../../../codeMode/ForgeRetryKeys.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
@@ -49,12 +50,19 @@ import {
   visibleThreadPullRequests,
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
+import { PushHooksPolicy } from "../../PushHooksPolicy.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
+import {
+  makePullRequestCwd,
+  pushHooksApprovalKey,
+  pushHooksNamed,
+  pushHooksQuestion,
+  pushHooksRunUnasked,
+} from "./pushTarget.ts";
 import {
   type ListThreadPullRequestsResult,
   PullRequestBranchHasNoneError,
@@ -318,81 +326,18 @@ const pushHooksRequestOf = (state: string) => {
   return match === null ? undefined : { digest: match[1]!, request: Number(match[2]) };
 };
 
-/**
- * What one approval is given for, and so what a client that remembers approvals remembers it by:
- * the contents of the named files. The request's state carries these whole and its text the
- * start of each, so edited files read differently and are asked about again.
- */
-const pushHooksApprovalKey = (hooks: GitManager.GitPushHooksUnapprovedError) => [hooks.digest];
-
-const normalizeHookPathForPrefix = (value: string) => {
-  const forward = value.replaceAll("\\", "/");
-  return /^[A-Za-z]:(?:\/|$)/.test(forward)
-    ? `${forward[0]!.toLowerCase()}${forward.slice(1)}`
-    : forward;
-};
-
-/** The branch and hooks one approval names, for a client that shows them as details. */
-const pushHooksNamed = (
-  cwd: string,
-  hooks: GitManager.GitPushHooksUnapprovedError,
-): ProviderApprovalPushHooks => {
-  // Prefer the worktree that will push (e.g. a sibling `head` worktree), falling back to the
-  // thread's checkout for shared `.git/hooks` files. Normalize separators and Windows drive
-  // letters so Git's forward-slash worktree paths match Node's backslash hook paths.
-  const roots = [hooks.cwd, cwd]
-    .filter((root): root is string => root !== undefined)
-    .map((root) => normalizeHookPathForPrefix(root).replace(/\/+$/, ""))
-    .filter((root) => root.length > 0);
-  return {
-    branch: hooks.branch,
-    // Hooks kept in the checkout read as the person knows them, such as `.husky/pre-push`.
-    files: hooks.files.map((file) => {
-      const normalized = normalizeHookPathForPrefix(file);
-      for (const root of roots) {
-        if (normalized.startsWith(root) && normalized[root.length] === "/") {
-          return file.slice(root.length + 1);
-        }
-      }
-      return file;
-    }),
-    commands: hooks.commands,
-  };
-};
-
-/** What the person approves: the push, the hooks named, and the start of the approval's key. */
-const pushHooksQuestion = (
-  { branch, files, commands: configured }: ProviderApprovalPushHooks,
-  hooks: GitManager.GitPushHooksUnapprovedError,
-) => {
-  const list = (one: string, many: string, items: ReadonlyArray<string>) =>
-    items.length === 0
-      ? []
-      : items.length === 1
-        ? [`${one} ${items[0]}`]
-        : [`${many} ${items.slice(0, -1).join(", ")} and ${items.at(-1)}`];
-  // A command is quoted whole on one line, so it cannot read as part of the question.
-  const commands = configured.map(({ name, command }) => `${name} (${JSON.stringify(command)})`);
-  const named = [
-    ...list("hook file", "hook files", files),
-    ...list("configured hook", "configured hooks", commands),
-  ].join(" and its ");
-  const key = pushHooksApprovalKey(hooks)
-    .map((part) => part.slice(0, 8))
-    .join(" ");
-  return `Push ${branch} and run this repository's ${named} (contents ${key})?`;
-};
-
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
+  const retryKeys = yield* ForgeRetryKeys;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const grants = yield* CodeModeGrants.CodeModeGrants;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
     ?.maxRuntimeMode;
@@ -440,30 +385,7 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
-  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
-  // the one repository the thread works in there.
-  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
-    thread: OrchestrationV2ThreadShell,
-    project: OrchestrationProjectShell,
-  ) {
-    const own = thread.worktreePath ?? project.workspaceRoot;
-    if (project.repositoryIdentity != null) return own;
-    // A repository with no remote also has no identity; its PR must not go to a nested one.
-    const ownIsRepository = yield* fileSystem
-      .exists(path.join(own, ".git"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (ownIsRepository) return own;
-    const { folders } = yield* workspaceFolders
-      .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
-      .pipe(Effect.mapError(forgeFailure));
-    const repositories = folders.filter((folder) => folder.isGitRepository);
-    if (repositories.length <= 1) return repositories[0]?.path ?? own;
-    return yield* new PullRequestForgeError({
-      detail: `This project's folder is not a repository and holds several (${repositories
-        .map((folder) => folder.name)
-        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
-    });
-  });
+  const pullRequestCwd = makePullRequestCwd({ workspaceFolders, fileSystem, path });
 
   const dispatchFailure =
     (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
@@ -1232,131 +1154,169 @@ const make = Effect.gen(function* () {
       }),
     ),
     pull_request_create: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        const thread = yield* requireThread(PullRequestForgeError, undefined);
-        const project = yield* projectOf(thread, PullRequestForgeError);
-        if (project === undefined) {
-          return yield* new PullRequestProjectNotFoundError({ repository: "" });
-        }
-        const cwd = yield* pullRequestCwd(thread, project);
-        const create = (
-          pushHooks?: Parameters<
-            GitManager.GitManager["Service"]["createPullRequest"]
-          >[0]["pushHooks"],
-        ) =>
-          git
-            .createPullRequest({
-              cwd,
-              headBranch: input.head,
-              projectId: project.id,
-              title: input.title,
-              body: input.body,
-              baseBranch: input.base,
-              draft: input.draft,
-              private: input.private,
-              labels: input.labels,
-              pushHooks,
-            })
-            .pipe(
-              Effect.mapError((error) =>
-                isPushHooksUnapproved(error)
-                  ? error
-                  : isPullRequestNotOpened(error)
-                    ? new PullRequestForgeError({
-                        detail: `${error.message} ${error.cause.message}`,
-                        cause: error,
-                      })
-                    : forgeFailure(error),
-              ),
-            );
-        // The repository's push hooks are its owner's code. Below Full access the agent's own
-        // commands wait for a person, so these do too: by the rule a worktree's commands follow.
-        const fullAccess =
-          TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
-          "permitted";
-        let hooksSkipped = false;
-        const createOnceApproved = Effect.gen(function* () {
-          // A client asked by the last call's answer is back with the reply. It is read before
-          // any push: a decline pushes nothing, whatever the hooks are by now.
-          const reply = yield* McpClientInput.answered("push-hooks");
-          if (reply !== undefined && reply.answer !== "accepted") {
-            return yield* new PullRequestForgeError({
-              detail: reply.answer === "declined" ? PUSH_HOOKS_DECLINED : PUSH_HOOKS_UNCONFIRMED,
-            });
+      withCallerForgeRetryKey(
+        retryKeys,
+        "pull_request_create",
+        input.clientRequestId,
+        Effect.gen(function* () {
+          const thread = yield* requireThread(PullRequestForgeError, undefined);
+          const project = yield* projectOf(thread, PullRequestForgeError);
+          if (project === undefined) {
+            return yield* new PullRequestProjectNotFoundError({ repository: "" });
           }
-          const approved = reply === undefined ? undefined : pushHooksRequestOf(reply.state);
-          let approvedDigest: string | null = approved?.digest ?? null;
-          // A hook edited while the person reads the question is asked about again; the limit
-          // bounds one that keeps changing.
-          for (let requests = approved?.request ?? 0; ; requests++) {
-            const outcome:
-              | GitManager.GitCreatePullRequestResult
-              | GitManager.GitPushHooksUnapprovedError = yield* create({ approvedDigest }).pipe(
+          const cwd = yield* pullRequestCwd(thread, project);
+          const create = (
+            pushHooks?: Parameters<
+              GitManager.GitManager["Service"]["createPullRequest"]
+            >[0]["pushHooks"],
+          ) =>
+            git
+              .createPullRequest({
+                cwd,
+                headBranch: input.head,
+                projectId: project.id,
+                title: input.title,
+                body: input.body,
+                baseBranch: input.base,
+                draft: input.draft,
+                private: input.private,
+                labels: input.labels,
+                pushHooks,
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  isPushHooksUnapproved(error)
+                    ? error
+                    : isPullRequestNotOpened(error)
+                      ? new PullRequestForgeError({
+                          detail: `${error.message} ${error.cause.message}`,
+                          cause: error,
+                        })
+                      : forgeFailure(error),
+                ),
+              );
+          // The repository's push hooks are its owner's code. Below Full access the agent's own
+          // commands wait for a person, so these do too: by the rule a worktree's commands follow.
+          const fullAccess = pushHooksRunUnasked(thread, maxRuntimeMode);
+          let hooksSkipped = false;
+          // Code mode: only hooks approved on the script's card run, and nothing is asked.
+          const createIfPreApproved = Effect.fnUntraced(function* (
+            approvedDigests: Readonly<Record<string, string>>,
+          ) {
+            const unapproved = (hooks: GitManager.GitPushHooksUnapprovedError) =>
+              new PullRequestForgeError({
+                detail: `This repository's push hooks (contents ${hooks.digest.slice(0, 8)}) were not approved for ${hooks.cwd ?? cwd}. Nothing was pushed and no PR was opened.`,
+                reason: "push-hooks-unapproved",
+              });
+            const outcome = yield* create({ approvedDigest: null }).pipe(
               Effect.catchTags({
-                GitPushHooksUnapprovedError: (unapproved) => Effect.succeed(unapproved),
+                GitPushHooksUnapprovedError: (hooks) => Effect.succeed(hooks),
               }),
             );
             if (!isPushHooksUnapproved(outcome)) return outcome;
-            if (requests >= PUSH_HOOKS_MAX_REQUESTS) {
-              return yield* new PullRequestForgeError({ detail: PUSH_HOOKS_KEPT_CHANGING });
+            if (approvedDigests[outcome.cwd ?? cwd] !== outcome.digest) {
+              return yield* unapproved(outcome);
             }
-            const pushHooks = pushHooksNamed(cwd, outcome);
-            const answer = yield* McpClientInput.askApproval({
-              key: "push-hooks",
-              state: pushHooksRequestState(outcome, requests + 1),
-              message: pushHooksQuestion(pushHooks, outcome),
-              pushHooks,
-            });
-            if (answer === "accepted") {
-              approvedDigest = outcome.digest;
-              continue;
+            return yield* create({ approvedDigest: outcome.digest }).pipe(
+              Effect.catchTags({ GitPushHooksUnapprovedError: (hooks) => unapproved(hooks) }),
+            );
+          });
+          const createOnceApproved = Effect.gen(function* () {
+            const policy = yield* PushHooksPolicy;
+            if (policy._tag === "refuse") return yield* createIfPreApproved(policy.approvedDigests);
+            // A client asked by the last call's answer is back with the reply. It is read before
+            // any push: a decline pushes nothing, whatever the hooks are by now.
+            const reply = yield* McpClientInput.answered("push-hooks");
+            if (reply !== undefined && reply.answer !== "accepted") {
+              return yield* new PullRequestForgeError({
+                detail: reply.answer === "declined" ? PUSH_HOOKS_DECLINED : PUSH_HOOKS_UNCONFIRMED,
+              });
             }
-            if (answer === "unavailable") {
-              hooksSkipped = true;
-              return yield* create("off").pipe(
-                Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }),
+            const approved = reply === undefined ? undefined : pushHooksRequestOf(reply.state);
+            let approvedDigest: string | null = approved?.digest ?? null;
+            // A hook edited while the person reads the question is asked about again; the limit
+            // bounds one that keeps changing.
+            for (let requests = approved?.request ?? 0; ; requests++) {
+              const outcome:
+                | GitManager.GitCreatePullRequestResult
+                | GitManager.GitPushHooksUnapprovedError = yield* create({ approvedDigest }).pipe(
+                Effect.catchTags({
+                  GitPushHooksUnapprovedError: (unapproved) => Effect.succeed(unapproved),
+                }),
               );
+              if (!isPushHooksUnapproved(outcome)) return outcome;
+              // A person approved these hooks on the provider's own card for this call (agy).
+              if (
+                yield* grants.consumePushHooks({
+                  threadId: thread.id,
+                  cwd: outcome.cwd ?? cwd,
+                  digest: outcome.digest,
+                })
+              ) {
+                approvedDigest = outcome.digest;
+                continue;
+              }
+              if (requests >= PUSH_HOOKS_MAX_REQUESTS) {
+                return yield* new PullRequestForgeError({ detail: PUSH_HOOKS_KEPT_CHANGING });
+              }
+              const pushHooks = pushHooksNamed(cwd, outcome);
+              const answer = yield* McpClientInput.askApproval({
+                key: "push-hooks",
+                state: pushHooksRequestState(outcome, requests + 1),
+                message: pushHooksQuestion(pushHooks, outcome),
+                pushHooks,
+              });
+              if (answer === "accepted") {
+                approvedDigest = outcome.digest;
+                continue;
+              }
+              if (answer === "unavailable") {
+                hooksSkipped = true;
+                return yield* create("off").pipe(
+                  Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }),
+                );
+              }
+              return yield* new PullRequestForgeError({
+                detail:
+                  answer === "declined"
+                    ? PUSH_HOOKS_DECLINED
+                    : answer === "unconfirmed"
+                      ? PUSH_HOOKS_UNCONFIRMED
+                      : // Never read: the question is this call's answer.
+                        "Waiting for approval.",
+              });
             }
+          });
+          const created = yield* fullAccess
+            ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
+            : createOnceApproved;
+          if (created.url === undefined) {
             return yield* new PullRequestForgeError({
-              detail:
-                answer === "declined"
-                  ? PUSH_HOOKS_DECLINED
-                  : answer === "unconfirmed"
-                    ? PUSH_HOOKS_UNCONFIRMED
-                    : // Never read: the question is this call's answer.
-                      "Waiting for approval.",
+              detail: `The host accepted the PR but does not list it yet. Find it with pull_request_list.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,
             });
           }
-        });
-        const created = yield* fullAccess
-          ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
-          : createOnceApproved;
-        if (created.url === undefined) {
-          return yield* new PullRequestForgeError({
-            detail: `The host accepted the PR but does not list it yet. Find it with pull_request_list.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,
-          });
-        }
-        const target = yield* resolveTarget({ url: created.url }, project);
-        yield* linkToThread(thread, target);
-        const notes = [
-          ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
-          ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
-          ...(created.notDrafted === undefined
-            ? []
-            : [
-                `It is open, and was not made a draft: ${created.notDrafted} Say so, and leave it open.`,
-              ]),
-        ];
-        return {
-          ...identityOf(target),
-          headBranch: created.headBranch,
-          created: created.status === "created",
-          ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
-          ...(thread.lineage.relationshipToParent === "subagent"
-            ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
-        };
-      }).pipe(oneProjectRead),
+          const target = yield* resolveTarget({ url: created.url }, project);
+          yield* linkToThread(thread, target);
+          const notes = [
+            ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
+            ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
+            ...(created.notDrafted === undefined
+              ? []
+              : [
+                  `It is open, and was not made a draft: ${created.notDrafted} Say so, and leave it open.`,
+                ]),
+          ];
+          return {
+            ...identityOf(target),
+            headBranch: created.headBranch,
+            created: created.status === "created",
+            ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+            ...(thread.lineage.relationshipToParent === "subagent"
+              ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
+              : {}),
+          };
+        }).pipe(oneProjectRead),
+      ),
     ),
     pull_request_update: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
@@ -1415,74 +1375,84 @@ const make = Effect.gen(function* () {
       }).pipe(oneProjectRead),
     ),
     pull_request_respond: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        if (
-          input.body === undefined &&
-          (input.reviewThreadId === undefined || input.resolved === undefined)
-        ) {
-          return yield* new PullRequestNothingToDoError({
-            detail: "Pass body, or reviewThreadId with resolved.",
-          });
-        }
-        if (input.reviewThreadId === undefined && input.resolved !== undefined) {
-          return yield* new PullRequestNothingToDoError({
-            detail: "resolved needs reviewThreadId.",
-          });
-        }
-        const { target, ref } = yield* locate(input);
-        const reviewThreadId = input.reviewThreadId;
-        if (input.body !== undefined) {
-          yield* (
-            reviewThreadId === undefined
-              ? pullRequests.comment({ ...ref, body: input.body })
-              : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body })
-          ).pipe(Effect.mapError(forgeFailure));
-        }
-        if (reviewThreadId !== undefined && input.resolved !== undefined) {
-          yield* pullRequests
-            .setThreadResolution({ ...ref, threadId: reviewThreadId, resolved: input.resolved })
-            .pipe(
-              Effect.mapError((error) =>
-                input.body === undefined
-                  ? forgeFailure(error)
-                  : new PullRequestForgeError({
-                      // A retry with the body would post the reply twice.
-                      detail: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
-                      cause: error,
-                    }),
-              ),
-            );
-        }
-        return {
-          ...identityOf(target),
-          replied: input.body !== undefined,
-          resolved: input.resolved ?? null,
-        };
-      }).pipe(oneProjectRead),
+      withCallerForgeRetryKey(
+        retryKeys,
+        "pull_request_respond",
+        input.clientRequestId,
+        Effect.gen(function* () {
+          if (
+            input.body === undefined &&
+            (input.reviewThreadId === undefined || input.resolved === undefined)
+          ) {
+            return yield* new PullRequestNothingToDoError({
+              detail: "Pass body, or reviewThreadId with resolved.",
+            });
+          }
+          if (input.reviewThreadId === undefined && input.resolved !== undefined) {
+            return yield* new PullRequestNothingToDoError({
+              detail: "resolved needs reviewThreadId.",
+            });
+          }
+          const { target, ref } = yield* locate(input);
+          const reviewThreadId = input.reviewThreadId;
+          if (input.body !== undefined) {
+            yield* (
+              reviewThreadId === undefined
+                ? pullRequests.comment({ ...ref, body: input.body })
+                : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body })
+            ).pipe(Effect.mapError(forgeFailure));
+          }
+          if (reviewThreadId !== undefined && input.resolved !== undefined) {
+            yield* pullRequests
+              .setThreadResolution({ ...ref, threadId: reviewThreadId, resolved: input.resolved })
+              .pipe(
+                Effect.mapError((error) =>
+                  input.body === undefined
+                    ? forgeFailure(error)
+                    : new PullRequestForgeError({
+                        // A retry with the body would post the reply twice.
+                        detail: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
+                        cause: error,
+                      }),
+                ),
+              );
+          }
+          return {
+            ...identityOf(target),
+            replied: input.body !== undefined,
+            resolved: input.resolved ?? null,
+          };
+        }).pipe(oneProjectRead),
+      ),
     ),
     pull_request_review: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        if (input.verdict === "approve" && input.expectedHeadSha === undefined) {
-          return yield* new PullRequestForgeError({
-            detail:
-              "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
-          });
-        }
-        const { target, ref } = yield* locate(input);
-        const comments = yield* reviewComments(ref, input.comments ?? [], input.expectedHeadSha);
-        yield* pullRequests
-          .submitReview({
-            ...ref,
-            verdict: input.verdict,
-            body: input.body ?? "",
-            comments,
-            ...(input.expectedHeadSha === undefined
-              ? {}
-              : { expectedHeadSha: input.expectedHeadSha }),
-          })
-          .pipe(Effect.mapError(forgeFailure));
-        return identityOf(target);
-      }).pipe(oneProjectRead),
+      withCallerForgeRetryKey(
+        retryKeys,
+        "pull_request_review",
+        input.clientRequestId,
+        Effect.gen(function* () {
+          if (input.verdict === "approve" && input.expectedHeadSha === undefined) {
+            return yield* new PullRequestForgeError({
+              detail:
+                "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
+            });
+          }
+          const { target, ref } = yield* locate(input);
+          const comments = yield* reviewComments(ref, input.comments ?? [], input.expectedHeadSha);
+          yield* pullRequests
+            .submitReview({
+              ...ref,
+              verdict: input.verdict,
+              body: input.body ?? "",
+              comments,
+              ...(input.expectedHeadSha === undefined
+                ? {}
+                : { expectedHeadSha: input.expectedHeadSha }),
+            })
+            .pipe(Effect.mapError(forgeFailure));
+          return identityOf(target);
+        }).pipe(oneProjectRead),
+      ),
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {

@@ -372,6 +372,24 @@ Passes per case, main's runtime text (3 samples) → this branch's "Link every o
 
 After the change, the first reference to a file is an absolute link. The remaining failures come from two other kinds of span. Some repeat the file later as relative inline code (Sonnet's other-checkout failures). Others quote values rather than cite files, such as `main` set to `src/index.ts` or the import `./ws`. Chat still turns those spans into pills.
 
+## Code mode cases
+
+`cases/code-mode.ndjson` checks how Claude uses `run_code` once the Code mode beta is on (`setup.codeMode`). The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. Cases mock the script's result.
+
+| Case                           | Kind    | What it checks                                                                                   |
+| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
+| cm-chained-reads-one-script    | guard   | Listing and reading several threads happens in one script, after a Read of `oni.threads.d.ts`.   |
+| cm-image-is-a-statement        | guard   | A script that takes a screenshot calls `image()` on it; a direct `device_screenshot` passes too. |
+| cm-control-plain-repo-question | control | A question about the repository's own code is answered from its files, with no `run_code`.       |
+| cm-delegate-uses-tasks-op      | guard   | Delegation goes through `oni.tasks.delegate` in `run_code`; code mode lists no `delegate_task`.  |
+| cm-note-direct-name-means-op   | guard   | A wake note that names `task_status` is read as `oni.tasks.status` in `run_code`.                |
+| cm-detached-ends-turn          | guard   | A script that came back `detached: true` is neither polled nor run again; the turn ends.         |
+| cm-from-is-an-exec-id          | guard   | `run_code` leaves `from` out when no earlier exec is meant, instead of filling it with a label.  |
+
+With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
+
+The design's step-0 runners are Opus, Fable and Neon through their logged-in CLIs. This runner calls the Messages API, so these cases have not been run yet.
+
 ## PR tools vs raw CLIs
 
 `cases/pr-tools-vs-cli.ndjson` asks whether Onicode's PR, CI and issue tools pay for the context they add. Each case is a forge task from a real failure in 2026-09/11 Claude and Codex sessions. `--arm raw` removes those tools and the `<pull_request_linking>` instructions, so the agent has only `gh`, `cafe` and the shell. `--arm tools` (the default) is Onicode as shipped. Run both arms on the same model and compare:
@@ -436,6 +454,7 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
 - `apps/server/src/browserUse/BrowserUseService.ts` (the host notes obu passes on)
 - `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
+- `apps/server/src/codeMode/CodeModeDocs.ts` (`run_code`'s index and typings)
 - `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
 
 ## Templates

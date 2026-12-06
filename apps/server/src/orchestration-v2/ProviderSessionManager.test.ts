@@ -54,6 +54,7 @@ import * as ComputerService from "../computer/ComputerService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -512,6 +513,8 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    /** While true, `getCapabilities` fails. */
+    readonly capabilityReadFails?: Ref.Ref<boolean>;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -571,7 +574,17 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities: () =>
+      (options.capabilityReadFails === undefined
+        ? Effect.succeed(false)
+        : Ref.get(options.capabilityReadFails)
+      ).pipe(
+        Effect.flatMap((fails) =>
+          fails
+            ? unimplemented("capabilities unreadable")
+            : Effect.succeed(options.capabilities ?? CodexCapabilities),
+        ),
+      ),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -711,6 +724,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly capabilityReadFails?: Ref.Ref<boolean>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -781,6 +795,9 @@ function layerTest(input: {
                 : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
+      ...(input.capabilityReadFails === undefined
+        ? {}
+        : { capabilityReadFails: input.capabilityReadFails }),
       failEventStream: input.failEventStream ?? false,
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
@@ -1049,6 +1066,7 @@ function runBrowserAccessScenario(input: {
           }),
           browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
             ready: Effect.succeed(true),
+            dataMode: true,
             mcpServer: ({ target }) =>
               Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
           }),
@@ -3540,6 +3558,560 @@ it.effect.each([
       });
 
       yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps a pinned credential through a re-issue until its 65 min grace or the release",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const settingsLayer = ServerSettings.layerTest({ enableAgentBrowserAccess: true }).pipe(
+        Layer.orDie,
+      );
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const threadId = ThreadId.make("thread-provider-session-manager-pinned-credential");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const open = Effect.gen(function* () {
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          const config = (yield* mcpSessions.read(threadId))!;
+          return { providerSessionId, config };
+        });
+        const resolves = (config: McpProviderSession.McpProviderSessionConfig) =>
+          registry
+            .resolve(config.authorizationHeader.replace(/^Bearer\s+/, ""))
+            .pipe(Effect.map((scope) => scope !== undefined));
+
+        const first = yield* open;
+        const pinned = first.config;
+        yield* mcpSessions.pinCredentialToProcess(threadId, pinned.providerSessionId);
+        // Turning browser access off re-issues the credential.
+        yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+        const second = yield* open;
+        const intermediate = second.config;
+        assert.notEqual(intermediate.providerSessionId, pinned.providerSessionId);
+        assert.equal(yield* mcpSessions.rotationState(threadId), "rotate");
+        assert.isTrue(yield* resolves(pinned));
+
+        // A second re-issue before the restart ends the credential no process was spawned with.
+        yield* settings.updateSettings({ enableAgentBrowserAccess: true });
+        const latest = yield* open;
+        assert.isFalse(yield* resolves(intermediate));
+        assert.isTrue(yield* resolves(pinned));
+        assert.isTrue(yield* resolves(latest.config));
+
+        yield* TestClock.adjust("64 minutes");
+        assert.isTrue(yield* resolves(pinned));
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* resolves(pinned));
+        assert.equal(yield* mcpSessions.rotationState(threadId), "expired");
+        assert.isTrue(yield* resolves(latest.config));
+
+        // A re-issue before the restarted process lists puts that process's credential on a deadline.
+        yield* mcpSessions.pinCredentialToProcess(threadId, latest.config.providerSessionId);
+        yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+        const restarted = yield* open;
+        assert.equal(yield* mcpSessions.rotationState(threadId), "rotate");
+        assert.isTrue(yield* resolves(latest.config));
+        yield* TestClock.adjust("65 minutes");
+        assert.isFalse(yield* resolves(latest.config));
+        assert.isTrue(yield* resolves(restarted.config));
+
+        yield* mcpSessions.pinCredentialToProcess(threadId, restarted.config.providerSessionId);
+        yield* settings.updateSettings({ enableAgentBrowserAccess: true });
+        const last = yield* open;
+        assert.isTrue(yield* resolves(restarted.config));
+
+        // The thread's last session ends with every credential, pin and rotation record at once.
+        for (const opened of [first, second, latest, restarted, last]) {
+          yield* manager.close(opened.providerSessionId);
+        }
+        assert.isFalse(yield* resolves(restarted.config));
+        assert.isFalse(yield* resolves(last.config));
+        assert.equal(yield* mcpSessions.rotationState(threadId), "none");
+        assert.isUndefined(yield* mcpSessions.pinnedCredential(threadId));
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              idleTimeoutMs: 24 * 60 * 60 * 1_000,
+              serverSettingsLayer: settingsLayer,
+            }),
+            settingsLayer,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 issues code-mode with Labs on and adapter support, through flaky reads, and routes the user's servers through its hub",
+  () =>
+    Effect.gen(function* () {
+      const docs = {
+        enabled: true,
+        transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+      } as const;
+      const notes = {
+        enabled: true,
+        transport: { type: "http", url: "https://notes.example/mcp", headers: [] },
+      } as const;
+      interface Primed {
+        readonly threadId: ThreadId;
+        readonly servers: ReadonlyArray<string>;
+        readonly cwd: string;
+        readonly current: Effect.Effect<ReadonlyArray<{ readonly name: string }>> | undefined;
+      }
+      const scenario = (options: {
+        readonly supportsCodeMode: boolean;
+        readonly steps: (helpers: {
+          readonly open: (threadId: ThreadId) => Effect.Effect<{
+            readonly providerSessionId: ProviderSessionId;
+            readonly credential: string;
+            readonly codeMode: boolean;
+            /** The user's servers the provider was given. */
+            readonly servers: ReadonlyArray<string>;
+          }>;
+          readonly readFails: Ref.Ref<boolean>;
+          readonly settings: ServerSettings.ServerSettingsService["Service"];
+          readonly primed: Ref.Ref<ReadonlyArray<Primed>>;
+          readonly forgotten: Ref.Ref<ReadonlyArray<ThreadId>>;
+        }) => Effect.Effect<void>;
+      }) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const readFails = yield* Ref.make(false);
+          const primed = yield* Ref.make<ReadonlyArray<Primed>>([]);
+          const forgotten = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+          const settingsLayer = ServerSettings.layerTest({
+            enableAgentBrowserAccess: true,
+            codeMode: true,
+            mcpServers: { docs },
+          }).pipe(Layer.orDie);
+          const poolLayer = Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+            prime: (threadId, servers, cwd, current) =>
+              Ref.update(primed, (all) => [
+                ...all,
+                { threadId, servers: servers.map((server) => server.name), cwd, current },
+              ]),
+            forgetThread: (threadId) => Ref.update(forgotten, (all) => [...all, threadId]),
+            listed: () => new Map(),
+          });
+          const effect = Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            const created = new Set<ThreadId>();
+            const open = (threadId: ThreadId) =>
+              Effect.gen(function* () {
+                if (!created.has(threadId)) {
+                  created.add(threadId);
+                  yield* eventSink.write({
+                    events: [
+                      yield* makeThreadCreatedEvent({
+                        idAllocator,
+                        threadId,
+                        now: yield* DateTime.now,
+                      }),
+                    ],
+                  });
+                }
+                const providerSessionId = yield* idAllocator.allocate.providerSession({
+                  providerInstanceId: modelSelection.instanceId,
+                  threadId,
+                });
+                yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+                const config = (yield* mcpSessions.read(threadId))!;
+                const scope = yield* registry.resolve(
+                  config.authorizationHeader.replace(/^Bearer\s+/, ""),
+                );
+                return {
+                  providerSessionId,
+                  credential: config.providerSessionId,
+                  codeMode: scope?.capabilities.has("code-mode") === true,
+                  servers: (config.tools?.servers ?? []).map((server) => server.name),
+                };
+              }).pipe(Effect.orDie);
+            yield* options.steps({ open, readFails, settings, primed, forgotten });
+          });
+          yield* effect.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilityReadFails: readFails,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: {
+                      ...CodexCapabilities.tools,
+                      supportsCodeMode: options.supportsCodeMode,
+                    },
+                  },
+                  serverSettingsLayer: settingsLayer,
+                }).pipe(Layer.provide(poolLayer)),
+                settingsLayer,
+              ),
+            ),
+          );
+        });
+
+      yield* scenario({
+        supportsCodeMode: true,
+        steps: ({ open, readFails, settings, primed, forgotten }) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
+            const first = yield* open(threadId);
+            assert.isTrue(first.codeMode);
+            // One route per server: the hub gets the user's servers, the provider none.
+            assert.deepEqual(first.servers, []);
+            const [hub] = yield* Ref.get(primed);
+            assert.deepEqual(
+              { threadId: hub?.threadId, servers: hub?.servers, cwd: hub?.cwd },
+              { threadId, servers: ["docs"], cwd: runtimePolicy.cwd },
+            );
+            // A settings change re-reads the thread's servers the same way.
+            yield* settings.updateSettings({ mcpServers: { docs: null, notes } });
+            assert.deepEqual(
+              (yield* hub!.current!).map((server) => server.name),
+              ["notes"],
+            );
+            // A failed read cannot tell that the live credential is wrong: no re-issue.
+            yield* Ref.set(readFails, true);
+            const reused = yield* open(threadId);
+            assert.equal(reused.credential, first.credential);
+            assert.deepEqual(reused.servers, []);
+            assert.deepEqual((yield* Ref.get(primed)).at(-1)?.servers, ["notes"]);
+            // A re-issue for another reason carries code-mode from the credential it replaces.
+            yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+            const carried = yield* open(threadId);
+            assert.notEqual(carried.credential, first.credential);
+            assert.isTrue(carried.codeMode);
+            assert.deepEqual(carried.servers, []);
+            // A new thread whose read fails gets none, and its servers directly.
+            const freshThreadId = ThreadId.make("thread-provider-session-manager-code-mode-new");
+            const fresh = yield* open(freshThreadId);
+            assert.isFalse(fresh.codeMode);
+            assert.deepEqual(fresh.servers, ["notes"]);
+            // Labs off re-issues without it: the way out, servers back with the provider.
+            yield* Ref.set(readFails, false);
+            yield* settings.updateSettings({ codeMode: false });
+            const off = yield* open(threadId);
+            assert.notEqual(off.credential, carried.credential);
+            assert.isFalse(off.codeMode);
+            assert.deepEqual(off.servers, ["notes"]);
+            assert.deepEqual(yield* Ref.get(forgotten), [threadId]);
+            // And on again is the way back.
+            yield* settings.updateSettings({ codeMode: true });
+            const on = yield* open(threadId);
+            assert.isTrue(on.codeMode);
+            assert.deepEqual(on.servers, []);
+            const hubs = yield* Ref.get(primed);
+            assert.deepEqual(hubs.at(-1)?.servers, ["notes"]);
+            assert.isFalse(hubs.some((entry) => entry.threadId === freshThreadId));
+          }).pipe(Effect.orDie),
+      });
+
+      // Labs on, but an adapter that does not declare code mode.
+      yield* scenario({
+        supportsCodeMode: false,
+        steps: ({ open, primed, forgotten }) =>
+          Effect.gen(function* () {
+            const opened = yield* open(
+              ThreadId.make("thread-provider-session-manager-no-code-mode"),
+            );
+            assert.isFalse(opened.codeMode);
+            assert.deepEqual(opened.servers, ["docs"]);
+            assert.deepEqual(yield* Ref.get(primed), []);
+            assert.deepEqual(yield* Ref.get(forgotten), []);
+          }),
+      });
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 puts browser use in a code-mode credential and swaps it in place elsewhere",
+  () =>
+    Effect.gen(function* () {
+      // An agent-owned Chrome by default, so turning browser use off leaves preview-driver as is.
+      const run = (
+        codeMode: boolean,
+        target: AgentBrowserUseTarget = "isolated",
+        dataMode = true,
+      ) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-provider-session-manager-code-mode-browser");
+          const settingsLayer = ServerSettings.layerTest({
+            codeMode,
+            enableAgentBrowserAccess: true,
+            enableAgentBrowserUse: true,
+            agentBrowserUseTarget: target,
+          }).pipe(Layer.orDie);
+          return yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+              ],
+            });
+            const open = Effect.gen(function* () {
+              const providerSessionId = yield* idAllocator.allocate.providerSession({
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+              });
+              yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+              const config = (yield* mcpSessions.read(threadId))!;
+              const scope = yield* registry.resolve(
+                config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              );
+              return {
+                credential: config.providerSessionId,
+                browserUse: scope?.capabilities.has("browser-use") === true,
+                previewDriver: scope?.capabilities.has("preview-driver") === true,
+                driver: config.browserMcpServer?.args[1],
+                suppressed: config.suppressedStdioServerNames,
+                target: config.browserUse?.target,
+              };
+            });
+            const on = yield* open;
+            yield* settings.updateSettings({ enableAgentBrowserUse: false });
+            const off = yield* open;
+            yield* settings.updateSettings({ enableAgentBrowserUse: true });
+            const back = yield* open;
+            return { on, off, back };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: { ...CodexCapabilities.tools, supportsCodeMode: true },
+                  },
+                  browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
+                    ready: Effect.succeed(true),
+                    dataMode,
+                    mcpServer: ({ target }) =>
+                      Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
+                  }),
+                  serverSettingsLayer: settingsLayer,
+                }),
+                settingsLayer,
+              ),
+            ),
+            Effect.orDie,
+          );
+        });
+
+      const code = yield* run(true);
+      const { credential: _on, ...onFields } = code.on;
+      assert.deepEqual(onFields, {
+        browserUse: true,
+        previewDriver: false,
+        driver: undefined,
+        suppressed: ["browser"],
+        target: "isolated",
+      });
+      // Off re-issues, so run_code's browser ops leave with the credential; on brings them back.
+      const { credential: offCredential, ...offFields } = code.off;
+      assert.notEqual(offCredential, code.on.credential);
+      assert.deepEqual(offFields, {
+        browserUse: false,
+        previewDriver: false,
+        driver: undefined,
+        suppressed: undefined,
+        target: undefined,
+      });
+      assert.notEqual(code.back.credential, offCredential);
+      assert.isTrue(code.back.browserUse);
+      // On the panel target the page tools stay withheld: the panel is still driven.
+      const { credential: _panel, ...panelFields } = (yield* run(true, "panel")).on;
+      assert.deepEqual(panelFields, {
+        browserUse: true,
+        previewDriver: true,
+        driver: undefined,
+        suppressed: ["browser"],
+        target: "panel",
+      });
+
+      // An obu without data mode cannot run browser.*: the thread keeps the direct server.
+      for (const [target, previewDriver] of [
+        ["isolated", false],
+        ["panel", true],
+      ] as const) {
+        const { credential: _old, ...oldObuFields } = (yield* run(true, target, false)).on;
+        assert.deepEqual(oldObuFields, {
+          browserUse: false,
+          previewDriver,
+          driver: target,
+          suppressed: undefined,
+          target: undefined,
+        });
+      }
+
+      const plain = yield* run(false);
+      assert.deepEqual(
+        [plain.on, plain.off, plain.back].map(({ credential, ...fields }) => ({
+          same: credential === plain.on.credential,
+          ...fields,
+        })),
+        [
+          {
+            same: true,
+            browserUse: false,
+            previewDriver: false,
+            driver: "isolated",
+            suppressed: undefined,
+            target: undefined,
+          },
+          {
+            same: true,
+            browserUse: false,
+            previewDriver: false,
+            driver: undefined,
+            suppressed: undefined,
+            target: undefined,
+          },
+          {
+            same: true,
+            browserUse: false,
+            previewDriver: false,
+            driver: "isolated",
+            suppressed: undefined,
+            target: undefined,
+          },
+        ],
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 drives desktops through computer.* in code mode only where roles are final",
+  () =>
+    Effect.gen(function* () {
+      const run = (codeMode: boolean, platform: NodeJS.Platform) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.make(emptyState);
+          const threadId = ThreadId.make("thread-provider-session-manager-code-mode-computer");
+          const settingsLayer = ServerSettings.layerTest({
+            codeMode,
+            enableAgentComputerAccess: true,
+          }).pipe(Layer.orDie);
+          return yield* Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const registry = yield* McpSessionRegistry.McpSessionRegistry;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+              ],
+            });
+            const open = Effect.gen(function* () {
+              const providerSessionId = yield* idAllocator.allocate.providerSession({
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+              });
+              yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+              const config = (yield* mcpSessions.read(threadId))!;
+              const scope = yield* registry.resolve(
+                config.authorizationHeader.replace(/^Bearer\s+/, ""),
+              );
+              return {
+                credential: config.providerSessionId,
+                computer: scope?.capabilities.has("computer") === true,
+                server: config.computerMcpServer?.command,
+                suppressed: config.suppressedStdioServerNames,
+              };
+            });
+            const on = yield* open;
+            yield* settings.updateSettings({ enableAgentComputerAccess: false });
+            const off = yield* open;
+            return { on, off };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerTest({
+                  state,
+                  idleTimeoutMs: 24 * 60 * 60 * 1_000,
+                  capabilities: {
+                    ...CodexCapabilities,
+                    tools: { ...CodexCapabilities.tools, supportsCodeMode: true },
+                  },
+                  computerServiceLayer: Layer.mock(ComputerService.ComputerService)({
+                    mcpServer: Effect.succeedSome(TEST_COMPUTER_MCP_SERVER),
+                  }),
+                  serverSettingsLayer: settingsLayer,
+                }).pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform))),
+                settingsLayer,
+              ),
+            ),
+            Effect.orDie,
+          );
+        });
+      const fields = ({ credential: _, ...rest }: { readonly credential: string }) => rest;
+
+      // macOS's table is final: the grant replaces the direct server and masks a user's namesake.
+      const mac = yield* run(true, "darwin");
+      assert.deepEqual(fields(mac.on), {
+        computer: true,
+        server: undefined,
+        suppressed: ["computer"],
+      });
+      // Off re-issues, so run_code's computer ops leave with the credential.
+      assert.notEqual(mac.off.credential, mac.on.credential);
+      assert.deepEqual(fields(mac.off), {
+        computer: false,
+        server: undefined,
+        suppressed: undefined,
+      });
+
+      // Provisional tables keep the direct server, and the server swaps in place as before.
+      for (const [codeMode, platform] of [
+        [true, "linux"],
+        [true, "win32"],
+        [false, "darwin"],
+      ] as const) {
+        const { on, off } = yield* run(codeMode, platform);
+        assert.strictEqual(off.credential, on.credential, platform);
+        assert.deepEqual(
+          [fields(on), fields(off)],
+          [
+            { computer: false, server: TEST_COMPUTER_MCP_SERVER.command, suppressed: undefined },
+            { computer: false, server: undefined, suppressed: undefined },
+          ],
+          `${platform} code mode ${codeMode}`,
+        );
+      }
     }),
 );
 

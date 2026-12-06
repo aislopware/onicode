@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import type {
+  CodeModeCard,
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
@@ -7,10 +8,16 @@ import type {
 import {
   type ApprovalTextPart,
   approvalTextParts,
+  CODE_MODE_APPROVAL_QUESTION,
+  approvalOptions,
+  CODE_MODE_MANIFEST_TRUNCATED,
+  codeModeApprovalRows,
+  codeModeCardNotes,
+  codeModeScriptPreview,
+  approvalPushHooksRows,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
-  pushHooksApprovalRows,
 } from "@onicode/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
@@ -34,7 +41,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
+  const options: ReadonlyArray<ProviderApprovalOption> = approvalOptions(props.approval, m) ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
     {
@@ -47,9 +54,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
-  const { pushHooks } = props.approval;
+  const { codeMode } = props.approval;
+  const hasPushHooks = (props.approval.pushHooks ?? props.approval.pushHooksByCwd) !== undefined;
+  // A script's pushes asked about apart from its card read as a push hooks question.
+  const pushHooks = !codeMode && hasPushHooks;
   const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+    !pushHooks && !codeMode && props.approval.detail
+      ? approvalTextParts(props.approval.detail)
+      : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-oni-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
@@ -58,21 +70,17 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       <Text className="font-oni-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
+          : codeMode
+            ? m(CODE_MODE_APPROVAL_QUESTION)
+            : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
       {pushHooks ? (
-        <View className="gap-1.5">
-          {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
-            <View key={index} className="gap-0.5">
-              <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
-              <Text selectable className="font-sans text-sm leading-normal text-foreground">
-                {row.name ? `${row.name}  ` : null}
-                <Text className="font-mono text-sm text-foreground">{row.code}</Text>
-              </Text>
-            </View>
-          ))}
-        </View>
+        <PushHooksRows approval={props.approval} />
+      ) : codeMode ? (
+        <>
+          <CodeModeApprovalDetails card={codeMode} />
+          {hasPushHooks ? <PushHooksRows approval={props.approval} /> : null}
+        </>
       ) : detail ? (
         <>
           {detail.hiddenLength > 0 ? (
@@ -143,6 +151,87 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <T>This connection cannot respond to approvals.</T>
         </Text>
       ) : null}
+    </View>
+  );
+}
+
+/** The branch and hooks a push would run; a script's, by checkout. */
+function PushHooksRows(props: { readonly approval: PendingApproval }) {
+  const m = useMessages();
+  return (
+    <View className="gap-1.5">
+      {approvalPushHooksRows(props.approval, m).map((row, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
+        <View key={index} className="gap-0.5">
+          <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
+          <Text selectable className="font-sans text-sm leading-normal text-foreground">
+            {row.name ? `${row.name}  ` : null}
+            <Text className="font-mono text-sm text-foreground">{row.code}</Text>
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A script approval's code, collapsed past twenty lines, and the calls it would make. */
+function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
+  const m = useMessages();
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const preview = codeModeScriptPreview(props.card.script, expanded);
+  return (
+    <View className="gap-1.5">
+      <ScrollView horizontal nestedScrollEnabled className="rounded-xl bg-card px-3 py-2">
+        <Text selectable className="font-mono text-xs leading-normal text-foreground">
+          {preview.text}
+        </Text>
+      </ScrollView>
+      {preview.hiddenLines > 0 ? (
+        <Pressable accessibilityRole="button" onPress={() => setExpanded(true)}>
+          <Text className="font-oni-bold text-xs text-foreground-secondary underline">
+            <T>Show the whole script</T>
+          </Text>
+        </Pressable>
+      ) : null}
+      {codeModeApprovalRows(props.card, m).map((row, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two calls may read alike
+        <View key={index} className="gap-0.5">
+          <Text
+            className={
+              row.asks
+                ? "font-sans text-xs text-warning-foreground"
+                : "font-sans text-xs text-foreground-muted"
+            }
+          >
+            {row.asks
+              ? gt({
+                  context: "a script's call: what it does, then that it needs the user's approval",
+                })`${{ access: row.access }} · asks`
+              : row.access}
+          </Text>
+          <Text selectable className="font-sans text-sm leading-normal text-foreground">
+            <Text className="font-mono text-sm text-foreground">{row.op}</Text>
+            {row.target ? `  ${row.target}` : null}
+          </Text>
+        </View>
+      ))}
+      {props.card.manifestTruncated ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {m(CODE_MODE_MANIFEST_TRUNCATED)}
+        </Text>
+      ) : null}
+      {codeModeCardNotes(props.card, m).map((note) => (
+        <View key={note.label} className="gap-0.5">
+          <Text className="font-sans text-xs text-foreground-muted">{note.label}</Text>
+          <Text selectable className="font-sans text-sm leading-normal text-foreground">
+            {note.items.length > 0 ? (
+              <Text className="font-mono text-sm text-foreground">{note.items.join(", ")}</Text>
+            ) : null}
+            {note.detail ? `${note.items.length > 0 ? "  " : ""}${note.detail}` : null}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }

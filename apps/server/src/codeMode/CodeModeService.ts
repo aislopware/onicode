@@ -1,0 +1,662 @@
+// @effect-diagnostics nodeBuiltinImport:off - exec ids are random UUIDs.
+import * as NodeCrypto from "node:crypto";
+
+import {
+  ExecId,
+  oniError,
+  type OniError,
+  type ProviderInstanceId,
+  RunCodeEnvelope,
+  type RunCodeInput,
+  type RunId,
+  type ThreadId,
+} from "@onicode/contracts";
+import { CodeModeGrants, type RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
+import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import type * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { McpSchema } from "effect/ai";
+
+import * as McpClientInput from "../mcp/McpClientInput.ts";
+import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
+import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import {
+  CODE_MODE_WRITES_ENABLED,
+  CodeModeBoundary,
+  expansionDigest,
+  scriptTaint,
+  scriptPushHooks,
+  type PreparedRun,
+} from "./CodeModeBoundary.ts";
+import {
+  type CodeModeProvider,
+  cellReaders,
+  type ExecContext,
+  makeCells,
+} from "./CodeModeContext.ts";
+import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
+import { canonicalJson, runCodeSha256 } from "./codeModeHash.ts";
+import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
+import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
+import * as CodeModeMedia from "./CodeModeMedia.ts";
+import type { Manifest } from "./CodeModeManifestAnalyser.ts";
+import { CodeModePushHooks } from "./CodeModePushHooks.ts";
+import {
+  type BuiltResult,
+  buildRunCodeResult,
+  type ExecResult,
+  type ResultInput,
+} from "./codeModeResult.ts";
+import * as CodeModeSpills from "./CodeModeSpills.ts";
+import { CodeModeStateStore, type CommitResult } from "./CodeModeStateStore.ts";
+import { preparedAnalysis, stateTypings, THREAD_MODULE } from "./CodeModeStateTransform.ts";
+import { UpstreamMcpTypings } from "./upstream/UpstreamMcpTypings.ts";
+import { isUpstreamName } from "./upstream/upstreamOps.ts";
+import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
+import type { VmCapture } from "./CodeModeVmRunner.ts";
+import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
+import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
+import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
+import { threadClosedFrom } from "./HubExecControl.ts";
+
+/** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
+const HARD_END_MS = 64 * 60 * 1000;
+
+export interface CallMeta {
+  /** Claude's `_meta["claudecode/toolUseId"]` from the `tools/call` request itself. */
+  readonly toolUseId?: string | undefined;
+}
+
+const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
+const textDecoder = new TextDecoder();
+
+/** §2.2: the envelope's `state` and `packages` for an exec that read or saved anything. */
+const envelopeState = (
+  prepared: PreparedRun,
+  committed: CommitResult | undefined,
+  result: ExecResult,
+): Pick<ResultInput, "state" | "packages"> => {
+  const hydrated = Object.fromEntries([
+    ...prepared.hydration.values.map((value) => [value.name, value.execId] as const),
+    ...prepared.hydration.declarations.map((entry) => [entry.name, entry.execId] as const),
+  ]);
+  const failed = result._tag === "Failed" ? result.error : undefined;
+  const at =
+    failed?.reason === "script_threw"
+      ? (failed.data as { line?: unknown; column?: unknown } | undefined)
+      : undefined;
+  const failedAt =
+    typeof at?.line === "number"
+      ? { line: at.line, col: typeof at.column === "number" ? at.column : 0 }
+      : undefined;
+  const saved = committed?.saved ?? [];
+  const notPersisted = committed?.notPersisted ?? {};
+  const conflicts = committed?.conflicts ?? [];
+  const touched =
+    Object.keys(hydrated).length > 0 ||
+    saved.length > 0 ||
+    Object.keys(notPersisted).length > 0 ||
+    failedAt !== undefined;
+  const packages = prepared.resolution?.topLevel ?? [];
+  return {
+    ...(touched
+      ? {
+          state: {
+            hydrated,
+            saved: [...saved],
+            notPersisted: { ...notPersisted },
+            ...(conflicts.length === 0 ? {} : { conflicts: [...conflicts] }),
+            ...(failedAt === undefined ? {} : { failedAt }),
+          },
+        }
+      : {}),
+    ...(packages.length === 0
+      ? {}
+      : { packages: packages.map(({ name, version }) => ({ name, version })) }),
+  };
+};
+
+const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
+  driverKind === "claudeAgent"
+    ? "claude"
+    : driverKind === "antigravity"
+      ? "antigravity"
+      : undefined;
+
+export class CodeModeService extends Context.Service<
+  CodeModeService,
+  {
+    readonly run: (
+      input: RunCodeInput,
+      scope: McpThreadInvocationScope,
+      meta: CallMeta,
+    ) => Effect.Effect<McpSchema.CallToolResult>;
+  }
+>()("onicode/codeMode/CodeModeService") {}
+
+interface Entry {
+  readonly provider: CodeModeProvider;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly ctx: Omit<
+    ExecContext,
+    | "manifest"
+    | "admitted"
+    | "readsUntrusted"
+    | "sinks"
+    | "grant"
+    | "isBackground"
+    | "capabilities"
+    | "markTainted"
+  >;
+  /** From the message that started the run: one live background exec per scheduled task. */
+  readonly scheduledTaskId: string | undefined;
+  readonly policy: ExecContext["policy"];
+  readonly version: string | undefined;
+}
+
+const make = Effect.gen(function* () {
+  const projection = yield* ProjectionStoreV2;
+  const registry = yield* ProviderInstanceRegistry;
+  const runtimePolicy = yield* RuntimePolicyV2;
+  const grants = yield* CodeModeGrants;
+  const boundary = yield* CodeModeBoundary;
+  const analyser = yield* CodeModeManifestAnalyser.CodeModeManifestAnalyser;
+  const pushHooks = yield* CodeModePushHooks;
+  const rules = yield* ClaudeRuleCache;
+  const sessions = yield* McpProviderSessions;
+  const withdrawals = yield* CodeModeWithdrawals;
+  const typeCheck = yield* CodeModeTypeCheck;
+  const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+  const workers = yield* CodeModeWorkers;
+  const interpreter = yield* CodeModeInterpreter;
+  const resultServices = yield* Effect.context<
+    CodeModeMedia.CodeModeMedia | CodeModeSpills.CodeModeSpills
+  >();
+  const media = yield* CodeModeMedia.CodeModeMedia;
+  const store = yield* CodeModeStateStore;
+  const npm = yield* NpmModuleResolver;
+  const upstreamTypings = yield* Effect.serviceOption(UpstreamMcpTypings);
+
+  const off = (message: string) =>
+    oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
+  const pushHooksUnapproved = (message: string) =>
+    oniError("permission_denied", message, { reason: "push_hooks_unapproved", tool: "run_code" });
+
+  const scheduledTaskOf = Effect.fn("CodeMode.scheduledTaskOf")(
+    function* (threadId: ThreadId, runId: RunId) {
+      const { runs } = yield* projection.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+      const messageId = runs[0]?.userMessageId;
+      if (messageId === undefined) return undefined;
+      const { messages } = yield* projection.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+      });
+      const message = messages[0];
+      return message !== undefined && "scheduledTaskId" in message
+        ? message.scheduledTaskId
+        : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  /** §3.8 step 0: the thread, its run, the provider and the policy its turn resolved. */
+  const resolveEntry = Effect.fnUntraced(function* (
+    scope: McpThreadInvocationScope,
+    execId: ExecId,
+  ) {
+    const thread = scope.thread;
+    if (!scope.capabilities.has("code-mode")) {
+      return yield* off("Code mode is off for this session. Turn it on in Labs.");
+    }
+    const instance = yield* registry.getInstance(thread.providerInstanceId);
+    const provider = instance === undefined ? undefined : codeModeProviderOf(instance.driverKind);
+    if (instance === undefined || provider === undefined) {
+      return yield* off("This provider does not run code mode.");
+    }
+    const stopped = oniError("unavailable", "The thread has no running turn.", {
+      reason: "stopped",
+      tool: "run_code",
+    });
+    const shell = yield* projection
+      .getThreadShell(thread.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (shell === null || shell.activeRunId === null) return yield* stopped;
+    const appThread = yield* projection
+      .getThread(thread.threadId)
+      .pipe(Effect.mapError(() => stopped));
+    const policy = yield* runtimePolicy
+      .resolve({ thread: appThread, modelSelection: appThread.modelSelection })
+      .pipe(
+        Effect.mapError((error) =>
+          oniError("unavailable", "The thread's runtime policy could not be resolved.", {
+            tool: "run_code",
+            data: { message: error.message },
+          }),
+        ),
+      );
+    const snapshot = yield* instance.snapshot.getSnapshot;
+    const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, shell.activeRunId);
+    const browserUse = (yield* sessions.read(thread.threadId))?.browserUse;
+    return {
+      provider,
+      providerInstanceId: thread.providerInstanceId,
+      scheduledTaskId,
+      policy,
+      version: snapshot.version ?? undefined,
+      ctx: {
+        execId,
+        threadId: thread.threadId,
+        runId: shell.activeRunId,
+        provider,
+        cwd: policy.cwd ?? "",
+        extraRoots: policy.workspace?.extraRoots ?? [],
+        policy,
+        scope,
+        ...(browserUse === undefined ? {} : { browserUse }),
+      },
+    } satisfies Entry;
+  });
+
+  /** §3.8 step 3 without a grant: the boundary decides here, and only `Allow` in live agy auto runs. */
+  const decideWithoutGrant = Effect.fnUntraced(function* (
+    entry: Entry,
+    input: RunCodeInput,
+    prepared: PreparedRun,
+  ) {
+    const threadId = entry.ctx.threadId;
+    const liveMode =
+      entry.provider === "antigravity"
+        ? ((yield* sessions.liveSessionMode(threadId)) ?? "default")
+        : claudeRuntimeQueryPolicyForRuntimePolicy(entry.policy).permissionMode;
+    const decision = yield* boundary.decide({
+      threadId,
+      prepared,
+      provider: entry.provider,
+      input,
+      policy: entry.policy,
+      liveMode,
+      rules: entry.provider === "claude" ? rules.get(threadId) : "none",
+      managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
+      writesEnabled: CODE_MODE_WRITES_ENABLED,
+    });
+    const approvalRequired = (data?: Record<string, unknown>) =>
+      oniError("permission_denied", "The script needs approval before it runs.", {
+        reason: "approval_required",
+        tool: "run_code",
+        ...(data === undefined ? {} : { data }),
+      });
+    switch (decision._tag) {
+      case "Reject":
+        return yield* decision.error ?? oniError("invalid_arguments", "The script was rejected.");
+      case "Deny": {
+        const denied = decision.entries.find((row) => row.disposition === "deny");
+        return yield* oniError("permission_denied", "A call in the script is not allowed here.", {
+          tool: denied?.op ?? "run_code",
+        });
+      }
+      case "Allow":
+        if (entry.provider === "antigravity" && liveMode === "auto") {
+          yield* Effect.logWarning("agy stopped escalating run_code", { threadId });
+          return decision;
+        }
+        return yield* approvalRequired();
+      case "Ask": {
+        if (entry.provider === "claude") return yield* approvalRequired();
+        if (yield* grants.takeClaim({ threadId, codeSha256: decision.codeSha256 })) {
+          return yield* approvalRequired();
+        }
+        if (liveMode === "auto") {
+          // agy shows hooks only on its own card, and skipped it: never asked here.
+          if (decision.pushHooksByCwd !== undefined) {
+            return yield* pushHooksUnapproved(
+              "The script pushes with this repository's hooks, which nobody approved.",
+            );
+          }
+          return yield* approvalRequired({ unclaimed: true });
+        }
+        const version = entry.version ?? "unknown";
+        yield* withdrawals.withdraw({
+          driver: "antigravity",
+          version,
+          reason: "run_code arrived without a claimed request",
+        });
+        return yield* oniError(
+          "unavailable",
+          `Code mode is off for Antigravity ${version}: Onicode no longer recognises its approval requests. Turn code mode off and on in Labs to try again.`,
+          { reason: "code_mode_withdrawn", tool: "run_code" },
+        );
+      }
+    }
+  });
+
+  /**
+   * §3.8 step 6, before the VM: hooks the grant has no digest for are asked about through the
+   * thread's client (Claude); agy shows them only on its card. The grant is only peeked, so a
+   * sessionless client's reply call still finds it.
+   */
+  const approvePushHooks = Effect.fnUntraced(function* (
+    entry: Entry,
+    grant: RunCodeGrant,
+    manifest: Manifest,
+    hardEndAt: number,
+  ) {
+    const hooks = yield* scriptPushHooks(pushHooks, {
+      manifest,
+      threadId: entry.ctx.threadId,
+    });
+    const missing = Object.entries(hooks).filter(
+      ([cwd, cwdHooks]) => grant.approvedPushDigests[cwd] !== cwdHooks.digest,
+    );
+    if (missing.length === 0) return grant.approvedPushDigests;
+    const refuse = (message: string) =>
+      grants
+        .remove({ threadId: entry.ctx.threadId, grantId: grant.grantId })
+        .pipe(Effect.andThen(pushHooksUnapproved(message)));
+    if (entry.provider === "antigravity") {
+      return yield* refuse("The script's push hooks changed after they were approved.");
+    }
+    const digests = Object.fromEntries(missing.map(([cwd, cwdHooks]) => [cwd, cwdHooks.digest]));
+    const remaining = hardEndAt - (yield* Clock.currentTimeMillis);
+    const answer = yield* McpClientInput.askApproval({
+      key: "code-mode-push-hooks",
+      state: canonicalJson(digests),
+      message: [
+        "Run this script's pushes with these hooks?",
+        ...missing.map(
+          ([cwd, cwdHooks]) =>
+            `- ${cwd}: ${pushHooksQuestion(cwdHooks.named, { ...cwdHooks.named, cwd, digest: cwdHooks.digest })}`,
+        ),
+      ].join("\n"),
+      pushHooksByCwd: Object.fromEntries(missing.map(([cwd, cwdHooks]) => [cwd, cwdHooks.named])),
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(Math.max(0, remaining))),
+      Effect.map(Option.getOrElse(() => "unconfirmed" as const)),
+    );
+    switch (answer) {
+      case "accepted": {
+        const approved = { ...grant.approvedPushDigests, ...digests };
+        yield* grants.setPushDigests(grant.grantId, approved);
+        return approved;
+      }
+      case "asked":
+        // Never read: the question is this call's answer.
+        return yield* oniError("permission_denied", "Waiting for approval.", {
+          reason: "approval_required",
+          tool: "run_code",
+        });
+      default:
+        return yield* refuse(
+          answer === "declined"
+            ? "The person declined to run this repository's push hooks. The script did not run."
+            : "Onicode has no approval from the person for this repository's push hooks. The script did not run.",
+        );
+    }
+  });
+
+  /** §3.8 step 4 with a grant: the script must expand to what the user approved. */
+  const expandGranted = Effect.fnUntraced(function* (
+    entry: Entry,
+    input: RunCodeInput,
+    grant: RunCodeGrant,
+    prepared: PreparedRun,
+  ) {
+    const analysed = yield* analyser.analyse(input.code, preparedAnalysis(prepared.built));
+    const expanded = yield* boundary.expand(entry.ctx.threadId, analysed);
+    if (expansionDigest(expanded.ops) !== grant.manifestDigest) {
+      // The grant matched the code and analysis is deterministic: only a tool list can have moved.
+      if (analysed.wild.some(isUpstreamName)) {
+        return yield* oniError(
+          "conflict",
+          "An MCP server's tools changed after the script was approved. Run it again.",
+          { reason: "state_changed", tool: "run_code" },
+        );
+      }
+      return yield* oniError("internal", "The script no longer matches what was approved.", {
+        reason: "manifest_mismatch",
+        tool: "run_code",
+      });
+    }
+    return expanded;
+  });
+
+  /** §5: the reply for an exec's exit, with the images it attached and, after a stop, its journal. */
+  const replyFor = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    provider: CodeModeProvider,
+    exit: Exit.Exit<{ readonly value: unknown; readonly logs: string }, OniError>,
+    state?: { readonly prepared: PreparedRun; readonly committed: CommitResult | undefined },
+  ) {
+    let result: ExecResult;
+    let journal: ReturnType<typeof interpreter.journal> | undefined;
+    if (exit._tag === "Success") {
+      result = { _tag: "Returned", value: exit.value.value, logs: exit.value.logs };
+    } else {
+      const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+      const error =
+        failure?._tag === "Fail"
+          ? failure.error
+          : oniError("internal", "The script ended unexpectedly.", { tool: "run_code" });
+      result = { _tag: "Failed", error };
+      // What the model reads before a steer: the calls the stopped script made.
+      if (error.reason === "stopped") journal = interpreter.journal(ctx);
+    }
+    const images = yield* media.finish(ctx.execId);
+    return yield* buildRunCodeResult({
+      threadId: ctx.threadId,
+      execId: ctx.execId,
+      provider,
+      result,
+      images,
+      journal,
+      ...(state === undefined ? {} : envelopeState(state.prepared, state.committed, result)),
+    }).pipe(Effect.provide(resultServices));
+  });
+
+  const execute = Effect.fnUntraced(function* (
+    input: RunCodeInput,
+    scope: McpThreadInvocationScope,
+    meta: CallMeta,
+    execId: ExecId,
+  ) {
+    const arrivedAt = yield* Clock.currentTimeMillis;
+    const background = input.background === true;
+    const hardEndAt = arrivedAt + (background ? BACKGROUND_WALL_MS : HARD_END_MS);
+    const entry = yield* resolveEntry(scope, execId);
+    // §2.4 step 5: the digest is recomputed here, so state that moved since the card is a conflict.
+    const prepared = yield* boundary.prepare(entry.ctx.threadId, input);
+    const key = {
+      threadId: entry.ctx.threadId,
+      toolUseId: meta.toolUseId,
+      codeSha256: runCodeSha256(input),
+      inputDigest: prepared.inputDigest,
+    };
+    // A Claude grant binds to its call id; without one, only agy's code-keyed lookup would match.
+    const grant =
+      entry.provider === "claude" && meta.toolUseId === undefined
+        ? undefined
+        : yield* grants.peek(key);
+    const expanded =
+      grant === undefined
+        ? yield* decideWithoutGrant(entry, input, prepared).pipe(
+            Effect.flatMap((decision) =>
+              decision.manifest === undefined
+                ? Effect.fail(
+                    oniError("internal", "The script has no manifest.", { tool: "run_code" }),
+                  )
+                : Effect.succeed({
+                    manifest: decision.manifest,
+                    ops: decision.ops ?? [],
+                  }),
+            ),
+          )
+        : yield* expandGranted(entry, input, grant, prepared);
+    const approvedPushDigests =
+      grant === undefined
+        ? undefined
+        : yield* approvePushHooks(entry, grant, expanded.manifest, hardEndAt);
+    const loaded =
+      prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
+    const { hydration, built } = prepared;
+    yield* typeCheck.check({
+      code: built.check,
+      wrapped: true,
+      sourceMap: built.checkLineMap,
+      extraDts: [
+        ...stateTypings({
+          hydratedNames: hydration.values.map((value) => value.name),
+          declarationNames: hydration.declarations.map((declaration) => declaration.name),
+          dtsFiles: loaded?.dtsFiles,
+          untyped: loaded?.untyped,
+        }),
+        // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
+        ...(Option.isSome(upstreamTypings)
+          ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
+          : []),
+      ],
+    });
+    // Prepared calls run concurrently: one approval runs one script, and a withdrawn one none.
+    if (
+      grant !== undefined &&
+      (yield* grants.consume({ ...key, grantId: grant.grantId })) === undefined
+    ) {
+      return yield* oniError(
+        "permission_denied",
+        "The script's approval was already used or withdrawn; nothing ran.",
+        { reason: "approval_required", tool: "run_code" },
+      );
+    }
+    // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
+    const cells = makeCells({ background, capabilities: scope.capabilities });
+    const ctx: ExecContext = {
+      ...entry.ctx,
+      ...cellReaders(cells),
+      manifest: expanded.manifest,
+      admitted: new Set(expanded.ops.map((op) => op.op)),
+      ...scriptTaint(expanded.manifest, expanded.ops),
+      ...(grant === undefined || approvedPushDigests === undefined
+        ? {}
+        : {
+            grant: {
+              source: grant.source,
+              approvedPushDigests,
+              dispositions: grant.dispositions,
+            },
+          }),
+    };
+    let committed: CommitResult | undefined;
+    // Canon 49: nothing about taint is committed; the store reads values, declarations and calls.
+    const onCapture = (capture: VmCapture) =>
+      store
+        .commit({
+          threadId: ctx.threadId,
+          execId: ctx.execId,
+          runId: ctx.runId,
+          base: hydration.base,
+          values: capture.values,
+          declarations: prepared.scan.declarations,
+          calls: interpreter.calls(ctx),
+          packages: prepared.resolution?.packages ?? [],
+          notPersisted: { ...prepared.scan.notPersisted, ...capture.notPersisted },
+        })
+        .pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              committed = result;
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("code mode state commit failed", { error: error.message }),
+          ),
+          Effect.asVoid,
+        );
+    const outcome = yield* launcher.run({
+      ctx,
+      cells,
+      code: input.code,
+      arrivedAt,
+      // The VM's own wall deadline is at least this, so the detach comes first.
+      foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
+      scheduledTaskId: entry.scheduledTaskId,
+      threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
+      exec: workers.exec({
+        ctx,
+        source: expanded.manifest.source,
+        hardEndAt,
+        state: {
+          modules: [
+            ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({ name, source })),
+            ...(built.threadModule === undefined
+              ? []
+              : [{ name: THREAD_MODULE, source: built.threadModule }]),
+          ],
+          hydrated: hydration.values.map((value) => ({
+            name: value.name,
+            text: textDecoder.decode(value.bytes),
+          })),
+          onCapture,
+        },
+      }),
+      reply: (exit) => replyFor(ctx, entry.provider, exit, { prepared, committed }),
+      envelopeOf: (built: BuiltResult) => built.envelope,
+      discard: media.finish(ctx.execId).pipe(Effect.asVoid),
+    });
+    return { entry, outcome };
+  });
+
+  const run = Effect.fn("CodeMode.run")(function* (
+    input: RunCodeInput,
+    scope: McpThreadInvocationScope,
+    meta: CallMeta,
+  ) {
+    const execId = ExecId.make(`exec-${NodeCrypto.randomUUID()}`);
+    const executed = yield* execute(input, scope, meta, execId).pipe(Effect.result);
+    const instance = yield* registry.getInstance(scope.thread.providerInstanceId);
+    const provider =
+      executed._tag === "Success"
+        ? executed.success.entry.provider
+        : (codeModeProviderOf(instance?.driverKind ?? "") ?? "claude");
+
+    let built: BuiltResult;
+    if (executed._tag === "Failure") {
+      built = yield* buildRunCodeResult({
+        threadId: scope.thread.threadId,
+        execId,
+        provider,
+        result: { _tag: "Failed", error: executed.failure },
+        images: yield* media.finish(execId),
+      }).pipe(Effect.provide(resultServices));
+    } else if (executed.success.outcome._tag === "Answered") {
+      // A background launch or a detach: the result arrives later as the wake.
+      const text = yield* encodeEnvelope(executed.success.outcome.envelope).pipe(
+        Effect.orElseSucceed(() => `{"ok":true,"execId":"${execId}"}`),
+      );
+      return new McpSchema.CallToolResult({ isError: false, content: [{ type: "text", text }] });
+    } else {
+      built = executed.success.outcome.reply;
+    }
+    if (built.images.length > 0) {
+      yield* sessions.recordRunCodeImages(
+        scope.thread.threadId,
+        provider === "claude" && meta.toolUseId !== undefined
+          ? { toolUseId: meta.toolUseId }
+          : { execId },
+        built.images,
+      );
+    }
+    return built.callToolResult;
+  });
+
+  return CodeModeService.of({ run });
+});
+
+export const layer = Layer.effect(CodeModeService, make);

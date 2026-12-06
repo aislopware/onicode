@@ -28,6 +28,7 @@ import {
 } from "@onicode/contracts";
 import { SEEDED_DEV_DATABASE_MARKER } from "@onicode/shared/devHome";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { codeModeRoots, codeModeThreadSegment } from "./codeMode/codeModePaths.ts";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -960,6 +961,44 @@ describe("checkpoint ref cleanup", () => {
         expect(yield* fs.exists(deletedLog)).toBe(false);
         expect(yield* fs.exists(activeLog)).toBe(true);
         expect(yield* fs.exists(globalLog)).toBe(true);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("removes code-mode files of deleted and unknown threads and reports them", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, config, addThread } = yield* checkpointCleanupFixture();
+        yield* addThread("deleted", { deleted: true });
+        yield* addThread("active");
+        yield* addThread("archived", { archived: true });
+        const roots = codeModeRoots(config.stateDir);
+        const write = (root: string, threadId: string, body: string) =>
+          Effect.gen(function* () {
+            const dir = `${root}/${codeModeThreadSegment(threadId)}`;
+            yield* fs.makeDirectory(`${dir}/nested`, { recursive: true });
+            yield* fs.writeFileString(`${dir}/nested/out.json`, body);
+            return dir;
+          });
+        const deletedSpills = yield* write(roots.spills, "deleted", "1234");
+        const deletedMedia = yield* write(roots.media, "deleted", "12");
+        const deletedMcpDocs = yield* write(roots.mcpDocs, "deleted", "123");
+        const unknownSpills = yield* write(roots.spills, "never-existed", "123456");
+        const kept = [
+          yield* write(roots.spills, "active", "x"),
+          yield* write(roots.media, "archived", "x"),
+          yield* write(roots.mcpDocs, "active", "x"),
+        ];
+
+        const report = yield* service.runNow;
+
+        for (const dir of [deletedSpills, deletedMedia, deletedMcpDocs, unknownSpills]) {
+          expect(yield* fs.exists(dir)).toBe(false);
+        }
+        for (const dir of kept) expect(yield* fs.exists(dir)).toBe(true);
+        expect(report.codeModeSpills).toEqual({ bytes: 15, threads: 2, files: 4 });
+        expect(report.bytesFreed).toBe(15);
+        expect((yield* service.runNow).codeModeSpills).toBeUndefined();
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );

@@ -433,7 +433,14 @@ it.effect(
     }),
 );
 
-it.effect.each(["reconnect", "enable", "disable", "authenticate", "clear-auth"] as const)(
+it.effect.each([
+  "reconnect",
+  "enable",
+  "disable",
+  "authenticate",
+  "clear-auth",
+  "revoke-thread-allow",
+] as const)(
   "the /mcp %s action needs provider management only when it changes a sign-in",
   (action) =>
     Effect.gen(function* () {

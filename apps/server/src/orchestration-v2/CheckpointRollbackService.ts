@@ -18,6 +18,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as CodeModeStateStore from "../codeMode/CodeModeStateStore.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
@@ -146,6 +148,8 @@ export const layer: Layer.Layer<
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const hubExecControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+    const codeModeState = yield* Effect.serviceOption(CodeModeStateStore.CodeModeStateStore);
 
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
       readonly threadId: ThreadId;
@@ -466,16 +470,22 @@ export const layer: Layer.Layer<
       // Deletion does not wait on the slow provider rewind; a thread deleted meanwhile keeps
       // its files, refs and history as deletion left them.
       if ((yield* projections.getThread(input.threadId)).deletedAt !== null) return;
+      // Once nothing can refuse the rewind, scripts the discarded runs launched stop before any
+      // file is restored; scripts of earlier runs keep running.
+      const rolledBackRunIds = new Set(runsToRollback.map((run) => run.id));
+      if (rolledBackRunIds.size > 0 && Option.isSome(hubExecControl)) {
+        yield* hubExecControl.value.stopRuns(input.threadId, rolledBackRunIds, "rollback");
+      }
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
-      yield* threadCommands.withLock(
+      const committed = yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
           // Deletion commits under this lock, so a thread still alive here stays so until the write.
           const thread = yield* projections.getThread(input.threadId);
-          if (thread.deletedAt !== null) return;
+          if (thread.deletedAt !== null) return false;
           const now = yield* DateTime.now;
           const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
             Effect.map(
@@ -563,8 +573,20 @@ export const layer: Layer.Layer<
             }
           }
           yield* eventSink.write({ events });
+          return true;
         }),
       );
+      // The state the discarded runs saved goes with them, only once they are rolled back.
+      if (committed && rolledBackRunIds.size > 0 && Option.isSome(codeModeState)) {
+        yield* codeModeState.value.rollback(input.threadId, rolledBackRunIds).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("code-mode state rollback failed", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline

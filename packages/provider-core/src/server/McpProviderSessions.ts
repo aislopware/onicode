@@ -1,8 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import type {
+  ExecId,
+  ProviderApprovalPushHooks,
+  ProviderInstanceId,
+  RunCodeImage,
+  ThreadId,
+} from "@onicode/contracts";
 import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,6 +26,12 @@ const MAX_KEPT_TOOL_RESULTS = 64;
 const MAX_KEPT_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
+const MAX_KEPT_RUN_CODE_RESULTS = 64;
+
+/** Claude keys a `run_code` call by its tool use; agy's MCP call has no id, so by exec. */
+export type RunCodeImagesKey = { readonly toolUseId: string } | { readonly execId: ExecId };
+const runCodeKey = (key: RunCodeImagesKey) =>
+  "toolUseId" in key ? `tool:${key.toolUseId}` : `exec:${key.execId}`;
 
 // Antigravity truncates long HTML arguments to a marked tail of at most 8,000 characters.
 const BOUNDED_TEXT_MARKER = "[Earlier output truncated]\n\n";
@@ -46,6 +59,8 @@ export interface OniApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+  /** A script's pushes, by the cwd each pushes from (code mode). */
+  readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>> | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
 }
@@ -54,6 +69,14 @@ export interface OniApprovalRequest {
 export interface KeptApprovalRequest extends OniApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
+}
+
+/** `"rotate"` while a replaced credential still serves a live process, `"expired"` past its deadline. */
+export type CredentialRotationState = "none" | "rotate" | "expired";
+
+interface CredentialRotation {
+  readonly oldId: string;
+  readonly deadline: number;
 }
 
 interface ToolResults {
@@ -133,6 +156,23 @@ export class McpProviderSessions extends Context.Service<
       reported?: Record<string, unknown>,
     ) => Effect.Effect<Record<string, unknown> | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
+    // Every image a `run_code` result attached, inline or not, so the adapter can put them on the
+    // turn item whatever the provider kept of the result.
+    readonly recordRunCodeImages: (
+      threadId: ThreadId,
+      key: RunCodeImagesKey,
+      images: ReadonlyArray<RunCodeImage>,
+    ) => Effect.Effect<void>;
+    readonly takeRunCodeImages: (
+      threadId: ThreadId,
+      key: RunCodeImagesKey,
+    ) => Effect.Effect<ReadonlyArray<RunCodeImage>>;
+    // agy's current session mode as the adapter last learned it; `auto` may degrade to `default`.
+    readonly setLiveSessionMode: (
+      threadId: ThreadId,
+      modeId: string | undefined,
+    ) => Effect.Effect<void>;
+    readonly liveSessionMode: (threadId: ThreadId) => Effect.Effect<string | undefined>;
     // The provider's client hands an adapter a server name and the message. This is how the
     // adapter learns a request is Onicode's own, and what it names, from Onicode: kept from when
     // Onicode asks until it has the answer. Recording returns the request's own id, and only that
@@ -172,6 +212,27 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       id: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
+    // A process that reads its credential once at spawn pins it: a re-issue then leaves the
+    // pinned credential valid, as a pending rotation, until a restarted process lists its tools.
+    readonly pinCredentialToProcess: (
+      threadId: ThreadId,
+      providerSessionId: string,
+    ) => Effect.Effect<void>;
+    readonly pinnedCredential: (threadId: ThreadId) => Effect.Effect<string | undefined>;
+    /**
+     * Records `oldId` as the pending rotation's until `deadline` (epoch milliseconds) and answers
+     * whether it did. One already pending for `oldId` keeps its deadline; one for an id whose
+     * process a restart replaced gives way.
+     */
+    readonly deferRevocation: (
+      threadId: ThreadId,
+      oldId: string,
+      deadline: number,
+    ) => Effect.Effect<boolean>;
+    readonly pendingRevocation: (threadId: ThreadId) => Effect.Effect<string | undefined>;
+    readonly rotationState: (threadId: ThreadId) => Effect.Effect<CredentialRotationState>;
+    /** Ends the rotation and returns the id to revoke, unless the pinned process still holds it. */
+    readonly rotationListed: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   }
 >()("@onicode/provider-core/server/McpProviderSessions") {}
 
@@ -290,6 +351,12 @@ const make = Effect.gen(function* () {
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const runCodeImages = yield* Ref.make<
+    ReadonlyMap<ThreadId, ReadonlyMap<string, ReadonlyArray<RunCodeImage>>>
+  >(new Map());
+  const liveSessionModes = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
+  const pinnedCredentials = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
+  const rotations = yield* Ref.make<ReadonlyMap<ThreadId, CredentialRotation>>(new Map());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
@@ -345,6 +412,10 @@ const make = Effect.gen(function* () {
           }),
         ),
         Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(runCodeImages, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(liveSessionModes, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(pinnedCredentials, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(rotations, (kept) => withoutThread(kept, threadId))),
       );
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
@@ -455,7 +526,43 @@ const make = Effect.gen(function* () {
     clearToolResults: Effect.fn("McpProviderSessions.clearToolResults")(function (threadId) {
       return Ref.update(sessions, (current) =>
         updateToolResults(current, threadId, ({ epoch }) => ({ epoch: epoch + 1, kept: [] })),
-      );
+      ).pipe(Effect.andThen(Ref.update(runCodeImages, (kept) => withoutThread(kept, threadId))));
+    }),
+    recordRunCodeImages: Effect.fn("McpProviderSessions.recordRunCodeImages")(
+      function (threadId, key, images) {
+        return Ref.update(runCodeImages, (current) => {
+          const kept = new Map(current.get(threadId));
+          kept.delete(runCodeKey(key));
+          kept.set(runCodeKey(key), images);
+          while (kept.size > MAX_KEPT_RUN_CODE_RESULTS) kept.delete(kept.keys().next().value!);
+          return new Map(current).set(threadId, kept);
+        });
+      },
+    ),
+    takeRunCodeImages: Effect.fn("McpProviderSessions.takeRunCodeImages")(function (threadId, key) {
+      return Ref.modify(runCodeImages, (current) => {
+        const kept = current.get(threadId);
+        const images = kept?.get(runCodeKey(key));
+        if (kept === undefined || images === undefined) return [[], current];
+        const rest = new Map(kept);
+        rest.delete(runCodeKey(key));
+        return [
+          images,
+          rest.size === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
+        ];
+      });
+    }),
+    setLiveSessionMode: Effect.fn("McpProviderSessions.setLiveSessionMode")(
+      function (threadId, modeId) {
+        return Ref.update(liveSessionModes, (current) =>
+          modeId === undefined
+            ? withoutThread(current, threadId)
+            : new Map(current).set(threadId, modeId),
+        );
+      },
+    ),
+    liveSessionMode: Effect.fn("McpProviderSessions.liveSessionMode")(function (threadId) {
+      return Ref.get(liveSessionModes).pipe(Effect.map((current) => current.get(threadId)));
     }),
     recordApprovalRequest: Effect.fn("McpProviderSessions.recordApprovalRequest")(
       function (threadId, request) {
@@ -529,6 +636,41 @@ const make = Effect.gen(function* () {
       },
     ),
     takeApprovalRequest: Effect.fn("McpProviderSessions.takeApprovalRequest")(takeApprovalRequest),
+    pinCredentialToProcess: Effect.fn("McpProviderSessions.pinCredentialToProcess")(
+      function (threadId, providerSessionId) {
+        return Ref.update(pinnedCredentials, (kept) =>
+          new Map(kept).set(threadId, providerSessionId),
+        );
+      },
+    ),
+    pinnedCredential: Effect.fn("McpProviderSessions.pinnedCredential")(function (threadId) {
+      return Ref.get(pinnedCredentials).pipe(Effect.map((kept) => kept.get(threadId)));
+    }),
+    deferRevocation: Effect.fn("McpProviderSessions.deferRevocation")(
+      function (threadId, oldId, deadline) {
+        return Ref.modify(rotations, (kept) =>
+          kept.get(threadId)?.oldId === oldId
+            ? [false, kept]
+            : [true, new Map(kept).set(threadId, { oldId, deadline })],
+        );
+      },
+    ),
+    pendingRevocation: Effect.fn("McpProviderSessions.pendingRevocation")(function (threadId) {
+      return Ref.get(rotations).pipe(Effect.map((kept) => kept.get(threadId)?.oldId));
+    }),
+    rotationState: Effect.fn("McpProviderSessions.rotationState")(function* (threadId) {
+      const rotation = (yield* Ref.get(rotations)).get(threadId);
+      if (rotation === undefined) return "none";
+      return (yield* Clock.currentTimeMillis) >= rotation.deadline ? "expired" : "rotate";
+    }),
+    rotationListed: Effect.fn("McpProviderSessions.rotationListed")(function* (threadId) {
+      const pinned = (yield* Ref.get(pinnedCredentials)).get(threadId);
+      return yield* Ref.modify(rotations, (kept) => {
+        const rotation = kept.get(threadId);
+        if (rotation === undefined || rotation.oldId === pinned) return [undefined, kept];
+        return [rotation.oldId, withoutThread(kept, threadId)];
+      });
+    }),
   });
 });
 

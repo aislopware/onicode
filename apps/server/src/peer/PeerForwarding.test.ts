@@ -878,6 +878,12 @@ it.effect.each([
     retry: PeerForwarding.interruptOrRetryWithoutCancelQueued,
     without: { threadId: "thread:box", stop: true },
   },
+  {
+    tool: "oni_thread_read",
+    argument: "acknowledge",
+    retry: PeerForwarding.readOrRetryWithoutAcknowledge,
+    without: { threadId: "thread:box", limit: 20 },
+  },
 ])("$tool goes without $argument when the peer refuses it", ({ tool, argument, retry, without }) =>
   Effect.gen(function* () {
     const sent: Array<unknown> = [];
@@ -896,6 +902,28 @@ it.effect.each([
 
     expect(yield* retry(olderPeer, params)).toBe("sent");
     expect(sent).toEqual([params, without]);
+  }),
+);
+
+it.effect("fails a read that must not acknowledge on a peer without acknowledge", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
+      sent.push(args);
+      return Effect.fail(
+        refusedRead(
+          `Invalid parameters for tool 'oni_thread_read': Unknown arguments "beforePosition", "acknowledge". Accepted arguments: threadId, limit.`,
+        ),
+      );
+    };
+    const params = { threadId: "thread:box", limit: 20, acknowledge: false };
+
+    const failure = yield* PeerForwarding.readOrRetryWithoutAcknowledge(olderPeer, params).pipe(
+      Effect.flip,
+    );
+
+    expect(failure.code).toBe("peer_too_old");
+    expect(sent).toEqual([params]);
   }),
 );
 

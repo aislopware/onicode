@@ -1,4 +1,5 @@
 import { ClaudeSettings } from "@onicode/contracts";
+import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import {
   forkSession,
   query,
@@ -1072,6 +1073,7 @@ function layerClaudeProviderAdapterRegistryReplay(
         NodeServices.layer,
         NodeCrypto.layer,
         layerServerConfig,
+        CodeModeTestkit.driverServicesLayer,
       ),
     ),
   );

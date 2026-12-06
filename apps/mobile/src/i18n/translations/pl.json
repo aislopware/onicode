@@ -1509,6 +1509,30 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uruchomiono ", ["count"], " skrypt"],
+        "few": ["Uruchomiono ", ["count"], " skrypty"],
+        "many": ["Uruchomiono ", ["count"], " skryptów"],
+        "other": ["Uruchomiono ", ["count"], " skryptu"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano uruchomić ", ["count"], " skrypt"],
+        "few": ["Próbowano uruchomić ", ["count"], " skrypty"],
+        "many": ["Próbowano uruchomić ", ["count"], " skryptów"],
+        "other": ["Próbowano uruchomić ", ["count"], " skryptu"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -4273,6 +4297,23 @@
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
+  "8674a5a661f14263": "Checkout",
+  "9266950e4a6cc54c": "Zatwierdzenie skryptu",
+  "fa01365a5054cb28": "Uruchomić ten skrypt?",
+  "42d7e49094677979": "Pozostałe wywołania nie są wyświetlane.",
+  "ebb7620d5be1052e": ["Zezwól na ", ["servers"], " w tym wątku"],
+  "6002aad08203a189": "Odczytuje",
+  "9abcf28cde896569": "Zmienia",
+  "348932aa7cbb0216": "Planuje",
+  "1629e29d244649dd": "Zapisane wartości",
+  "d02b63ef65ca79ac": ["z ", ["exec"]],
+  "9839af7c98778f74": ["z #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Zapisane funkcje",
+  "198717d445e6cbf1": "Pakiety npm",
+  "c809d64f6ec58833": "Niezaufana treść",
+  "3a7db4b8920a8a11": ["Czyta ", ["sources"], ", a potem publikuje przez ", ["sinks"], "."],
+  "7def8392bc9d90a3": "W tle",
+  "0976c71cb6c8778d": "Działa do 6 godzin po tej turze.",
   "983f531acc51c3c2": "Dlaczego pojawiło się to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby zatrzymać te monity.",
   "bf542c83b78ca890": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, np. usunięcie, którego ścieżki nie może zweryfikować. Onicode nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli tego oczekujesz.",
@@ -6262,6 +6303,20 @@
         "inProgress": "Wysyłanie wiadomości",
         "other": "Wysyłanie wiadomości",
         "stopped": "Zatrzymano wysyłanie wiadomości"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uruchomiono skrypt",
+        "declined": "Odrzucono uruchomienie skryptu",
+        "failed": "Nie udało się uruchomić skryptu",
+        "inProgress": "Uruchamianie skryptu",
+        "other": "Uruchamianie skryptu",
+        "stopped": "Zatrzymano uruchamianie skryptu"
       }
     ]
   ],
@@ -8986,6 +9041,8 @@
   "d06b4f34bb41ab30": "Skopiuj link PR lub wątek",
   "37217296b2d03faf": "Przenieś do projektu…",
   "338147cdb95ab166": "Kontynuuj na innym komputerze",
+  "9491b58daea8d982": "Stan skryptów",
+  "369efa3060356fc6": "Wyczyść stan skryptów…",
   "4e5476e3ca5fb3ab": ["Nowy wątek · ", ["environment"]],
   "f101ed3586e8039c": "Zamknij paletę poleceń",
   "fc080539514cc277": "Szukaj poleceń, projektów i wątków",
@@ -11560,6 +11617,8 @@
   "c7bf5f50c9f01bd4": "Pozwól agentom na maszynie pracować na Twoich innych maszynach, a ich agentom na niej. Włącz to dla każdej maszyny. Gdy wyłączone, nic nowego nie startuje przez łącze; działające zadania się kończą.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "830cf538cac08412": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym Onicode zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
+  "d8511017f9d132dc": "Tryb kodu",
+  "0fda20e90895c7e2": "Pozwala agentom Claude i Antigravity łączyć wywołania narzędzi Onicode w jeden skrypt. Każde wywołanie wymaga tego samego zatwierdzenia, co samodzielnie; hooki PreToolUse widzą tylko cały skrypt. Włącz na każdej maszynie. Działa w nowych sesjach.",
   "053874d81eaeaa89": "Limity użycia",
   "0b9bf3c26e587da8": "Wznawiaj po limitach użycia",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki, gdy ich limity użycia się resetują. Możesz anulować automatyczne wznawianie w każdym wątku.",
@@ -11902,6 +11961,8 @@
   "a9030c9eba6d00fd": "połącz maszynę",
   "ff10e831e3611536": "szybki checkout worktree",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
+  "41ce4f4620c63c06": "tryb kodu",
+  "70deff46e26b263a": "skrypt",
   "d4f8c09b90b099fd": "aktualizacje",
   "d35062d3bf8aee3b": "aktualizacje dostawców",
   "231fe0fdc5cf87a1": "ponowne uruchomienie",
@@ -12021,6 +12082,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Zatrzymaj",
+  "e8d429770e168b94": "Zatrzymaj skrypt w tle",
   "43c5fbd02c6f330a": "Pokaż mniej",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "9291d0f6e8eeb956": "Biblioteka zdjęć",
@@ -12460,9 +12523,11 @@
     ],
     " Tekst kończy się na:"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · pyta"],
   "3554fbab5a8480ce": "Wymagane zatwierdzenie",
   "a5060e6a344b5097": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
+  "d01a61c25f20ed3f": "Pokaż cały skrypt",
   "87b0fa38f9b4a6f9": "Zatrzymaj",
   "6f4adb92c63e4dd7": [
     [
@@ -12556,9 +12621,13 @@
   "7acbbca42cc7672d": "Po zatwierdzeniu dostępu przeglądarka otworzy stronę, która się nie wczytuje. Skopiuj adres tej strony i wklej go tutaj.",
   "eb84517c95dccad2": "Prześlij",
   "6d395572447e63c8": ["Nie udało się dokończyć logowania do ", ["server"]],
+  "548b1bc3d309ba01": "Używany przez tryb kodu",
   "3e93242e22a2d838": ["Włącz ", ["server"]],
   "f65632b9b8b6d3ac": ["Wyłącz ", ["server"]],
   "79041c11efe7d5b1": ["Nie uruchomiono: ustaw ", ["variables"], " tam, gdzie działa Onicode."],
+  "60212d4d567e4978": "Dozwolony w tym wątku",
+  "c3634a39f8c033a6": "Cofnij",
+  "0149e7cd56e46893": ["Odwołaj ", ["server"], " w tym wątku"],
   "02af0d53a39cabae": "Wklej adres logowania",
   "6af68a174ef7fe5e": [
     [
@@ -12676,6 +12745,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Zadanie w tle",
   "a3a757da09429992": "Praca w tle",
+  "5fd3e9d8430ef53c": "W kolejce",
   "f23bdd9e60895d3b": ["Otwórz subagenta ", ["label"]],
   "c3ae82e703d6e80b": "Nic nie działa w tle.",
   "ea582287833b8fde": "Kolejka",
@@ -13032,6 +13102,13 @@
   "6dc6e15aee107fc5": ["Z ", ["origin"]],
   "41205c2f80ac7c09": "Nie udało się wznowić wątku",
   "d775066d1e25943a": "Nie udało się przywrócić szkicu",
+  "dc7d83f76bc1da2c": ["Zezwala na ", ["servers"]],
+  "5c50e406679be776": ["Stan skryptów: ", ["summary"]],
+  "d553ec2f1eab7fcc": ["Stan skryptów · ", ["size"]],
+  "5d951bbad16901a1": "Przypięta",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "ac895052cc83f7e5": "Skrypty w tym wątku niczego nie zapisały.",
+  "d28e35bba0d23a5f": "deklaracja",
   "aaefb2f83f151149": "Domyślny",
   "0487e070e5500e83": "Starsza",
   "d034ec1ac1e1d7ae": "Ukryty",
@@ -13165,6 +13242,10 @@
   "10521545b6e92148": "Wybrany projekt jest niedostępny. Połącz się ponownie i spróbuj ponownie.",
   "d34728de093178e2": "Serwer nie zgłosił, czy ten projekt znajduje się w katalogu głównym repozytorium, więc tego worktree nie można bezpiecznie użyć ponownie. Zaktualizuj serwer lub wybierz inną gałąź.",
   "19884bc2089327b0": "Ten projekt jest podkatalogiem repozytorium. Wybierz inną gałąź albo dodaj katalog główny repozytorium jako projekt, aby użyć tego worktree ponownie.",
+  "056c43c2cb2c46c6": "Wyczyścić stan skryptów tego wątku?",
+  "78ad7b9b879112c6": "Kolejne skrypty w tym wątku zaczną bez wartości, funkcji i pakietów zapisanych przez wcześniejsze.",
+  "6dc0b766fcf1afbd": "Wyczyść",
+  "af45ec83ba959d2e": "Nie udało się wyczyścić stanu skryptów",
   "f79e35cb72c72980": "Kolejka",
   "106be1e8dc6f2be8": "Steruj",
   "c09ec4b564598a2f": "Uruchom ponownie",
@@ -13400,6 +13481,20 @@
   "ab6c733017464571": "Otwiera logowanie. Przytrzymaj, aby skopiować.",
   "27846e85774afe71": "Dotknij dwukrotnie, aby ukryć pełne szczegóły. Przytrzymaj, aby skopiować.",
   "cb17ac36a6e97019": "Dotknij dwukrotnie, aby pokazać pełne szczegóły. Przytrzymaj, aby skopiować.",
+  "cd0af7f2bb84fae5": "W kolejce",
+  "642b740546ce4fc4": "Działa",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Działa · ", ["count"], " wywołania"],
+        "many": ["Działa · ", ["count"], " wywołań"],
+        "one": ["Działa · ", ["count"], " wywołanie"],
+        "other": ["Działa · ", ["count"], " wywołania"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",
@@ -14219,6 +14314,19 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Co agent ma robić za każdym razem?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "Co skrypty zapisały na kolejne uruchomienia. Stan zarchiwizowanego wątku jest usuwany po 7 dniach.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " w ", ["count"], " wątku"],
+        "few": [["size"], " w ", ["count"], " wątkach"],
+        "many": [["size"], " w ", ["count"], " wątkach"],
+        "other": [["size"], " w ", ["count"], " wątku"]
+      }
+    ]
+  ],
   "640ef61ba6165793": ["Zmień kolejność ", ["item"]],
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
   "2cc08647bf57a097": [

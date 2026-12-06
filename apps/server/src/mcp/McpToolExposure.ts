@@ -2,6 +2,8 @@ import type { McpToolExposureMode } from "@onicode/provider-core/server/mcpSessi
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
+
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
@@ -24,9 +26,26 @@ const DRIVEN_PAGE_TOOLS: ReadonlySet<string> = new Set([
   "preview_wait_for",
 ]);
 
-/** Two ways to read and act on one page make an agent mix their element refs. */
-export const isWithheld = (capabilities: ReadonlySet<string>, tool: string) =>
+/** Two ways to read and act on one page make an agent mix their element refs. Varies by thread. */
+const isWithheldForThread = (capabilities: ReadonlySet<string>, tool: string) =>
   capabilities.has("preview-driver") && DRIVEN_PAGE_TOOLS.has(tool);
+
+const CODE_MODE_DIRECT_ONLY_TOOLS: ReadonlySet<string> = new Set(
+  CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly).map((op) => op.tool),
+);
+
+/**
+ * Direct tools a code-mode thread reaches through `run_code` instead. Static per provider session
+ * (the capability is fixed for one), so it holds on a stable list too.
+ */
+export const isWithheldForCodeMode = (capabilities: ReadonlySet<string>, tool: string) =>
+  capabilities.has("code-mode") &&
+  CODE_MODE_COVERED_TOOLS.has(tool) &&
+  !CODE_MODE_DIRECT_ONLY_TOOLS.has(tool);
+
+/** Direct tools only: a code-mode op is never withheld for being covered by code mode. */
+export const isWithheld = (capabilities: ReadonlySet<string>, tool: string) =>
+  isWithheldForThread(capabilities, tool) || isWithheldForCodeMode(capabilities, tool);
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
@@ -171,4 +190,17 @@ export const make = (
         ? PROXY_DIRECT_TOOLS.has(tool)
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
   });
+};
+
+/** Whether the thread's exposure hides a code-mode op, checked once per call. */
+export const isOpWithheld = (
+  capabilities: ReadonlySet<string>,
+  op: { readonly op: string; readonly server: string; readonly tool: string },
+) => {
+  if (op.server === "browser") return !capabilities.has("browser-use");
+  // Granted only where the OS's desktop role table is final (ProviderSessionManager).
+  if (op.server === "computer") return !capabilities.has("computer");
+  if (op.op.startsWith("device.")) return !capabilities.has("device");
+  // Not `isWithheld`: an op stays callable when code mode withholds the direct tool it replaces.
+  return op.server === "onicode" && isWithheldForThread(capabilities, op.tool);
 };

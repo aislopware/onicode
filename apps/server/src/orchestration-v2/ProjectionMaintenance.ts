@@ -90,6 +90,14 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
   "mcp_app_model_context",
+  // Script state; thread delete also unlinks its blobs first, and the orphan sweep catches the rest.
+  "code_mode_values",
+  "code_mode_decls",
+  "code_mode_calls",
+  "code_mode_packages",
+  "code_mode_forks",
+  "code_mode_commit_seqs",
+  "code_mode_server_allows",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;

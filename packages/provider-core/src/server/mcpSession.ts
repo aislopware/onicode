@@ -1,4 +1,5 @@
 import type {
+  AgentBrowserUseTarget,
   EnvironmentId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -13,6 +14,13 @@ import type * as Effect from "effect/Effect";
  * freeze their toolbox per turn).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "oni-tool-exposure";
+
+/** Sent by agy's plugin bridge, whose process spawned as one generation lists the stable tool list. */
+export const MCP_BRIDGE_HEADER = "oni-mcp-bridge";
+export const MCP_BRIDGE_GENERATION_HEADER = "oni-mcp-bridge-generation";
+export const AGY_PLUGIN_BRIDGE = "agy-plugin";
+/** agy names a plugin's server `<plugin>_<server>`; Onicode's plugin and server are both `onicode`. */
+export const ONICODE_PLUGIN_SERVER_NAME = "onicode_onicode";
 
 /** A stdio MCP server the provider launches itself, beside Onicode's HTTP one. */
 export interface McpStdioServer {
@@ -79,6 +87,10 @@ export interface McpProviderSessionConfig {
   readonly computerMcpServer?: McpStdioServer;
   /** obu's MCP server, present when this session browses with obu. */
   readonly browserMcpServer?: McpStdioServer;
+  /** Onicode's stdio servers left out because `run_code` drives them; user servers by these names stay masked. */
+  readonly suppressedStdioServerNames?: ReadonlyArray<string>;
+  /** The browser `browser.*` drives in code mode. Server-internal: providers ignore it. */
+  readonly browserUse?: { readonly target: AgentBrowserUseTarget; readonly port: number | null };
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
@@ -109,6 +121,19 @@ export const stdioMcpServers = (
 export const ownMcpServerNames = (
   config: Pick<McpProviderSessionConfig, "computerMcpServer" | "browserMcpServer"> | undefined,
 ): ReadonlyArray<string> => stdioMcpServers(config).map(([name]) => name);
+
+/** {@link ownMcpServerNames} plus the suppressed ones: the names a user's server may not take. */
+export const ownedStdioServerNames = (
+  config:
+    | Pick<
+        McpProviderSessionConfig,
+        "computerMcpServer" | "browserMcpServer" | "suppressedStdioServerNames"
+      >
+    | undefined,
+): ReadonlyArray<string> => [
+  ...ownMcpServerNames(config),
+  ...(config?.suppressedStdioServerNames ?? []),
+];
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

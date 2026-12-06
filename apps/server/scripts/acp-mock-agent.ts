@@ -65,6 +65,11 @@ const completeFirstPromptOnCancel = process.env.ONICODE_ACP_COMPLETE_FIRST_PROMP
 const floodStderr = process.env.ONICODE_ACP_FLOOD_STDERR === "1";
 const hangPromptForever = process.env.ONICODE_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.ONICODE_ACP_AGENT_VERSION ?? "0.0.0";
+// Like the agy CLI, which Onicode asks for its version before choosing how to serve its tools.
+if (process.argv.includes("--version")) {
+  process.stdout.write(`${agentVersion}\n`);
+  process.exit(0);
+}
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.ONICODE_ACP_IDLE_ERROR;
 const emitTrackedToolCallKindThenHang =
@@ -404,10 +409,13 @@ const antigravityModels = [
   { modelId: "gemini-test-high", name: "Gemini Test High" },
 ] satisfies ReadonlyArray<AcpCompat.ModelInfo>;
 
+// agy 1.5.25 offers default, accept-edits, plan and, on some tiers, auto. yolo stays for adapter
+// tests, which send the flavor's mode without the driver's mapping of yolo to default.
 const availableModes: ReadonlyArray<AcpCompat.SessionMode> = antigravityProfile
   ? [
       { id: "default", name: "Default" },
-      { id: "auto_edit", name: "Auto edit" },
+      { id: "accept-edits", name: "Accept edits" },
+      { id: "plan", name: "Plan" },
       { id: "yolo", name: "YOLO" },
     ]
   : copilotModesProfile

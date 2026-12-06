@@ -22,6 +22,10 @@ describe("resolveOniMcpToolPresentation", () => {
         "oni_code/",
         "onicode:",
         "mcp_onicode_",
+        // agy names the server from Onicode's profile plugin `onicode_onicode`.
+        "mcp__onicode_onicode__",
+        "mcp_onicode_onicode_",
+        "onicode_onicode.",
         "Onicode ",
         "onicode · ",
       ]) {
@@ -67,6 +71,12 @@ describe("resolveOniMcpSummaryAction", () => {
     expect(resolveOniMcpSummaryAction("oni_thread_configure", {})).toBe("thread-configuration");
     expect(
       resolveOniMcpSummaryAction("oni_thread_configure", { toolOverrides: { skills: {} } }),
+    ).toBe("thread-update");
+    expect(resolveOniMcpSummaryAction("oni_thread_configure", { clearScriptState: true })).toBe(
+      "thread-update",
+    );
+    expect(
+      resolveOniMcpSummaryAction("oni_thread_configure", { revokeServerAllows: ["github"] }),
     ).toBe("thread-update");
     expect(resolveOniMcpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",

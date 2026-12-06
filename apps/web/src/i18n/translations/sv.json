@@ -1247,6 +1247,26 @@
       }
     ]
   ],
+  "ce93da242bcd479d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde ", ["count"], " skript"],
+        "other": ["Körde ", ["count"], " skript"]
+      }
+    ]
+  ],
+  "4b34e553dd470ffd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte köra ", ["count"], " skript"],
+        "other": ["Försökte köra ", ["count"], " skript"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -3540,6 +3560,23 @@
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
+  "8674a5a661f14263": "Utcheckning",
+  "9266950e4a6cc54c": "Godkännande av skript",
+  "fa01365a5054cb28": "Köra det här skriptet?",
+  "42d7e49094677979": "Fler anrop visas inte.",
+  "ebb7620d5be1052e": ["Tillåt ", ["servers"], " i den här tråden"],
+  "6002aad08203a189": "Läser",
+  "9abcf28cde896569": "Ändrar",
+  "348932aa7cbb0216": "Planerar",
+  "1629e29d244649dd": "Sparade värden",
+  "d02b63ef65ca79ac": ["från ", ["exec"]],
+  "9839af7c98778f74": ["från #", ["ordinal"]],
+  "657f2f28c5b9b9ae": "Sparade funktioner",
+  "198717d445e6cbf1": "npm-paket",
+  "c809d64f6ec58833": "Opålitligt innehåll",
+  "3a7db4b8920a8a11": ["Läser ", ["sources"], " och publicerar sedan med ", ["sinks"], "."],
+  "7def8392bc9d90a3": "I bakgrunden",
+  "0976c71cb6c8778d": "Fortsätter i upp till 6 timmar efter den här turen.",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
   "bf542c83b78ca890": "Full åtkomst hoppar över godkännanden, men agenten stannar ändå för några egna säkerhetskontroller som ingen inställning kan hoppa över, till exempel en radering vars sökväg den inte kan verifiera. Onicode kan inte stänga av dem, så kontrollera begäran och godkänn den om den är vad du väntar dig.",
@@ -5519,6 +5556,20 @@
         "inProgress": "Skickar ett meddelande",
         "other": "Skickar ett meddelande",
         "stopped": "Slutade skicka ett meddelande"
+      }
+    ]
+  ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Körde ett skript",
+        "declined": "Avböjde att köra ett skript",
+        "failed": "Kunde inte köra ett skript",
+        "inProgress": "Kör ett skript",
+        "other": "Kör ett skript",
+        "stopped": "Slutade köra ett skript"
       }
     ]
   ],
@@ -8499,6 +8550,7 @@
   "c3f232dde5df8094": "Visa alla projekt",
   "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
   "be9c6f9e4e9bd781": "Gör om till projekt",
+  "369efa3060356fc6": "Rensa skriptens tillstånd…",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
@@ -9140,6 +9192,7 @@
   "b6ef047cb7b6c0dd": "övervakare",
   "c3395b0598ed5d35": "bakgrundsuppgift",
   "87d9fff2bd603dde": "Kommando",
+  "4dc43b20d105a2d7": "I kö",
   "014fa4b777e09303": "Väntar",
   "d3287679a6193a80": "Körs",
   "2188eee8f81b0f51": "Öppna subagent",
@@ -9269,6 +9322,10 @@
     }
   ],
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
+  "e8d429770e168b94": "Stoppa bakgrundsskriptet",
+  "0be6b2546df12f66": "Stoppa",
+  "9f7112bc45024f69": "Frågar",
+  "d01a61c25f20ed3f": "Visa hela skriptet",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",
     {
@@ -9996,9 +10053,11 @@
   "9f51faa3dba214e3": "Visa agenter",
   "3f307590332875aa": ["Kunde inte uppdatera ", ["server"]],
   "6d395572447e63c8": ["Kunde inte slutföra inloggningen på ", ["server"]],
+  "548b1bc3d309ba01": "Används via kodläget",
   "3e93242e22a2d838": ["Aktivera ", ["server"]],
   "f65632b9b8b6d3ac": ["Inaktivera ", ["server"]],
   "79041c11efe7d5b1": ["Inte startad: ange ", ["variables"], " där Onicode körs."],
+  "0149e7cd56e46893": ["Återkalla ", ["server"], " i den här tråden"],
   "25c81742ca5d0b57": ["Inloggningsadress för ", ["server"]],
   "731705cab354061f": "Läses in vid användning",
   "82db242f36c41f16": "Kontextfönster",
@@ -10007,6 +10066,8 @@
   "1f5fd4f9dcf5161f": "Servrar som trådens agent har läst in. Att stänga av en och logga ut sparas i Claude Codes inställningar, så det gäller även utanför Onicode.",
   "157e8180182ccbf1": "Inga MCP-servrar har konfigurerats.",
   "78a1a02732fc74e8": "Logga ut",
+  "475b0e26e6a166e0": "Tillåten i den här tråden",
+  "224e9839195b63b2": "Återkalla",
   "9a423665060e4bf5": "Slutför inloggningen i webbläsaren. Om den slutar på en sida som inte läses in klistrar du in sidans adress här.",
   "72e7894896456738": "Skicka",
   "3c51037d13118ac9": [
@@ -10602,6 +10663,12 @@
   "81b1680c7d256484": ["Lägger till en worktree av ", ["name"], "…"],
   "e89974d6fdbe5552": "Ta bort från den här tråden",
   "562eeedc0de805fe": "Inga andra repon",
+  "d553ec2f1eab7fcc": ["Skriptens tillstånd · ", ["size"]],
+  "21a1c280094144b5": "Rensa skriptens tillstånd",
+  "5d951bbad16901a1": "Fäst",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Rensa skriptens tillstånd",
+  "d28e35bba0d23a5f": "deklaration",
   "261dc1d79b08bab9": ["Kunde inte vidarebefordra port ", ["port"]],
   "b59db11faa0ed7ac": "Det gick inte att öppna förhandsvisningen",
   "db2ab9179ba7afa9": "Kunde inte stoppa servern",
@@ -10706,6 +10773,18 @@
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
   "f6d3932712b66fe8": [["label"], ", verktygsanropet misslyckades"],
   "e294915783acc627": "Verktygsanropet misslyckades",
+  "cd0af7f2bb84fae5": "I kö",
+  "642b740546ce4fc4": "Körs",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körs · ", ["count"], " anrop"],
+        "other": ["Körs · ", ["count"], " anrop"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Öppna ", ["title"]],
   "bbe34284050132a0": "Öppna skapad tråd",
   "8fb2556815ae2a75": "Öppna subagenttråd",
@@ -11018,6 +11097,10 @@
   "908cb49cd4195300": "Det kan ha tagits bort. Den markerade texten finns fortfarande sparad i ditt citat.",
   "93df0db4a795b0c2": "Citatet hänvisar inte till ett assistentsvar",
   "8b12cec191057d09": "Den markerade texten finns fortfarande sparad i ditt citat.",
+  "056c43c2cb2c46c6": "Rensa skriptens tillstånd i den här tråden?",
+  "78ad7b9b879112c6": "Senare skript i den här tråden startar utan de värden, funktioner och paket som tidigare skript sparade.",
+  "80d607b7d1551dbf": "Skriptens tillstånd rensat",
+  "af45ec83ba959d2e": "Det gick inte att rensa skriptens tillstånd",
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "6aa6204471bcf63b": "Kontexten komprimeras automatiskt vid behov.",
   "599230b637e5b1a8": "Väntar på servern innan filbilagor kan skickas",
@@ -11072,6 +11155,7 @@
   "4a5b2fa42b4f00e5": "Gren och pull request",
   "aa3c0b142e86e0b7": "Ändringar",
   "89b47ad6c14843e3": "Servrar",
+  "9491b58daea8d982": "Skriptens tillstånd",
   "bc3eb65b3b8e1dd9": "Härkomst",
   "ae019410a77801db": "Agentuppgifter",
   "8adb8d5bf0dd8021": "Datorns belastning",
@@ -11686,7 +11770,6 @@
   "b25636e34aa41729": "Ange",
   "f21eb735087bb231": "Rensa",
   "d1d5cdab2a13c3de": "Bevilja",
-  "224e9839195b63b2": "Återkalla",
   "8bea51fa3b1f895e": "Återställ",
   "9ee41ab9bd4f0d86": "Händelselogg",
   "ea2c2eef08b6ce84": "Inga händelser än.",
@@ -16826,6 +16909,8 @@
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
+  "3a904b2cc3249b88": "Låter Claude- och Antigravity-agenter samla Onicodes verktygsanrop i ett skript. Varje anrop behåller det godkännande det skulle behöva på egen hand; PreToolUse-hookar ser bara hela skriptet. Gäller nya sessioner.",
+  "d8511017f9d132dc": "Kodläge",
   "bff0033ea41eb38e": [
     "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
     " ",
@@ -17069,7 +17154,6 @@
   "4da9ab93c5161448": "Pausa inspelningen",
   "69ec1271f1d3fabd": "Spela upp inspelningen",
   "ff2669e4562b9ec4": "Uppspelningsposition för inspelningen",
-  "0be6b2546df12f66": "Stoppa",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",
   "2dcba0f5e6947c5a": [
@@ -18668,7 +18752,20 @@
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " av ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " på"
+  ],
   "f9f538bd9cc68303": "Välj vad sidofältets trådkort visar och var.",
   "333f3ccf5decfe2b": "Återställ sidofältets trådrader till standard",
   "5493cf82a84deb83": [["item"], " borttagen."],
@@ -19331,6 +19428,26 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Roterade loggar",
   "d2ec244eb75fd586": "Webbläsarartefakter",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["environment"],
+          ": det skript har sparat i ",
+          ["count"],
+          " tråd. En arkiverad tråds tillstånd tas bort efter 7 dagar."
+        ],
+        "other": [
+          ["environment"],
+          ": det skript har sparat i ",
+          ["count"],
+          " trådar. En arkiverad tråds tillstånd tas bort efter 7 dagar."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19854,18 +19971,6 @@
   "fa7d4ad3c25e571f": "Välj vad kortet med tråddetaljer visar. På kortet högerklickar du för den här listan eller drar ett objekt för att flytta det.",
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
   "6376ba05eace0f70": ["Tråddetaljer: ", ["enabled"], " av ", ["total"], " på"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " av ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " på"
-  ],
   "101fae6e491fcc9e": "Läggs till i prompten för nya och omgenererade trådtitlar.",
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
@@ -19889,16 +19994,19 @@
   "cdbde8a55afbeccc": "Lägg till en här, eller från servrarna dina agenter använder nedan.",
   "ce3e67b64d87bb9c": "Loggar ut …",
   "9ec433045537acfc": "Check again",
+  "b8257bc9f5c14ec7": "Används via kodläget: skript anropar den genom Onicode.",
   "37059d149bb3450b": "Agenterna slutar få den från Onicode, och Onicode loggar ut från den.",
   "8c5c52778b03ca0e": "Agenterna slutar få den från Onicode.",
   "93f4645eb48bd182": "Avstängd i inställningarna. Onicode har kvar inloggningen.",
   "3c68f10b11e4853c": "Avstängd i inställningarna.",
   "17362e8085667426": "Körs på den här datorn; agenter startar den själva.",
   "259290ed61a804d3": "Okrypterad HTTP till en annan dator; Onicode skickar ingen inloggning dit.",
-  "473f599abfbde3ca": "Inloggad. Slå på Labs → MCP-gateway så att agenter kan använda den.",
-  "541922f7002fad01": "Slå på Labs → MCP-gateway för att logga in här.",
+  "53a663e74e5b06db": "Inloggad. Slå på Labs → MCP-gateway eller Kodläge så att agenter kan använda den.",
+  "991d8599f518ded8": "Slå på Labs → MCP-gateway eller Kodläge för att logga in här.",
   "5a2660440cf95f2f": "Inloggad. Alla agenter når den via Onicode.",
+  "5a9d1b9636951ad3": "Inloggad.",
   "b693502ec1a40dde": "Loggar in med OAuth. Logga in en gång så kan alla agenter använda den.",
+  "9501bbc3e1ac5d8a": "Loggar in med OAuth.",
   "42c76af5160f47ba": "Kunde inte nå den för att kontrollera inloggning.",
   "eda816c2b93ad4bc": "Använder rubrikerna som anges här. Alla agenter får den.",
   "881e38e7ede78c94": "Behöver ingen inloggning. Alla agenter får den.",
@@ -20328,6 +20436,7 @@
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
+  "b2800db0433ffcc8": "beta kodläge run_code skript verktygsanrop samla claude antigravity agy",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon indata ljud enhet ordning prioritet föredragen",
   "a2fbf8687257120c": "tal röst tangentbord snabbtangent håll växla auto",
@@ -20647,7 +20756,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Fäst",
   "3c63a2b469ed60dc": [
     [
       "count",
@@ -21979,6 +22087,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

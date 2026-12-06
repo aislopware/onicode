@@ -73,6 +73,7 @@ import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
@@ -106,7 +107,25 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as McpBridgeReadiness from "./mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
+import * as CodeModeBoundary from "./codeMode/CodeModeBoundary.ts";
+import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
+import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
+import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
+import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
+import * as CodeModePushHooks from "./codeMode/CodeModePushHooks.ts";
+import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
+import * as CodeModeStateStore from "./codeMode/CodeModeStateStore.ts";
+import * as NpmModuleResolver from "./codeMode/npm/NpmModuleResolver.ts";
+import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
+import * as CodeModeServerAllows from "./codeMode/upstream/CodeModeServerAllows.ts";
+import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
+import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
+import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
+import * as HubExecControl from "./codeMode/HubExecControl.ts";
+import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -116,7 +135,11 @@ import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
+import * as ObuDataSessions from "./browserUse/ObuDataSessions.ts";
 import * as BrowserUseSessionReactor from "./browserUse/BrowserUseSessionReactor.ts";
+import * as AgentDeviceClients from "./codeMode/ui/AgentDeviceClients.ts";
+import * as AgentDeviceSdk from "./codeMode/ui/AgentDeviceSdk.ts";
+import * as CuaSessions from "./codeMode/ui/CuaSessions.ts";
 import * as ComputerDriver from "./computer/ComputerDriver.ts";
 import * as ComputerService from "./computer/ComputerService.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -565,6 +588,8 @@ const layerComputer = ComputerService.layer.pipe(
 
 const layerBrowserUse = BrowserUseService.layer.pipe(
   Layer.provide(BrowserUseDriver.layer),
+  // Code mode's `obu data` children; it needs only the process spawner.
+  Layer.provide(ObuDataSessions.layer),
   Layer.provide(PreviewCdpBridge.layer),
   Layer.provide(PreviewBrowser.layer),
   Layer.provide(layerServerSettings),
@@ -575,6 +600,15 @@ const layerDevice = DeviceService.layer.pipe(
   Layer.provide(ProcessRunner.layer),
   Layer.provide(NetService.layer),
 );
+
+/**
+ * Code mode's per-thread agent-device clients and cua sessions. Thread cleanup closes the cua
+ * sessions, so they live here, below the orchestration runtime, not beside the registry.
+ */
+const layerCodeModeUiSessions = Layer.mergeAll(
+  AgentDeviceClients.layer.pipe(Layer.provide(layerDevice)),
+  CuaSessions.layer.pipe(Layer.provide(layerComputer)),
+).pipe(Layer.provideMerge(AgentDeviceSdk.layer));
 
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
@@ -623,7 +657,10 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 // One shared value: a second build would hold its own status and never see Funnel come on.
-const layerPublicAccessState = PublicAccess.layer.pipe(Layer.provide(ManagedPolicy.layer));
+// Memoized: the server's public listener and code mode's fetch see one instance.
+const layerPublicAccessState = PublicAccess.layer.pipe(
+  Layer.provide(Layer.mergeAll(ManagedPolicy.layer, layerServerSettings)),
+);
 
 const layerScheduledTaskWebhookOrigin = Layer.mergeAll(
   Layer.effect(
@@ -680,6 +717,10 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
 
 const layerBrowserUseSessionWorker = Layer.effectDiscard(
   BrowserUseSessionReactor.make.pipe(Effect.flatMap((reactor) => reactor.start())),
+);
+
+const layerCodeModeThreadWorker = Layer.effectDiscard(
+  CodeModeThreadReactor.make.pipe(Effect.flatMap((reactor) => reactor.start())),
 );
 
 const layerThreadTitleRefreshWorker = Layer.effectDiscard(
@@ -741,6 +782,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   layerBrowserUseSessionWorker,
+  layerCodeModeThreadWorker,
   layerThreadTitleRefreshWorker,
   StorageCleanup.layer.pipe(
     Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerCheckpointRefCleanup)),
@@ -825,6 +867,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       layerDevice,
       layerComputer,
       layerBrowserUse,
+      layerCodeModeUiSessions,
       RemoteDesktop.layer,
     ),
   ),
@@ -863,6 +906,37 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      CodeModeGrants.layer,
+      // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
+      CodeModeManifestAnalyser.layer,
+      // Drivers wait on it and the /mcp auth middleware above hydration marks it.
+      McpBridgeReadiness.layer,
+      // Drivers read push targets and hooks below hydration; GitManager is built above it. The
+      // boundary also hydrates saved state and resolves npm imports before the card.
+      CodeModeBoundary.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            CodeModeStateStore.layer.pipe(
+              Layer.provide(RuntimeLayer.layerEventSink),
+              Layer.provide(SqlitePersistence.layerConfig),
+              // "Allow <server> in this thread": the boundary, drivers and the runtime read it, and
+              // script state lists it.
+              Layer.provideMerge(
+                CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+              ),
+            ),
+            NpmModuleResolver.layer.pipe(Layer.provide(SafeHttpFetch.layer)),
+          ),
+        ),
+        Layer.provideMerge(CodeModePushHooks.layer),
+        Layer.provideMerge(
+          PullRequestPushTarget.layer.pipe(
+            Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
+            Layer.provide(layerServerSettings),
+            Layer.provideMerge(GitVcsDriver.layer),
+          ),
+        ),
+      ),
     ),
   ),
   Layer.provideMerge(
@@ -917,6 +991,12 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerMcpSignInNotices = McpSignInNotices.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+  ),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -947,18 +1027,12 @@ const layerMakeRoutes = Layer.mergeAll(
     speechStreamRouteLayer,
   ),
   McpGatewayHttp.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStoreV2.layer,
-        McpSignInNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
-          ),
-        ),
-      ),
-    ),
+    Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, layerMcpSignInNotices)),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(CodeModeLayer.layerMcpSide),
+    // A script's 401 from the user's server shows the same Sign in notice the gateway does.
+    Layer.provide(layerMcpSignInNotices),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
@@ -1324,6 +1398,14 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(layerTailscaleFunnel),
       Layer.provideMerge(layerRuntimeServices),
+      // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
+      // sign in with the gateway's OAuth below.
+      Layer.provideMerge(
+        UpstreamMcpPool.layer.pipe(
+          Layer.provideMerge(UpstreamMcpTypings.layer),
+          Layer.provide(SafeHttpFetch.layer.pipe(Layer.provide(layerPublicAccessState))),
+        ),
+      ),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(
@@ -1335,6 +1417,15 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
           Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        ),
+      ),
+      // Below every reader: drivers, rollback and the model context all see one instance.
+      Layer.provideMerge(
+        Layer.mergeAll(
+          CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
+          HubExecControl.layer,
+          CodeModeWithdrawals.layer.pipe(Layer.provide(layerServerSettings)),
+          ClaudeRuleCache.layer,
         ),
       ),
       Layer.provide(layerActivation),

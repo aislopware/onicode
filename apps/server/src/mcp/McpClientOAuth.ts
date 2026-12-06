@@ -17,7 +17,10 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
+import {
+  parseCredentialDestination,
+  parseDiscoveredDestination,
+} from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
 export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>()(
@@ -64,12 +67,21 @@ const encodeRegistration = Schema.encodeEffect(
 
 interface Discovery {
   readonly issuer: string;
+  /** The issuer exactly as its metadata names it; RFC 9207 compares `iss` to this string. */
+  readonly issuerIdentifier: string;
+  /** The issuer sends `iss` with every authorization response. */
+  readonly issParameterSupported: boolean;
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly registrationEndpoint: string | undefined;
+  /** The metadata names a registration endpoint this server may not send requests to. */
+  readonly registrationRefused: boolean;
   readonly scopes: ReadonlyArray<string>;
   readonly basicAuthOnly: boolean;
 }
+
+/** `untrusted`: the documents name an address the server may not send sign-in requests to. */
+type Discovered = Discovery | "untrusted" | null;
 
 interface PendingSignIn {
   readonly startedAt: number;
@@ -197,33 +209,50 @@ const grantMatches = (
   return configured?.clientId === grant.clientId && configuredIssuerAllowed(server, grant.issuer);
 };
 
+/** A grant saved before discovery was checked may name an address it now refuses. */
+const grantAddressesAllowed = (grant: StoredToken) => {
+  const server = parseCredentialDestination(grant.url);
+  return (
+    server !== undefined &&
+    parseDiscoveredDestination(grant.issuer, server) !== undefined &&
+    parseDiscoveredDestination(grant.tokenEndpoint, server) !== undefined
+  );
+};
+
 function discoveryFrom(
+  server: URL,
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
-): Discovery | null {
+): Discovered {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
   // stand in for it (RFC 8414 §3.3).
   const named = stringOf(authServer?.issuer);
   if (named === undefined || !sameIdentifier(named, issuer)) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
-  // same policy as the server itself; a discovery document can name any address.
+  // credential policy, and may reach this machine only when the server is on it. Null: refused.
   const endpoint = (value: unknown) => {
     const text = stringOf(value);
-    return text === undefined ? undefined : parseCredentialDestination(text)?.toString();
+    if (text === undefined) return undefined;
+    return parseDiscoveredDestination(text, server)?.toString() ?? null;
   };
   const authorizationEndpoint = endpoint(authServer?.authorization_endpoint);
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
+  const registrationEndpoint = endpoint(authServer?.registration_endpoint);
+  if (authorizationEndpoint === null || tokenEndpoint === null) return "untrusted";
   if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
   const scopes = protectedResource?.scopes_supported;
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
     issuer,
+    issuerIdentifier: named,
+    issParameterSupported: authServer?.authorization_response_iss_parameter_supported === true,
     authorizationEndpoint,
     tokenEndpoint,
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
-    registrationEndpoint: endpoint(authServer?.registration_endpoint),
+    registrationEndpoint: registrationEndpoint ?? undefined,
+    registrationRefused: registrationEndpoint === null,
     scopes: Array.isArray(scopes)
       ? scopes.filter((scope): scope is string => typeof scope === "string")
       : [],
@@ -249,7 +278,7 @@ export class McpClientOAuth extends Context.Service<
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
      * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
-     * Undefined for a server with no address, which runs as a command.
+     * Undefined for a server with no address, which runs as a command, or one Onicode won't reach.
      */
     readonly status: (
       server: ResolvedMcpServer,
@@ -271,7 +300,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const pending = new Map<string, PendingSignIn>();
-  const discovered = new Map<string, { readonly at: number; readonly value: Discovery | null }>();
+  const discovered = new Map<string, { readonly at: number; readonly value: Discovered }>();
   // Per server, so one slow sign-in server never holds another server's requests.
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
@@ -295,6 +324,12 @@ const make = Effect.gen(function* () {
     new McpClientOAuthError({
       server: server.name,
       detail: `${server.name} sends its sign-in to a server it doesn't trust. Set its OAuth issuer and token endpoint to trust them.`,
+      untrusted: true,
+    });
+  const refuseAddress = (server: ResolvedMcpServer) =>
+    new McpClientOAuthError({
+      server: server.name,
+      detail: `${server.name} sends its sign-in to an insecure or local address, so Onicode won't sign it in.`,
       untrusted: true,
     });
   const randomText = (bytes: number) =>
@@ -331,7 +366,7 @@ const make = Effect.gen(function* () {
       Effect.map((response) => {
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
-        const url = named === undefined ? undefined : parseCredentialDestination(named);
+        const url = named === undefined ? undefined : parseDiscoveredDestination(named, resource);
         return response.status === 401 && url?.origin === resource.origin ? url : undefined;
       }),
       Effect.orElseSucceed(() => undefined),
@@ -345,7 +380,9 @@ const make = Effect.gen(function* () {
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
-  const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
+  const discover = Effect.fn("McpClientOAuth.discover")(function* (
+    url: string,
+  ): Effect.fn.Return<Discovered> {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
@@ -365,8 +402,11 @@ const make = Effect.gen(function* () {
     const servers = protectedResource?.authorization_servers;
     const issuerText =
       Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
-    const issuer = parseCredentialDestination(issuerText);
-    if (issuer === undefined) return null;
+    const issuer = parseDiscoveredDestination(issuerText, resource);
+    if (issuer === undefined) {
+      discovered.set(url, { at: now, value: "untrusted" });
+      return "untrusted";
+    }
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
       (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
@@ -375,7 +415,7 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
+    const value = discoveryFrom(resource, issuer.toString(), protectedResource, authServer);
     discovered.set(url, { at: now, value });
     return value;
   });
@@ -391,7 +431,12 @@ const make = Effect.gen(function* () {
             (value) => decodeStored(new TextDecoder().decode(value)),
           );
     return stored.pipe(
-      Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
+      Option.filter(
+        (token) =>
+          token.url === urlOf(server) &&
+          grantMatches(server, token) &&
+          grantAddressesAllowed(token),
+      ),
     );
   });
   const writeStored = Effect.fn("McpClientOAuth.writeStored")(function* (
@@ -495,6 +540,7 @@ const make = Effect.gen(function* () {
     if (discovery === null) {
       return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
     }
+    if (discovery === "untrusted") return yield* refuseAddress(server);
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
@@ -509,6 +555,8 @@ const make = Effect.gen(function* () {
       client = { clientId: registered, issuedClientSecret: undefined };
     } else if (discovery.registrationEndpoint !== undefined) {
       client = yield* register(server, discovery.registrationEndpoint, redirectUri);
+    } else if (discovery.registrationRefused) {
+      return yield* refuseAddress(server);
     } else {
       return yield* fail(
         server,
@@ -584,17 +632,30 @@ const make = Effect.gen(function* () {
         "That isn't an address. Paste the whole address from your browser.",
       );
     }
+    // At most one of each: a redirect URI with a query of its own can carry a second `iss` or code,
+    // and the first one read would win (RFC 9207 §2.1, RFC 6749 §3.1).
+    const single = (name: string) => {
+      const values = callback.searchParams.getAll(name);
+      return values.length > 1 ? undefined : (values[0] ?? null);
+    };
+    // RFC 9207: a response another issuer sent would hand its code to this issuer's token endpoint.
+    const iss = single("iss");
+    const code = single("code");
     if (
       `${callback.origin}${callback.pathname}` !== attempt.redirectUri ||
-      callback.searchParams.get("state") !== attempt.state
+      single("state") !== attempt.state ||
+      code === undefined ||
+      iss === undefined ||
+      (iss === null
+        ? attempt.discovery.issParameterSupported
+        : iss !== attempt.discovery.issuerIdentifier)
     ) {
       return yield* fail(
         server,
         "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
       );
     }
-    const code = callback.searchParams.get("code");
-    if (code === null) {
+    if (code === null || code === "") {
       return yield* fail(
         server,
         callback.searchParams.get("error") === "access_denied"
@@ -749,9 +810,17 @@ const make = Effect.gen(function* () {
 
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
-    if (url === undefined) return undefined;
+    if (url === undefined || parseCredentialDestination(url) === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    const discovery = yield* discover(url);
+    // Refused before any sign-in starts, so prompting for one would only fail.
+    if (
+      discovery === "untrusted" ||
+      (discovery?.registrationRefused === true && configuredOAuth(server) === undefined)
+    ) {
+      return "noSignIn" as const;
+    }
+    if (discovery !== null) return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);

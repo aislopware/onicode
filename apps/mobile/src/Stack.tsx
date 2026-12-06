@@ -79,6 +79,7 @@ import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
+import { ThreadScriptStateSheet } from "./features/threads/ThreadScriptStateSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
   FullscreenThreadRouteScreen,
@@ -842,6 +843,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadMcpServers: createNativeStackScreen({
       screen: ThreadMcpServersSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
+    }),
+    ThreadScriptState: createNativeStackScreen({
+      screen: ThreadScriptStateSheet,
+      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     ThreadSessionSettings: createNativeStackScreen({
       screen: ThreadSessionSettingsSheet,

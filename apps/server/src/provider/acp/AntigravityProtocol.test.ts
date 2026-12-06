@@ -443,6 +443,10 @@ describe("Antigravity permissions and questions", () => {
       content: { q2: ["1", "3"], q2_other: fileRef },
     });
   });
+
+  it("raises no card for a form with no question (Onicode's push-hook consent form, #965)", () => {
+    expect(askQuestion({})).toBeUndefined();
+  });
 });
 
 describe("Antigravity tool results", () => {

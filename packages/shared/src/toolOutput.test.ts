@@ -5,6 +5,8 @@ import {
   compactOniMcpToolOutput,
   MAX_TOOL_OUTPUT_IMAGES,
   mcpToolResultOutput,
+  omitToolOutputImageData,
+  previewRecordingIdFromToolItem,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
   toolOutputImages,
@@ -48,6 +50,34 @@ describe("compactDynamicToolOutput", () => {
       compactOniMcpToolOutput("onicode.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
     expect(compactOniMcpToolOutput("other.send_to_user", output)).toBeUndefined();
+  });
+
+  it("reads a run_code script's returned result, and its ok: false as the failure", () => {
+    const envelope = (fields: Record<string, unknown>) => [
+      { type: "text", text: JSON.stringify({ execId: "exec-1", ...fields }) },
+    ];
+    const returned = envelope({
+      ok: true,
+      text: JSON.stringify({ sentMessage: "Draft", id: "thread-rec-1" }),
+    });
+    expect(sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: returned })).toBe(
+      "Draft",
+    );
+    expect(previewRecordingIdFromToolItem({ toolName: "onicode.run_code", output: returned })).toBe(
+      "thread-rec-1",
+    );
+    const failed = envelope({
+      ok: false,
+      error: { code: "unavailable", message: "Stopped.", reason: "stopped" },
+    });
+    expect(compactDynamicToolOutput(failed, "run_code")).toEqual({ isError: true });
+    expect(
+      sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: failed }),
+    ).toBeUndefined();
+    // Console output after the value is not JSON: nothing is read from it.
+    expect(
+      compactDynamicToolOutput(envelope({ ok: true, text: '"x"\n\nConsole:\nlog' }), "run_code"),
+    ).toBeUndefined();
   });
 
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {
@@ -258,6 +288,21 @@ describe("toolOutputImages", () => {
     expect(mcpToolResultOutput({ content })).toBe(content);
     expect(mcpToolResultOutput({ content: [text], structuredContent: {} })).toEqual([text]);
     expect(mcpToolResultOutput({ content: [text], structuredContent: [] })).toEqual([text]);
+  });
+
+  it("keeps a run_code image's attachment id, also when its data is dropped", () => {
+    const attached = { ...mcpImage, attachmentId: "thread-a-00000000-0000-4000-8000-000000000001" };
+    expect(toolOutputImages([attached, { ...attached, data: undefined }])).toEqual([
+      { mimeType: "image/png", data: "AAAA", attachmentId: attached.attachmentId },
+      { mimeType: "image/png", attachmentId: attached.attachmentId },
+    ]);
+    expect(omitToolOutputImageData({ content: [text, attached, mcpImage] })).toEqual({
+      content: [
+        text,
+        { type: "image", mimeType: "image/png", attachmentId: attached.attachmentId },
+        { type: "image", mimeType: "image/png" },
+      ],
+    });
   });
 
   it("skips types the server must not serve inline", () => {

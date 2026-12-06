@@ -37,6 +37,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -96,6 +97,7 @@ function layerExecutorFor(input: {
   readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
+  readonly maintenance?: Partial<ProjectionMaintenance.ProjectionMaintenanceV2["Service"]>;
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
   const layerDependencies = Layer.mergeAll(
@@ -182,7 +184,7 @@ function layerExecutorFor(input: {
         layerDependencies,
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-        Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
+        Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)(input.maintenance ?? {}),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
         ),
@@ -719,6 +721,64 @@ it.effect("settles a delegated child once its restart continuation fails for goo
       assert.deepEqual(yield* Ref.get(recovered), [threadId]);
     }).pipe(Effect.provide(layer));
   }),
+);
+
+it.effect.each([true, false])(
+  "thread delete clears script state before the purge (clear succeeds: %s)",
+  (cleared) =>
+    Effect.gen(function* () {
+      const timestamp = DateTime.formatIso(yield* DateTime.now);
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const record = (event: string) => Ref.update(events, (all) => [...all, event]);
+      const layer = layerExecutorFor({
+        events,
+        maintenance: {
+          purgeDeletedThread: () =>
+            record("purge").pipe(Effect.as({ purgedRowCount: 0, purged: true })),
+        },
+      }).pipe(
+        Layer.provide(
+          Layer.succeed(ResourceCleanupService.ResourceCleanupService, {
+            ...ResourceCleanupService.ResourceCleanupService.defaultValue(),
+            cleanupCodeModeState: (cleanedThreadId) =>
+              record(`state:${cleanedThreadId}`).pipe(
+                Effect.andThen(
+                  cleared
+                    ? Effect.void
+                    : Effect.fail(
+                        new ResourceCleanupService.ResourceCleanupError({
+                          operation: "code-mode-state",
+                          threadId: cleanedThreadId,
+                          cause: "disk gone",
+                        }),
+                      ),
+                ),
+              ),
+          }),
+        ),
+      );
+      const effect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:thread-content-purge",
+        commandId: CommandId.make("command:thread-content-purge"),
+        threadId,
+        request: { type: "thread-content.purge" },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "test-worker",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        assert.isTrue(
+          Exit.isSuccess(yield* Effect.exit(executor.execute(effect, { willRetry: true }))),
+        );
+      }).pipe(Effect.provide(layer));
+      assert.deepEqual(yield* Ref.get(events), [`state:${threadId}`, "purge"]);
+    }),
 );
 
 it.effect.each(["confirmed", "unconfirmed", "failed"] as const)(

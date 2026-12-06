@@ -21,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as ForgeRetryKeys from "../../../codeMode/ForgeRetryKeys.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -184,6 +185,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       unlink: () => Effect.succeed({ wasLinked: true }),
     }),
     McpToolAccessTestkit.liveThreadsLayer,
+    ForgeRetryKeys.layer,
   );
   const toolkit = yield* IssuesToolkit.pipe(
     Effect.provide(

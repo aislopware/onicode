@@ -110,6 +110,23 @@ and that it starts none of its own. Which browser that is comes from obu:
 result. Both texts are model-facing; `evals/mcp-tool-use` replays them with
 obu's captured tool list (`cases/browser-driver.ndjson`).
 
+## Code mode drives the page through `obu data`
+
+A code-mode thread gets no `browser` MCP server (`suppressedStdioServerNames`
+keeps a user server of that name out too). Its `browser.*` ops talk to a
+per-thread `obu data` child over NDJSON JSON-RPC
+([`ObuDataSessions`](../../apps/server/src/browserUse/ObuDataSessions.ts)), and
+locators run in `@onicode/locator-engine`: the matcher evaluates in the page's
+isolated world, the retry loop and actionability rules run on the server. One
+driver works a page at a time, so the engine holds the tab's lane for an action's
+whole loop. `perform` is strict: a refusal (covered, moving, disabled, stale)
+dispatches nothing and the engine re-observes, and there is no JS `click()`
+fallback, because a synthetic event reports success on an element a user could
+not have clicked, which is exactly what the check exists to catch. The panel's
+refusals reach the script as codes, not prose: `PreviewCdpBridge` adds
+`data.code` (`PANEL_RESTRICTED`, `PANEL_CONTROL`) to its CDP errors and obu
+forwards it.
+
 ## One home, one session per thread
 
 Every thread shares `<state>/browser-use` as `OBU_HOME`, so logins, site

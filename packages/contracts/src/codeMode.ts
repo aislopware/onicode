@@ -1,0 +1,365 @@
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const ExecId = TrimmedNonEmptyString.pipe(Schema.brand("ExecId"));
+export type ExecId = typeof ExecId.Type;
+
+export const OniErrorCode = Schema.Literals([
+  "not_found",
+  "invalid_arguments",
+  "permission_denied",
+  "conflict",
+  "rate_limited",
+  "unavailable",
+  "result_too_large",
+  "call_limit",
+  "upstream_error",
+  "internal",
+]);
+export type OniErrorCode = typeof OniErrorCode.Type;
+
+/**
+ * The reasons this server knows. Producers type against it; the wire field is a plain string,
+ * so a newer server's reason never breaks an older client or peer.
+ */
+export const OniErrorReason = Schema.Literals([
+  // permission_denied
+  "approval_required",
+  "direct_only",
+  "op_not_in_manifest",
+  "hidden_in_thread",
+  "read_only_step",
+  "plan_write_unapproved",
+  "outside_roots",
+  "server_internal_path",
+  "protected_path",
+  "read_only_root",
+  "other_thread_path",
+  "denied_by_rule",
+  "push_target_unresolved",
+  "push_hooks_unapproved",
+  "mode_changed",
+  "fetch_blocked_address",
+  "fetch_scheme",
+  "fetch_own_server",
+  // invalid_arguments
+  "compile_error",
+  "type_error",
+  "manifest_rejected",
+  "decode_failed",
+  "binary_file",
+  "package_needs_node",
+  "package_too_large",
+  "dynamic_import",
+  // not_found
+  "spill_purged",
+  "device_not_open",
+  "window_not_found",
+  "app_not_running",
+  "exec_not_found",
+  "state_evicted",
+  "not_recorded",
+  // conflict
+  "retry_in_flight",
+  "edit_mismatch",
+  "state_changed",
+  "app_not_launched",
+  "scheduled_exec_running",
+  // unavailable
+  "exec_deadline",
+  "stopped",
+  "memory_queue_timeout",
+  "peer_too_old",
+  "code_mode_off",
+  "code_mode_withdrawn",
+  "cpu_limit",
+  "memory_limit",
+  "deadlock",
+  "device_unreachable",
+  "driver_restarted",
+  "driver_tool_missing",
+  "screen_locked",
+  "sign_in_required",
+  "upstream_timeout",
+  "upstream_unreachable",
+  "background_full",
+  "package_unavailable",
+  // result_too_large
+  "spilled",
+  "image_too_large",
+  // call_limit
+  "call_cap",
+  "breaker_identical",
+  "breaker_write_failures",
+  // upstream_error
+  "unsupported_input_request",
+  // internal
+  "manifest_mismatch",
+  "worker_crashed",
+  "script_threw",
+  // UI surfaces, browser (3.2): locator engine and obu data mode
+  "LOCATOR_NOT_FOUND",
+  "LOCATOR_AMBIGUOUS",
+  "NOT_ACTIONABLE",
+  "ASSERTION_FAILED",
+  "tab_not_found",
+  "human_control",
+  "host_authorization",
+  "browser_closed",
+  "obu_too_old",
+  "panel_cdp_restricted",
+  "node_unstable",
+  "bad_locator",
+  "unsupported_action",
+  "unsupported_argument",
+]);
+export type OniErrorReason = typeof OniErrorReason.Type;
+
+/**
+ * What a script sees when an op or the run fails. Encodes as the plain wire struct (no `_tag`);
+ * in an Effect error channel it is a yieldable error. Surface extras go in `data`.
+ */
+export class OniError extends Schema.Error<OniError>("OniError")({
+  code: OniErrorCode,
+  message: Schema.String,
+  reason: Schema.optional(Schema.String),
+  tool: Schema.optional(Schema.String),
+  hint: Schema.optional(Schema.String),
+  data: Schema.optional(Schema.Unknown),
+}) {}
+
+export const oniError = (
+  code: OniErrorCode,
+  message: string,
+  extra?: {
+    readonly reason?: OniErrorReason | (string & {});
+    readonly tool?: string;
+    readonly hint?: string;
+    readonly data?: unknown;
+  },
+): OniError =>
+  new OniError({
+    code,
+    message,
+    ...(extra?.reason === undefined ? {} : { reason: extra.reason }),
+    ...(extra?.tool === undefined ? {} : { tool: extra.tool }),
+    ...(extra?.hint === undefined ? {} : { hint: extra.hint }),
+    ...(extra?.data === undefined ? {} : { data: extra.data }),
+  });
+
+export const ImageRef = Schema.Struct({
+  id: Schema.String,
+  mimeType: Schema.String,
+  width: NonNegativeInt,
+  height: NonNegativeInt,
+  bytes: NonNegativeInt,
+  sha256: Schema.String,
+});
+export type ImageRef = typeof ImageRef.Type;
+
+export const OpAccess = Schema.Literals(["read", "write", "plan_safe"]);
+export type OpAccess = typeof OpAccess.Type;
+
+export const CodeModeDisposition = Schema.Literals(["allow", "ask", "deny"]);
+export type CodeModeDisposition = typeof CodeModeDisposition.Type;
+
+export const CodeModeManifestEntry = Schema.Struct({
+  op: Schema.String,
+  tool: Schema.String,
+  access: OpAccess,
+  disposition: CodeModeDisposition,
+  cwd: Schema.optional(Schema.String),
+  origin: Schema.optional(Schema.String),
+  server: Schema.optional(Schema.String),
+});
+export type CodeModeManifestEntry = typeof CodeModeManifestEntry.Type;
+
+/**
+ * An entry as a card carries it. `access` and `disposition` are plain strings on the wire, so a
+ * value a newer server adds never breaks an older client's decode of the whole item.
+ */
+export const CodeModeCardEntry = Schema.Struct({
+  ...CodeModeManifestEntry.fields,
+  access: Schema.String,
+  disposition: Schema.String,
+});
+export type CodeModeCardEntry = typeof CodeModeCardEntry.Type;
+
+export const CodeModeCardDeclaration = Schema.Struct({ name: Schema.String, execId: ExecId });
+export type CodeModeCardDeclaration = typeof CodeModeCardDeclaration.Type;
+
+export const CodeModePackage = Schema.Struct({
+  name: Schema.String,
+  version: Schema.String,
+  integrity: Schema.String,
+});
+export type CodeModePackage = typeof CodeModePackage.Type;
+
+export const CodeModeCard = Schema.Struct({
+  script: Schema.String,
+  manifest: Schema.Array(CodeModeCardEntry),
+  manifestTruncated: Schema.optional(Schema.Boolean),
+  /** Runs past this turn; the prompt says so for older clients. */
+  background: Schema.optional(Schema.Literal(true)),
+  /** Saved values and declarations the script reads from earlier execs. */
+  hydrated: Schema.optional(
+    Schema.Struct({
+      from: Schema.optional(ExecId),
+      /** `from`'s place among the thread's scripts that saved state, so the card reads "from #n". */
+      fromOrdinal: Schema.optional(PositiveInt),
+      names: Schema.Array(Schema.String),
+      declarations: Schema.Array(CodeModeCardDeclaration),
+    }),
+  ),
+  packages: Schema.optional(Schema.Array(CodeModePackage)),
+  /** Set when the script reads untrusted content and then publishes. */
+  taint: Schema.optional(
+    Schema.Struct({ sources: Schema.Array(Schema.String), sinks: Schema.Array(Schema.String) }),
+  ),
+  /** The servers the card's `acceptForSession` option allows, for a client to name in its language. */
+  offerServers: Schema.optional(Schema.Array(Schema.String)),
+});
+export type CodeModeCard = typeof CodeModeCard.Type;
+
+/** What a thread's scripts saved, for Thread details. */
+export const ThreadScriptState = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      type: Schema.String,
+      size: NonNegativeInt,
+      exec: ExecId,
+      pinned: Schema.Boolean,
+    }),
+  ),
+  declarations: Schema.Array(Schema.Struct({ name: Schema.String, exec: ExecId })),
+  packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
+  totalBytes: NonNegativeInt,
+  /** MCP servers the user let this thread's scripts call without asking; revoke through `/mcp`'s action. */
+  allowedServers: Schema.optional(Schema.Array(Schema.String)),
+});
+export type ThreadScriptState = typeof ThreadScriptState.Type;
+
+export class ThreadScriptStateError extends Schema.TaggedError<ThreadScriptStateError>()(
+  "ThreadScriptStateError",
+  { message: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
+) {}
+
+export const RUN_CODE_TOOL_NAME = "run_code";
+
+/** Flat, so Gemini accepts the schema. */
+export const RunCodeInput = Schema.Struct({
+  code: Schema.String.annotate({ description: "The TypeScript to run." }),
+  // On the optional wrapper: an annotation on the branded `ExecId` never reaches the JSON schema.
+  background: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Return at once and run on; the result arrives as a new message when the script ends.",
+  }),
+  from: Schema.optional(ExecId).annotate({
+    description:
+      "An exec id (`exec-…`) from an earlier result: start from the values that script saved. Leave it out to use the newest saved values.",
+  }),
+  fresh: Schema.optional(Schema.Boolean).annotate({
+    description: "Start with no saved values or declarations.",
+  }),
+});
+export type RunCodeInput = typeof RunCodeInput.Type;
+
+const decodeRunCodeFields = Schema.decodeUnknownEffect(RunCodeInput);
+
+/** Models send `null` for a field they mean to leave out. */
+export const decodeRunCodeInput = (input: unknown) =>
+  decodeRunCodeFields(
+    typeof input === "object" && input !== null && !Array.isArray(input)
+      ? Object.fromEntries(Object.entries(input).filter(([, value]) => value !== null))
+      : input,
+  );
+
+export const RunCodeImage = Schema.Struct({
+  type: Schema.Literal("image"),
+  mimeType: Schema.String,
+  attachmentId: Schema.String,
+  name: Schema.String,
+  sizeBytes: NonNegativeInt,
+  /** Only when the image went on the wire inline. */
+  data: Schema.optional(Schema.String),
+});
+export type RunCodeImage = typeof RunCodeImage.Type;
+
+export const ExecJournalRow = Schema.Struct({
+  seq: NonNegativeInt,
+  op: Schema.String,
+  outcome: Schema.Union([Schema.Literal("ok"), OniErrorCode]),
+  ms: NonNegativeInt,
+});
+export type ExecJournalRow = typeof ExecJournalRow.Type;
+
+export const ExecJournal = Schema.Struct({
+  execId: ExecId,
+  rows: Schema.Array(ExecJournalRow),
+  text: Schema.String,
+});
+export type ExecJournal = typeof ExecJournal.Type;
+
+export const RunCodeSpill = Schema.Struct({
+  path: Schema.String,
+  bytes: NonNegativeInt,
+  format: Schema.Literals(["json", "jsonl"]),
+});
+export type RunCodeSpill = typeof RunCodeSpill.Type;
+
+export const RunCodeState = Schema.Struct({
+  hydrated: Schema.Record(Schema.String, ExecId),
+  saved: Schema.Array(Schema.String),
+  notPersisted: Schema.Record(Schema.String, Schema.String),
+  conflicts: Schema.optional(Schema.Array(Schema.String)),
+  failedAt: Schema.optional(Schema.Struct({ line: NonNegativeInt, col: NonNegativeInt })),
+});
+export type RunCodeState = typeof RunCodeState.Type;
+
+/** The upstream call a script detached to wait on: its server asked the user for input. */
+export const RunCodeWaitingOn = Schema.Struct({ server: Schema.String, tool: Schema.String });
+export type RunCodeWaitingOn = typeof RunCodeWaitingOn.Type;
+
+export const RunCodeEnvelope = Schema.Struct({
+  ok: Schema.Boolean,
+  execId: ExecId,
+  text: Schema.optional(Schema.String),
+  error: Schema.optional(OniError),
+  images: Schema.optional(Schema.Array(RunCodeImage)),
+  journal: Schema.optional(ExecJournal),
+  spilled: Schema.optional(RunCodeSpill),
+  /** A foreground script that kept running in the background: past its deadline, or on `waitingOn`. */
+  detached: Schema.optional(Schema.Literal(true)),
+  /** With `detached`: the script waits for the user's answer to this server's question. */
+  waitingOn: Schema.optional(RunCodeWaitingOn),
+  /** Set for a background launch. */
+  status: Schema.optional(Schema.Literals(["running", "queued"])),
+  state: Schema.optional(RunCodeState),
+  packages: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
+  ),
+});
+export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
+
+export const ExecStatusKind = Schema.Literals([
+  "queued",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type ExecStatusKind = typeof ExecStatusKind.Type;
+
+/** What `oni.exec.status` and `oni.exec.wait` return. */
+export const ExecStatus = Schema.Struct({
+  execId: ExecId,
+  status: ExecStatusKind,
+  callCount: NonNegativeInt,
+  startedAt: NonNegativeInt,
+  endedAt: Schema.optional(NonNegativeInt),
+  result: Schema.optional(RunCodeEnvelope),
+});
+export type ExecStatus = typeof ExecStatus.Type;

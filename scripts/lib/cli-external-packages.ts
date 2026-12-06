@@ -19,6 +19,22 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "node-addon-api",
   "bufferutil",
   "utf-8-validate",
+  "@oxc-parser/",
+  "@oxc-transform/",
+  "@tsrs/",
+  "@rolldown/",
+] as const;
+
+// Code mode: the VM reads its .wasm from disk, oxc loads native bindings, tsrs runs a binary.
+// Exact names, since a prefix would also take the web build's oxc-transform-react.
+const CODE_MODE_RUNTIME_DEPENDENCIES = [
+  "quickjs-wasi",
+  "oxc-parser",
+  "oxc-transform",
+  "@oxc-project/types",
+  "tsrs",
+  // Bundles npm imports with its native binding.
+  "rolldown",
 ] as const;
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
@@ -37,7 +53,9 @@ const CURSOR_RUNTIME_DEPENDENCIES = [
 export function isRuntimeExternalCliDependency(id: string): boolean {
   return (
     CLI_RUNTIME_EXTERNAL_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
-    CURSOR_RUNTIME_DEPENDENCIES.some((name) => id === name || id.startsWith(`${name}/`))
+    [...CURSOR_RUNTIME_DEPENDENCIES, ...CODE_MODE_RUNTIME_DEPENDENCIES].some(
+      (name) => id === name || id.startsWith(`${name}/`),
+    )
   );
 }
 

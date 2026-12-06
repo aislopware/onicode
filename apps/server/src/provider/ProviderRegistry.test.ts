@@ -1,4 +1,5 @@
 import * as CodexErrors from "effect-codex-app-server/errors";
+import * as CodeModeTestkit from "../codeMode/codeModeTestkit.ts";
 import { vi } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
@@ -63,6 +64,11 @@ import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import * as McpBridgeReadiness from "../mcp/McpBridgeReadiness.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as PullRequestPushTarget from "../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
@@ -4732,7 +4738,18 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
-          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(McpProviderSessions.layer, CodeModeTestkit.driverServicesLayer),
+          ),
+          Layer.provideMerge(CodeModeGrants.layer),
+          Layer.provideMerge(McpBridgeReadiness.layer),
+          Layer.provideMerge(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              revokeProviderSession: () => Effect.void,
+            }),
+          ),
+          Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
           Layer.provideMerge(ModelManifest.layerTest),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(
@@ -4858,7 +4875,18 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
-          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(McpProviderSessions.layer, CodeModeTestkit.driverServicesLayer),
+          ),
+          Layer.provideMerge(CodeModeGrants.layer),
+          Layer.provideMerge(McpBridgeReadiness.layer),
+          Layer.provideMerge(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              revokeProviderSession: () => Effect.void,
+            }),
+          ),
+          Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
           Layer.provideMerge(ModelManifest.layerTest),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(
@@ -4983,7 +5011,18 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-registry-" }),
           ),
-          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(McpProviderSessions.layer, CodeModeTestkit.driverServicesLayer),
+          ),
+          Layer.provideMerge(CodeModeGrants.layer),
+          Layer.provideMerge(McpBridgeReadiness.layer),
+          Layer.provideMerge(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              revokeProviderSession: () => Effect.void,
+            }),
+          ),
+          Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
         ),

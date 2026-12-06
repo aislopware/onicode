@@ -123,18 +123,19 @@ export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
 ) =>
   error._tag === "ThreadManagementProviderInstanceDisabledError" ||
-  error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-  error._tag === "OrchestratorProviderSelectionBusyError"
+  error._tag === "OrchestratorRuntimeModeAboveCeilingError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
-    : (error._tag === "OrchestratorDispatchError" ||
-          error._tag === "OrchestratorCommandRejectedError") &&
-        typeof error.cause === "string" &&
-        error.cause.length > 0
-      ? new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message: Array.from(error.cause).slice(0, 1000).join(""),
-        })
-      : unavailable();
+    : error._tag === "OrchestratorProviderSelectionBusyError"
+      ? new OrchestratorMcpFailure({ code: "conflict", message: error.message })
+      : (error._tag === "OrchestratorDispatchError" ||
+            error._tag === "OrchestratorCommandRejectedError") &&
+          typeof error.cause === "string" &&
+          error.cause.length > 0
+        ? new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: Array.from(error.cause).slice(0, 1000).join(""),
+          })
+        : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -203,36 +204,45 @@ export const assertTargetWithinLimits = (
     ),
   );
 
-/** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
+/**
+ * Background subagents retain credentials until provider exit; archived threads and other instances
+ * cannot act. A code-mode exec is Onicode's own: Stop, archive and delete end it, so it only needs
+ * an unarchived thread, whichever provider instance runs now.
+ */
 export const isLiveCallerShell = (
   shell: Pick<
     OrchestrationV2ThreadShell,
     "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
   > | null,
   providerInstanceId: ProviderInstanceId | undefined,
+  codeExec?: McpInvocationContext.McpInvocationScope["codeExec"],
 ) =>
   shell !== null &&
   shell.archivedAt === null &&
-  shell.providerInstanceId === providerInstanceId &&
-  (shell.activeRunId !== null ||
-    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId));
+  (codeExec !== undefined ||
+    (shell.providerInstanceId === providerInstanceId &&
+      (shell.activeRunId !== null ||
+        hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId))));
 
-/** The settled latest run a live background subagent still works, and delegates, under. */
+/** The settled latest run a live background subagent or code-mode exec still works, and delegates, under. */
 export const backgroundSubagentRunId = (
   shell: Pick<
     OrchestrationV2ThreadShell,
     "archivedAt" | "activeRunId" | "latestRunId" | "providerInstanceId" | "pendingBackgroundTasks"
   > | null,
   providerInstanceId: ProviderInstanceId | undefined,
+  codeExec?: McpInvocationContext.McpInvocationScope["codeExec"],
 ) =>
-  shell !== null && shell.activeRunId === null && isLiveCallerShell(shell, providerInstanceId)
+  shell !== null &&
+  shell.activeRunId === null &&
+  isLiveCallerShell(shell, providerInstanceId, codeExec)
     ? (shell.latestRunId ?? undefined)
     : undefined;
 
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
 export function assertLiveCaller({ caller, scope }: Caller) {
   if (caller === undefined) return Effect.void;
-  return isLiveCallerShell(caller, scope.thread?.providerInstanceId)
+  return isLiveCallerShell(caller, scope.thread?.providerInstanceId, scope.codeExec)
     ? Effect.void
     : Effect.fail(
         new OrchestratorMcpFailure({

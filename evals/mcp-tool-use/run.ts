@@ -40,8 +40,9 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
-import { isWithheld } from "../../apps/server/src/mcp/McpToolExposure.ts";
+import { isWithheld, isWithheldForCodeMode } from "../../apps/server/src/mcp/McpToolExposure.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
+import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import * as Contracts from "@onicode/contracts";
 import {
   EnvironmentId,
@@ -371,6 +372,11 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so Onicode lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
+    /**
+     * Claude only: the Code mode beta is on, so Onicode lists run_code with its index, and Read
+     * answers the typings it names from this checkout. Cases mock run_code's results.
+     */
+    codeMode: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge Onicode reads, so Onicode hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. Onicode builds the child's first message from it. */
@@ -568,15 +574,40 @@ const enabledWhen = (predicate: () => boolean) =>
       )
       .map((tool) => `${ONICODE_PREFIX}${tool.name}`),
   );
+// McpHttpServer registers run_code apart from the toolkits, with the index as its description.
+const codeModeDocs = buildDocFiles();
+const CODE_MODE_DOCS_DIR = `/home/user/.onicode/userdata/code-mode-docs/${codeModeDocs.buildHash}`;
+const runCodeTool: ApiTool = {
+  name: `${ONICODE_PREFIX}${Contracts.RUN_CODE_TOOL_NAME}`,
+  description: buildIndex(
+    CODE_MODE_DOCS_DIR,
+    codeModeDocs.files,
+    "/home/user/.onicode/userdata/code-mode-mcp-docs",
+  ),
+  input_schema: Tool.getJsonSchemaFromSchema(Contracts.RunCodeInput),
+};
+/** A Read of a typings file, numbered like Claude Code's Read; undefined for any other path. */
+const codeModeTypingsRead = (input: unknown) => {
+  const path = isRecord(input) && typeof input.file_path === "string" ? input.file_path : "";
+  if (!path.startsWith(`${CODE_MODE_DOCS_DIR}/`)) return undefined;
+  const text = codeModeDocs.files[path.slice(CODE_MODE_DOCS_DIR.length + 1)];
+  return text === undefined
+    ? undefined
+    : text
+        .split("\n")
+        .map((line, index) => `${String(index + 1).padStart(6)}\t${line}`)
+        .join("\n");
+};
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
-const alwaysLoaded = new Set(
-  oniSourceTools
+const alwaysLoaded = new Set([
+  ...oniSourceTools
     .filter((tool) => {
       const meta = Context.getOrUndefined(tool.annotations, Tool.Meta);
       return meta !== undefined && meta["anthropic/alwaysLoad"] === true;
     })
     .map((tool) => `${ONICODE_PREFIX}${tool.name}`),
-);
+  runCodeTool.name,
+]);
 // Refs whose request_secret takes `value` save a secret the user already pasted, with no card.
 export const savesPastedSecrets = oniTools.some(
   (tool) =>
@@ -593,6 +624,7 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 // The Linked environments beta starts off, and Onicode lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
 const PANEL_DRIVER = new Set(["preview-driver"]);
+const CODE_MODE = new Set(["code-mode"]);
 // Onicode lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 /**
@@ -615,6 +647,7 @@ const visibleOnicode = (options: {
   readonly forge?: boolean;
   readonly browserDriver?: BrowserDriverTarget | undefined;
   readonly arm?: Arm;
+  readonly codeMode?: boolean;
 }): ReadonlyArray<ApiTool> => [
   ...oniTools.filter(
     (tool) =>
@@ -625,9 +658,14 @@ const visibleOnicode = (options: {
       !(
         options.browserDriver === "panel" &&
         isWithheld(PANEL_DRIVER, tool.name.slice(ONICODE_PREFIX.length))
+      ) &&
+      !(
+        options.codeMode === true &&
+        isWithheldForCodeMode(CODE_MODE, tool.name.slice(ONICODE_PREFIX.length))
       ),
   ),
   ...(options.browserDriver === undefined ? [] : browserDriverTools),
+  ...(options.codeMode === true ? [runCodeTool] : []),
 ];
 
 /**
@@ -635,7 +673,7 @@ const visibleOnicode = (options: {
  * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
  * and browser access decide.
  */
-const claudeQueryOptions = (model: Model, device = true, browser = true) => {
+const claudeQueryOptions = (model: Model, device = true, browser = true, codeMode = false) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
@@ -649,13 +687,14 @@ const claudeQueryOptions = (model: Model, device = true, browser = true) => {
     environment: {},
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    ...(codeMode ? { codeMode: { hooks: {}, directories: [] } } : {}),
   };
   return makeClaudeQueryOptions(input);
 };
 
 /** Text Onicode appends to Claude Code's system prompt. Delegated children get the same text. */
-export const oniSystemAppend = (model: Model, device = true, browser = true) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser);
+export const oniSystemAppend = (model: Model, device = true, browser = true, codeMode = false) => {
+  const { systemPrompt } = claudeQueryOptions(model, device, browser, codeMode);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -747,6 +786,7 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     readonly browserDriver?: BrowserDriverTarget | undefined;
     readonly arm?: Arm;
+    readonly codeMode?: boolean;
   },
 ) => {
   const onicode = visibleOnicode(options);
@@ -781,7 +821,10 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : forArm(oniSystemAppend(model, options.deviceAccess, options.browserAccess), options.arm);
+    : forArm(
+        oniSystemAppend(model, options.deviceAccess, options.browserAccess, options.codeMode),
+        options.arm,
+      );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -2108,6 +2151,11 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
     ...(mocks.length > 0
       ? [`Commands that match these regexes print exactly this output: ${valueText(mocks)}`]
       : []),
+    ...(testCase.setup.codeMode === true
+      ? [
+          `${CODE_MODE_DOCS_DIR} holds these read-only TypeScript typings: ${Object.keys(codeModeDocs.files).join(", ")}.`,
+        ]
+      : []),
     // Which device each launcher and session drives, and which of this call's opens are refused.
     ...(devices?.describe(shell, typeof command === "string" ? command : undefined) ?? []),
     ...(world?.deviceInvalidCapture
@@ -2495,6 +2543,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       current_time: `${base.environment.date ?? "2026-01-01"} 12:00:00 UTC`,
     });
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
+  const typings = testCase.setup.codeMode === true ? codeModeTypingsRead(input) : undefined;
+  if (name === "Read" && typings !== undefined) return toolResult(call.id, typings);
   const output = yield* simulate(sample, config, { tool: name, input });
   // Claude Code marks a failed command or file call as an error.
   return /^(Exit code [1-9]|<tool_use_error>)/.test(output)
@@ -3414,6 +3464,7 @@ const main = Effect.gen(function* () {
     links: boolean,
     forge: boolean,
     browserDriver?: BrowserDriverTarget,
+    codeMode = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3445,6 +3496,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               browserDriver,
               arm: flags.arm,
+              codeMode,
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
@@ -3455,9 +3507,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}:${setup.world?.browserDriver ?? ""}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}:${setup.world?.browserDriver ?? ""}:${setup.codeMode === true}`;
   const base = yield* buildFor("top", true, true, false, true);
-  const bases = new Map<string, Base>([["top:true:true:false:true:", base]]);
+  const bases = new Map<string, Base>([["top:true:true:false:true::false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
@@ -3477,6 +3529,7 @@ const main = Effect.gen(function* () {
         links === "true",
         forge === "true",
         testCase.setup.world?.browserDriver,
+        testCase.setup.codeMode === true,
       ),
     );
   }

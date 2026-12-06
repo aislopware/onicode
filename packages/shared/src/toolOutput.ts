@@ -1,6 +1,7 @@
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  RUN_CODE_TOOL_NAME,
 } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
@@ -22,6 +23,8 @@ export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
 const MAX_PARSED_BYTES = 16_384;
+// A run_code envelope carries up to 32 KB of result text, escaped once more inside the envelope.
+const RUN_CODE_PARSED_BYTES = 64 * 1024;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
@@ -129,6 +132,26 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
+/**
+ * A `run_code` envelope carries the script's return value as JSON in `text`, so the readers find a
+ * returned tool result's fields there; `ok: false` is the script's failure.
+ */
+function readToolResult(value: unknown, toolName: string | null | undefined, maxBytes: number) {
+  const runsCode = resolveOniMcpToolId(toolName) === RUN_CODE_TOOL_NAME;
+  const budget: ResultReadBudget = {
+    remainingBytes: runsCode ? RUN_CODE_PARSED_BYTES : maxBytes,
+    remainingNodes: MAX_ENVELOPE_NODES,
+    exceeded: false,
+  };
+  const result = readResult(value, budget);
+  if (!runsCode || budget.exceeded || result.data === undefined) return { result, budget };
+  const failed = result.failed || result.data.ok === false;
+  const text = result.data.text;
+  const returned =
+    typeof text === "string" && !failed ? readResult(text, budget, 1).data : undefined;
+  return { result: { ...(returned === undefined ? {} : { data: returned }), failed }, budget };
+}
+
 function boundedId(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > MAX_ID_LENGTH || value.trim() === "") {
     return undefined;
@@ -156,13 +179,12 @@ export function compactDynamicToolOutput(
   toolName?: string | null,
 ): CompactToolOutput | undefined {
   const readsThread = resolveOniMcpToolId(toolName) === "oni_thread_read";
-  const budget: ResultReadBudget = {
-    // Thread-read pages can exceed the generic envelope budget before JSON escaping.
-    remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
-    remainingNodes: MAX_ENVELOPE_NODES,
-    exceeded: false,
-  };
-  const result = readResult(value, budget);
+  // Thread-read pages can exceed the generic envelope budget before JSON escaping.
+  const { result, budget } = readToolResult(
+    value,
+    toolName,
+    readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
+  );
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
   if (data !== undefined) {
@@ -265,17 +287,17 @@ export function compactDynamicToolOutput(
 // OpenCode 2 Code Mode reports a script's nested Onicode tool calls as one item with the script's result.
 const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
+const runsScript = (toolName: string | null | undefined) =>
+  toolName === OPENCODE_CODE_MODE_TOOL_NAME || resolveOniMcpToolId(toolName) === RUN_CODE_TOOL_NAME;
+
 export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveOniMcpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
-  ) {
+  if (!runsScript(item.toolName) && resolveOniMcpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME) {
     return undefined;
   }
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? undefined : output?.htmlRender;
 }
 
@@ -284,13 +306,10 @@ export function sentMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveOniMcpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
-  ) {
+  if (!runsScript(item.toolName) && resolveOniMcpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME) {
     return undefined;
   }
-  const output = compactDynamicToolOutput(item.output);
+  const output = compactDynamicToolOutput(item.output, item.toolName);
   return output?.isError ? undefined : output?.sentMessage;
 }
 
@@ -299,13 +318,9 @@ export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
-  if (resolveOniMcpToolId(item.toolName) !== "preview_recording_stop") return undefined;
-  const budget: ResultReadBudget = {
-    remainingBytes: MAX_PARSED_BYTES,
-    remainingNodes: MAX_ENVELOPE_NODES,
-    exceeded: false,
-  };
-  const result = readResult(item.output, budget);
+  const resolved = resolveOniMcpToolId(item.toolName);
+  if (resolved !== "preview_recording_stop" && resolved !== RUN_CODE_TOOL_NAME) return undefined;
+  const { result, budget } = readToolResult(item.output, item.toolName, MAX_PARSED_BYTES);
   return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
 }
 
@@ -376,6 +391,8 @@ export function commandIndicatesFailure(command: {
 export interface ToolOutputImage {
   readonly mimeType: string;
   readonly data?: string;
+  /** A `run_code` image kept in the attachment store, served from there when `data` is gone. */
+  readonly attachmentId?: string;
 }
 
 /** Raster types only, so agent SVG/HTML cannot be served inline. */
@@ -388,8 +405,12 @@ export function readToolOutputImage(block: unknown): ToolOutputImage | null {
   if (typeof mimeType !== "string" || !isProviderSendTurnSupportedImageMimeType(mimeType)) {
     return null;
   }
-  const image = { mimeType: mimeType.toLowerCase() };
-  return typeof data === "string" ? { ...image, data } : image;
+  const attachmentId = boundedId(block.attachmentId);
+  return {
+    mimeType: mimeType.toLowerCase(),
+    ...(typeof data === "string" ? { data } : {}),
+    ...(attachmentId === undefined ? {} : { attachmentId }),
+  };
 }
 
 function outputBlocks(value: unknown): ReadonlyArray<unknown> {
@@ -436,7 +457,12 @@ export function mcpToolResultOutput(result: {
 export function omitToolOutputImageData(value: unknown): unknown {
   const omit = (block: unknown) => {
     const image = readToolOutputImage(block);
-    return image?.data === undefined ? block : { type: "image", mimeType: image.mimeType };
+    if (image?.data === undefined) return block;
+    return {
+      type: "image",
+      mimeType: image.mimeType,
+      ...(image.attachmentId === undefined ? {} : { attachmentId: image.attachmentId }),
+    };
   };
   if (Array.isArray(value)) return value.map(omit);
   if (Predicate.isObject(value) && Array.isArray(value.content)) {

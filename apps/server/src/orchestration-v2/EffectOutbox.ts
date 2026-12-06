@@ -129,6 +129,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("terminal.cleanup"),
+    /** Set by delete; archive and rows written before it leave it out. */
+    threadDeleted: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("preview.cleanup"),

@@ -64,15 +64,25 @@ function projectFailure(error: Project.ProjectServiceError) {
       message: `The project was updated, but Settings did not save its defaults: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
     });
   if (error._tag === "ProjectOperationError") return unavailable();
-  const message =
-    error._tag === "ProjectInvalidError"
-      ? error.detail
-      : error._tag === "ProjectNotFoundError"
-        ? "The project was not found."
-        : error._tag === "ProjectConflictError"
-          ? "The workspace is already registered to a project."
-          : "The project is not empty; force=true is required to delete it.";
-  return new OrchestratorMcpFailure({ code: "invalid_request", message });
+  switch (error._tag) {
+    case "ProjectInvalidError":
+      return new OrchestratorMcpFailure({ code: "invalid_request", message: error.detail });
+    case "ProjectNotFoundError":
+      return new OrchestratorMcpFailure({
+        code: "not_found",
+        message: "The project was not found.",
+      });
+    case "ProjectConflictError":
+      return new OrchestratorMcpFailure({
+        code: "conflict",
+        message: "The workspace is already registered to a project.",
+      });
+    default:
+      return new OrchestratorMcpFailure({
+        code: "conflict",
+        message: "The project is not empty; force=true is required to delete it.",
+      });
+  }
 }
 
 function worktreeCheckHint(
@@ -342,7 +352,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                     onNone: () =>
                       Effect.fail(
                         new OrchestratorMcpFailure({
-                          code: "invalid_request",
+                          code: "not_found",
                           message: "The project was not found.",
                         }),
                       ),
@@ -583,7 +593,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
         if (project === undefined)
           return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
+            code: "not_found",
             message: "The project was not found.",
           });
         if (input.worktreePath !== undefined && input.bundle !== undefined)
@@ -675,7 +685,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
       if (Option.isNone(result))
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
+          code: "not_found",
           message: "The project was not found.",
         });
       return (yield* withSavedProjectSettings)(result.value);
