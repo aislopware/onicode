@@ -13994,5 +13994,386 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " skill"],
+        "other": ["Läste ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " skill"],
+        "other": ["Försökte läsa ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installerade ", ["count"], " skill"],
+        "other": ["Installerade ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " skill"],
+        "other": ["Uppdaterade ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " skill"],
+        "other": ["Försökte uppdatera ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " skill"],
+        "other": ["Tog bort ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " skill"],
+        "other": ["Försökte ta bort ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " skill"],
+        "other": ["Importerade ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte importera ", ["count"], " skill"],
+        "other": ["Försökte importera ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slog om ", ["count"], " skill"],
+        "other": ["Slog om ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte slå om ", ["count"], " skill"],
+        "other": ["Försökte slå om ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade skills ", ["count"], " gång"],
+        "other": ["Kontrollerade skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera skills ", ["count"], " gång"],
+        "other": ["Försökte kontrollera skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte skills ", ["count"], " gång"],
+        "other": ["Sökte skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka skills ", ["count"], " gång"],
+        "other": ["Försökte söka skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Förhandsgranskade ", ["count"], " skill-källa"],
+        "other": ["Förhandsgranskade ", ["count"], " skill-källor"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte installera skills ", ["count"], " gång"],
+        "other": ["Försökte installera skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte efter uppdateringar för ", ["count"], " skill"],
+        "other": ["Sökte efter uppdateringar för ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Litade på ", ["count"], " MCP-server för projektet"],
+        "other": ["Litade på ", ["count"], " MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lita på ", ["count"], " MCP-server för projektet"],
+        "other": ["Försökte lita på ", ["count"], " MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " betrodd MCP-server för projektet"],
+        "other": ["Tog bort ", ["count"], " betrodda MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " betrodd MCP-server för projektet"],
+        "other": ["Försökte ta bort ", ["count"], " betrodda MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade skills",
+        "declined": "Avböjde att lista skills",
+        "failed": "Kunde inte lista skills",
+        "inProgress": "Listar skills",
+        "other": "Listar skills",
+        "stopped": "Slutade lista skills"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en skill",
+        "declined": "Avböjde att läsa en skill",
+        "failed": "Kunde inte läsa en skill",
+        "inProgress": "Läser en skill",
+        "other": "Läser en skill",
+        "stopped": "Slutade läsa en skill"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte skills",
+        "declined": "Avböjde att söka skills",
+        "failed": "Kunde inte söka skills",
+        "inProgress": "Söker skills",
+        "other": "Söker skills",
+        "stopped": "Slutade söka skills"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installerade skills",
+        "declined": "Avböjde att installera skills",
+        "failed": "Kunde inte installera skills",
+        "inProgress": "Installerar skills",
+        "other": "Installerar skills",
+        "stopped": "Slutade installera skills"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade en skill",
+        "declined": "Avböjde att uppdatera en skill",
+        "failed": "Kunde inte uppdatera en skill",
+        "inProgress": "Uppdaterar en skill",
+        "other": "Uppdaterar en skill",
+        "stopped": "Slutade uppdatera en skill"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en skill",
+        "declined": "Avböjde att ta bort en skill",
+        "failed": "Kunde inte ta bort en skill",
+        "inProgress": "Tar bort en skill",
+        "other": "Tar bort en skill",
+        "stopped": "Slutade ta bort en skill"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importerade en skill",
+        "declined": "Avböjde att importera en skill",
+        "failed": "Kunde inte importera en skill",
+        "inProgress": "Importerar en skill",
+        "other": "Importerar en skill",
+        "stopped": "Slutade importera en skill"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Slog om en skill",
+        "declined": "Avböjde att slå om en skill",
+        "failed": "Kunde inte slå om en skill",
+        "inProgress": "Slår om en skill",
+        "other": "Slår om en skill",
+        "stopped": "Slutade slå om en skill"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Litade på en MCP-server för projektet",
+        "declined": "Avböjde att lita på en MCP-server för projektet",
+        "failed": "Kunde inte lita på en MCP-server för projektet",
+        "inProgress": "Litar på en MCP-server för projektet",
+        "other": "Litar på en MCP-server för projektet",
+        "stopped": "Slutade lita på en MCP-server för projektet"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en betrodd MCP-server för projektet",
+        "declined": "Avböjde att ta bort en betrodd MCP-server för projektet",
+        "failed": "Kunde inte ta bort en betrodd MCP-server för projektet",
+        "inProgress": "Tar bort en betrodd MCP-server för projektet",
+        "other": "Tar bort en betrodd MCP-server för projektet",
+        "stopped": "Slutade ta bort en betrodd MCP-server för projektet"
+      }
+    ]
+  ],
+  "6b4becd2389614cc": "Använd arbetsflödeskörningar",
+  "47cee5015b2d38b3": "Skicka resultatet",
+  "c3497a0567a9983e": "Be om att flytta den här tråden till en annan miljö",
+  "e1186a631f1ef9a1": "Läs dina instruktioner",
+  "91239395e07b265c": "Föreslå en ändring av instruktionerna",
+  "506f13ee4cc6b619": "Lista plugins",
+  "ff4427a7ebaf9fe2": "Installera ett plugin",
+  "e0a3beec68d01d19": "Uppdatera ett plugin",
+  "b1ce90f2ffaea340": "Avinstallera ett plugin",
+  "187819f5c76a5d35": "Importera en tråd från en annan miljö",
+  "7820c77f1fedafc4": "Kör ett skript",
+  "ab21bda43feb62bf": "Lita på en MCP-server för projektet",
+  "29c2eb49c464feac": "Ta bort en betrodd MCP-server för projektet",
+  "ccddfb759a49e3ad": "Lista skills",
+  "391f14a7030355ba": "Läs en skill",
+  "56b74515b80d312a": "Sök skills",
+  "b2b24114e83b7551": "Installera skills",
+  "51c467b4b26baa1f": "Uppdatera en skill",
+  "4d5b9b7b0607e186": "Ta bort en skill",
+  "98bace0bf7a85364": "Importera en skill",
+  "5de22ee4da948a07": "Slå på eller av en skill"
 }

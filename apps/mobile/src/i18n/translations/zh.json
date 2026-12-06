@@ -12990,5 +12990,364 @@
   "729aee320c60dae6": "全部隐藏",
   "85e05be6a9ae3c23": "专注模式",
   "9ef3a733ac26bb62": "聊天中的工具调用",
-  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。"
+  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。",
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["读取了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试读取 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["安装了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["更新了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试更新 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["删除了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试删除 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["导入了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试导入 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["切换了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试切换 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["检查了 ", ["count"], " 次技能"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试检查技能 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["搜索了 ", ["count"], " 次技能"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索技能 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["预览了 ", ["count"], " 个技能来源"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试安装技能 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["检查了 ", ["count"], " 个技能的更新"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["信任了 ", ["count"], " 个项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试信任 ", ["count"], " 个项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["移除了 ", ["count"], " 个受信任的项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试移除 ", ["count"], " 个受信任的项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出技能",
+        "declined": "已拒绝列出技能",
+        "failed": "无法列出技能",
+        "inProgress": "正在列出技能",
+        "other": "正在列出技能",
+        "stopped": "已停止列出技能"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取技能",
+        "declined": "已拒绝读取技能",
+        "failed": "无法读取技能",
+        "inProgress": "正在读取技能",
+        "other": "正在读取技能",
+        "stopped": "已停止读取技能"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已搜索技能",
+        "declined": "已拒绝搜索技能",
+        "failed": "无法搜索技能",
+        "inProgress": "正在搜索技能",
+        "other": "正在搜索技能",
+        "stopped": "已停止搜索技能"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已安装技能",
+        "declined": "已拒绝安装技能",
+        "failed": "无法安装技能",
+        "inProgress": "正在安装技能",
+        "other": "正在安装技能",
+        "stopped": "已停止安装技能"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已更新技能",
+        "declined": "已拒绝更新技能",
+        "failed": "无法更新技能",
+        "inProgress": "正在更新技能",
+        "other": "正在更新技能",
+        "stopped": "已停止更新技能"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已删除技能",
+        "declined": "已拒绝删除技能",
+        "failed": "无法删除技能",
+        "inProgress": "正在删除技能",
+        "other": "正在删除技能",
+        "stopped": "已停止删除技能"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已导入技能",
+        "declined": "已拒绝导入技能",
+        "failed": "无法导入技能",
+        "inProgress": "正在导入技能",
+        "other": "正在导入技能",
+        "stopped": "已停止导入技能"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已切换技能",
+        "declined": "已拒绝切换技能",
+        "failed": "无法切换技能",
+        "inProgress": "正在切换技能",
+        "other": "正在切换技能",
+        "stopped": "已停止切换技能"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已信任项目 MCP 服务器",
+        "declined": "已拒绝信任项目 MCP 服务器",
+        "failed": "无法信任项目 MCP 服务器",
+        "inProgress": "正在信任项目 MCP 服务器",
+        "other": "正在信任项目 MCP 服务器",
+        "stopped": "已停止信任项目 MCP 服务器"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已移除受信任的项目 MCP 服务器",
+        "declined": "已拒绝移除受信任的项目 MCP 服务器",
+        "failed": "无法移除受信任的项目 MCP 服务器",
+        "inProgress": "正在移除受信任的项目 MCP 服务器",
+        "other": "正在移除受信任的项目 MCP 服务器",
+        "stopped": "已停止移除受信任的项目 MCP 服务器"
+      }
+    ]
+  ],
+  "6b4becd2389614cc": "使用工作流运行",
+  "47cee5015b2d38b3": "提交结果",
+  "c3497a0567a9983e": "请求将此会话移到另一个环境",
+  "e1186a631f1ef9a1": "读取你的指令",
+  "91239395e07b265c": "提议修改指令",
+  "506f13ee4cc6b619": "列出插件",
+  "ff4427a7ebaf9fe2": "安装插件",
+  "e0a3beec68d01d19": "更新插件",
+  "b1ce90f2ffaea340": "卸载插件",
+  "187819f5c76a5d35": "从另一个环境导入会话",
+  "7820c77f1fedafc4": "运行脚本",
+  "ab21bda43feb62bf": "信任项目 MCP 服务器",
+  "29c2eb49c464feac": "移除受信任的项目 MCP 服务器",
+  "ccddfb759a49e3ad": "列出技能",
+  "391f14a7030355ba": "读取技能",
+  "56b74515b80d312a": "搜索技能",
+  "b2b24114e83b7551": "安装技能",
+  "51c467b4b26baa1f": "更新技能",
+  "4d5b9b7b0607e186": "删除技能",
+  "98bace0bf7a85364": "导入技能",
+  "5de22ee4da948a07": "开启或关闭技能"
 }

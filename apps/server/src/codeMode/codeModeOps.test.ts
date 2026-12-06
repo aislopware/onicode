@@ -68,7 +68,11 @@ describe("code mode op rows", () => {
   it("names each op once and each tool from the built-in toolkits", () => {
     const names = CODE_MODE_OP_ROWS.map((row) => row.op);
     expect(new Set(names).size).toBe(names.length);
-    for (const row of CODE_MODE_OP_ROWS) expect(CODE_MODE_BUILT_IN_TOOLS[row.tool]).toBeDefined();
+    for (const row of CODE_MODE_OP_ROWS) {
+      expect(CODE_MODE_BUILT_IN_TOOLS[row.tool]).toBeDefined();
+      // Direct calls need presentation, result capture and permission rules too.
+      expect(ONICODE_MCP_TOOL_NAMES.has(row.tool), row.tool).toBe(true);
+    }
   });
 
   it.each([

@@ -24658,5 +24658,430 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odczytano ", ["count"], " umiejętność"],
+        "few": ["Odczytano ", ["count"], " umiejętności"],
+        "many": ["Odczytano ", ["count"], " umiejętności"],
+        "other": ["Odczytano ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano odczytać ", ["count"], " umiejętność"],
+        "few": ["Próbowano odczytać ", ["count"], " umiejętności"],
+        "many": ["Próbowano odczytać ", ["count"], " umiejętności"],
+        "other": ["Próbowano odczytać ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zainstalowano ", ["count"], " umiejętność"],
+        "few": ["Zainstalowano ", ["count"], " umiejętności"],
+        "many": ["Zainstalowano ", ["count"], " umiejętności"],
+        "other": ["Zainstalowano ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano ", ["count"], " umiejętność"],
+        "few": ["Zaktualizowano ", ["count"], " umiejętności"],
+        "many": ["Zaktualizowano ", ["count"], " umiejętności"],
+        "other": ["Zaktualizowano ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaktualizować ", ["count"], " umiejętność"],
+        "few": ["Próbowano zaktualizować ", ["count"], " umiejętności"],
+        "many": ["Próbowano zaktualizować ", ["count"], " umiejętności"],
+        "other": ["Próbowano zaktualizować ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " umiejętność"],
+        "few": ["Usunięto ", ["count"], " umiejętności"],
+        "many": ["Usunięto ", ["count"], " umiejętności"],
+        "other": ["Usunięto ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć ", ["count"], " umiejętność"],
+        "few": ["Próbowano usunąć ", ["count"], " umiejętności"],
+        "many": ["Próbowano usunąć ", ["count"], " umiejętności"],
+        "other": ["Próbowano usunąć ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaimportowano ", ["count"], " umiejętność"],
+        "few": ["Zaimportowano ", ["count"], " umiejętności"],
+        "many": ["Zaimportowano ", ["count"], " umiejętności"],
+        "other": ["Zaimportowano ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaimportować ", ["count"], " umiejętność"],
+        "few": ["Próbowano zaimportować ", ["count"], " umiejętności"],
+        "many": ["Próbowano zaimportować ", ["count"], " umiejętności"],
+        "other": ["Próbowano zaimportować ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przełączono ", ["count"], " umiejętność"],
+        "few": ["Przełączono ", ["count"], " umiejętności"],
+        "many": ["Przełączono ", ["count"], " umiejętności"],
+        "other": ["Przełączono ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano przełączyć ", ["count"], " umiejętność"],
+        "few": ["Próbowano przełączyć ", ["count"], " umiejętności"],
+        "many": ["Próbowano przełączyć ", ["count"], " umiejętności"],
+        "other": ["Próbowano przełączyć ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono umiejętności ", ["count"], " raz"],
+        "few": ["Sprawdzono umiejętności ", ["count"], " razy"],
+        "many": ["Sprawdzono umiejętności ", ["count"], " razy"],
+        "other": ["Sprawdzono umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić umiejętności ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić umiejętności ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić umiejętności ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wyszukano umiejętności ", ["count"], " raz"],
+        "few": ["Wyszukano umiejętności ", ["count"], " razy"],
+        "many": ["Wyszukano umiejętności ", ["count"], " razy"],
+        "other": ["Wyszukano umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano wyszukać umiejętności ", ["count"], " raz"],
+        "few": ["Próbowano wyszukać umiejętności ", ["count"], " razy"],
+        "many": ["Próbowano wyszukać umiejętności ", ["count"], " razy"],
+        "other": ["Próbowano wyszukać umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Podejrzano ", ["count"], " źródło umiejętności"],
+        "few": ["Podejrzano ", ["count"], " źródła umiejętności"],
+        "many": ["Podejrzano ", ["count"], " źródeł umiejętności"],
+        "other": ["Podejrzano ", ["count"], " źródła umiejętności"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zainstalować umiejętności ", ["count"], " raz"],
+        "few": ["Próbowano zainstalować umiejętności ", ["count"], " razy"],
+        "many": ["Próbowano zainstalować umiejętności ", ["count"], " razy"],
+        "other": ["Próbowano zainstalować umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono aktualizacje ", ["count"], " umiejętności"],
+        "few": ["Sprawdzono aktualizacje ", ["count"], " umiejętności"],
+        "many": ["Sprawdzono aktualizacje ", ["count"], " umiejętności"],
+        "other": ["Sprawdzono aktualizacje ", ["count"], " umiejętności"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaufano ", ["count"], " serwerowi MCP projektu"],
+        "few": ["Zaufano ", ["count"], " serwerom MCP projektu"],
+        "many": ["Zaufano ", ["count"], " serwerom MCP projektu"],
+        "other": ["Zaufano ", ["count"], " serwerom MCP projektu"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaufać ", ["count"], " serwerowi MCP projektu"],
+        "few": ["Próbowano zaufać ", ["count"], " serwerom MCP projektu"],
+        "many": ["Próbowano zaufać ", ["count"], " serwerom MCP projektu"],
+        "other": ["Próbowano zaufać ", ["count"], " serwerom MCP projektu"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " zaufany serwer MCP projektu"],
+        "few": ["Usunięto ", ["count"], " zaufane serwery MCP projektu"],
+        "many": ["Usunięto ", ["count"], " zaufanych serwerów MCP projektu"],
+        "other": ["Usunięto ", ["count"], " zaufanego serwera MCP projektu"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć ", ["count"], " zaufany serwer MCP projektu"],
+        "few": ["Próbowano usunąć ", ["count"], " zaufane serwery MCP projektu"],
+        "many": ["Próbowano usunąć ", ["count"], " zaufanych serwerów MCP projektu"],
+        "other": ["Próbowano usunąć ", ["count"], " zaufanego serwera MCP projektu"]
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono umiejętności",
+        "declined": "Odrzucono wyświetlenie umiejętności",
+        "failed": "Nie udało się wyświetlić umiejętności",
+        "inProgress": "Wyświetlanie umiejętności",
+        "other": "Wyświetlanie umiejętności",
+        "stopped": "Zatrzymano wyświetlanie umiejętności"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano umiejętność",
+        "declined": "Odrzucono odczytanie umiejętności",
+        "failed": "Nie udało się odczytać umiejętności",
+        "inProgress": "Odczytywanie umiejętności",
+        "other": "Odczytywanie umiejętności",
+        "stopped": "Zatrzymano odczytywanie umiejętności"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyszukano umiejętności",
+        "declined": "Odrzucono wyszukiwanie umiejętności",
+        "failed": "Nie udało się wyszukać umiejętności",
+        "inProgress": "Wyszukiwanie umiejętności",
+        "other": "Wyszukiwanie umiejętności",
+        "stopped": "Zatrzymano wyszukiwanie umiejętności"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zainstalowano umiejętności",
+        "declined": "Odrzucono instalację umiejętności",
+        "failed": "Nie udało się zainstalować umiejętności",
+        "inProgress": "Instalowanie umiejętności",
+        "other": "Instalowanie umiejętności",
+        "stopped": "Zatrzymano instalowanie umiejętności"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano umiejętność",
+        "declined": "Odrzucono aktualizację umiejętności",
+        "failed": "Nie udało się zaktualizować umiejętności",
+        "inProgress": "Aktualizowanie umiejętności",
+        "other": "Aktualizowanie umiejętności",
+        "stopped": "Zatrzymano aktualizowanie umiejętności"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto umiejętność",
+        "declined": "Odrzucono usunięcie umiejętności",
+        "failed": "Nie udało się usunąć umiejętności",
+        "inProgress": "Usuwanie umiejętności",
+        "other": "Usuwanie umiejętności",
+        "stopped": "Zatrzymano usuwanie umiejętności"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaimportowano umiejętność",
+        "declined": "Odrzucono import umiejętności",
+        "failed": "Nie udało się zaimportować umiejętności",
+        "inProgress": "Importowanie umiejętności",
+        "other": "Importowanie umiejętności",
+        "stopped": "Zatrzymano importowanie umiejętności"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przełączono umiejętność",
+        "declined": "Odrzucono przełączenie umiejętności",
+        "failed": "Nie udało się przełączyć umiejętności",
+        "inProgress": "Przełączanie umiejętności",
+        "other": "Przełączanie umiejętności",
+        "stopped": "Zatrzymano przełączanie umiejętności"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaufano serwerowi MCP projektu",
+        "declined": "Odrzucono zaufanie serwerowi MCP projektu",
+        "failed": "Nie udało się zaufać serwerowi MCP projektu",
+        "inProgress": "Oznaczanie serwera MCP projektu jako zaufanego",
+        "other": "Oznaczanie serwera MCP projektu jako zaufanego",
+        "stopped": "Zatrzymano oznaczanie serwera MCP projektu jako zaufanego"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto zaufany serwer MCP projektu",
+        "declined": "Odrzucono usunięcie zaufanego serwera MCP projektu",
+        "failed": "Nie udało się usunąć zaufanego serwera MCP projektu",
+        "inProgress": "Usuwanie zaufanego serwera MCP projektu",
+        "other": "Usuwanie zaufanego serwera MCP projektu",
+        "stopped": "Zatrzymano usuwanie zaufanego serwera MCP projektu"
+      }
+    ]
+  ],
+  "6b4becd2389614cc": "Użyj uruchomień przepływów pracy",
+  "47cee5015b2d38b3": "Prześlij wynik",
+  "c3497a0567a9983e": "Poproś o przeniesienie tego wątku do innego środowiska",
+  "e1186a631f1ef9a1": "Odczytaj twoje instrukcje",
+  "91239395e07b265c": "Zaproponuj zmianę instrukcji",
+  "506f13ee4cc6b619": "Wyświetl wtyczki",
+  "ff4427a7ebaf9fe2": "Zainstaluj wtyczkę",
+  "e0a3beec68d01d19": "Zaktualizuj wtyczkę",
+  "b1ce90f2ffaea340": "Odinstaluj wtyczkę",
+  "187819f5c76a5d35": "Zaimportuj wątek z innego środowiska",
+  "7820c77f1fedafc4": "Uruchom skrypt",
+  "ab21bda43feb62bf": "Zaufaj serwerowi MCP projektu",
+  "29c2eb49c464feac": "Usuń zaufany serwer MCP projektu",
+  "ccddfb759a49e3ad": "Wyświetl umiejętności",
+  "391f14a7030355ba": "Odczytaj umiejętność",
+  "56b74515b80d312a": "Wyszukaj umiejętności",
+  "b2b24114e83b7551": "Zainstaluj umiejętności",
+  "51c467b4b26baa1f": "Zaktualizuj umiejętność",
+  "4d5b9b7b0607e186": "Usuń umiejętność",
+  "98bace0bf7a85364": "Zaimportuj umiejętność",
+  "5de22ee4da948a07": "Włącz lub wyłącz umiejętność"
 }

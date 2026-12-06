@@ -21692,5 +21692,364 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 읽음"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 읽기 시도"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 설치"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 업데이트"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 업데이트 시도"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 삭제"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 삭제 시도"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 가져옴"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 가져오기 시도"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 전환"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 전환 시도"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "회 확인"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 확인 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "회 검색"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 검색 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 소스 ", ["count"], "개 미리 보기"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 설치 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개 업데이트 확인"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["프로젝트 MCP 서버 ", ["count"], "개 신뢰"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["프로젝트 MCP 서버 ", ["count"], "개 신뢰 시도"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["신뢰한 프로젝트 MCP 서버 ", ["count"], "개 제거"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["신뢰한 프로젝트 MCP 서버 ", ["count"], "개 제거 시도"]
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 목록 봄",
+        "declined": "스킬 목록 보기 거부됨",
+        "failed": "스킬 목록 보기 실패",
+        "inProgress": "스킬 목록 보는 중",
+        "other": "스킬 목록 보는 중",
+        "stopped": "스킬 목록 보기 중지됨"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 읽음",
+        "declined": "스킬 읽기 거부됨",
+        "failed": "스킬 읽기 실패",
+        "inProgress": "스킬 읽는 중",
+        "other": "스킬 읽는 중",
+        "stopped": "스킬 읽기 중지됨"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 검색함",
+        "declined": "스킬 검색 거부됨",
+        "failed": "스킬 검색 실패",
+        "inProgress": "스킬 검색 중",
+        "other": "스킬 검색 중",
+        "stopped": "스킬 검색 중지됨"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 설치함",
+        "declined": "스킬 설치 거부됨",
+        "failed": "스킬 설치 실패",
+        "inProgress": "스킬 설치 중",
+        "other": "스킬 설치 중",
+        "stopped": "스킬 설치 중지됨"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 업데이트함",
+        "declined": "스킬 업데이트 거부됨",
+        "failed": "스킬 업데이트 실패",
+        "inProgress": "스킬 업데이트 중",
+        "other": "스킬 업데이트 중",
+        "stopped": "스킬 업데이트 중지됨"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 삭제함",
+        "declined": "스킬 삭제 거부됨",
+        "failed": "스킬 삭제 실패",
+        "inProgress": "스킬 삭제 중",
+        "other": "스킬 삭제 중",
+        "stopped": "스킬 삭제 중지됨"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 가져옴",
+        "declined": "스킬 가져오기 거부됨",
+        "failed": "스킬 가져오기 실패",
+        "inProgress": "스킬 가져오는 중",
+        "other": "스킬 가져오는 중",
+        "stopped": "스킬 가져오기 중지됨"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "스킬 전환함",
+        "declined": "스킬 전환 거부됨",
+        "failed": "스킬 전환 실패",
+        "inProgress": "스킬 전환 중",
+        "other": "스킬 전환 중",
+        "stopped": "스킬 전환 중지됨"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "프로젝트 MCP 서버 신뢰함",
+        "declined": "프로젝트 MCP 서버 신뢰 거부됨",
+        "failed": "프로젝트 MCP 서버 신뢰 실패",
+        "inProgress": "프로젝트 MCP 서버 신뢰 중",
+        "other": "프로젝트 MCP 서버 신뢰 중",
+        "stopped": "프로젝트 MCP 서버 신뢰 중지됨"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "신뢰한 프로젝트 MCP 서버 제거함",
+        "declined": "신뢰한 프로젝트 MCP 서버 제거 거부됨",
+        "failed": "신뢰한 프로젝트 MCP 서버 제거 실패",
+        "inProgress": "신뢰한 프로젝트 MCP 서버 제거 중",
+        "other": "신뢰한 프로젝트 MCP 서버 제거 중",
+        "stopped": "신뢰한 프로젝트 MCP 서버 제거 중지됨"
+      }
+    ]
+  ],
+  "6b4becd2389614cc": "워크플로 실행 사용",
+  "47cee5015b2d38b3": "결과 제출",
+  "c3497a0567a9983e": "이 스레드를 다른 환경으로 옮기도록 요청",
+  "e1186a631f1ef9a1": "지침 읽기",
+  "91239395e07b265c": "지침 변경 제안",
+  "506f13ee4cc6b619": "플러그인 목록 보기",
+  "ff4427a7ebaf9fe2": "플러그인 설치",
+  "e0a3beec68d01d19": "플러그인 업데이트",
+  "b1ce90f2ffaea340": "플러그인 제거",
+  "187819f5c76a5d35": "다른 환경에서 스레드 가져오기",
+  "7820c77f1fedafc4": "스크립트 실행",
+  "ab21bda43feb62bf": "프로젝트 MCP 서버 신뢰",
+  "29c2eb49c464feac": "신뢰한 프로젝트 MCP 서버 제거",
+  "ccddfb759a49e3ad": "스킬 목록 보기",
+  "391f14a7030355ba": "스킬 읽기",
+  "56b74515b80d312a": "스킬 검색",
+  "b2b24114e83b7551": "스킬 설치",
+  "51c467b4b26baa1f": "스킬 업데이트",
+  "4d5b9b7b0607e186": "스킬 삭제",
+  "98bace0bf7a85364": "스킬 가져오기",
+  "5de22ee4da948a07": "스킬 켜기/끄기"
 }
