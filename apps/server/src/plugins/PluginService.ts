@@ -39,7 +39,11 @@ import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as Plugins from "../persistence/Plugins.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { InstructionRuleSource, PluginSkillTarget } from "./PluginContributions.ts";
-import { discoverNativePlugins, type NativePlugin } from "./NativePlugins.ts";
+import {
+  claudeMarketplaceManifest,
+  discoverNativePlugins,
+  type NativePlugin,
+} from "./NativePlugins.ts";
 import { fetchPluginRepository } from "./PluginFetch.ts";
 import { analyzePlugin, pluginRelativePath, type PluginAnalysis } from "./PluginManifest.ts";
 import {
@@ -227,6 +231,9 @@ const surfaceChanges = (before: PluginSurfaces, after: PluginSurfaces) =>
   (Object.keys(after) as Array<PluginSurfaceName>).filter(
     (name) => JSON.stringify(before[name]) !== JSON.stringify(after[name]),
   );
+
+const manifestText = (manifest: Readonly<Record<string, unknown>>) =>
+  `${JSON.stringify(manifest, null, 2)}\n`;
 
 const providerLabel = (provider: NativePlugin["provider"]) =>
   ({ claude: "Claude Code", antigravity: "Antigravity", codex: "Codex", cursor: "Cursor" })[
@@ -660,7 +667,21 @@ const make = Effect.gen(function* () {
           from = path.join(repo, ...relative.split("/"));
         }
       }
-      const copied = yield* copyPluginTree({ source: from, destination: tree }).pipe(withPlatform);
+      const marketplaceManifest =
+        source.type === "native" && source.provider === "claude"
+          ? yield* claudeMarketplaceManifest(source).pipe(withPlatform)
+          : undefined;
+      const copied = yield* copyPluginTree({
+        source: from,
+        destination: tree,
+        ...(marketplaceManifest === undefined
+          ? {}
+          : {
+              extraFiles: [
+                { path: ".claude-plugin/plugin.json", text: manifestText(marketplaceManifest) },
+              ],
+            }),
+      }).pipe(withPlatform);
       if (source.type === "git") {
         yield* fs
           .remove(path.join(dir, "repo"), { recursive: true, force: true })

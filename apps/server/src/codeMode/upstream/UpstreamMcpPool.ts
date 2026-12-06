@@ -89,7 +89,7 @@ const callOutcome = (exit: Exit.Exit<McpSchema.CallToolResult, McpClientError.Mc
   const reason = error.value.reason;
   switch (reason._tag) {
     case "HttpError":
-      return reason.status === 401 ? "auth_required" : "failed";
+      return reason.status === 401 ? "needs_sign_in" : "failed";
     case "TimeoutError":
       return "timeout";
     case "ToolError":
@@ -439,7 +439,7 @@ const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan({ "mcp.upstream.protocol_attempts": attempts });
     yield* FeatureMetrics.count(FeatureMetrics.mcpUpstreamConnections, {
       transport,
-      outcome: statusOfError(failed) === "needs-auth" ? "auth_required" : "failed",
+      outcome: statusOfError(failed) === "needs-auth" ? "needs_sign_in" : "failed",
       errorTag: failed.reason._tag,
     });
     // The user's own server being down is not an Onicode fault: a breadcrumb, not an issue.

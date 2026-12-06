@@ -321,10 +321,16 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
     ) {
       const path = yield* Path.Path;
       for (const [id, dir] of installs) {
-        yield* writeTree(dir, {
-          ".claude-plugin/plugin.json": JSON.stringify({ name: id.split("@")[0] }),
-          "skills/a/SKILL.md": "a",
-        });
+        // A `strict: false` marketplace plugin ships no manifest; its marketplace entry is one.
+        yield* writeTree(
+          dir,
+          id.startsWith("lsp@")
+            ? { "README.md": "lsp" }
+            : {
+                ".claude-plugin/plugin.json": JSON.stringify({ name: id.split("@")[0] }),
+                "skills/a/SKILL.md": "a",
+              },
+        );
       }
       yield* writeTree(path.join(home, ".claude"), {
         "plugins/installed_plugins.json": JSON.stringify({
@@ -334,6 +340,18 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
           ),
         }),
         "settings.json": JSON.stringify({ enabledPlugins: enabled }),
+        "plugins/marketplaces/market/.claude-plugin/marketplace.json": JSON.stringify({
+          name: "market",
+          plugins: [
+            {
+              name: "lsp",
+              source: "./plugins/lsp",
+              strict: false,
+              category: "development",
+              lspServers: { rust: { command: "rust-analyzer" } },
+            },
+          ],
+        }),
       });
     });
 
@@ -347,10 +365,11 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
             ["kit@other", path.join(home, "cache/other/kit")],
             // Another name for the same id is a duplicate too.
             ["kit_@market", path.join(home, "cache/market/kit_")],
+            ["lsp@market", path.join(home, "cache/market/lsp")],
             ["quiet@market", path.join(home, "cache/market/quiet")],
             ["zz@market", path.join(home, "cache/market/zz")],
           ],
-          { "kit@market": true, "quiet@market": false, "zz@market": true },
+          { "kit@market": true, "lsp@market": true, "quiet@market": false, "zz@market": true },
         );
         // A link out of the plugin makes its import fail.
         yield* writeTree(home, { "outside.txt": "x" });
@@ -365,8 +384,13 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               list.plugins.map((plugin) => [plugin.id, plugin.enabled, plugin.source.type]),
               [
                 ["kit", true, "native"],
+                ["lsp", true, "native"],
                 ["quiet", false, "native"],
               ],
+            );
+            assert.deepStrictEqual(
+              list.plugins.find((plugin) => plugin.id === "lsp")?.surfaces.lspServers,
+              ["rust"],
             );
             assert.deepStrictEqual(
               list.native?.map((entry) => [entry.nativeId, entry.state]),
@@ -374,13 +398,14 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
                 ["kit@market", "imported"],
                 ["kit@other", "duplicate"],
                 ["kit_@market", "duplicate"],
+                ["lsp@market", "imported"],
                 ["quiet@market", "imported"],
                 ["zz@market", "failed"],
               ],
             );
             // One Onicode could not take over stays on in the provider.
             assert.deepStrictEqual((yield* plugins.sessionTools).nativePluginsOff, {
-              claude: ["kit@market", "kit@other", "kit_@market", "quiet@market"],
+              claude: ["kit@market", "kit@other", "kit_@market", "lsp@market", "quiet@market"],
               codex: [],
             });
           }),

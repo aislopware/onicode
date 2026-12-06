@@ -13,10 +13,10 @@ import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
 
 /**
- * Usage metrics for Onicode's agent features. Each one goes to the Effect metric registry (OTLP
- * and Settings → Diagnostics) and, when Sentry runs, to Sentry's trace-connected metrics, which
- * are not sampled with traces. Attributes are a closed set per metric: enum values or booleans,
- * never names, paths, URLs, text or ids. `sentryMetricBeforeSend` enforces the same set again.
+ * Usage metrics for Onicode's agent features, sent to the Effect metric registry (OTLP, Settings →
+ * Diagnostics) and to Sentry's unsampled trace-connected metrics. Attributes are a closed set per
+ * metric, re-checked by `sentryMetricBeforeSend`: enums or booleans, never names, paths, URLs, text
+ * or ids, and no words like auth or secret, which Sentry's scrubber turns into [Filtered].
  */
 
 type Domain = ReadonlyArray<string> | "boolean" | RegExp;
@@ -193,7 +193,7 @@ export const mcpUpstreamCalls = counter(
   "Scripts' calls to the user's MCP servers.",
   {
     transport: TRANSPORT_KINDS,
-    outcome: ["ok", "tool_error", "input_required", "auth_required", "timeout", "failed"],
+    outcome: ["ok", "tool_error", "input_required", "needs_sign_in", "timeout", "failed"],
   },
 );
 
@@ -203,14 +203,14 @@ export const mcpUpstreamCallDuration = distribution(
   "Latency of a script's call to an MCP server.",
   {
     transport: TRANSPORT_KINDS,
-    outcome: ["ok", "tool_error", "input_required", "auth_required", "timeout", "failed"],
+    outcome: ["ok", "tool_error", "input_required", "needs_sign_in", "timeout", "failed"],
   },
 );
 
 export const mcpUpstreamConnections = counter(
   "mcp_upstream.connect",
   "Connections to the user's MCP servers.",
-  { transport: TRANSPORT_KINDS, outcome: ["ok", "auth_required", "failed"], errorTag: ERROR_TAG },
+  { transport: TRANSPORT_KINDS, outcome: ["ok", "needs_sign_in", "failed"], errorTag: ERROR_TAG },
 );
 
 export const mcpSignIns = counter("mcp_upstream.sign_in", "MCP server OAuth sign-ins by stage.", {

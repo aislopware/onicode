@@ -500,7 +500,7 @@ it.effect(
         .pipe(Effect.flip);
       assert.equal(refused.reason._tag, "HttpError");
       assert.includeMembers(metrics.lines, [
-        "mcp_upstream.call transport=http outcome=auth_required",
+        "mcp_upstream.call transport=http outcome=needs_sign_in",
       ]);
       yield* pool.forgetThread(thread);
     }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);

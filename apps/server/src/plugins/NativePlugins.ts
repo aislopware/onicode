@@ -43,6 +43,53 @@ export function activeVersion(versions: ReadonlyArray<string>): string | undefin
   })[0];
 }
 
+/** Fields a marketplace entry holds about the listing, not the plugin. */
+const MARKETPLACE_ONLY_FIELDS = new Set(["source", "strict", "category", "tags"]);
+
+/**
+ * The manifest a Claude marketplace entry carries for an install with no
+ * `.claude-plugin/plugin.json` (as `strict: false` plugins ship): Claude reads the entry instead.
+ */
+export const claudeMarketplaceManifest = Effect.fn("NativePlugins.claudeMarketplaceManifest")(
+  function* (input: { readonly nativeId: string; readonly path: string }) {
+    const at = input.nativeId.lastIndexOf("@");
+    if (at <= 0) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const exists = yield* fs
+      .exists(path.join(input.path, ".claude-plugin", "plugin.json"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (exists) return undefined;
+    const home = yield* HostProcess.HomeDirectory;
+    const env = yield* HostProcess.Environment;
+    const claudeConfig = env.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
+    const claudePlugins = env.CLAUDE_CODE_PLUGIN_CACHE_DIR ?? path.join(claudeConfig, "plugins");
+    const marketplace = yield* fs
+      .readFileString(
+        path.join(
+          claudePlugins,
+          "marketplaces",
+          input.nativeId.slice(at + 1),
+          ".claude-plugin",
+          "marketplace.json",
+        ),
+      )
+      .pipe(
+        Effect.flatMap(decodeJson),
+        Effect.orElseSucceed((): unknown => undefined),
+      );
+    if (!isRecord(marketplace) || !Array.isArray(marketplace.plugins)) return undefined;
+    const name = nameOf(input.nativeId);
+    const entry = marketplace.plugins.find(
+      (plugin): plugin is Record<string, unknown> => isRecord(plugin) && plugin.name === name,
+    );
+    if (entry === undefined) return undefined;
+    return Object.fromEntries(
+      Object.entries(entry).filter(([key]) => !MARKETPLACE_ONLY_FIELDS.has(key)),
+    );
+  },
+);
+
 export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

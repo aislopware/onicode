@@ -25,7 +25,7 @@ interface WidgetSpec {
   readonly title: string;
   readonly metric: AnyMetric;
   readonly groupBy: ReadonlyArray<string>;
-  readonly display?: "line" | "bar" | "table";
+  readonly display?: "line" | "bar" | "categorical_bar";
   /** Sentry search conditions, such as `has:errorCode`. */
   readonly conditions?: string;
 }
@@ -50,13 +50,13 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "run_code outcome by provider",
     FeatureMetrics.codeModeRuns,
     ["provider", "outcome"],
-    "table",
+    "categorical_bar",
   ),
   widget(
     "run_code failure reasons",
     FeatureMetrics.codeModeRuns,
     ["errorCode", "reason"],
-    "table",
+    "categorical_bar",
     "has:errorCode",
   ),
   widget("run_code duration", FeatureMetrics.codeModeRunDuration, ["provider"]),
@@ -65,7 +65,7 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "Script calls by namespace",
     FeatureMetrics.codeModeOps,
     ["namespace", "outcome"],
-    "table",
+    "categorical_bar",
   ),
   widget("run_code reply size", FeatureMetrics.codeModeResultBytes, ["provider", "spilled"]),
   widget("Retries after a failed run_code", FeatureMetrics.codeModeRetries, ["previous"], "bar"),
@@ -73,9 +73,14 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "Boundary decisions",
     FeatureMetrics.codeModeDispositions,
     ["provider", "disposition"],
-    "table",
+    "categorical_bar",
   ),
-  widget("Script approvals", FeatureMetrics.codeModeApprovals, ["kind", "outcome"], "table"),
+  widget(
+    "Script approvals",
+    FeatureMetrics.codeModeApprovals,
+    ["kind", "outcome"],
+    "categorical_bar",
+  ),
   widget("Time to answer an approval", FeatureMetrics.codeModeApprovalWait, ["kind", "outcome"]),
   widget("MCP calls from scripts", FeatureMetrics.mcpUpstreamCalls, ["transport", "outcome"]),
   widget("MCP call latency", FeatureMetrics.mcpUpstreamCallDuration, ["transport"]),
@@ -83,23 +88,38 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     "MCP connections",
     FeatureMetrics.mcpUpstreamConnections,
     ["transport", "outcome"],
-    "table",
+    "categorical_bar",
   ),
   widget("MCP sign-ins", FeatureMetrics.mcpSignIns, ["stage"], "bar"),
   widget(
     "Instructions delivery",
     FeatureMetrics.instructionsDeliveries,
     ["provider", "outcome"],
-    "table",
+    "categorical_bar",
   ),
   widget("Instructions proposals", FeatureMetrics.instructionsProposals, ["outcome"], "bar"),
-  widget("Skills", FeatureMetrics.skillActions, ["action", "actor", "outcome"], "table"),
-  widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "table"),
-  widget("Plugins", FeatureMetrics.pluginActions, ["action", "outcome", "stage"], "table"),
-  widget("Native MCP import", FeatureMetrics.nativeMcpImports, ["provider", "outcome"], "table"),
+  widget("Skills", FeatureMetrics.skillActions, ["action", "actor", "outcome"], "categorical_bar"),
+  widget("Memory", FeatureMetrics.memoryActions, ["action", "outcome"], "categorical_bar"),
+  widget(
+    "Plugins",
+    FeatureMetrics.pluginActions,
+    ["action", "outcome", "stage"],
+    "categorical_bar",
+  ),
+  widget(
+    "Native MCP import",
+    FeatureMetrics.nativeMcpImports,
+    ["provider", "outcome"],
+    "categorical_bar",
+  ),
   widget("Repository MCP trust", FeatureMetrics.repositoryMcpTrust, ["outcome", "actor"], "bar"),
   widget("Context Onicode adds per delivery", FeatureMetrics.contextBytes, ["part"]),
-  widget("Context by provider", FeatureMetrics.contextBytes, ["provider", "part"], "table"),
+  widget(
+    "Context by provider",
+    FeatureMetrics.contextBytes,
+    ["provider", "part"],
+    "categorical_bar",
+  ),
 ];
 
 /** Sentry's trace metric field: `aggregation(value,name,type,unit)`. */
@@ -125,7 +145,7 @@ export const dashboardBody = (projectId: number) => ({
       displayType: display,
       widgetType: "tracemetrics",
       interval: "1h",
-      limit: display === "table" ? 20 : 5,
+      limit: display === "categorical_bar" ? 10 : 5,
       queries: [
         {
           name: "",
@@ -197,6 +217,7 @@ const sentryFeatureDashboardCommand = Command.make(
     ),
     dryRun: Flag.Boolean("dry-run").pipe(
       Flag.withDescription("Print the dashboard JSON (project id 0) instead of calling Sentry."),
+      Flag.withDefault(false),
     ),
   },
   ({ project, dryRun }) =>

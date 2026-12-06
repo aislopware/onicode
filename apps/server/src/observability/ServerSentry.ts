@@ -78,7 +78,6 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
         ],
         initialScope: { tags: { "onicode.server.managed_by": config.mode } },
         beforeSend: scrub,
-        beforeSendTransaction: scrub,
         beforeSendSpan: scrub,
         beforeBreadcrumb: scrub,
         beforeSendMetric: FeatureMetrics.sentryMetricBeforeSend,

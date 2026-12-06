@@ -22,6 +22,13 @@ describe("sentry-feature-dashboard", () => {
     );
     expect(failures?.queries[0]?.conditions).toBe("has:errorCode");
     expect(first?.queries[0]?.conditions).toBe("");
+    // Sentry rejects other display types for trace metrics.
+    const supported = new Set(["area", "bar", "big_number", "categorical_bar", "heatmap", "line"]);
+    expect(
+      dashboardBody(7)
+        .widgets.map((widget) => widget.displayType)
+        .filter((type) => !supported.has(type)),
+    ).toEqual([]);
     expect(metricField("p95", FeatureMetrics.codeModeRunDuration)).toBe(
       "p95(value,code_mode.run.duration,distribution,millisecond)",
     );

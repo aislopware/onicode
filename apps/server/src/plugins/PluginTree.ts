@@ -52,6 +52,8 @@ const tooLarge = (detail: string) => new PluginError({ reason: "too_large", deta
 export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
   readonly source: string;
   readonly destination: string;
+  /** Files to add where the source has none at that path, such as a manifest it lacks. */
+  readonly extraFiles?: ReadonlyArray<{ readonly path: string; readonly text: string }>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -165,6 +167,22 @@ export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
     .makeDirectory(input.destination, { recursive: true })
     .pipe(Effect.mapError(storage("mkdir")));
   yield* walk(input.source, "", 0, new Set([realRoot]));
+  for (const extra of input.extraFiles ?? []) {
+    if (files.some((file) => file.path === extra.path)) continue;
+    const bytes = new TextEncoder().encode(extra.text);
+    const target = path.join(input.destination, ...extra.path.split("/"));
+    yield* fs
+      .makeDirectory(path.dirname(target), { recursive: true })
+      .pipe(Effect.mapError(storage("mkdir")));
+    yield* fs.writeFile(target, bytes).pipe(Effect.mapError(storage(`write ${extra.path}`)));
+    totalBytes += bytes.byteLength;
+    files.push({
+      path: extra.path,
+      size: bytes.byteLength,
+      executable: false,
+      sha256: sha256(bytes),
+    });
+  }
   const sorted = files.toSorted((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   );
