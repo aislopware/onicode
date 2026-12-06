@@ -255,7 +255,7 @@ const posixPath = (path: string) =>
 
 const trimSlashes = (path: string) => path.replace(/\/+$/, "");
 
-const pathGlob = (pattern: string) => {
+const pathGlob = (pattern: string, caseInsensitive: boolean) => {
   let source = "";
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index]!;
@@ -277,7 +277,7 @@ const pathGlob = (pattern: string) => {
       source += escapeRegExp(char);
     }
   }
-  return new RegExp(`^${source}$`);
+  return new RegExp(`^${source}$`, caseInsensitive ? "i" : "");
 };
 
 const SETTINGS_DIRECTORY_SOURCES_AT_HOME: ReadonlySet<string> = new Set(["userSettings"]);
@@ -291,7 +291,12 @@ const SETTINGS_DIRECTORY_SOURCES_AT_HOME: ReadonlySet<string> = new Set(["userSe
 export const claudePathRuleMatches = (
   rule: Pick<ClaudeRule, "rule" | "notInEffect" | "source">,
   absPath: string,
-  context: { readonly cwd: string; readonly home: string },
+  context: {
+    readonly cwd: string;
+    readonly home: string;
+    /** A case-insensitive volume: the same file under any letter case. */
+    readonly caseInsensitive?: boolean | undefined;
+  },
 ): boolean => {
   if (rule.notInEffect === true) return false;
   const open = rule.rule.indexOf("(");
@@ -316,7 +321,7 @@ export const claudePathRuleMatches = (
     const relative = pattern.startsWith("./") ? pattern.slice(2) : pattern;
     anchored = trimSlashes(relative).includes("/") ? `${cwd}/${relative}` : `${cwd}/**/${relative}`;
   }
-  const matcher = pathGlob(trimSlashes(anchored));
+  const matcher = pathGlob(trimSlashes(anchored), context.caseInsensitive === true);
   for (let candidate = path; candidate.length > 0;) {
     if (matcher.test(candidate)) return true;
     const slash = candidate.lastIndexOf("/");
