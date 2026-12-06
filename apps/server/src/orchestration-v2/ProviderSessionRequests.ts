@@ -141,9 +141,15 @@ const make = Effect.gen(function* () {
     const servers = yield* mcpServers
       .list({ providerThread })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
+    const tools = (yield* mcpSessions.read(input.threadId))?.tools;
     // The provider never heard of a server Onicode left out, so it is listed here.
-    const leftOut = ((yield* mcpSessions.read(input.threadId))?.tools?.leftOut ?? []).filter(
+    const leftOut = (tools?.leftOut ?? []).filter(
       (left) => !servers.some((server) => server.name === left.name),
+    );
+    const fullAccessOnly = (tools?.fullAccessOnly ?? []).filter(
+      (name) =>
+        !servers.some((server) => server.name === name) &&
+        !leftOut.some((left) => left.name === name),
     );
     // Servers code mode routes left the provider's config, so the pool reports them instead.
     const hub = (
@@ -151,7 +157,8 @@ const make = Effect.gen(function* () {
     ).filter(
       (routed) =>
         !servers.some((server) => server.name === routed.name) &&
-        !leftOut.some((left) => left.name === routed.name),
+        !leftOut.some((left) => left.name === routed.name) &&
+        !fullAccessOnly.includes(routed.name),
     );
     const allowed = new Set(
       serverAllows === undefined ? [] : yield* serverAllows.list(input.threadId),
@@ -166,6 +173,16 @@ const make = Effect.gen(function* () {
           tools: [],
           missingVariables: left.missingVariables,
         })),
+        ...fullAccessOnly.map(
+          (name): ProviderMcpServer => ({
+            name,
+            status: "disabled",
+            error:
+              "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
+            tools: [],
+            fullAccessOnly: true,
+          }),
+        ),
         ...hub,
       ].map((server): ProviderMcpServer =>
         allowed.has(server.name) ? { ...server, allowedInThread: true as const } : server,
