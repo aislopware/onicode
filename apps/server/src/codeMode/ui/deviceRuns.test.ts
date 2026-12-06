@@ -278,6 +278,8 @@ describe("deviceRuns", () => {
             cwd: "/",
             leaseId: "lease",
             tenant: "t",
+            daemonLifecycle: "managed",
+            stateDir: "/tmp/evil",
           };
           for (const [op, decode] of COMMAND_DECODERS) {
             const name = op.slice("device.command.".length) as keyof typeof DEVICE_COMMANDS;
@@ -297,6 +299,7 @@ describe("deviceRuns", () => {
               expect(request.session, op).toBe("onicode-t1");
               expect(request.flags?.daemonBaseUrl, op).toBe("http://127.0.0.1:4310");
               expect(request.flags?.udid, op).toBeUndefined();
+              expect(request.flags?.stateDir, op).not.toBe("/tmp/evil");
               expect(request.meta?.cwd, op).not.toBe("/");
             }
           }
