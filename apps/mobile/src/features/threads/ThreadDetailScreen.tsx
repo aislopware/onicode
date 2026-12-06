@@ -235,6 +235,7 @@ import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ThreadScriptStateRow } from "./ThreadScriptStateRow";
 import { ThreadTasksRow } from "./ThreadTasksRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -1849,6 +1850,9 @@ function ThreadDetailBody(
                     )}
                     {props.draftMode || props.selectedThreadDetailRef === null ? null : (
                       <ThreadTasksRow threadRef={props.selectedThreadDetailRef} />
+                    )}
+                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
+                      <ThreadScriptStateRow threadRef={props.selectedThreadDetailRef} />
                     )}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback
