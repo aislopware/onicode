@@ -4464,6 +4464,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
     prompt: Schema.String,
     options: Schema.Array(ProviderApprovalOption),
     decision: Schema.optional(ProviderApprovalDecision),
+    /**
+     * With `expired`: what the user approved could not be applied, so an approved card closes as
+     * expired instead of reading as done.
+     */
+    withdrawsApproval: Schema.optional(Schema.Literal(true)),
     instructionsProposal: Schema.optional(InstructionsProposalCard),
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),

@@ -110,6 +110,8 @@ interface PendingCard {
   readonly shown: Deferred.Deferred<boolean>;
 }
 
+type CardRecord = Omit<PendingCard, "answer" | "shown">;
+
 const unsupported = (input: Pick<HubInputAsk, "server" | "tool">, what: string) =>
   oniError(
     "upstream_error",
@@ -201,6 +203,8 @@ export class HubApprovalRegistry extends Context.Service<
      * cancelled; running out of `timeout` closes it as expired and answers `cancel`.
      */
     readonly confirm: (input: HubConfirmation) => Effect.Effect<ProviderApprovalDecision, OniError>;
+    /** Closes an approved `confirm` card as expired: what it approved could not be applied. */
+    readonly withdrawApproval: (input: Omit<HubConfirmation, "timeout">) => Effect.Effect<void>;
   }
 >()("onicode/codeMode/HubApprovalRegistry") {}
 
@@ -223,10 +227,16 @@ const make = Effect.gen(function* () {
       return lane;
     });
 
-  const record = (card: PendingCard, status: "pending" | "expired" | "cancelled") =>
+  const record = (
+    card: CardRecord,
+    status: "pending" | "expired" | "cancelled",
+    withdrawsApproval?: true,
+  ) =>
     threads.dispatch({
       type: "code_exec_request.record",
-      commandId: CommandId.make(`hub-exec-request:${card.requestId}:${status}`),
+      commandId: CommandId.make(
+        `hub-exec-request:${card.requestId}:${withdrawsApproval ? "withdrawn" : status}`,
+      ),
       threadId: card.threadId,
       runId: card.runId,
       nodeId: card.nodeId,
@@ -234,6 +244,7 @@ const make = Effect.gen(function* () {
       execId: card.execId,
       requestId: card.requestId,
       status,
+      ...(withdrawsApproval ? { withdrawsApproval } : {}),
       appName: card.appName,
       prompt: card.prompt,
       options: card.options ?? OPTIONS,
@@ -375,18 +386,10 @@ const make = Effect.gen(function* () {
     return yield* Deferred.succeed(card.answer, input.decision);
   });
 
-  const confirm = Effect.fn("HubApprovalRegistry.confirm")(function* (input: HubConfirmation) {
+  const confirmationCard = (input: Omit<HubConfirmation, "timeout">): CardRecord => {
     const execId = ExecId.make(`${CONFIRMATION_EXEC_PREFIX}${input.key}`);
     const requestId = RuntimeRequestId.make(`runtime-request:hub-exec:${execId}:1`);
-    const open = pending.get(requestId);
-    if (open !== undefined) {
-      // A retry waits on the card already shown; its asker owns closing it.
-      const exit = yield* Effect.exit(
-        Deferred.await(open.answer).pipe(Effect.timeoutOption(input.timeout)),
-      );
-      return Exit.isSuccess(exit) && Option.isSome(exit.value) ? exit.value.value : "cancel";
-    }
-    const card: PendingCard = {
+    return {
       execId,
       threadId: input.threadId,
       runId: input.runId,
@@ -399,6 +402,22 @@ const make = Effect.gen(function* () {
       ...(input.instructionsProposal === undefined
         ? {}
         : { instructionsProposal: input.instructionsProposal }),
+    };
+  };
+
+  const confirm = Effect.fn("HubApprovalRegistry.confirm")(function* (input: HubConfirmation) {
+    const shape = confirmationCard(input);
+    const { requestId } = shape;
+    const open = pending.get(requestId);
+    if (open !== undefined) {
+      // A retry waits on the card already shown; its asker owns closing it.
+      const exit = yield* Effect.exit(
+        Deferred.await(open.answer).pipe(Effect.timeoutOption(input.timeout)),
+      );
+      return Exit.isSuccess(exit) && Option.isSome(exit.value) ? exit.value.value : "cancel";
+    }
+    const card: PendingCard = {
+      ...shape,
       answer: yield* Deferred.make<ProviderApprovalDecision>(),
       shown: yield* Deferred.make<boolean>(),
     };
@@ -424,6 +443,16 @@ const make = Effect.gen(function* () {
     return yield* Deferred.await(card.answer);
   });
 
+  const withdrawApproval = Effect.fn("HubApprovalRegistry.withdrawApproval")(function* (
+    input: Omit<HubConfirmation, "timeout">,
+  ) {
+    yield* record(confirmationCard(input), "expired", true).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not close an approved card as expired", { key: input.key, cause }),
+      ),
+    );
+  });
+
   if (Option.isSome(hub)) {
     // Subscribed before the layer is built, so an exec that ends at once still closes its cards.
     yield* hub.value.events.pipe(
@@ -436,7 +465,14 @@ const make = Effect.gen(function* () {
     );
   }
 
-  return HubApprovalRegistry.of({ ask, askScript, respond, cancelExec, confirm });
+  return HubApprovalRegistry.of({
+    ask,
+    askScript,
+    respond,
+    cancelExec,
+    confirm,
+    withdrawApproval,
+  });
 });
 
 export const layer = Layer.effect(HubApprovalRegistry, make).pipe(Layer.provide(IdAllocator.layer));

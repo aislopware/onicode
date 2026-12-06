@@ -10,7 +10,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
-import { structuredPatch } from "diff";
+import { applyPatch, structuredPatch } from "diff";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -49,12 +49,27 @@ interface InstructionsPatch {
   readonly removedLines: number;
 }
 
+const ensureNewline = (text: string) => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
+
+const lineDiff = (before: string, after: string) =>
+  structuredPatch("", "", ensureNewline(before), ensureNewline(after), "", "", { context: 3 });
+
+/**
+ * The approved change applied to text that moved since the card opened, or undefined when its
+ * lines no longer match. An appended paragraph always applies.
+ */
+const rebasedText = (input: {
+  readonly before: string;
+  readonly proposed: string;
+  readonly latest: string;
+}): string | undefined => {
+  const applied = applyPatch(ensureNewline(input.latest), lineDiff(input.before, input.proposed));
+  return applied === false ? undefined : applied.replace(/\s+$/u, "");
+};
+
 /** Hunks only, so a card shows lines, not file names. */
 const instructionsPatch = (before: string, after: string): InstructionsPatch => {
-  const ensureNewline = (text: string) => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
-  const { hunks } = structuredPatch("", "", ensureNewline(before), ensureNewline(after), "", "", {
-    context: 3,
-  });
+  const { hunks } = lineDiff(before, after);
   let addedLines = 0;
   let removedLines = 0;
   const lines: Array<string> = [];
@@ -119,6 +134,13 @@ const make = Effect.gen(function* () {
   const cards = yield* HubApprovalRegistry;
   const projects = yield* ProjectStore.ProjectStoreV2;
 
+  const readScope = Effect.fnUntraced(function* (scope: AgentInstructionsScope) {
+    const read = yield* instructions.read(
+      scope.type === "project" ? { projectId: scope.projectId } : {},
+    );
+    return scope.type === "environment" ? read.environment : read.project;
+  });
+
   const proposeOnce = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -126,10 +148,7 @@ const make = Effect.gen(function* () {
     readonly text: string;
     readonly reason?: string | undefined;
   }) {
-    const read = yield* instructions.read(
-      input.scope.type === "project" ? { projectId: input.scope.projectId } : {},
-    );
-    const current = input.scope.type === "environment" ? read.environment : read.project;
+    const current = yield* readScope(input.scope);
     if (current === undefined) {
       return yield* new InstructionsError({
         reason: "project_not_found",
@@ -168,21 +187,21 @@ const make = Effect.gen(function* () {
       >["outcome"],
     ) => FeatureMetrics.count(FeatureMetrics.instructionsProposals, { outcome });
     yield* counted("asked");
+    const confirmation = {
+      threadId: input.threadId,
+      runId: input.runId,
+      key: `instructions:${NodeCrypto.randomUUID()}`,
+      appName: "Onicode",
+      prompt: proposalPrompt({
+        scope: input.scope,
+        projectTitle,
+        reason: input.reason,
+        patch,
+      }),
+      instructionsProposal: card,
+    };
     const decision: ProviderApprovalDecision = yield* cards
-      .confirm({
-        threadId: input.threadId,
-        runId: input.runId,
-        key: `instructions:${NodeCrypto.randomUUID()}`,
-        appName: "Onicode",
-        prompt: proposalPrompt({
-          scope: input.scope,
-          projectTitle,
-          reason: input.reason,
-          patch,
-        }),
-        instructionsProposal: card,
-        timeout: PROPOSAL_TIMEOUT,
-      })
+      .confirm({ ...confirmation, timeout: PROPOSAL_TIMEOUT })
       .pipe(
         Effect.mapError(
           (cause) =>
@@ -208,9 +227,8 @@ const make = Effect.gen(function* () {
       yield* counted(status);
       return unchanged(status);
     }
-    const result = yield* instructions
-      .write({ scope: input.scope, text: proposed, expectedUpdatedAt: current.updatedAt })
-      .pipe(
+    const save = (text: string, expectedUpdatedAt: string | null) =>
+      instructions.write({ scope: input.scope, text, expectedUpdatedAt }).pipe(
         Effect.map((written) => ({
           status: "approved" as const,
           bytes: written.entry.bytes,
@@ -218,11 +236,33 @@ const make = Effect.gen(function* () {
         })),
         Effect.catchIf(
           (error) => error.reason === "conflict",
-          () => Effect.succeed(unchanged("conflict")),
+          () => Effect.succeed(undefined),
         ),
       );
-    if (result.status !== "unchanged") yield* counted(result.status);
-    return result;
+    // The card waited up to an hour: another approval or a Settings edit may have saved since.
+    const saved =
+      (yield* save(proposed, current.updatedAt)) ??
+      (yield* Effect.gen(function* () {
+        const entry = yield* readScope(input.scope);
+        if (entry === undefined) return undefined;
+        if (entry.text === proposed) {
+          return {
+            status: "approved" as const,
+            bytes: entry.bytes,
+            oversized: entry.bytes > INSTRUCTIONS_WARN_BYTES,
+          };
+        }
+        const text = rebasedText({ before: current.text, proposed, latest: entry.text });
+        return text === undefined ? undefined : yield* save(text, entry.updatedAt);
+      }));
+    if (saved !== undefined) {
+      yield* counted("approved");
+      return saved;
+    }
+    // What the user approved no longer fits the text, so the card must not read as saved.
+    yield* cards.withdrawApproval(confirmation);
+    yield* counted("conflict");
+    return unchanged("conflict");
   });
 
   const propose = Effect.fn("InstructionsProposals.propose")(function* (input: {

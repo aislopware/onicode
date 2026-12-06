@@ -3,6 +3,7 @@ import { ProjectId, type ProviderApprovalDecision, RunId, ThreadId } from "@onic
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import { type HubConfirmation, HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -16,14 +17,21 @@ const threadId = ThreadId.make("thread:proposals");
 const runId = RunId.make("run:proposals");
 const environment = { type: "environment" } as const;
 
-/** Answers each card with `decide`, after `meanwhile` runs as if the user edited in Settings. */
+/**
+ * Answers each card with `decide`, after `meanwhile` runs as if the user edited in Settings.
+ * `withdrawn` holds the keys of approved cards closed as expired.
+ */
 const withAnswers = <A, E, R>(
   decide: ProviderApprovalDecision,
-  body: (cards: Ref.Ref<ReadonlyArray<HubConfirmation>>) => Effect.Effect<A, E, R>,
+  body: (
+    cards: Ref.Ref<ReadonlyArray<HubConfirmation>>,
+    withdrawn: Ref.Ref<ReadonlyArray<string>>,
+  ) => Effect.Effect<A, E, R>,
   meanwhile: Effect.Effect<void, never, InstructionsService.InstructionsService> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const cards = yield* Ref.make<ReadonlyArray<HubConfirmation>>([]);
+    const withdrawn = yield* Ref.make<ReadonlyArray<string>>([]);
     const services = InstructionsService.layer.pipe(
       Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
       Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -45,10 +53,11 @@ const withAnswers = <A, E, R>(
               ),
               Effect.as(decide),
             ),
+          withdrawApproval: (input) => Ref.update(withdrawn, (keys) => [...keys, input.key]),
         }),
       ),
     );
-    return yield* body(cards).pipe(
+    return yield* body(cards, withdrawn).pipe(
       Effect.provide(
         InstructionsProposals.layer.pipe(
           Layer.provideMerge(registry),
@@ -120,18 +129,49 @@ it.effect.each([
   ),
 );
 
-it.effect("an edit while the card is open wins over the approval", () =>
-  withAnswers(
-    "accept",
-    () =>
-      Effect.gen(function* () {
-        assert.strictEqual((yield* propose("Use pnpm.")).status, "conflict");
-        assert.strictEqual(yield* savedText, "Use bun.");
-      }),
-    InstructionsService.InstructionsService.use((service) =>
-      service.write({ scope: environment, text: "Use bun." }),
-    ).pipe(Effect.orDie, Effect.asVoid),
-  ),
+it.effect.each([
+  {
+    case: "a paragraph saved elsewhere keeps the approved one too",
+    proposed: "Use npm.\nBe brief.\n\nNo emoji.",
+    meanwhile: "Use npm.\nBe brief.\n\nRun tests.",
+    status: "approved",
+    saved: "Use npm.\nBe brief.\n\nNo emoji.\n\nRun tests.",
+  },
+  {
+    case: "an edit to the approved lines wins and the card closes as expired",
+    proposed: "Use pnpm.\nBe brief.",
+    meanwhile: "Use bun.\nBe brief.",
+    status: "conflict",
+    saved: "Use bun.\nBe brief.",
+  },
+] as const)(
+  "an approval after a save made while its card was open: $case",
+  ({ proposed, meanwhile, status, saved }) =>
+    withAnswers(
+      "accept",
+      (cards, withdrawn) =>
+        Effect.gen(function* () {
+          yield* InstructionsService.InstructionsService.use((service) =>
+            service.write({ scope: environment, text: "Use npm.\nBe brief." }),
+          );
+          const { outcomes, exit } = yield* proposalOutcomes(propose(proposed));
+          assert.strictEqual(exit._tag === "Success" ? exit.value.status : undefined, status);
+          assert.deepEqual(outcomes, ["asked", status]);
+          assert.strictEqual(yield* savedText, saved);
+          const [card] = yield* Ref.get(cards);
+          assert.deepEqual(yield* Ref.get(withdrawn), status === "conflict" ? [card?.key] : []);
+        }),
+      // A later save carries a later `updatedAt`, which is what the approval's write checks.
+      TestClock.adjust("1 second").pipe(
+        Effect.andThen(
+          InstructionsService.InstructionsService.use((service) =>
+            service.write({ scope: environment, text: meanwhile }),
+          ),
+        ),
+        Effect.orDie,
+        Effect.asVoid,
+      ),
+    ),
 );
 
 it.effect("the same text asks nothing; a missing project counts as failed", () =>
