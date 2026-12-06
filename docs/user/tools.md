@@ -1,17 +1,38 @@
 # MCP servers and skills
 
-Onicode can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. Add, edit and remove servers in **Settings → Tools**, or ask an agent to add one: it asks you
-for any key in a private card. Either way, a value marked **Secret** goes to Onicode's secret store,
-never into settings.json. You can also edit the environment's `<oni-home>/userdata/settings.json`
-(`~/.onicode/userdata/settings.json` by default) yourself. Onicode reads the file as soon as it's saved.
-Agent sessions get the change when they next start.
+Agents in Onicode get MCP servers from Onicode only. Add, edit and remove servers in
+**Settings → Tools**, or ask an agent to add one: it asks you for any key in a private card. Either
+way, a value marked **Secret** goes to Onicode's secret store, never into settings.json. You can also
+edit the environment's `<oni-home>/userdata/settings.json` (`~/.onicode/userdata/settings.json` by
+default) yourself. Onicode reads the file as soon as it's saved. Switching a server on or off reaches
+running threads right away; other changes reach a thread when its agent next starts.
+
+## Servers from your agents' own configs
+
+Onicode turns off the servers Claude, Codex and Antigravity load from their own config files, so a
+server runs once, through Onicode, with one sign-in. When the server starts, Onicode copies each
+server it finds in those files into its own list, once: keys written in the file go to the secret
+store, and a server that belongs to one project goes to that project. A server you remove from
+Onicode's list stays removed. Onicode never changes the agents' files, so the same servers still work
+when you use those agents outside Onicode.
 
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add to Onicode** copies one
-into Onicode's list, so every agent gets it. `${NAME}` references come along; keys and other values
-written into the agent's config don't, so the form asks for them again. Onicode never changes those
-files. A server that signs in with OAuth needs signing in again in Onicode.
+Antigravity and fx name in their configs on that environment. **Add to Onicode** copies one again,
+for example after you removed it. `${NAME}` references come along; keys and other values written into
+the agent's config don't, so the form asks for them again. A server that signs in with OAuth needs
+signing in again in Onicode.
+
+## Suggested by the repository
+
+A repository's `.mcp.json` never starts a server on its own, in Claude or anywhere else. Select a
+project in Settings → Tools (on mobile, open the project's settings) to see **Suggested by repository**.
+**Trust…** shows the command or address and the variables the entry sets; trusting copies the entry
+into the project's servers as the file has it now. When someone edits that entry later, it shows
+**Review…** and agents keep the copy you trusted until you review the change. **Stop trusting** removes
+the copy.
+
+A trusted server that runs a file from the repository, such as `node ./scripts/server.js`, starts only
+in threads in [Full access](./permission-modes.md): that file can change without the entry changing.
 
 If the file isn't valid JSON or holds a value Onicode can't read, Onicode runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -70,12 +91,14 @@ agent like any other key:
 }
 ```
 
-With **Settings → Labs → MCP gateway** on, Onicode signs in to such servers itself, and every agent
-that gets your servers reaches them through Onicode, which keeps the sign-in out of the agent's
-config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+Onicode signs in to these servers itself, from the notice or with **Sign in** in Settings → Tools,
+and keeps the sign-in out of every agent's config. On desktop, the sign-in finishes on its own once
+you approve in the browser, even when Onicode runs on another machine: the browser returns to your
+computer and the desktop app hands the result to that machine. If that can't work, for example when
+the browser runs on another device, copy the address of the page the browser lands on and paste it
+into Onicode. On mobile, you always paste it.
 
-With **Settings → Labs → [Code mode](./code-mode.md)** on, Onicode also signs in to them for code
-mode, whose scripts call your servers through Onicode. A script that calls one of your servers may
+[Code mode](./code-mode.md) scripts call your servers through Onicode. A script that calls one of your servers may
 ask before it runs; **Allow `server` in this thread** on its card lets later scripts in that thread
 use the server without asking. **Script state** in Thread details lists those servers, as does
 **Script state** in a thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp`
@@ -85,13 +108,6 @@ Set `"enabled": false` on a server to switch it off without removing it. The nam
 `onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,
 Onicode's own `computer` or `browser` server replaces one of yours with that name. On OpenCode 2.x
 both run side by side.
-
-These servers come on top of the ones each agent loads from its own config, which Onicode never
-edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
-them. An ACP agent that doesn't support URL servers gets only the command ones, plus the servers
-Onicode signed in to through the MCP gateway. OpenCode 1.x gets
-them only when Onicode starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
-supported yet.
 
 Antigravity loads every server's tools at the start of a session and keeps only as many as fit its
 tool budget, so a large server can lose tools. Its Gemini models also refuse a turn when one tool
