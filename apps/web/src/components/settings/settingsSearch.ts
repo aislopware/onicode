@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/threads"
+  | "/settings/memory"
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
@@ -105,6 +106,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
+  "/settings/memory": msg("Memory"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
@@ -155,6 +157,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/tools",
       "/settings/threads",
+      "/settings/memory",
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
@@ -1655,6 +1658,28 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "memory",
+    title: msg("Memory"),
+    to: "/settings/memory",
+    searchTerms: [
+      msg("notes remember agents saved preferences feedback claude code codex memory import"),
+    ],
+  },
+  {
+    id: "memory-deleted",
+    title: msg("Deleted memory notes"),
+    to: "/settings/memory",
+    targetId: "memory",
+    searchTerms: [msg("restore revision history undo delete forever purge")],
+  },
+  {
+    id: "memory-consolidation",
+    title: msg("Tidy memory nightly"),
+    to: "/settings/memory",
+    targetId: "memory",
+    searchTerms: [msg("consolidate merge duplicate stale notes scheduled task")],
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1678,6 +1703,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,
+  "/settings/memory": "environment",
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",

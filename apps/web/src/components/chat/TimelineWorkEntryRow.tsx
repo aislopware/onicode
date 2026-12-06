@@ -41,7 +41,9 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { memorySavedOfToolOutput } from "@onicode/shared/toolOutput";
 import { CodeExecStopAction } from "./CodeExecStopAction";
+import { MemorySavedAction } from "./MemorySavedAction";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
@@ -508,6 +510,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     workEntry.projectedItem === undefined
       ? undefined
       : activeCodeExecOfTurnItem(workEntry.projectedItem.item);
+  const memorySaved =
+    workEntry.projectedItem?.item.type === "dynamic_tool"
+      ? memorySavedOfToolOutput(workEntry.projectedItem.item.output)
+      : [];
   const skill =
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
@@ -755,6 +761,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               providerThreadId={payload.providerThreadId}
               server={payload.mcpSignIn.server}
               noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
+            />
+          ) : null}
+          {memorySaved.length > 0 && workEntry.projectedItem ? (
+            <MemorySavedAction
+              environmentId={ctx.activeThreadEnvironmentId}
+              itemId={workEntry.projectedItem.item.id}
+              saved={memorySaved}
             />
           ) : null}
           {activeExec && workEntry.projectedItem ? (
