@@ -103,7 +103,11 @@ import {
   type AcpAdapterV2RuntimeInput,
   type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
-import { sessionPluginViews, syncAntigravityPlugins } from "../../plugins/PluginViews.ts";
+import {
+  antigravityCommandSkills,
+  sessionPluginViews,
+  syncAntigravityPlugins,
+} from "../../plugins/PluginViews.ts";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -181,8 +185,6 @@ export interface AntigravityAdapterV2Options {
   readonly codeModeThread?: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
   /** Hands Onicode's skills to each agy process and hides the thread's switched-off ones. */
   readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
-  /** The environment's skill switches, which plugin copies in the shared profile follow. */
-  readonly environmentDisabledSkills?: Effect.Effect<ReadonlyArray<string>>;
 }
 
 /** agy reads profile plugins after the session starts; without Onicode's tools a turn is useless. */
@@ -397,8 +399,8 @@ export function makeAntigravityAcpAdapterFlavor(
       threadDirs.spills,
       threadDirs.media,
       threadDirs.mcpDocs,
-      // Onicode's skills: agy follows the view's links into the store and other providers'
-      // folders, and reads plugins from Onicode's copies in its profile.
+      // Onicode's skills: agy follows the view's links into the store, plugins and other
+      // providers' folders, and reads the rest of each plugin from Onicode's copy in its profile.
       ...(skillDelivery === undefined ? [] : [skillDelivery.storeRoot, skillDelivery.viewsRoot]),
       ...(deliveredSkillDirs.get(threadId) ?? []),
       ...(profileDirectory === undefined
@@ -415,9 +417,17 @@ export function makeAntigravityAcpAdapterFlavor(
     if (skillDelivery === undefined || mcpSessions === undefined) return [];
     const tools = (yield* mcpSessions.read(threadId))?.tools;
     if (tools === undefined) return [];
-    const skills = (tools.onicodeSkills ?? []).filter(
-      (skill) => skill.nativeTo?.includes("antigravity") !== true,
+    // Plugin skills and commands come through the view too, so the thread's switches reach them.
+    const commands = yield* antigravityCommandSkills(tools).pipe(
+      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+      Effect.provideService(Path.Path, options.path),
     );
+    const skills = [
+      ...(tools.onicodeSkills ?? []).filter(
+        (skill) => skill.nativeTo?.includes("antigravity") !== true,
+      ),
+      ...commands,
+    ];
     deliveredSkillDirs.set(
       threadId,
       skills.map((skill) => skill.directory),
@@ -489,18 +499,9 @@ export function makeAntigravityAcpAdapterFlavor(
       // agy reads plugins when it starts: put this thread's copies in Onicode's profile first.
       if (profileDirectory !== undefined && options.mcpSessions !== undefined) {
         const session = yield* options.mcpSessions.read(input.threadId);
-        // Every agy session of the instance shares the profile, so only the environment's skill
-        // switches reach plugin skills; a project's or thread's would flip them under the others.
-        const disabledSkills =
-          options.environmentDisabledSkills === undefined
-            ? []
-            : yield* options.environmentDisabledSkills;
-        yield* sessionPluginViews(
-          session?.tools === undefined
-            ? undefined
-            : { plugins: session.tools.plugins ?? [], disabledSkills },
-          "antigravity",
-        ).pipe(
+        // Every agy session of the instance shares the profile, so its copies carry no skills and
+        // are the same for every thread; skills come through the thread's own view.
+        yield* sessionPluginViews(session?.tools, "antigravity").pipe(
           Effect.flatMap((views) =>
             syncAntigravityPlugins({
               profileDirectory,

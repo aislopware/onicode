@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 
 import {
   ANTIGRAVITY_PLUGIN_MARKER,
+  antigravityCommandSkills,
   buildPluginView,
   codexHookTrustHash,
   codexPluginHooksConfig,
@@ -103,7 +104,7 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
       }),
     );
 
-    it.effect("gives Antigravity a root manifest and commands as skills", () =>
+    it.effect("gives Antigravity one copy for every thread, with a root manifest and no skills", () =>
       Effect.gen(function* () {
         const { fs, path, plugin } = yield* installedPlugin();
         const view = yield* buildPluginView({ plugin, driver: "antigravity", disabledSkills: [] });
@@ -113,18 +114,45 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
             name: "kit",
           },
         );
-        assert.strictEqual(
-          yield* fs.readFileString(path.join(view, "skills/ship/SKILL.md")),
-          '---\nname: "ship"\ndescription: "Ship it"\n---\nShip the change.',
-        );
-        // A switched-off command is left out like a skill.
+        assert.isTrue(yield* fs.exists(path.join(view, "hooks/hooks.json")));
+        assert.isFalse(yield* fs.exists(path.join(view, "skills")));
+        // A thread's switches never change the shared profile's copy.
         const off = yield* buildPluginView({
           plugin,
           driver: "antigravity",
-          disabledSkills: ["kit:ship"],
+          disabledSkills: ["kit:lint", "kit:ship"],
         });
-        assert.notStrictEqual(off, view);
-        assert.isFalse(yield* fs.exists(path.join(off, "skills/ship/SKILL.md")));
+        assert.strictEqual(off, view);
+        const codex = yield* buildPluginView({ plugin, driver: "codex", disabledSkills: [] });
+        assert.isTrue(yield* fs.exists(path.join(codex, "skills/ship/SKILL.md")));
+      }),
+    );
+  });
+
+  describe("antigravityCommandSkills", () => {
+    it.effect("turns commands into skills and leaves out the thread's switched-off ones", () =>
+      Effect.gen(function* () {
+        const { fs, path, plugin } = yield* installedPlugin();
+        const [ship, ...rest] = yield* antigravityCommandSkills({
+          plugins: [plugin],
+          disabledSkills: ["kit:lint"],
+        });
+        assert.deepStrictEqual(rest, []);
+        assert.strictEqual(ship?.name, "ship");
+        assert.strictEqual(
+          yield* fs.readFileString(path.join(ship!.directory, "SKILL.md")),
+          '---\nname: "ship"\ndescription: "Ship it"\n---\nShip the change.',
+        );
+        assert.deepStrictEqual(
+          yield* antigravityCommandSkills({ plugins: [plugin], disabledSkills: ["kit:ship"] }),
+          [],
+        );
+        assert.deepStrictEqual(
+          yield* antigravityCommandSkills({ plugins: [plugin], disabledSkills: ["ship"] }),
+          [],
+        );
+        const again = yield* antigravityCommandSkills({ plugins: [plugin], disabledSkills: [] });
+        assert.strictEqual(again[0]?.directory, ship?.directory);
       }),
     );
   });

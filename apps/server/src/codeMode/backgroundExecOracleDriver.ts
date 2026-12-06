@@ -21,7 +21,7 @@ import * as HubExecControl from "./HubExecControl.ts";
 
 export const SLOTS = [0, 1] as const;
 export type Slot = (typeof SLOTS)[number];
-/** Per-exec stops: the item's Stop, `oni.exec.stop`, a rollback, and Labs turned off. */
+/** Per-exec stops: the item's Stop, `oni.exec.stop`, a rollback, and losing code mode. */
 export type ExecStop = "stop" | "exec_stop" | "rollback" | "code_mode_off";
 
 export type Step =

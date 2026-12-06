@@ -207,7 +207,10 @@ import {
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
 import * as SkillDelivery from "../../skills/SkillDelivery.ts";
-import { claudeSkillListingFraction } from "../../skills/SkillDelivery.ts";
+import {
+  claudeConfiguredListingFraction,
+  claudeSkillListingFraction,
+} from "../../skills/SkillDelivery.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import { scriptCardAnswered, scriptCardAsked } from "../../codeMode/scriptCardMetrics.ts";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
@@ -7099,6 +7102,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       readonly skills: Effect.Success<ReturnType<typeof discoverClaudeSkillTargets>>;
     }
   >();
+  const listingFractionReads = new Map<
+    string,
+    { readonly at: number; readonly fraction: number | undefined }
+  >();
+  /** The skill listing budget the user's Claude settings set for a folder, read again each minute. */
+  const configuredListingFraction = Effect.fnUntraced(function* (cwd: string | null) {
+    const now = yield* Clock.currentTimeMillis;
+    const cached = listingFractionReads.get(cwd ?? "");
+    if (cached !== undefined && now - cached.at < CLAUDE_NATIVE_SKILL_SCAN_TTL_MS) {
+      return cached.fraction;
+    }
+    const fraction = yield* claudeConfiguredListingFraction(
+      yield* settingsFilesByPrecedence(cwd),
+    ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+    listingFractionReads.set(cwd ?? "", { at: now, fraction });
+    return fraction;
+  });
   const userInvocableSkills = (cwd: string | null, threadId?: ThreadId) =>
     discoverClaudeSkillTargets(
       adapterOptions.settings,
@@ -15755,7 +15775,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...native.filter((skill) => skill.enabled && !disabled.has(skill.name.toLowerCase())),
             ...skills.filter((skill) => view?.names.includes(skill.name) === true),
           ];
-          const listingFraction = claudeSkillListingFraction(listed);
+          const listingFraction = claudeSkillListingFraction(
+            listed,
+            yield* configuredListingFraction(turnInput.runtimePolicy.cwd ?? null),
+          );
           if (view === undefined && listingFraction === undefined) return undefined;
           return {
             ...(view === undefined ? {} : { directory: view.directory, deny: view.deny }),

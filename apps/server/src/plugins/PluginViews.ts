@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { isSkillDisabled } from "@onicode/shared/agentTools";
 import type {
   McpProviderSessionTools,
+  OnicodeSessionSkill,
   SessionPlugin,
 } from "@onicode/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
@@ -17,7 +18,7 @@ import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import { markdownFrontmatter } from "./PluginManifest.ts";
 
 /** Bump when the shape of a view changes, so old views are rebuilt. */
-const VIEW_VERSION = 1;
+const VIEW_VERSION = 2;
 /** Marks a folder in an Antigravity profile as one Onicode wrote, so only those are ever removed. */
 export const ANTIGRAVITY_PLUGIN_MARKER = ".onicode-plugin";
 
@@ -50,10 +51,10 @@ function disabledPluginSkills(
 function pluginViewKey(
   plugin: Pick<SessionPlugin, "contentHash">,
   driver: PluginViewDriver,
-  disabled: ReadonlyArray<string>,
+  variant: ReadonlyArray<string>,
 ): string {
   // Led by the content hash, so cleanup can tell views of an older copy without reading them.
-  const digest = sha256(JSON.stringify([VIEW_VERSION, plugin.contentHash, driver, disabled]));
+  const digest = sha256(JSON.stringify([VIEW_VERSION, plugin.contentHash, driver, variant]));
   return `${plugin.contentHash.slice(0, 16)}-${digest.slice(0, 16)}`;
 }
 
@@ -63,9 +64,38 @@ function pluginViewPath(
   driver: PluginViewDriver,
   disabledSkills: ReadonlyArray<string>,
 ): string {
-  const key = pluginViewKey(plugin, driver, disabledPluginSkills(plugin, disabledSkills));
+  const key = pluginViewKey(
+    plugin,
+    driver,
+    driver === "antigravity" ? [] : disabledPluginSkills(plugin, disabledSkills),
+  );
   return NodePath.join(plugin.viewsRoot, driver, plugin.id, key);
 }
+
+/** Builds a folder at `target` once, in a temp folder renamed into place. */
+const materialize = Effect.fnUntraced(function* <E, R>(
+  target: string,
+  build: (temp: string) => Effect.Effect<void, E, R>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (yield* fs.exists(target)) return target;
+  const temp = `${target}.${yield* randomUuidV4}.tmp`;
+  yield* Effect.gen(function* () {
+    yield* fs.makeDirectory(temp, { recursive: true });
+    yield* build(temp);
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    yield* fs.rename(temp, target).pipe(
+      // Another session built the same view first; theirs is identical.
+      Effect.catch((error) =>
+        fs
+          .exists(target)
+          .pipe(Effect.flatMap((exists) => (exists ? Effect.void : Effect.fail(error)))),
+      ),
+    );
+  }).pipe(Effect.ensuring(fs.remove(temp, { recursive: true, force: true }).pipe(Effect.ignore)));
+  return target;
+});
 
 const commandSkillSlug = (name: string) =>
   name
@@ -84,88 +114,155 @@ function commandAsSkill(name: string, markdown: string): string {
 /**
  * Builds (or reuses) a provider's copy of a plugin: every file of the installed copy except its MCP
  * declarations and rules, which Onicode serves, and the skills switched off. Antigravity gets a root
- * manifest it reads; Antigravity and Codex get commands as skills. Returns the view's folder.
+ * manifest it reads and no skills at all: its copy sits in a profile every session shares, so the
+ * skills and commands reach each thread through its own skill view ({@link antigravityCommandSkills}).
+ * Codex gets commands as skills. Returns the view's folder.
  */
 export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: {
   readonly plugin: SessionPlugin;
   readonly driver: PluginViewDriver;
+  /** Ignored for Antigravity, whose one copy serves every thread. */
   readonly disabledSkills: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { plugin, driver } = input;
   const disabled = disabledPluginSkills(plugin, input.disabledSkills);
-  const target = pluginViewPath(plugin, driver, input.disabledSkills);
-  if (yield* fs.exists(target)) return target;
-  const temp = `${target}.${yield* randomUuidV4}.tmp`;
-  const disabledDirs = plugin.skills
-    .filter((skill) => disabled.includes(skill.name))
+  const leftOutDirs = plugin.skills
+    .filter((skill) => driver === "antigravity" || disabled.includes(skill.name))
     .map((skill) => `${skill.dir}/`);
   // Rules reach every provider through Onicode's instructions block instead.
   const left = new Set([...plugin.mcpFiles, ...plugin.ruleFiles]);
   const skip = (relative: string) =>
-    left.has(relative) || disabledDirs.some((dir) => relative.startsWith(dir));
-  const copy = Effect.fnUntraced(function* (relative: string) {
-    if (skip(relative)) return;
-    const from = path.join(plugin.root, ...relative.split("/"));
-    const to = path.join(temp, ...relative.split("/"));
-    yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-    yield* fs.copyFile(from, to);
-    const info = yield* fs.stat(from);
-    yield* fs.chmod(to, (info.mode & 0o111) !== 0 ? 0o755 : 0o644);
-  });
-  const write = Effect.fnUntraced(function* (relative: string, contents: string) {
-    const to = path.join(temp, ...relative.split("/"));
-    yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-    yield* fs.writeFileString(to, contents);
-  });
-  yield* Effect.gen(function* () {
-    yield* fs.makeDirectory(temp, { recursive: true });
-    for (const relative of plugin.files) yield* copy(relative);
-    // An inline server in the manifest would start beside Onicode's copy of it.
-    if (plugin.manifestPath !== undefined && plugin.manifestHasMcp) {
-      const { mcpServers: _served, ...manifest } = yield* decodeJsonObject(
-        yield* fs.readFileString(path.join(plugin.root, ...plugin.manifestPath.split("/"))),
-      );
-      yield* write(plugin.manifestPath, `${yield* encodeJsonObject(manifest)}\n`);
-    }
-    if (
-      driver === "antigravity" &&
-      plugin.format !== "antigravity" &&
-      plugin.format !== "agentPlugins"
-    ) {
-      const manifest = yield* encodeJsonObject({
-        name: plugin.name,
-        ...(plugin.version === undefined ? {} : { version: plugin.version }),
-        ...(plugin.description === undefined ? {} : { description: plugin.description }),
+    left.has(relative) || leftOutDirs.some((dir) => relative.startsWith(dir));
+  return yield* materialize(
+    pluginViewPath(plugin, driver, input.disabledSkills),
+    Effect.fnUntraced(function* (temp: string) {
+      const write = Effect.fnUntraced(function* (relative: string, contents: string) {
+        const to = path.join(temp, ...relative.split("/"));
+        yield* fs.makeDirectory(path.dirname(to), { recursive: true });
+        yield* fs.writeFileString(to, contents);
       });
-      yield* write("plugin.json", `${manifest}\n`);
-    }
-    if (driver !== "claude") {
-      const taken = new Set(plugin.skills.map((skill) => skill.name.toLowerCase()));
-      for (const command of plugin.commands) {
-        const slug = commandSkillSlug(command.name);
-        if (taken.has(slug) || taken.has(command.name.toLowerCase())) continue;
-        taken.add(slug);
-        if (isSkillDisabled(disabled, command.name)) continue;
-        const markdown = yield* fs.readFileString(
-          path.join(plugin.root, ...command.file.split("/")),
+      for (const relative of plugin.files) {
+        if (skip(relative)) continue;
+        const from = path.join(plugin.root, ...relative.split("/"));
+        const to = path.join(temp, ...relative.split("/"));
+        yield* fs.makeDirectory(path.dirname(to), { recursive: true });
+        yield* fs.copyFile(from, to);
+        const info = yield* fs.stat(from);
+        yield* fs.chmod(to, (info.mode & 0o111) !== 0 ? 0o755 : 0o644);
+      }
+      // An inline server in the manifest would start beside Onicode's copy of it.
+      if (plugin.manifestPath !== undefined && plugin.manifestHasMcp) {
+        const { mcpServers: _served, ...manifest } = yield* decodeJsonObject(
+          yield* fs.readFileString(path.join(plugin.root, ...plugin.manifestPath.split("/"))),
         );
-        yield* write(`skills/${slug}/SKILL.md`, commandAsSkill(command.name, markdown));
+        yield* write(plugin.manifestPath, `${yield* encodeJsonObject(manifest)}\n`);
+      }
+      if (
+        driver === "antigravity" &&
+        plugin.format !== "antigravity" &&
+        plugin.format !== "agentPlugins"
+      ) {
+        const manifest = yield* encodeJsonObject({
+          name: plugin.name,
+          ...(plugin.version === undefined ? {} : { version: plugin.version }),
+          ...(plugin.description === undefined ? {} : { description: plugin.description }),
+        });
+        yield* write("plugin.json", `${manifest}\n`);
+      }
+      if (driver === "codex") {
+        for (const command of commandSkills(plugin)) {
+          if (isSkillDisabled(disabled, command.name)) continue;
+          const markdown = yield* fs.readFileString(
+            path.join(plugin.root, ...command.file.split("/")),
+          );
+          yield* write(`skills/${command.slug}/SKILL.md`, commandAsSkill(command.name, markdown));
+        }
+      }
+    }),
+  );
+});
+
+/** The plugin's commands that become skills: not those whose name one of its skills already has. */
+function commandSkills(plugin: Pick<SessionPlugin, "skills" | "commands">) {
+  const taken = new Set(plugin.skills.map((skill) => skill.name.toLowerCase()));
+  return plugin.commands.flatMap((command) => {
+    const slug = commandSkillSlug(command.name);
+    if (taken.has(slug) || taken.has(command.name.toLowerCase())) return [];
+    taken.add(slug);
+    return [{ ...command, slug }];
+  });
+}
+
+/**
+ * Antigravity's skills for a plugin's commands, which agy reads through the thread's skill view so
+ * the thread's switches reach them, as they reach the plugin's skills through Onicode's store. One
+ * folder per plugin version holds every command; a plugin whose folder cannot be built is left out
+ * and logged.
+ */
+export const antigravityCommandSkills = Effect.fn("PluginViews.antigravityCommandSkills")(
+  function* (
+    tools:
+      | {
+          readonly plugins?: ReadonlyArray<SessionPlugin>;
+          readonly disabledSkills: ReadonlyArray<string>;
+        }
+      | undefined,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const skills: Array<OnicodeSessionSkill> = [];
+    for (const plugin of tools?.plugins ?? []) {
+      const commands = commandSkills(plugin);
+      if (commands.length === 0) continue;
+      const folder = yield* materialize(
+        path.join(
+          plugin.viewsRoot,
+          "antigravity",
+          plugin.id,
+          pluginViewKey(plugin, "antigravity", ["commands"]),
+        ),
+        Effect.fnUntraced(function* (temp: string) {
+          for (const command of commands) {
+            const markdown = yield* fs.readFileString(
+              path.join(plugin.root, ...command.file.split("/")),
+            );
+            yield* fs.makeDirectory(path.join(temp, command.slug));
+            yield* fs.writeFileString(
+              path.join(temp, command.slug, "SKILL.md"),
+              commandAsSkill(command.name, markdown),
+            );
+          }
+        }),
+      ).pipe(
+        Effect.map((built): string | undefined => built),
+        Effect.catch((cause) =>
+          Effect.logWarning("Left out a plugin's commands whose skills could not be built.", {
+            plugin: plugin.id,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (folder === undefined) continue;
+      for (const command of commands) {
+        if (
+          isSkillDisabled(tools?.disabledSkills ?? [], `${plugin.name}:${command.name}`) ||
+          isSkillDisabled(tools?.disabledSkills ?? [], command.name)
+        ) {
+          continue;
+        }
+        skills.push({
+          slug: command.slug,
+          name: command.name,
+          directory: path.join(folder, command.slug),
+          contentHash: `${plugin.contentHash}:${command.slug}`,
+        });
       }
     }
-    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-    yield* fs.rename(temp, target).pipe(
-      // Another session built the same view first; theirs is identical.
-      Effect.catch((error) =>
-        fs
-          .exists(target)
-          .pipe(Effect.flatMap((exists) => (exists ? Effect.void : Effect.fail(error)))),
-      ),
-    );
-  }).pipe(Effect.ensuring(fs.remove(temp, { recursive: true, force: true }).pipe(Effect.ignore)));
-  return target;
-});
+    return skills;
+  },
+);
 
 // ── Codex: Claude-format hooks as trusted session-flag hooks ────────
 
