@@ -181,6 +181,7 @@ import {
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { escapeExternalContextText } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 
@@ -936,13 +937,14 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
-// MCP-written app context must be quoted user input, not developer instructions.
+// MCP-written app context must be quoted user input, not developer instructions. Codex fences it
+// as `<external_KEY>` without escaping, so the value arrives escaped, split under Codex's size cap.
 const codexAppContext = (
   appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
 ): NonNullable<CodexTurnStartParams["additionalContext"]> =>
   Object.fromEntries(
     (appContext ?? []).flatMap((entry) =>
-      codexContextParts(entry.key, entry.text).map(
+      codexContextParts(entry.key, escapeExternalContextText(entry.text)).map(
         ([key, value]) => [key, { kind: "untrusted" as const, value }] as const,
       ),
     ),

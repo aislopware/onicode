@@ -1,8 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ExecId,
   type MemoryError,
+  ProviderInstanceId,
+  type ScheduledTaskUpsertInput,
   MemoryScopeId,
   ProjectId,
   ScheduledTaskId,
@@ -15,6 +18,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { InstructionsWriter, type InstructionsScope } from "./InstructionsWriter.ts";
 import { MemoryProjects } from "./MemoryProjects.ts";
 import { type MemoryAgent, MemoryService } from "./MemoryService.ts";
@@ -208,7 +213,6 @@ describe("MemoryService", () => {
 
         const index = yield* memory.indexFor(projectId);
         assert.include(index, "[Run focused checks](run-focused-checks.md) (feedback)");
-        assert.match(index ?? "", /<onicode_memory_[0-9a-f]{12}>/);
         assert.include(index, "`user` and `feedback` notes record the user's preferences");
 
         yield* memory.undo({ scope: repo, name: "run-focused-checks" });
@@ -398,5 +402,73 @@ describe("MemoryService", () => {
         }),
       { promote: true },
     ),
+  );
+
+  it.effect(
+    "schedules one nightly consolidation per repository on the project's default model, and removes it",
+    () =>
+      withMemory(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const upserts: Array<ScheduledTaskUpsertInput> = [];
+          const deleted: Array<string> = [];
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+          const tasks = Layer.mock(ScheduledTaskService)({
+            upsert: (input) =>
+              Effect.sync(() => {
+                upserts.push(input);
+                return { task: { id: input.id ?? ScheduledTaskId.make("task-1") } } as never;
+              }),
+            delete: (input) =>
+              Effect.sync(() => {
+                deleted.push(input.id);
+                return {} as never;
+              }),
+          });
+          const settings = (defaultModelSelection: typeof model | null) =>
+            Layer.mock(ServerSettingsService)({
+              getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultModelSelection }),
+            });
+
+          const refused = yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(null))), Effect.flip);
+          assert.strictEqual(refused.code, "invalid");
+
+          const on = yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(model))));
+          assert.deepStrictEqual(on, {
+            scope: repo,
+            scheduledTaskId: ScheduledTaskId.make("task-1"),
+          });
+          yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(model))));
+          const nightly = { type: "fixed_time", timeOfDay: "04:00" } as const;
+          assert.deepStrictEqual(
+            upserts.map(({ id, modelSelection, schedule }) => ({ id, modelSelection, schedule })),
+            [
+              { id: undefined, modelSelection: model, schedule: nightly },
+              { id: ScheduledTaskId.make("task-1"), modelSelection: model, schedule: nightly },
+            ],
+          );
+          const listed = yield* memory.list;
+          assert.strictEqual(
+            listed.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
+            "task-1",
+          );
+
+          const off = yield* memory
+            .setConsolidation({ projectId, enabled: false })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(model))));
+          assert.deepStrictEqual(off, { scope: repo, scheduledTaskId: null });
+          assert.deepStrictEqual(deleted, ["task-1"]);
+          const after = yield* memory.list;
+          assert.isUndefined(
+            after.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
+          );
+        }),
+      ),
   );
 });

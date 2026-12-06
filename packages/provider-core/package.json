@@ -31,10 +31,6 @@
       "types": "./src/server/CodeModeGrants.ts",
       "import": "./src/server/CodeModeGrants.ts"
     },
-    "./server/nonceFence": {
-      "types": "./src/server/nonceFence.ts",
-      "import": "./src/server/nonceFence.ts"
-    },
     "./server/appContextPrefix": {
       "types": "./src/server/appContextPrefix.ts",
       "import": "./src/server/appContextPrefix.ts"
@@ -50,6 +46,10 @@
     "./server/errors": {
       "types": "./src/server/errors.ts",
       "import": "./src/server/errors.ts"
+    },
+    "./server/externalContext": {
+      "types": "./src/server/externalContext.ts",
+      "import": "./src/server/externalContext.ts"
     },
     "./server/failure": {
       "types": "./src/server/failure.ts",

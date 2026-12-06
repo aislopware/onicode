@@ -189,7 +189,7 @@ export type MemoryPromoteInput = typeof MemoryPromoteInput.Type;
 export const MemorySetConsolidationInput = Schema.Struct({
   projectId: ProjectId,
   enabled: Schema.Boolean,
-  /** The model the task runs on; required to turn it on. */
+  /** The model the task runs on; omitted: the project's default model. */
   modelSelection: Schema.optional(ModelSelection),
 });
 export type MemorySetConsolidationInput = typeof MemorySetConsolidationInput.Type;

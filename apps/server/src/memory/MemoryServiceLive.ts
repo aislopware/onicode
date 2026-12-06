@@ -26,7 +26,6 @@ import {
   type ProjectId,
   type ScheduledTaskId,
 } from "@onicode/contracts";
-import { renderNonceFence } from "@onicode/provider-core/server/nonceFence";
 import {
   findSecret,
   MEMORY_NAME_PATTERN,
@@ -34,6 +33,7 @@ import {
   singleLine,
   stripInvisible,
 } from "@onicode/shared/memoryText";
+import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -42,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { InstructionsWriter } from "./InstructionsWriter.ts";
 import { byNewest, fitIndex, indexLine, parseNote } from "./MemoryFiles.ts";
 import { MemoryProjects, type ProjectMemoryScope } from "./MemoryProjects.ts";
@@ -186,9 +187,10 @@ export const make = Effect.gen(function* () {
   const projects = yield* MemoryProjects;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // Both are built above this layer (the orchestration runtime) and reach it through the caller.
+  // Built above this layer (the orchestration runtime and settings); they reach it through the caller.
   const instructionsWriter = Effect.serviceOption(InstructionsWriter);
   const scheduledTaskService = Effect.serviceOption(ScheduledTasks.ScheduledTaskService);
+  const serverSettings = Effect.serviceOption(ServerSettings.ServerSettingsService);
 
   const turnWrites = new Map<string, number>();
   const execWrites = new Map<string, Array<MemoryWriteRef>>();
@@ -360,10 +362,8 @@ export const make = Effect.gen(function* () {
       ],
       { maxBytes: MEMORY_INDEX_MAX_BYTES, maxLines: MEMORY_INDEX_MAX_LINES },
     );
-    return `${MEMORY_INDEX_HEADER}\n\n${renderNonceFence({
-      tag: "onicode_memory",
-      body: body.length === 0 ? "No notes yet." : body,
-    })}`;
+    // Delivery fences and escapes it as `<external_onicode_memory>` (provider-core externalContext).
+    return `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
   });
 
   const consolidationTaskFor = Effect.fn("MemoryService.consolidationTaskFor")(function* (
@@ -788,6 +788,17 @@ export const make = Effect.gen(function* () {
     } satisfies MemoryMutationResult;
   });
 
+  const defaultModelSelection = Effect.fn("MemoryService.defaultModelSelection")(function* (
+    projectId: ProjectId,
+  ) {
+    const settingsService = yield* serverSettings;
+    if (Option.isNone(settingsService)) return null;
+    const settings = yield* settingsService.value.getSettings.pipe(
+      Effect.mapError((error) => unavailable(error.message)),
+    );
+    return resolveProjectSettings(settings, projectId).settings.defaultModelSelection;
+  });
+
   const setConsolidation = Effect.fn("MemoryService.setConsolidation")(function* (
     input: MemorySetConsolidationInput,
   ) {
@@ -815,8 +826,9 @@ export const make = Effect.gen(function* () {
         scheduledTaskId: null,
       } satisfies MemorySetConsolidationResult;
     }
-    if (input.modelSelection === undefined) {
-      return yield* invalid("Pick the model consolidation runs on.");
+    const modelSelection = input.modelSelection ?? (yield* defaultModelSelection(input.projectId));
+    if (modelSelection === null) {
+      return yield* invalid("Pick a default model in Settings first; consolidation runs on it.");
     }
     const saved = yield* tasks
       .upsert({
@@ -828,7 +840,7 @@ export const make = Effect.gen(function* () {
         projectId: input.projectId,
         threadMode: "new_thread",
         workspaceStrategy: { type: "root" },
-        modelSelection: input.modelSelection,
+        modelSelection,
         runtimeMode: "auto",
         interactionMode: "default",
         createdBy: "user",
