@@ -73,6 +73,8 @@ interface Setup {
   readonly pushHooks?: Readonly<Record<string, GitVcsDriver.PushHooks>>;
   /** `pull_request_create`'s rule; a linked agent's thread in Full access still asks. */
   readonly runsHooksUnasked?: boolean;
+  /** Runs while the script type-checks: what happens between the grant's peek and its use. */
+  readonly duringCheck?: { current: Effect.Effect<void> };
   /** The thread's saved state as `hydrate` returns it; tests move it between card and entry. */
   readonly hydration?: { current: Hydration };
 }
@@ -212,7 +214,11 @@ const setup = (options: Setup = {}) => {
       withdraw: (input) => Effect.sync(() => withdrawn.push(input)),
     }),
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
-      check: () => (options.typeError === undefined ? Effect.void : Effect.fail(options.typeError)),
+      check: () =>
+        Effect.andThen(
+          options.duringCheck?.current ?? Effect.void,
+          options.typeError === undefined ? Effect.void : Effect.fail(options.typeError),
+        ),
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
@@ -361,6 +367,38 @@ describe("CodeModeService.run", () => {
         inputDigest: runCodeInputDigest(input),
       });
       assert.isUndefined(left);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a grant spent or withdrawn while the script was prepared runs nothing", () => {
+    let reads = 0;
+    const duringCheck = { current: Effect.void };
+    const { layer } = setup({
+      duringCheck,
+      read: Effect.sync(() => {
+        reads += 1;
+        return { title: "T" };
+      }),
+    });
+    return Effect.gen(function* () {
+      const { grants, input } = yield* putGrant(READ, "toolu_spent");
+      const key = {
+        threadId: testThreadId,
+        toolUseId: "toolu_spent",
+        codeSha256: runCodeSha256(input),
+        inputDigest: runCodeInputDigest(input),
+      };
+      const meanwhile: ReadonlyArray<Effect.Effect<void>> = [
+        grants.consume(key).pipe(Effect.orDie, Effect.asVoid),
+        grants.endTurn(testThreadId),
+      ];
+      for (const effect of meanwhile) {
+        yield* putGrant(READ, "toolu_spent");
+        duringCheck.current = effect;
+        const error = errorOf(yield* run(READ, scopeWith(), "toolu_spent"));
+        assert.strictEqual(error?.reason, "approval_required");
+      }
+      assert.strictEqual(reads, 0);
     }).pipe(Effect.provide(layer));
   });
 

@@ -509,7 +509,17 @@ const make = Effect.gen(function* () {
           : []),
       ],
     });
-    if (grant !== undefined) yield* grants.consume(key);
+    // Prepared calls run concurrently: one approval runs one script, and a withdrawn one none.
+    if (
+      grant !== undefined &&
+      (yield* grants.consume({ ...key, grantId: grant.grantId })) === undefined
+    ) {
+      return yield* oniError(
+        "permission_denied",
+        "The script's approval was already used or withdrawn; nothing ran.",
+        { reason: "approval_required", tool: "run_code" },
+      );
+    }
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
     const cells = makeCells({ background, capabilities: scope.capabilities });
     const ctx: ExecContext = {
