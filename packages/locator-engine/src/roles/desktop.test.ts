@@ -69,6 +69,30 @@ describe("desktop role tables", () => {
     expect(observed).toMatchObject({ role: "group", ownText: "[redacted] - Brave", parent: 0 });
   });
 
+  it("reads static text from its value, not its description", () => {
+    // Calculator's display, as cua 0.73.0 reads it: `label` is AXDescription, `value` the text shown.
+    const frame = { x: 510, y: 514, w: 230, h: 408 };
+    const nodes = projectCuaWindow(
+      {
+        elements: [{ element_index: 0, depth: 0, role: "AXWindow", label: "Calculator", frame }],
+        observations: [
+          {
+            depth: 2,
+            parent_index: 0,
+            role: "AXStaticText",
+            label: "Edit field",
+            value: "84",
+            frame: { x: 692, y: 603, w: 38, h: 36 },
+          },
+        ],
+      },
+      { platform: "macos", scope: "window" },
+    );
+    expect(matches(nodes, { steps: [{ k: "text", m: { s: "84" }, exact: true }] })).toMatchObject([
+      { name: "Edit field", ownText: "84" },
+    ]);
+  });
+
   it("hides a row scrolled out of the sheet it sits in", () => {
     const nodes = macos("s0000000b");
     expect(nodes[0]).toMatchObject({ role: "dialog", name: "open-panel" });

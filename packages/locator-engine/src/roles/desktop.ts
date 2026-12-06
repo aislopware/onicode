@@ -199,7 +199,12 @@ export const projectCuaWindow = (
       parent: parentOut,
       role,
       name: label ?? table.nameOf(row) ?? "",
-      ownText: editable ? "" : (label ?? row.value ?? ""),
+      // Static text shows its value; cua's merged label prefers its description ("Edit field").
+      ownText: editable
+        ? ""
+        : mapped === "" && row.value !== undefined && row.value !== ""
+          ? row.value
+          : (label ?? row.value ?? ""),
       ...(VALUE_ROLES.has(role) && !secure ? { value: row.value ?? "" } : {}),
       ...(element?.placeholder === undefined ? {} : { placeholder: element.placeholder }),
       ...(checked === undefined ? {} : { checked }),
