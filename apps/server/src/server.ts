@@ -911,7 +911,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       McpProviderSessions.layer,
       // Drivers deliver Onicode's skills, and the provider registry lists them.
       SkillDelivery.layer,
-      SkillStore.layer.pipe(Layer.provide(SkillFetcher.layer)),
+      SkillStore.layer.pipe(Layer.provideMerge(SkillFetcher.layer)),
       CodeModeGrants.layer,
       // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
       CodeModeManifestAnalyser.layer,

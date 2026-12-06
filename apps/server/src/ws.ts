@@ -15,6 +15,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listThreadAgentTools } from "./mcp/resolveAgentTools.ts";
 import { listSkills, readSkill, skillsTarget, watchSkills } from "./skills/listSkills.ts";
 import { SkillFetcher } from "./skills/SkillFetcher.ts";
+import { setSkillEnabled } from "./skills/skillSwitches.ts";
 import { SkillStore } from "./skills/SkillStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -2981,6 +2982,7 @@ export const layerWsRpc = (
         [WS_METHODS.skillsRemove]: ({ slug }) => skillStore.remove(slug).pipe(Effect.as({})),
         [WS_METHODS.skillsImport]: ({ path, driver, slug }) =>
           skillStore.importNative({ skillFile: path, driver, slug }),
+        [WS_METHODS.skillsSetEnabled]: (input) => setSkillEnabled(input).pipe(Effect.as({})),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
             Effect.andThen(threadHandoff.options(threadId)),

@@ -21,6 +21,7 @@ import {
   SkillPreview,
   SkillReadInput,
   SkillSearchInput,
+  SkillSetEnabledInput,
   SkillSearchResult,
   SkillSlugInput,
   SkillSourceInput,
@@ -687,6 +688,7 @@ export const WS_METHODS = {
   skillsApplyUpdate: "skills.applyUpdate",
   skillsRemove: "skills.remove",
   skillsImport: "skills.import",
+  skillsSetEnabled: "skills.setEnabled",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverCancelProviderUpdate: "server.cancelProviderUpdate",
@@ -1125,6 +1127,11 @@ const WsSkillsRemoveRpc = Rpc.make(WS_METHODS.skillsRemove, {
 const WsSkillsImportRpc = Rpc.make(WS_METHODS.skillsImport, {
   payload: SkillImportInput,
   success: SkillInstallResult,
+  error: skillsErrors,
+});
+const WsSkillsSetEnabledRpc = Rpc.make(WS_METHODS.skillsSetEnabled, {
+  payload: SkillSetEnabledInput,
+  success: Schema.Struct({}),
   error: skillsErrors,
 });
 
@@ -2939,6 +2946,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSkillsApplyUpdateRpc,
   WsSkillsRemoveRpc,
   WsSkillsImportRpc,
+  WsSkillsSetEnabledRpc,
   WsServerUpdateProviderRpc,
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,

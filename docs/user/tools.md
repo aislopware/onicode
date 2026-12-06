@@ -101,9 +101,10 @@ off with `"enabled": false`; the others come back the next time Antigravity star
 
 ## Skills
 
+Switch skills on and off in **Settings → Skills**; see [Skills](./skills.md). In the file,
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
-exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
-can still use it.
+exact name. Claude, Codex, OpenCode and Antigravity hide them everywhere; other agents still see the
+ones in their own folders, but Onicode no longer hands them a skill that is switched off.
 
 ## Per project
 

@@ -117,6 +117,7 @@ import { BugReportSheet } from "./features/diagnostics/BugReportSheet";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import { SettingsEnvironmentMcpRouteScreen } from "./features/settings/SettingsEnvironmentMcpRouteScreen";
+import { SettingsEnvironmentSkillsRouteScreen } from "./features/settings/SettingsEnvironmentSkillsRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
@@ -186,6 +187,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentMcp: msg("Use in another app"),
+  SettingsEnvironmentSkills: msg("Skills"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlProvider: msg({
@@ -273,6 +275,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironmentMcp: createNativeStackScreen({
     screen: SettingsEnvironmentMcpRouteScreen,
     linking: "settings/environments/:environmentId/mcp",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentSkills: createNativeStackScreen({
+    screen: SettingsEnvironmentSkillsRouteScreen,
+    linking: "settings/environments/:environmentId/skills",
     options: settingsPage(),
   }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.

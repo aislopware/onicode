@@ -126,6 +126,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.skillsApplyUpdate,
       WS_METHODS.skillsRemove,
       WS_METHODS.skillsImport,
+      WS_METHODS.skillsSetEnabled,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
       expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthSettingsWriteScope);

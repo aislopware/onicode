@@ -53,7 +53,10 @@ const SkillsListTool = Tool.make("oni_skills_list", {
     "List the skills agents here get: `onicode` (installed in Onicode's store), `native` (in a provider's folder, delivered to the others) or `mcp`. `enabled`: the thread's switch; `settingsEnabled`: environment or project.",
   parameters: Schema.Struct(Target),
   success: SkillsList,
-}).annotate(Tool.Readonly, true);
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const SkillReadTool = Tool.make("oni_skill_read", {
   ...shared,
@@ -64,7 +67,10 @@ const SkillReadTool = Tool.make("oni_skill_read", {
     file: Schema.optional(TrimmedNonEmptyString),
   }),
   success: SkillFileRead,
-}).annotate(Tool.Readonly, true);
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const SkillSearchTool = Tool.make("oni_skill_search", {
   ...shared,
@@ -75,7 +81,10 @@ const SkillSearchTool = Tool.make("oni_skill_search", {
     limit: Schema.optional(Schema.Number),
   }),
   success: SkillSearchResult,
-}).annotate(Tool.Readonly, true);
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const SkillInstallTool = Tool.make("oni_skill_install", {
   ...shared,
@@ -93,7 +102,7 @@ const SkillInstallTool = Tool.make("oni_skill_install", {
     preview: Schema.optionalKey(SkillPreview),
     installed: Schema.optionalKey(Schema.Array(SkillSlug)),
   }),
-});
+}).annotate(Tool.Destructive, false);
 
 const SkillUpdateTool = Tool.make("oni_skill_update", {
   ...shared,
@@ -129,7 +138,7 @@ const SkillImportTool = Tool.make("oni_skill_import", {
     slug: Schema.optional(SkillSlug),
   }),
   success: Schema.Struct({ installed: Schema.Array(SkillSlug) }),
-});
+}).annotate(Tool.Destructive, false);
 
 const SkillSetEnabledTool = Tool.make("oni_skill_set_enabled", {
   ...shared,
@@ -142,7 +151,9 @@ const SkillSetEnabledTool = Tool.make("oni_skill_set_enabled", {
     projectId: Schema.optional(ProjectId),
   }),
   success: Schema.Struct({ name: Schema.String, enabled: Schema.Boolean }),
-});
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 export const SkillsToolkit = Toolkit.make(
   SkillsListTool,

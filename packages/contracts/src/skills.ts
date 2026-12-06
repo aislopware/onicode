@@ -187,6 +187,14 @@ export const SkillImportInput = Schema.Struct({
 });
 export type SkillImportInput = typeof SkillImportInput.Type;
 
+/** Switches a skill for the environment, or for one project when `projectId` is given. */
+export const SkillSetEnabledInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  projectId: Schema.optional(ProjectId),
+});
+export type SkillSetEnabledInput = typeof SkillSetEnabledInput.Type;
+
 export const SkillSearchInput = Schema.Struct({
   query: TrimmedNonEmptyString,
   limit: Schema.optional(Schema.Number),

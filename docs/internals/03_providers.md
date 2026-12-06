@@ -118,3 +118,21 @@ Traps that have broken multiple adapters:
   available) rather than generic failures.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
+
+## Skills
+
+The skill store ([`skills/`](../../apps/server/src/skills)) is the one managed list: installed skills
+plus provider folders linked read-only. A provider loads its own folders; Onicode delivers the rest,
+leaving out of each provider's delivery what its own scan lists (`nativeTo`). Never hide a native
+copy instead: Claude's skill overrides are keyed by name, so they would hide the delivered copy too.
+
+- **Claude** gets a read-only `--add-dir` view, not a plugin: Claude cuts plugin skills from its
+  listing before add-dir ones when the listing overflows.
+- **Antigravity** gets a per-process `--add-dir` view whose `.agents/skills.json` `exclude` hides
+  switched-off skills. `exclude` matches folder names, so a skill whose frontmatter name differs
+  from its folder escapes it. The store rewrites an installed skill's frontmatter `name` to its
+  folder name for this reason.
+  Never write under `~/.gemini`.
+- **Codex** `skills/extraRoots/set` is global per app-server, so one thread's project skills cannot
+  be rooted for another; only machine-level roots are sent.
+- **Other providers** get `$name` mentions expanded into the turn's text.

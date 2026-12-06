@@ -12,7 +12,6 @@ import { setSkillEnabled } from "../../../skills/skillSwitches.ts";
 import { SkillStore } from "../../../skills/SkillStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { unavailable } from "../../threadAccess.ts";
 import { SkillsToolkit } from "./tools.ts";
 
 const failure = (error: SkillsError) =>
@@ -105,7 +104,7 @@ export const layer = McpToolAccess.toLayer(SkillsToolkit, {
   ),
   oni_skill_set_enabled: McpToolAccess.writesEnvironment(({ name, enabled, projectId }) =>
     setSkillEnabled({ name, enabled, projectId }).pipe(
-      Effect.mapError(() => unavailable()),
+      Effect.mapError(failure),
       Effect.as({ name, enabled }),
     ),
   ),

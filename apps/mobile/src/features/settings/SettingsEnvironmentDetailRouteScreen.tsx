@@ -456,6 +456,18 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   </SettingsSection>
                 ) : null}
+                {connected ? (
+                  <SettingsSection title={gt`Agents`}>
+                    <SettingsActionRow
+                      icon="doc.text"
+                      label={gt`Skills`}
+                      description={gt`Add, update and switch the skills every agent here gets.`}
+                      onPress={() =>
+                        navigation.navigate("SettingsEnvironmentSkills", { environmentId })
+                      }
+                    />
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection title={gt`Providers`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"
