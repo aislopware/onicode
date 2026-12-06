@@ -7657,7 +7657,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             decision: "acceptForSession",
           });
           const result = yield* Fiber.join(permission);
-          assert.strictEqual(result.behavior, "deny");
+          assert.strictEqual(result?.behavior, "deny");
           assert.notProperty(result, "updatedPermissions");
           assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
           assert.deepEqual(allowed, []);
