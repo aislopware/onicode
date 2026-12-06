@@ -1,3 +1,7 @@
+import {
+  InstructionsService,
+  type InstructionsTurnDelivery,
+} from "../instructions/InstructionsService.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@onicode/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@onicode/shared/model";
@@ -529,6 +533,8 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    // The server always provides it; narrower test layers leave instructions out.
+    const instructions = yield* Effect.serviceOption(InstructionsService);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2781,7 +2787,26 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          // A native command or a native resume carries no prompt the block could go before.
+          const instructionsDelivery: InstructionsTurnDelivery | undefined =
+            Option.isNone(instructions) || compact || slashCommand || turnInput.resume === true
+              ? undefined
+              : yield* instructions.value
+                  .planDelivery({
+                    projectId: projection.thread.projectId,
+                    providerThread: targetThread,
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Failed to read instructions for a turn", {
+                        runId: run.id,
+                        cause,
+                      }).pipe(Effect.as(undefined)),
+                    ),
+                  );
+          const instructionsPlan = instructionsDelivery?.plan ?? { type: "none" as const };
+          const instructionsBlock = instructionsPlan.type === "send" ? instructionsPlan.block : "";
+          const context = [instructionsBlock, delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -2818,6 +2843,9 @@ export const layer: Layer.Layer<
                   ...(text === userText
                     ? {}
                     : { inlineContextLength: text.length - userText.length }),
+                  ...(instructionsDelivery === undefined
+                    ? {}
+                    : { userInstructions: instructionsDelivery.standing }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -2865,6 +2893,23 @@ export const layer: Layer.Layer<
                   ),
                 { discard: true },
               );
+              if (instructionsPlan.type === "send" && Option.isSome(instructions)) {
+                yield* instructions.value
+                  .recordDelivery({
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerThread: targetThread,
+                    hash: instructionsPlan.hash,
+                  })
+                  .pipe(
+                    // Unrecorded, the next turn sends the block again; that costs tokens, not work.
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to record delivered instructions", {
+                        runId: run.id,
+                      }),
+                    ),
+                  );
+              }
             }),
           );
         },
@@ -2993,13 +3038,24 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      // Instructions ride the same prompt-building path as handoffs, so they need its session.
+      const instructionsMayDeliver =
+        Option.isSome(instructions) && !compaction && !slashCommand
+          ? yield* instructions.value
+              .mayDeliver({
+                threadId: projection.thread.id,
+                projectId: projection.thread.projectId,
+              })
+              .pipe(Effect.orElseSucceed(() => false))
+          : false;
       const deliverySession =
         effectiveHandoffs.length === 0 &&
         retryHandoff.handoffs.length === 0 &&
         retryHandoff.attachments.length === 0 &&
         sideChatHandoff === undefined &&
         restartNote === "" &&
-        !noteContinuation
+        !noteContinuation &&
+        !instructionsMayDeliver
           ? session
           : makeDeliverySession(session, startWithHandoffs);
       return runExecution.startRootRun({

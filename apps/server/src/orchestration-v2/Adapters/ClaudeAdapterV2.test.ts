@@ -1116,7 +1116,11 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
 });
 
 describe("ClaudeAdapterV2 device instructions", () => {
-  const options = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
+  const options = (input: {
+    readonly mcp: boolean;
+    readonly deviceToolsAvailable: boolean;
+    readonly userInstructions?: () => string | undefined;
+  }) =>
     ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -1129,6 +1133,9 @@ describe("ClaudeAdapterV2 device instructions", () => {
         ? { mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
+      ...(input.userInstructions === undefined
+        ? {}
+        : { subagentUserInstructions: input.userInstructions }),
       environment: {},
     });
   const append = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
@@ -1145,11 +1152,12 @@ describe("ClaudeAdapterV2 device instructions", () => {
     assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Onicode devices");
   });
 
-  it("gives native subagents the device block only in a session with device access", async () => {
+  it("gives native subagents the device block with device access, and the user's latest instructions", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
     const subagentContext = (input: {
       readonly mcp: boolean;
       readonly deviceToolsAvailable: boolean;
+      readonly userInstructions?: () => string | undefined;
     }) =>
       Promise.all(
         (options(input).hooks?.SubagentStart ?? []).flatMap((matcher) =>
@@ -1179,6 +1187,26 @@ describe("ClaudeAdapterV2 device instructions", () => {
     ]);
     assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
     assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
+
+    // The user's instructions follow the latest turn, and an empty block adds nothing.
+    let standing: string | undefined = "<user_instructions>Use pnpm.</user_instructions>";
+    const withInstructions = {
+      mcp: true,
+      deviceToolsAvailable: true,
+      userInstructions: () => standing,
+    };
+    assert.deepEqual(await subagentContext(withInstructions), [
+      {
+        hookSpecificOutput: {
+          hookEventName: "SubagentStart",
+          additionalContext: `${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n\n${standing}`,
+        },
+      },
+    ]);
+    standing = undefined;
+    assert.deepEqual(await subagentContext({ ...withInstructions, deviceToolsAvailable: false }), [
+      {},
+    ]);
   });
 });
 

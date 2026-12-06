@@ -2900,14 +2900,23 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
 
-// Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
+// Native subagents start from their task, not this session's system prompt or its first prompt,
+// so the device text and the user's instructions reach them through this hook.
+const subagentStartContext =
+  (device: boolean, userInstructions: (() => string | undefined) | undefined): HookCallback =>
+  () => {
+    const additionalContext = [
+      device ? ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH : undefined,
+      userInstructions?.(),
+    ]
+      .filter((part): part is string => part !== undefined && part !== "")
+      .join("\n\n");
+    return Promise.resolve(
+      additionalContext === ""
+        ? {}
+        : { hookSpecificOutput: { hookEventName: "SubagentStart" as const, additionalContext } },
+    );
+  };
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -2945,6 +2954,8 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  /** The user's instructions block as of the latest turn, read when a native subagent starts. */
+  readonly subagentUserInstructions?: () => string | undefined;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3120,11 +3131,22 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined || input.codeMode !== undefined
+    ...(deviceInstructions ||
+    input.subagentUserInstructions !== undefined ||
+    input.onStop !== undefined ||
+    input.codeMode !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
+            ...(deviceInstructions || input.subagentUserInstructions !== undefined
+              ? {
+                  SubagentStart: [
+                    {
+                      hooks: [
+                        subagentStartContext(deviceInstructions, input.subagentUserInstructions),
+                      ],
+                    },
+                  ],
+                }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
             ...Object.fromEntries(
@@ -7284,6 +7306,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
+        // The latest turn's instructions block; a native subagent started later reads it.
+        let subagentUserInstructions: string | undefined;
         // The history lost the notes pending steers sent, so a drop has none to take back.
         const forgetSteerNotes = (context: ActiveClaudeTurnContext) => {
           context.appContextWriters = undefined;
@@ -15969,6 +15993,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            subagentUserInstructions: () => subagentUserInstructions,
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
@@ -16278,6 +16303,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             modelCatalog = yield* loadModelCatalog;
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
+            if (turnInput.userInstructions !== undefined) {
+              subagentUserInstructions = turnInput.userInstructions || undefined;
+            }
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
             const promptUuid = isClaudeProviderContinuationTurn(turnInput)

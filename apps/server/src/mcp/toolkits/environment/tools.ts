@@ -1,4 +1,5 @@
 import {
+  AgentInstructionsText,
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
@@ -13,8 +14,10 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../../../instructions/InstructionsService.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -150,9 +153,65 @@ const McpServerUpdateTool = Tool.make("oni_mcp_server_update", {
   }),
   success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
 }).annotate(Tool.Destructive, true);
+const instructionsShared = {
+  ...shared,
+  dependencies: [
+    ...shared.dependencies,
+    InstructionsService.InstructionsService,
+    InstructionsProposals.InstructionsProposals,
+  ],
+};
+const InstructionsScopeText = Schema.Struct({
+  text: Schema.String,
+  updatedAt: Schema.NullOr(Schema.String),
+  bytes: Schema.Number,
+});
+const InstructionsReadTool = Tool.make("oni_instructions_read", {
+  ...instructionsShared,
+  description:
+    "Read the user's saved Onicode instructions: `environment` for every project here, `project` for one (yours unless `projectId`). Your conversation starts with them in `<user_instructions>`.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+  }),
+  success: Schema.Struct({
+    environment: InstructionsScopeText,
+    project: Schema.optionalKey(
+      Schema.Struct({ projectId: ProjectId, ...InstructionsScopeText.fields }),
+    ),
+    warnBytes: Schema.Number,
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
+  ...instructionsShared,
+  description:
+    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline the diff on a card; nothing changes before. Use when the user states a rule for later threads. `project`: yours unless `projectId`. Waits for the answer.",
+  parameters: Schema.Struct({
+    scope: Schema.Literals(["environment", "project"]),
+    projectId: Schema.optional(ProjectId),
+    text: AgentInstructionsText,
+    reason: Schema.optional(
+      Schema.String.annotate({ description: "Why, in one sentence, for the card." }),
+    ),
+  }),
+  success: Schema.Struct({
+    status: Schema.Literals(["approved", "declined", "expired", "conflict", "unchanged"]).annotate({
+      description: "`conflict`: edited meanwhile; read again before proposing.",
+    }),
+    bytes: Schema.Number,
+    oversized: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Destructive, false)
+  // The card goes to the calling thread's user, which an outside client has none of.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  InstructionsReadTool,
+  InstructionsProposeTool,
 );

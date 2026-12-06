@@ -56,6 +56,8 @@ export type OniMcpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "instructions-read"
+  | "instructions-propose"
   | "theme-read"
   | "theme-set"
   | "mcp-server-list"
@@ -447,6 +449,14 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  oni_instructions_read: tool(
+    ["Read", "Reading", "Read", "your instructions"],
+    "instructions-read",
+  ),
+  oni_instructions_propose: tool(
+    ["Propose", "Proposing", "Proposed", "an instructions change"],
+    "instructions-propose",
+  ),
   oni_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   oni_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   oni_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
@@ -501,6 +511,7 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_environment_read",
   "oni_environment_links",
   "oni_mcp_servers_read",
+  "oni_instructions_read",
   "oni_theme_read",
   "html_preview",
   "html_render",

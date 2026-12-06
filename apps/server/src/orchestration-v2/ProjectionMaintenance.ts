@@ -98,6 +98,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "code_mode_forks",
   "code_mode_commit_seqs",
   "code_mode_server_allows",
+  "agent_instruction_deliveries",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;

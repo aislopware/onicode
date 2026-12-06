@@ -1,4 +1,6 @@
 import {
+  type AgentInstructionsEntry,
+  type InstructionsError,
   type McpServerConfig,
   type McpServerProjectOverride,
   type McpServerVariable,
@@ -13,6 +15,8 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../../../instructions/InstructionsService.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -21,7 +25,7 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts";
-import { readCaller, unavailable } from "../../threadAccess.ts";
+import { backgroundSubagentRunId, readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 export function preferences(settings: ServerSettings) {
@@ -367,6 +371,17 @@ const access = Effect.gen(function* () {
     });
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
+const instructionsFailure = (error: InstructionsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "project_not_found"
+        ? "not_found"
+        : error.reason === "conflict"
+          ? "conflict"
+          : "orchestration_error",
+    message: error.message,
+  });
+
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   oni_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
@@ -397,6 +412,60 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return yield* scope.thread === undefined
         ? update
         : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+  oni_instructions_read: McpToolAccess.reads(({ projectId }) =>
+    Effect.gen(function* () {
+      const context = yield* access;
+      const instructions = yield* InstructionsService.InstructionsService;
+      const target = projectId ?? context.caller?.projectId;
+      const read = yield* instructions
+        .read(target === undefined ? {} : { projectId: target })
+        .pipe(Effect.mapError(instructionsFailure));
+      const view = (entry: AgentInstructionsEntry) => ({
+        text: entry.text,
+        updatedAt: entry.updatedAt,
+        bytes: entry.bytes,
+      });
+      return {
+        environment: view(read.environment),
+        ...(read.project === undefined || target === undefined
+          ? {}
+          : { project: { projectId: target, ...view(read.project) } }),
+        warnBytes: read.warnBytes,
+      };
+    }),
+  ),
+  oni_instructions_propose: McpToolAccess.actsAsCaller(({ scope, projectId, text, reason }) =>
+    Effect.gen(function* () {
+      const context = yield* access;
+      const caller = context.caller;
+      const runId =
+        caller?.activeRunId ??
+        backgroundSubagentRunId(
+          caller ?? null,
+          context.scope.thread?.providerInstanceId,
+          context.scope.codeExec,
+        );
+      if (caller === undefined || runId === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "parent_not_active",
+          message: "Proposing instructions needs an active run in the calling thread.",
+        });
+      }
+      const proposals = yield* InstructionsProposals.InstructionsProposals;
+      return yield* proposals
+        .propose({
+          threadId: caller.id,
+          runId,
+          scope:
+            scope === "environment"
+              ? { type: "environment" }
+              : { type: "project", projectId: projectId ?? caller.projectId },
+          text,
+          reason,
+        })
+        .pipe(Effect.mapError(instructionsFailure));
     }),
   ),
   oni_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>

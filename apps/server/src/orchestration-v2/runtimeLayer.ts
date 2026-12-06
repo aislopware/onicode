@@ -59,6 +59,9 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as HubApprovalRegistry from "../codeMode/HubApprovalRegistry.ts";
+import * as InstructionsProposals from "../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../instructions/InstructionsService.ts";
+import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -193,9 +196,15 @@ const layerThreadWorktreeRestoreProvided = layerThreadWorktreeRestore.pipe(
   Layer.provide(ProjectionStore.layer),
 );
 
+// Settings, agents and turn start share one instance: every turn reads the text the user saved.
+export const layerInstructionsService = InstructionsService.layer.pipe(
+  Layer.provide(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
+);
+
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerInstructionsService,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -319,6 +328,12 @@ const layerCodeExecRecorderProvided = CodeExecRecorder.layer.pipe(
 // Code-mode input cards dispatch through thread management and answer through the request service.
 const layerHubApprovalRegistryProvided = HubApprovalRegistry.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
+);
+// An agent's proposed instructions wait on a card answered like a script's input card.
+const layerInstructionsProposalsProvided = InstructionsProposals.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerInstructionsService, layerHubApprovalRegistryProvided, ProjectStore.layer),
+  ),
 );
 const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
   Layer.provide(
@@ -466,6 +481,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
   layerHubApprovalRegistryProvided,
+  layerInstructionsService,
+  layerInstructionsProposalsProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerProviderSessionRequestsProvided,

@@ -46,6 +46,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { CodeModeCard, ExecId } from "./codeMode.ts";
+import { InstructionsProposalCard } from "./instructions.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -2187,6 +2188,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
+    /** An agent's proposed change to the user's instructions; `prompt` holds a shorter copy. */
+    instructionsProposal: Schema.optional(InstructionsProposalCard),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3166,6 +3169,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
+    /** An agent's proposed change to the user's instructions; `prompt` holds a shorter copy. */
+    instructionsProposal: Schema.optional(InstructionsProposalCard),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4458,6 +4463,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     prompt: Schema.String,
     options: Schema.Array(ProviderApprovalOption),
     decision: Schema.optional(ProviderApprovalDecision),
+    instructionsProposal: Schema.optional(InstructionsProposalCard),
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

@@ -169,6 +169,10 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           VALUES ('run-1', 'inbound', 1, 'inbound/1', 'd1', 'Inbound', 'waiting', '2026-08-01',
             '2026-08-01', '{}')`;
         yield* insertPeerLink(sql);
+        yield* sql`INSERT INTO agent_instructions (scope_key, text, updated_at) VALUES
+          ('environment', 'Use pnpm.', '2026-08-01'),
+          ('project:project-kept', 'Kept rules.', '2026-08-01'),
+          ('project:project-deleted', 'Dropped rules.', '2026-08-01')`;
         yield* sql`INSERT INTO task_folders
           (root, real_root, project_id, project_root, anchor, project_path, project_is_worktree, created_at)
           VALUES ('/real/task', '/real/task', 'project-kept', '/real/project', 'project', '/real/task/project', 0, '2026-08-01')`;
@@ -232,7 +236,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
               (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
               (SELECT COUNT(*) FROM peer_environment_links) AS links,
               (SELECT COUNT(*) FROM task_folders) AS taskFolders`;
-          return { threads, events, sessions, pullRequest, project, leftovers };
+          const instructions = yield* sql<{ scope_key: string }>`
+            SELECT scope_key FROM agent_instructions ORDER BY scope_key`;
+          return { threads, events, sessions, pullRequest, project, leftovers, instructions };
         }),
       );
       assert.deepStrictEqual(
@@ -281,6 +287,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         links: 0,
         taskFolders: 0,
       });
+      assert.deepStrictEqual(
+        kept.instructions.map((row) => row.scope_key),
+        ["environment", "project:project-kept"],
+      );
     }),
   );
 

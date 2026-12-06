@@ -63,6 +63,13 @@ import {
 } from "./baseSchemas.ts";
 import { TailnetDevicesResult } from "./tailnet.ts";
 import { ThreadScriptState, ThreadScriptStateError } from "./codeMode.ts";
+import {
+  InstructionsError,
+  InstructionsReadInput,
+  InstructionsReadResult,
+  InstructionsWriteInput,
+  InstructionsWriteResult,
+} from "./instructions.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -680,6 +687,8 @@ export const WS_METHODS = {
   threadHandoffAdopt: "threadHandoff.adopt",
   threadScriptStateRead: "threadScriptState.read",
   threadScriptStateClear: "threadScriptState.clear",
+  instructionsRead: "instructions.read",
+  instructionsWrite: "instructions.write",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1099,6 +1108,18 @@ const WsThreadScriptStateClearRpc = Rpc.make(WS_METHODS.threadScriptStateClear, 
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadScriptStateError, EnvironmentAuthorizationError]),
+});
+
+const WsInstructionsReadRpc = Rpc.make(WS_METHODS.instructionsRead, {
+  payload: InstructionsReadInput,
+  success: InstructionsReadResult,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+});
+
+const WsInstructionsWriteRpc = Rpc.make(WS_METHODS.instructionsWrite, {
+  payload: InstructionsWriteInput,
+  success: InstructionsWriteResult,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
@@ -2884,6 +2905,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffAdoptRpc,
   WsThreadScriptStateReadRpc,
   WsThreadScriptStateClearRpc,
+  WsInstructionsReadRpc,
+  WsInstructionsWriteRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

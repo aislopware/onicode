@@ -248,6 +248,76 @@ describe("HubApprovalRegistry", () => {
   );
 
   it.effect.each([
+    { case: "an approval", answer: "accept", expected: "accept", status: "pending" },
+    { case: "a decline", answer: "decline", expected: "decline", status: "pending" },
+    { case: "no answer in time", answer: undefined, expected: "cancel", status: "expired" },
+  ] as const)("a confirmation card resolves on $case", (testCase) =>
+    withRegistry(
+      (cards) =>
+        Effect.gen(function* () {
+          const registry = yield* HubApprovalRegistry.HubApprovalRegistry;
+          const asking = yield* registry
+            .confirm({
+              threadId,
+              runId,
+              key: "instructions:one",
+              appName: "Onicode",
+              prompt: "Change your instructions?",
+              instructionsProposal: {
+                scope: "environment",
+                patch: "@@ -0,0 +1,1 @@\n+Use pnpm.",
+                addedLines: 1,
+                removedLines: 0,
+              },
+              timeout: "1 hour",
+            })
+            .pipe(Effect.forkChild);
+          const card = yield* Queue.take(cards);
+          assert.strictEqual(card.execId, "onicode-card:instructions:one");
+          assert.strictEqual(card.instructionsProposal?.patch, "@@ -0,0 +1,1 @@\n+Use pnpm.");
+          assert.deepEqual(
+            card.options.map((option) => option.decision),
+            ["decline", "accept"],
+          );
+          if (testCase.answer === undefined) yield* TestClock.adjust("1 hour");
+          else assert.isTrue(yield* respond(card.requestId, testCase.answer));
+          assert.strictEqual(yield* Fiber.join(asking), testCase.expected);
+          if (testCase.answer === undefined) {
+            const closed = yield* Queue.take(cards);
+            assert.deepEqual([closed.requestId, closed.status], [card.requestId, "expired"]);
+          }
+          assert.isFalse(yield* respond(card.requestId, "accept"));
+        }),
+      { hub: false },
+    ),
+  );
+
+  it.effect("an interrupted confirmation closes its card", () =>
+    withRegistry(
+      (cards) =>
+        HubApprovalRegistry.HubApprovalRegistry.use((registry) =>
+          Effect.gen(function* () {
+            const asking = yield* registry
+              .confirm({
+                threadId,
+                runId,
+                key: "instructions:gone",
+                appName: "Onicode",
+                prompt: "Change your instructions?",
+                timeout: "1 hour",
+              })
+              .pipe(Effect.forkChild);
+            const card = yield* Queue.take(cards);
+            yield* Fiber.interrupt(asking);
+            const closed = yield* Queue.take(cards);
+            assert.deepEqual([closed.requestId, closed.status], [card.requestId, "cancelled"]);
+          }),
+        ),
+      { hub: false },
+    ),
+  );
+
+  it.effect.each([
     { case: "a model completion", request: { method: "sampling/createMessage", params: {} } },
     { case: "the client's roots", request: { method: "roots/list" } },
     {

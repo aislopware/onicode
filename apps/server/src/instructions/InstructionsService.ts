@@ -1,0 +1,268 @@
+import {
+  type AgentInstructionsEntry,
+  type AgentInstructionsScope,
+  INSTRUCTIONS_WARN_BYTES,
+  InstructionsError,
+  instructionsByteLength,
+  type InstructionsReadInput,
+  type InstructionsReadResult,
+  type InstructionsWriteInput,
+  type InstructionsWriteResult,
+  type OrchestrationV2ProviderThread,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@onicode/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import {
+  AgentInstructionsRepository,
+  type AgentInstructionsScopeKey,
+  projectScopeKey,
+} from "../persistence/AgentInstructions.ts";
+import {
+  type InstructionsDeliveryPlan,
+  planInstructionsDelivery,
+  renderInstructionsBlock,
+  type ResolvedInstructions,
+  resolveInstructions,
+} from "./instructionsBlock.ts";
+
+export interface InstructionsTurnDelivery {
+  /** What this turn's prompt carries. */
+  readonly plan: InstructionsDeliveryPlan;
+  /** The whole current block for native subagents; empty when the user has none. */
+  readonly standing: string;
+}
+
+/**
+ * Rules another feature adds to the instructions block, such as an enabled plugin's rules. They
+ * rank below everything the user typed. Optional: without a source the block has no rules.
+ * @public
+ */
+export class InstructionRuleSource extends Context.Service<
+  InstructionRuleSource,
+  {
+    readonly rules: (input: {
+      readonly projectId: ProjectId | null;
+    }) => Effect.Effect<ReadonlyArray<{ readonly origin: string; readonly text: string }>>;
+  }
+>()("onicode/instructions/InstructionsService/InstructionRuleSource") {}
+
+const scopeKey = (scope: AgentInstructionsScope): AgentInstructionsScopeKey =>
+  scope.type === "environment" ? "environment" : projectScopeKey(scope.projectId);
+
+const storeFailed = (cause: unknown) =>
+  new InstructionsError({
+    reason: "store_failed",
+    message: "Onicode could not read or save the instructions.",
+    cause,
+  });
+
+export class InstructionsService extends Context.Service<
+  InstructionsService,
+  {
+    /** Environment instructions, and a project's when asked. */
+    readonly read: (
+      input: InstructionsReadInput,
+    ) => Effect.Effect<InstructionsReadResult, InstructionsError>;
+    /** A human's save. Empty text removes the scope's instructions. */
+    readonly write: (
+      input: InstructionsWriteInput,
+    ) => Effect.Effect<InstructionsWriteResult, InstructionsError>;
+    /**
+     * Adds a paragraph to a scope, for a confirmed note promoted into instructions. A paragraph
+     * already present changes nothing.
+     */
+    readonly append: (input: {
+      readonly scope: AgentInstructionsScope;
+      readonly text: string;
+    }) => Effect.Effect<InstructionsWriteResult, InstructionsError>;
+    /** The block body agents get for a project's threads; null when nothing applies. */
+    readonly resolve: (input: {
+      readonly projectId: ProjectId | null;
+    }) => Effect.Effect<ResolvedInstructions | null, InstructionsError>;
+    /** What the next prompted turn of this provider conversation must carry. */
+    readonly planDelivery: (input: {
+      readonly projectId: ProjectId | null;
+      readonly providerThread: OrchestrationV2ProviderThread;
+    }) => Effect.Effect<InstructionsTurnDelivery, InstructionsError>;
+    /** Notes that the provider accepted a turn that carried `hash`. */
+    readonly recordDelivery: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly hash: string;
+    }) => Effect.Effect<void, InstructionsError>;
+    /** Whether any instructions exist or any conversation of the thread was sent some. */
+    readonly mayDeliver: (input: {
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId | null;
+    }) => Effect.Effect<boolean, InstructionsError>;
+    readonly deleteProject: (projectId: ProjectId) => Effect.Effect<void, InstructionsError>;
+  }
+>()("onicode/instructions/InstructionsService") {}
+
+const make = Effect.gen(function* () {
+  const repository = yield* AgentInstructionsRepository;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const ruleSource = yield* Effect.serviceOption(InstructionRuleSource);
+
+  const requireProject = Effect.fn("InstructionsService.requireProject")(function* (
+    projectId: ProjectId,
+  ) {
+    const project = yield* projects.get(projectId).pipe(Effect.mapError(storeFailed));
+    if (Option.isNone(project)) {
+      return yield* new InstructionsError({
+        reason: "project_not_found",
+        message: `Project ${projectId} was not found.`,
+      });
+    }
+    return project.value;
+  });
+
+  const entry = Effect.fn("InstructionsService.entry")(function* (scope: AgentInstructionsScope) {
+    const stored = yield* repository.get(scopeKey(scope)).pipe(Effect.mapError(storeFailed));
+    const text = Option.isSome(stored) ? stored.value.text : "";
+    return {
+      scope,
+      text,
+      updatedAt: Option.isSome(stored) ? stored.value.updatedAt : null,
+      bytes: instructionsByteLength(text),
+    } satisfies AgentInstructionsEntry;
+  });
+
+  const read = Effect.fn("InstructionsService.read")(function* (input: InstructionsReadInput) {
+    const environment = yield* entry({ type: "environment" });
+    if (input.projectId === undefined) return { environment, warnBytes: INSTRUCTIONS_WARN_BYTES };
+    yield* requireProject(input.projectId);
+    const project = yield* entry({ type: "project", projectId: input.projectId });
+    return { environment, project, warnBytes: INSTRUCTIONS_WARN_BYTES };
+  });
+
+  const write = Effect.fn("InstructionsService.write")(function* (input: InstructionsWriteInput) {
+    if (input.scope.type === "project") yield* requireProject(input.scope.projectId);
+    // Trailing blank lines carry nothing; an all-blank save removes the scope.
+    const text = input.text.trim() === "" ? "" : input.text.replace(/\s+$/u, "");
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const written = yield* repository
+      .set({
+        key: scopeKey(input.scope),
+        text,
+        updatedAt: now,
+        ...(input.expectedUpdatedAt === undefined ? {} : { expected: input.expectedUpdatedAt }),
+      })
+      .pipe(Effect.mapError(storeFailed));
+    if (!written) {
+      return yield* new InstructionsError({
+        reason: "conflict",
+        message: "The instructions changed since they were opened. Reload them and try again.",
+      });
+    }
+    const saved = yield* entry(input.scope);
+    return { entry: saved, oversized: saved.bytes > INSTRUCTIONS_WARN_BYTES };
+  });
+
+  const append = Effect.fn("InstructionsService.append")(function* (input: {
+    readonly scope: AgentInstructionsScope;
+    readonly text: string;
+  }) {
+    const paragraph = input.text.trim();
+    const current = yield* entry(input.scope);
+    const present = current.text.split(/\n\s*\n/u).some((part) => part.trim() === paragraph);
+    if (paragraph === "" || present) {
+      return { entry: current, oversized: current.bytes > INSTRUCTIONS_WARN_BYTES };
+    }
+    return yield* write({
+      scope: input.scope,
+      text: current.text === "" ? paragraph : `${current.text}\n\n${paragraph}`,
+      expectedUpdatedAt: current.updatedAt,
+    });
+  });
+
+  const resolve = Effect.fn("InstructionsService.resolve")(function* (input: {
+    readonly projectId: ProjectId | null;
+  }) {
+    const environment = yield* entry({ type: "environment" });
+    let project: { readonly title: string; readonly text: string } | undefined;
+    if (input.projectId !== null) {
+      const row = yield* projects.get(input.projectId).pipe(Effect.mapError(storeFailed));
+      if (Option.isSome(row)) {
+        const stored = yield* entry({ type: "project", projectId: input.projectId });
+        project = { title: row.value.title, text: stored.text };
+      }
+    }
+    const rules = Option.isSome(ruleSource)
+      ? yield* ruleSource.value.rules({ projectId: input.projectId })
+      : [];
+    return resolveInstructions({ environment: environment.text, project, rules });
+  });
+
+  const planDelivery = Effect.fn("InstructionsService.planDelivery")(function* (input: {
+    readonly projectId: ProjectId | null;
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) {
+    const current = yield* resolve({ projectId: input.projectId });
+    const delivery = yield* repository
+      .getDelivery(input.providerThread.id)
+      .pipe(Effect.mapError(storeFailed));
+    return {
+      plan: planInstructionsDelivery({
+        current,
+        delivery: Option.getOrUndefined(delivery),
+        nativeThreadId: input.providerThread.nativeThreadRef?.nativeId ?? null,
+      }),
+      standing: current === null ? "" : renderInstructionsBlock(current.body, false),
+    } satisfies InstructionsTurnDelivery;
+  });
+
+  const recordDelivery = Effect.fn("InstructionsService.recordDelivery")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly hash: string;
+  }) {
+    yield* repository
+      .putDelivery({
+        providerThreadId: input.providerThread.id,
+        threadId: input.threadId,
+        nativeThreadId: input.providerThread.nativeThreadRef?.nativeId ?? null,
+        runId: input.runId,
+        hash: input.hash,
+        deliveredAt: DateTime.formatIso(yield* DateTime.now),
+      })
+      .pipe(Effect.mapError(storeFailed));
+  });
+
+  const mayDeliver = Effect.fn("InstructionsService.mayDeliver")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId | null;
+  }) {
+    if ((yield* resolve({ projectId: input.projectId })) !== null) return true;
+    return yield* repository.hasDeliveries(input.threadId).pipe(Effect.mapError(storeFailed));
+  });
+
+  const deleteProject = Effect.fn("InstructionsService.deleteProject")(function* (
+    projectId: ProjectId,
+  ) {
+    yield* repository.deleteScope(projectScopeKey(projectId)).pipe(Effect.mapError(storeFailed));
+  });
+
+  return InstructionsService.of({
+    read,
+    write,
+    append,
+    resolve,
+    planDelivery,
+    recordDelivery,
+    mayDeliver,
+    deleteProject,
+  });
+});
+
+export const layer = Layer.effect(InstructionsService, make);

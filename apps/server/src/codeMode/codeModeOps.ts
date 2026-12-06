@@ -288,6 +288,9 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
     docsSchema: withRequiredField("server"),
   }),
   write("oni.mcpServers.remove", "oni_mcp_server_update", "none", { fixed: { server: null } }),
+  read("oni.instructions.read", "oni_instructions_read", "none"),
+  // The user approves the exact text on a card, so its origin needs no taint gate of its own.
+  write("oni.instructions.propose", "oni_instructions_propose", "none"),
   read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set", "none"),
   // Worktrees

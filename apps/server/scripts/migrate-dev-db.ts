@@ -556,6 +556,14 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
           `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)`,
         ).unprepared;
       }
+      // Older snapshots predate the instructions table.
+      const instructionTables = yield* sql`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_instructions'`;
+      if (instructionTables.length > 0) {
+        yield* sql`DELETE FROM agent_instructions
+          WHERE scope_key LIKE 'project:%'
+            AND substr(scope_key, 9) NOT IN (SELECT project_id FROM kept_projects)`;
+      }
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
         WHERE source_thread_id NOT IN (SELECT thread_id FROM kept_threads)
            OR target_thread_id NOT IN (SELECT thread_id FROM kept_threads)`;

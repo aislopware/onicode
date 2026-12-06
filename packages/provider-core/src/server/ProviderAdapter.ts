@@ -617,6 +617,11 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+  /**
+   * The user's standing instructions as one whole block, for native subagents that never see the
+   * prompt it went in. Empty: the user has none. Absent: unchanged since the last turn.
+   */
+  readonly userInstructions?: string;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;
     readonly text: string;
