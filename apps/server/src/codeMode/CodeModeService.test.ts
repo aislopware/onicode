@@ -365,22 +365,27 @@ describe("CodeModeService.run", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("a Claude grant runs once: the value comes back and the grant is consumed", () => {
-    const { layer } = setup();
-    return Effect.gen(function* () {
-      const { grants, input } = yield* putGrant(READ, "toolu_1");
-      const envelope = yield* run(READ, scopeWith(), "toolu_1");
-      assert.isTrue(envelope.ok);
-      assert.strictEqual(envelope.ok ? envelope.text : undefined, '{\n  "title": "T"\n}');
-      const left = yield* grants.peek({
-        threadId: testThreadId,
-        toolUseId: "toolu_1",
-        codeSha256: runCodeSha256(input),
-        inputDigest: runCodeInputDigest(input),
-      });
-      assert.isUndefined(left);
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect(
+    "a Claude grant runs once, only for its call id: the value comes back and the grant is consumed",
+    () => {
+      const { layer } = setup();
+      return Effect.gen(function* () {
+        const { grants, input } = yield* putGrant(READ, "toolu_1");
+        const unbound = errorOf(yield* run(READ, scopeWith()));
+        assert.strictEqual(unbound?.reason, "approval_required");
+        const envelope = yield* run(READ, scopeWith(), "toolu_1");
+        assert.isTrue(envelope.ok);
+        assert.strictEqual(envelope.ok ? envelope.text : undefined, '{\n  "title": "T"\n}');
+        const left = yield* grants.peek({
+          threadId: testThreadId,
+          toolUseId: "toolu_1",
+          codeSha256: runCodeSha256(input),
+          inputDigest: runCodeInputDigest(input),
+        });
+        assert.isUndefined(left);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("a grant spent or withdrawn while the script was prepared runs nothing", () => {
     let reads = 0;
