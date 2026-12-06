@@ -18,6 +18,7 @@ import * as McpProtocol from "effect/ai/McpProtocol";
 import type * as McpSchema from "effect/ai/McpSchema";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -215,12 +216,12 @@ const make = Effect.gen(function* () {
 
   const threads = new Map<ThreadId, ThreadEntry>();
   const connections = new Map<string, Connection>();
-  /** Connections being opened, each in its own fiber; callers join it and may give up alone. */
+  /** Connections being opened, each in its own fiber; callers await it and may give up alone. */
   const connecting = new Map<
     string,
     {
       readonly stdio: boolean;
-      readonly fiber: Fiber.Fiber<Connection, McpClientError.McpClientError>;
+      readonly connected: Deferred.Deferred<Connection, McpClientError.McpClientError>;
     }
   >();
   const listings = new Map<string, Listing>();
@@ -416,61 +417,31 @@ const make = Effect.gen(function* () {
       return connection.inFlight === 0 ? close(connection) : Effect.void;
     });
 
-  /** Room for one more stdio process: the least recently used idle one closes at the cap. */
-  const makeStdioRoom = Effect.suspend(() => {
-    const running = [...connections.values()].filter((connection) => connection.stdio);
-    const starting = [...connecting.values()].filter((pending) => pending.stdio).length;
-    if (running.length + starting < MAX_STDIO_PROCESSES) return Effect.void;
-    const idle = running
-      .filter((connection) => connection.inFlight === 0)
-      .toSorted((left, right) => left.lastUsedAt - right.lastUsedAt)[0];
-    return idle === undefined
-      ? Effect.fail(
-          poolError(
-            `${MAX_STDIO_PROCESSES} MCP servers are already running for scripts; try again when one finishes.`,
-          ),
-        )
-      : close(idle);
-  });
-
-  const acquire = Effect.fn("UpstreamMcpPool.acquire")(function* (
-    threadId: ThreadId,
-    server: string,
-  ) {
-    const entry = yield* entryOf(threadId, server);
-    const cwd = threads.get(threadId)!.cwd;
-    const key = connectionKey(threadId, entry);
-    const open = connections.get(key);
-    if (open !== undefined && !open.retired) return open;
-    const pending = connecting.get(key);
-    if (pending !== undefined) return yield* Fiber.join(pending.fiber);
-    const stdio = entry.server.transport.type === "stdio";
-    if (stdio) yield* makeStdioRoom;
-    const fiber = yield* establish(threadId, entry, cwd).pipe(
-      Effect.tap((connection) =>
-        Effect.suspend(() => {
-          // The thread may have moved on while this connected.
-          const still =
-            threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
-          if (!still) return close(connection);
-          connections.set(key, connection);
-          return Effect.void;
-        }),
-      ),
-      Effect.onExit(() =>
-        Effect.sync(() => {
-          if (connecting.get(key)?.fiber === fiber) connecting.delete(key);
-        }),
-      ),
-      Effect.forkIn(poolScope),
-    );
-    connecting.set(key, { stdio, fiber });
-    const connection = yield* Fiber.join(fiber);
-    if (connection.retired) {
-      return yield* poolError(`${server} left this thread while it connected.`);
-    }
-    return connection;
-  });
+  /**
+   * Room for the stdio process `key` starts, already counted among those starting: the least
+   * recently used idle one closes at the cap.
+   */
+  const makeStdioRoom = (key: string) =>
+    Effect.suspend(() => {
+      const running = [...connections.values()].filter((connection) => connection.stdio);
+      // Only starts registered before this one: each later one counts this one in turn.
+      let starting = 0;
+      for (const [pendingKey, pending] of connecting) {
+        if (pendingKey === key) break;
+        if (pending.stdio) starting += 1;
+      }
+      if (running.length + starting < MAX_STDIO_PROCESSES) return Effect.void;
+      const idle = running
+        .filter((connection) => connection.inFlight === 0)
+        .toSorted((left, right) => left.lastUsedAt - right.lastUsedAt)[0];
+      return idle === undefined
+        ? Effect.fail(
+            poolError(
+              `${MAX_STDIO_PROCESSES} MCP servers are already running for scripts; try again when one finishes.`,
+            ),
+          )
+        : close(idle);
+    });
 
   const scheduleIdleClose = (connection: Connection) =>
     Effect.sleep(IDLE_CLOSE).pipe(
@@ -487,6 +458,52 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+
+  const acquire = Effect.fn("UpstreamMcpPool.acquire")(function* (
+    threadId: ThreadId,
+    server: string,
+  ) {
+    const entry = yield* entryOf(threadId, server);
+    const cwd = threads.get(threadId)!.cwd;
+    const key = connectionKey(threadId, entry);
+    const open = connections.get(key);
+    if (open !== undefined && !open.retired) return open;
+    const pending = connecting.get(key);
+    if (pending !== undefined) return yield* Deferred.await(pending.connected);
+    const stdio = entry.server.transport.type === "stdio";
+    // Registered before anything yields: a caller arriving meanwhile joins it, and the cap counts it.
+    const opening = {
+      stdio,
+      connected: Deferred.makeUnsafe<Connection, McpClientError.McpClientError>(),
+    };
+    connecting.set(key, opening);
+    yield* (stdio ? makeStdioRoom(key) : Effect.void).pipe(
+      Effect.andThen(establish(threadId, entry, cwd)),
+      Effect.tap((connection) =>
+        Effect.suspend(() => {
+          // The thread may have moved on while this connected.
+          const still =
+            threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
+          if (!still) return close(connection);
+          connections.set(key, connection);
+          // Its first claim cancels this; a connection whose caller gave up meanwhile idles out.
+          return scheduleIdleClose(connection);
+        }),
+      ),
+      Effect.onExit((exit) =>
+        Effect.suspend(() => {
+          if (connecting.get(key) === opening) connecting.delete(key);
+          return Deferred.done(opening.connected, exit);
+        }),
+      ),
+      Effect.forkIn(poolScope),
+    );
+    const connection = yield* Deferred.await(opening.connected);
+    if (connection.retired) {
+      return yield* poolError(`${server} left this thread while it connected.`);
+    }
+    return connection;
+  });
 
   /** Counts a call on an open connection; one that closed in between is opened again once. */
   const claim = Effect.fn("UpstreamMcpPool.claim")(function* (threadId: ThreadId, server: string) {
@@ -627,6 +644,17 @@ const make = Effect.gen(function* () {
       },
     );
 
+  /** Drops what was learned about configs no thread uses: each worktree is a config of its own. */
+  const pruneFingerprints = () => {
+    const used = new Set<string>();
+    for (const thread of threads.values()) {
+      for (const entry of thread.servers.values()) used.add(entry.fingerprint);
+    }
+    for (const known of [listings, resourceListings, versions]) {
+      for (const fingerprint of known.keys()) if (!used.has(fingerprint)) known.delete(fingerprint);
+    }
+  };
+
   /** Applies a thread's server set: moved or dropped servers lose their connections. */
   const applyServers = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -642,6 +670,7 @@ const make = Effect.gen(function* () {
     );
     const previous = threads.get(threadId);
     threads.set(threadId, { cwd, servers: entries, current });
+    pruneFingerprints();
     for (const connection of connections.values()) {
       if (connection.threadId !== threadId) continue;
       if (entries.get(connection.server)?.fingerprint === connection.fingerprint) continue;
@@ -745,6 +774,7 @@ const make = Effect.gen(function* () {
   const forgetThread = Effect.fn("UpstreamMcpPool.forgetThread")(function* (threadId: ThreadId) {
     const thread = threads.get(threadId);
     threads.delete(threadId);
+    pruneFingerprints();
     for (const connection of connections.values()) {
       if (connection.threadId === threadId) yield* retire(connection);
     }

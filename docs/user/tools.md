@@ -74,11 +74,12 @@ With **Settings → Labs → MCP gateway** on, Onicode signs in to such servers 
 that gets your servers reaches them through Onicode, which keeps the sign-in out of the agent's
 config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
 
-With **Settings → Labs → Code mode** on, Onicode also signs in to them for code mode, whose scripts
-call your servers through Onicode. A script that calls one of your servers may ask before it runs;
-**Allow <server> in this thread** on its card lets later scripts in that thread use the server
-without asking. **Script state** in Thread details lists those servers, as does **Script state** in a
-thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp` lists them too.
+With **Settings → Labs → [Code mode](./code-mode.md)** on, Onicode also signs in to them for code
+mode, whose scripts call your servers through Onicode. A script that calls one of your servers may
+ask before it runs; **Allow `server` in this thread** on its card lets later scripts in that thread
+use the server without asking. **Script state** in Thread details lists those servers, as does
+**Script state** in a thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp`
+lists them too.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
 `onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,

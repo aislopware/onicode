@@ -140,7 +140,11 @@ export class UpstreamMcpTypings extends Context.Service<
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     /** The host type-check's copy: the index and every listed server with `Promise<any>` returns. */
     readonly hostCheckDts: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<TypingsFile>>;
-    /** Servers whose typings changed since the last call, sorted; the call clears them. */
+    /**
+     * Servers whose typings changed since the last call, sorted, each with its current version or
+     * state; the call clears them. Claude drops a note it has seen word for word, so two changes
+     * of one server must never read the same.
+     */
     readonly takeChanges: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("onicode/codeMode/upstream/UpstreamMcpTypings") {}
@@ -307,7 +311,12 @@ const make = Effect.gen(function* () {
     Effect.sync((): ReadonlyArray<string> => {
       const state = threads.get(threadId);
       if (state === undefined || state.changes.size === 0) return [];
-      const changed = [...state.changes].toSorted();
+      const changed = [...state.changes].toSorted().map((server) => {
+        const entry = state.servers.get(server);
+        if (entry === undefined) return `${server} (removed)`;
+        if (entry.kind === "listed") return `${server} (typings ${entry.digest.slice(0, 8)})`;
+        return `${server} (${entry.kind === "loading" ? "loading" : "could not be listed"})`;
+      });
       state.changes.clear();
       return changed;
     });

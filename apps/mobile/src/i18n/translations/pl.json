@@ -4301,6 +4301,7 @@
   "9266950e4a6cc54c": "Zatwierdzenie skryptu",
   "fa01365a5054cb28": "Uruchomić ten skrypt?",
   "42d7e49094677979": "Pozostałe wywołania nie są wyświetlane.",
+  "ebb7620d5be1052e": ["Zezwól na ", ["servers"], " w tym wątku"],
   "6002aad08203a189": "Odczytuje",
   "9abcf28cde896569": "Zmienia",
   "348932aa7cbb0216": "Planuje",
@@ -11602,7 +11603,7 @@
   "eaa192350a5a77de": "Szybki checkout worktree",
   "830cf538cac08412": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym Onicode zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "d8511017f9d132dc": "Tryb kodu",
-  "ea0b7abfc74e7325": "Pozwala agentom Claude i Antigravity łączyć wywołania narzędzi Onicode w jeden skrypt. Każde wywołanie wymaga tego samego zatwierdzenia, co samodzielnie. Włącz na każdej maszynie. Działa w nowych sesjach.",
+  "0fda20e90895c7e2": "Pozwala agentom Claude i Antigravity łączyć wywołania narzędzi Onicode w jeden skrypt. Każde wywołanie wymaga tego samego zatwierdzenia, co samodzielnie; hooki PreToolUse widzą tylko cały skrypt. Włącz na każdej maszynie. Działa w nowych sesjach.",
   "053874d81eaeaa89": "Limity użycia",
   "0b9bf3c26e587da8": "Wznawiaj po limitach użycia",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki, gdy ich limity użycia się resetują. Możesz anulować automatyczne wznawianie w każdym wątku.",
@@ -11945,6 +11946,8 @@
   "a9030c9eba6d00fd": "połącz maszynę",
   "ff10e831e3611536": "szybki checkout worktree",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
+  "41ce4f4620c63c06": "tryb kodu",
+  "70deff46e26b263a": "skrypt",
   "d4f8c09b90b099fd": "aktualizacje",
   "d35062d3bf8aee3b": "aktualizacje dostawców",
   "231fe0fdc5cf87a1": "ponowne uruchomienie",
@@ -12505,6 +12508,7 @@
     ],
     " Tekst kończy się na:"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · pyta"],
   "3554fbab5a8480ce": "Wymagane zatwierdzenie",
   "a5060e6a344b5097": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
@@ -13083,6 +13087,8 @@
   "6dc6e15aee107fc5": ["Z ", ["origin"]],
   "41205c2f80ac7c09": "Nie udało się wznowić wątku",
   "d775066d1e25943a": "Nie udało się przywrócić szkicu",
+  "dc7d83f76bc1da2c": ["Zezwala na ", ["servers"]],
+  "5c50e406679be776": ["Stan skryptów: ", ["summary"]],
   "d553ec2f1eab7fcc": ["Stan skryptów · ", ["size"]],
   "5d951bbad16901a1": "Przypięta",
   "e264ef2bf2dde949": ["npm: ", ["packages"]],
@@ -14293,6 +14299,19 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Co agent ma robić za każdym razem?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "Co skrypty zapisały na kolejne uruchomienia. Stan zarchiwizowanego wątku jest usuwany po 7 dniach.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " w ", ["count"], " wątku"],
+        "few": [["size"], " w ", ["count"], " wątkach"],
+        "many": [["size"], " w ", ["count"], " wątkach"],
+        "other": [["size"], " w ", ["count"], " wątku"]
+      }
+    ]
+  ],
   "640ef61ba6165793": ["Zmień kolejność ", ["item"]],
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
   "2cc08647bf57a097": [

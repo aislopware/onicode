@@ -134,12 +134,25 @@ const makeStdioSpawner = (
 ) => {
   const spawned: Array<{ readonly command: string; readonly cwd: string | undefined }> = [];
   const killed: Array<string> = [];
+  /** While set, a spawn (or a process's end) waits for `release` after it signals `arrived`. */
+  const hold: { current?: Hold | undefined } = {};
+  const killHold: { current?: Hold | undefined } = {};
+  /** While set, the next spawned process signals it when its client finishes the handshake. */
+  const handshake: { current?: Deferred.Deferred<void> | undefined } = {};
+  const waitOn = (held: Hold | undefined) =>
+    held === undefined
+      ? Effect.void
+      : Deferred.succeed(held.arrived, undefined).pipe(
+          Effect.andThen(Deferred.await(held.release)),
+        );
   const spawner = Spawner.make((command) =>
     Effect.gen(function* () {
       const standard = command as {
         readonly command: string;
         readonly options: { readonly cwd?: string };
       };
+      const shook = handshake.current;
+      yield* waitOn(hold.current);
       spawned.push({ command: standard.command, cwd: standard.options.cwd });
       const toServer = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const toClient = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -163,13 +176,24 @@ const makeStdioSpawner = (
           ),
         ),
       ).pipe(Effect.forkScoped);
-      yield* Effect.addFinalizer(() => Effect.sync(() => killed.push(standard.command)));
+      yield* Effect.addFinalizer(() =>
+        waitOn(killHold.current).pipe(
+          Effect.andThen(Effect.sync(() => killed.push(standard.command))),
+        ),
+      );
       return Spawner.makeHandle({
         pid: Spawner.ProcessId(spawned.length),
         // Closing stdin ends the process, as a real server does when its input closes.
-        stdin: Sink.forEach((bytes: Uint8Array) => Queue.offer(toServer, bytes)).pipe(
-          Sink.ensuring(Deferred.succeed(exit, Spawner.ExitCode(0))),
-        ),
+        stdin: Sink.forEach((bytes: Uint8Array) =>
+          Queue.offer(toServer, bytes).pipe(
+            Effect.andThen(
+              shook !== undefined &&
+                new TextDecoder().decode(bytes).includes('"notifications/initialized"')
+                ? Deferred.succeed(shook, undefined)
+                : Effect.void,
+            ),
+          ),
+        ).pipe(Sink.ensuring(Deferred.succeed(exit, Spawner.ExitCode(0)))),
         stdout: Stream.fromQueue(toClient),
         stderr: Stream.empty,
         all: Stream.empty,
@@ -183,8 +207,20 @@ const makeStdioSpawner = (
       });
     }),
   );
-  return { spawner, spawned, killed };
+  return { spawner, spawned, killed, hold, killHold, handshake };
 };
+
+interface Hold {
+  readonly arrived: Deferred.Deferred<void>;
+  readonly release: Deferred.Deferred<void>;
+}
+
+const makeHold = Effect.gen(function* () {
+  return {
+    arrived: yield* Deferred.make<void>(),
+    release: yield* Deferred.make<void>(),
+  } satisfies Hold;
+});
 
 /** Onicode's sign-in as a scripted token sequence; `refused` is the token the server turned away. */
 const tokenOAuth = (next: (refused: string | undefined) => string | undefined) =>
@@ -461,12 +497,26 @@ it.effect("a new prime or a policy change closes only connections whose config m
 
 it.effect("starts stdio servers in the thread's worktree and keeps at most 16 running", () =>
   Effect.gen(function* () {
-    const { pool, spawned, killed } = yield* setup({});
-    const servers = Array.from({ length: UpstreamMcpPool.MAX_STDIO_PROCESSES + 1 }, (_, index) =>
+    const { pool, spawned, killed, killHold } = yield* setup({});
+    const servers = Array.from({ length: UpstreamMcpPool.MAX_STDIO_PROCESSES }, (_, index) =>
       stdioServer(`s${index}`),
     );
     yield* pool.prime(thread, servers, "/work/tree");
     for (const server of servers) yield* pool.tools(thread, server.name);
+    // The prime's listing of a 17th waits on the oldest process's end; a resource read meanwhile
+    // joins that start instead of starting its own.
+    const ending = yield* makeHold;
+    killHold.current = ending;
+    yield* pool.prime(thread, [...servers, stdioServer("late")], "/work/tree");
+    yield* Deferred.await(ending.arrived);
+    // Runs until it waits, so it is in `acquire` before the end is released.
+    const reading = yield* pool
+      .readResource(thread, "late", "demo://guide")
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    killHold.current = undefined;
+    yield* Deferred.succeed(ending.release, undefined);
+    yield* Fiber.join(reading);
+    yield* pool.tools(thread, "late");
     assert.isTrue(spawned.every((spawn) => spawn.cwd === "/work/tree"));
     assert.equal(spawned.length, UpstreamMcpPool.MAX_STDIO_PROCESSES + 1);
     // The least recently used one made room for the 17th.
@@ -478,6 +528,60 @@ it.effect("starts stdio servers in the thread's worktree and keeps at most 16 ru
     assert.deepEqual(spawned.at(-1), { command: "s1", cwd: "/work/other" });
     yield* pool.forgetThread(thread);
     yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a prime of more stdio servers than the cap starts the first 16", () =>
+  Effect.gen(function* () {
+    const { pool, spawned } = yield* setup({});
+    const servers = Array.from({ length: UpstreamMcpPool.MAX_STDIO_PROCESSES + 1 }, (_, index) =>
+      stdioServer(`s${index}`),
+    );
+    yield* pool.prime(thread, servers, "/work");
+    for (const server of servers.slice(0, -1)) yield* pool.tools(thread, server.name);
+    assert.equal(spawned.length, UpstreamMcpPool.MAX_STDIO_PROCESSES);
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a connection whose caller gave up while it opened still closes when idle", () =>
+  Effect.gen(function* () {
+    const { pool, spawned, hold, handshake } = yield* setup({});
+    yield* pool.prime(thread, [stdioServer("solo")], "/work");
+    yield* pool.tools(thread, "solo");
+    yield* TestClock.adjust(UpstreamMcpPool.IDLE_CLOSE);
+
+    const starting = yield* makeHold;
+    const shook = yield* Deferred.make<void>();
+    hold.current = starting;
+    handshake.current = shook;
+    const reading = yield* pool.readResource(thread, "solo", "demo://guide").pipe(Effect.forkChild);
+    yield* Deferred.await(starting.arrived);
+    yield* Fiber.interrupt(reading);
+    hold.current = undefined;
+    handshake.current = undefined;
+    yield* Deferred.succeed(starting.release, undefined);
+    // Moving the clock before the handshake ends would fail the start on its deadline instead.
+    yield* Deferred.await(shook);
+    yield* TestClock.adjust(UpstreamMcpPool.IDLE_CLOSE);
+
+    // Closed when idle: the next read starts a third process.
+    yield* pool.readResource(thread, "solo", "demo://guide");
+    assert.equal(spawned.length, 3);
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a forgotten thread's listings go with it", () =>
+  Effect.gen(function* () {
+    const { pool, hits } = yield* setup({ http: { "gone.localhost": [McpProtocol.v2025_11_25] } });
+    yield* pool.prime(thread, [http("gone", "gone.localhost")], "/work/gone");
+    yield* pool.tools(thread, "gone");
+    yield* pool.forgetThread(thread);
+    yield* pool.prime(thread, [http("gone", "gone.localhost")], "/work/gone");
+    yield* pool.tools(thread, "gone");
+    assert.equal(hits.filter((hit) => hit.method === "tools/list").length, 2);
+    yield* pool.forgetThread(thread);
   }).pipe(Effect.scoped),
 );
 

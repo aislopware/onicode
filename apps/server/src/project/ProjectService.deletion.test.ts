@@ -652,6 +652,41 @@ const instanceLock: ManagedPolicyDocument = {
   settings: { "providerInstances.codex_work": { value: { driver: "codex" }, locked: true } },
 };
 
+it.effect("a deleted project's skills go under a skills lock, though the lock hides them", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:locked-skills");
+    yield* seedProject(projectId);
+    const stored = (lock?: ManagedPolicyDocument) =>
+      ServerSettings.ServerSettingsService.pipe(
+        Effect.flatMap((settings) => settings.getSettings),
+        Effect.map((settings) => settings.projectSettingsOverrides[projectId]),
+        Effect.provide(layerStoredSettings(lock)),
+      );
+    yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap((settings) =>
+        settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { worktreeCleanup: { mode: "off" }, disabledSkills: { deploy: true } },
+          },
+        }),
+      ),
+      Effect.provide(layerStoredSettings()),
+    );
+    assert.deepStrictEqual(yield* stored(skillsLock), { worktreeCleanup: { mode: "off" } });
+
+    yield* ProjectService.make.pipe(
+      Effect.flatMap((service) =>
+        service.delete({
+          commandId: CommandId.make("command:locked-skills:project-delete"),
+          projectId,
+        }),
+      ),
+      Effect.provide(Layer.merge(layerServices, layerStoredSettings(skillsLock))),
+    );
+    assert.deepStrictEqual(yield* stored(), { worktreeCleanup: { mode: "off" } });
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
 it.effect.each([
   { policy: "no", worktreeCleanup: undefined, lock: undefined },
   { policy: "its off", worktreeCleanup: { mode: "off" } as const, lock: undefined },

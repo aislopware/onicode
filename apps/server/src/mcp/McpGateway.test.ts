@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   type OrchestrationV2DomainEvent,
@@ -20,10 +21,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
@@ -748,5 +751,48 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("only a change to MCP servers or code mode re-reads code mode's servers", () =>
+  Effect.gen(function* () {
+    const changes = yield* Queue.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
+    const reread = yield* Queue.unbounded<void>();
+    const withServer = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        docs: {
+          enabled: true,
+          transport: { type: "http" as const, url: "https://docs.example.test/mcp", headers: [] },
+        },
+      },
+    };
+    yield* Layer.build(
+      McpGatewayHttp.layerPolicyWatch.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              subscribeChanges: Effect.succeed(Stream.fromQueue(changes)),
+            }),
+            Layer.mock(McpGateway.McpGateway)({ policyChanged: Effect.void }),
+            Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+              listed: () => new Map(),
+              policyChanged: Queue.offer(reread, undefined).pipe(Effect.asVoid),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* Queue.offerAll(changes, [
+      { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true },
+      withServer,
+      { ...withServer, fastWorktreeCheckout: true },
+      { ...withServer, codeMode: true },
+    ]);
+    yield* Queue.take(reread);
+    yield* Queue.take(reread);
+    // Changes are handled in order, so the last one is in by now and nothing else is.
+    assert.strictEqual(yield* Queue.size(reread), 0);
   }).pipe(Effect.scoped),
 );

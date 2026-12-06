@@ -12,7 +12,7 @@ import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpMeta, OpSpec } from "../CodeModeRegistry.ts";
-import { HubApprovalRegistry } from "../HubApprovalRegistry.ts";
+import { HubApprovalRegistry, unsupportedInputRequest } from "../HubApprovalRegistry.ts";
 import { HubExecControl } from "../HubExecControl.ts";
 import { HubPolicy } from "../HubPolicy.ts";
 import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
@@ -228,6 +228,12 @@ const make = Effect.gen(function* () {
           { reason: "unsupported_input_request" },
         );
       }
+      const requests = Object.entries(reason.result.inputRequests ?? {});
+      // Refused in the foreground: a request no card can answer must not move the script first.
+      for (const [, request] of requests) {
+        const refused = unsupportedInputRequest({ server, tool, request });
+        if (refused !== undefined) return yield* refused;
+      }
       // Canon 46: a foreground script moves to the background in place before anyone is asked.
       if (!ctx.isBackground() && Option.isSome(hub)) {
         const detached = yield* hub.value
@@ -243,18 +249,29 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      const requests = Object.entries(reason.result.inputRequests ?? {});
       const answers: Record<string, McpSchema.McpInputResponse> = {};
-      for (const [key, request] of requests) {
-        answers[key] = yield* approvals.value.ask({
-          execId: ctx.execId,
-          threadId: ctx.threadId,
-          runId: ctx.runId,
-          server,
-          tool,
-          request,
-        });
-      }
+      const askAll = Effect.forEach(
+        requests,
+        ([key, request]) =>
+          approvals.value
+            .ask({
+              execId: ctx.execId,
+              threadId: ctx.threadId,
+              runId: ctx.runId,
+              server,
+              tool,
+              request,
+            })
+            .pipe(
+              Effect.tap((answer) =>
+                Effect.sync(() => {
+                  answers[key] = answer;
+                }),
+              ),
+            ),
+        { discard: true },
+      );
+      yield* Option.isSome(hub) ? hub.value.waitingOnUser(ctx.execId, askAll) : askAll;
       // §3.6 step 6: the user answered, but the op must still be allowed when it resumes.
       const allowed = yield* policy.check(ctx, spec, args).pipe(Effect.result);
       if (allowed._tag === "Failure") {

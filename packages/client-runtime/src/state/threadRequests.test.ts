@@ -13,6 +13,7 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@onicode/contracts";
+import { type M, mFallback } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -29,6 +30,7 @@ import {
   sendApprovalFeedback,
   approvalPushHooksRows,
   pushHooksApprovalRows,
+  approvalOptions,
   codeModeApprovalRows,
   codeModeCardNotes,
   codeModeScriptPreview,
@@ -219,10 +221,37 @@ describe("a push hooks approval", () => {
     expect(script.pushHooksByCwd).toEqual({ "/work/app": pushHooks });
   });
 
+  it("names a script card's thread allow in the client's language", () => {
+    const options = [
+      { decision: "accept" as const, label: "Approve" },
+      { decision: "acceptForSession" as const, label: "Allow linear, sentry in this thread" },
+    ];
+    expect(approvalOptions({ options, codeMode })).toBe(options);
+    const resolve = ((message, options) => `[${mFallback(message, options)}]`) as M;
+    expect(
+      approvalOptions(
+        { options, codeMode: { ...codeMode, offerServers: ["linear", "sentry"] } },
+        resolve,
+      ),
+    ).toEqual([
+      { decision: "accept", label: "Approve" },
+      { decision: "acceptForSession", label: "[Allow linear, sentry in this thread]" },
+    ]);
+  });
+
   it("lists a script's calls with what each does and where", () => {
     expect(codeModeApprovalRows(codeMode)).toEqual([
       { op: "oni.threads.read", access: "Reads", asks: false },
       { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
+    ]);
+    const newer = {
+      op: "oni.net.scan",
+      tool: "oni_net_scan",
+      access: "network",
+      disposition: "review",
+    };
+    expect(codeModeApprovalRows({ ...codeMode, manifest: [newer] })).toEqual([
+      { op: "oni.net.scan", access: "network", asks: false },
     ]);
   });
 

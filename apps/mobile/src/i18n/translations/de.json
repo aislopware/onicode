@@ -3610,6 +3610,7 @@
   "9266950e4a6cc54c": "Skript-Genehmigung",
   "fa01365a5054cb28": "Dieses Skript ausführen?",
   "42d7e49094677979": "Weitere Aufrufe werden nicht angezeigt.",
+  "ebb7620d5be1052e": ["", ["servers"], " in diesem Thread erlauben"],
   "6002aad08203a189": "Liest",
   "9abcf28cde896569": "Ändert",
   "348932aa7cbb0216": "Plant",
@@ -10519,7 +10520,7 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "830cf538cac08412": "Auf einem Mac neue Worktrees aus einem im Onicode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "d8511017f9d132dc": "Code-Modus",
-  "ea0b7abfc74e7325": "Lässt Claude- und Antigravity-Agents Onicode-Toolaufrufe in einem Skript bündeln. Jeder Aufruf behält die Genehmigung, die er allein bräuchte. Für jeden Rechner einzeln einschalten. Gilt für neue Sitzungen.",
+  "0fda20e90895c7e2": "Lässt Claude- und Antigravity-Agents Onicode-Toolaufrufe in einem Skript bündeln. Jeder Aufruf behält die Genehmigung, die er allein bräuchte; PreToolUse-Hooks sehen nur das ganze Skript. Für jeden Rechner einzeln einschalten. Gilt für neue Sitzungen.",
   "053874d81eaeaa89": "Nutzungslimits",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
@@ -10853,6 +10854,8 @@
   "a9030c9eba6d00fd": "rechner verknüpfen",
   "ff10e831e3611536": "schneller worktree-checkout",
   "1760c55a7a195c2c": "klon-cache",
+  "41ce4f4620c63c06": "Code-Modus",
+  "70deff46e26b263a": "Skript",
   "d4f8c09b90b099fd": "updates",
   "d35062d3bf8aee3b": "anbieter-updates",
   "231fe0fdc5cf87a1": "neustart",
@@ -11411,6 +11414,7 @@
     ],
     " Der Text endet mit:"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · fragt nach"],
   "3554fbab5a8480ce": "Genehmigung erforderlich",
   "a5060e6a344b5097": "Der Anbieterprozess für diese Anfrage ist nicht mehr verfügbar. Unterbrich den Lauf oder starte ihn neu, um fortzufahren.",
   "72eea7fa7943b0d7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
@@ -11983,6 +11987,8 @@
   "6dc6e15aee107fc5": ["Von ", ["origin"]],
   "41205c2f80ac7c09": "Thread konnte nicht fortgesetzt werden",
   "d775066d1e25943a": "Entwurf konnte nicht wiederhergestellt werden",
+  "dc7d83f76bc1da2c": ["Erlaubt ", ["servers"]],
+  "5c50e406679be776": ["Skriptzustand: ", ["summary"]],
   "d553ec2f1eab7fcc": ["Skriptzustand · ", ["size"]],
   "5d951bbad16901a1": "Angeheftet",
   "e264ef2bf2dde949": ["npm: ", ["packages"]],
@@ -13163,6 +13169,17 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Was soll der Agent jedes Mal tun?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "Was Skripte für spätere Läufe gespeichert haben. Der Zustand eines archivierten Threads wird nach 7 Tagen gelöscht.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " in ", ["count"], " Thread"],
+        "other": [["size"], " in ", ["count"], " Threads"]
+      }
+    ]
+  ],
   "640ef61ba6165793": [["item"], " neu anordnen"],
   "cad1b4daa85f3b10": "Umgebungen und Projekte der Einstellungen filtern",
   "2cc08647bf57a097": [

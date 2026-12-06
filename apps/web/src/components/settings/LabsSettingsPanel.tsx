@@ -350,7 +350,7 @@ function CodeModeRow() {
       serverScoped
       {...searchableSetting("code-mode")}
       settingKeys={["codeMode"]}
-      description={gt`Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own. Takes effect in new sessions.`}
+      description={gt`Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Takes effect in new sessions.`}
       control={
         <ScopedSwitch
           settingKeys={["codeMode"]}

@@ -15,8 +15,10 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -42,7 +44,7 @@ const OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "accept", label: "Approve" },
 ];
 
-const decodeElicitation = Schema.decodeUnknownEffect(McpSchema.ElicitRequestParams);
+const decodeElicitationOption = Schema.decodeUnknownOption(McpSchema.ElicitRequestParams);
 
 interface PendingCard {
   readonly execId: ExecId;
@@ -54,9 +56,11 @@ interface PendingCard {
   readonly appName: string;
   readonly prompt: string;
   readonly answer: Deferred.Deferred<ProviderApprovalDecision>;
+  /** Whether the card was recorded; its close waits for this so it never lands first. */
+  readonly shown: Deferred.Deferred<boolean>;
 }
 
-const unsupported = (input: HubInputAsk, what: string) =>
+const unsupported = (input: Pick<HubInputAsk, "server" | "tool">, what: string) =>
   oniError(
     "upstream_error",
     `${input.server}/${input.tool} asked for ${what}, which Onicode does not support.`,
@@ -66,6 +70,28 @@ const unsupported = (input: HubInputAsk, what: string) =>
       data: { server: input.server, tool: input.tool },
     },
   );
+
+/** What a card asks for the request, or why no card can answer it. */
+const elicitationOf = (
+  input: Pick<HubInputAsk, "server" | "tool" | "request">,
+): Result.Result<McpSchema.ElicitRequestParams, OniError> => {
+  if (input.request.method === "sampling/createMessage") {
+    return Result.fail(unsupported(input, "a model completion"));
+  }
+  if (input.request.method === "roots/list") return Result.fail(unsupported(input, "its roots"));
+  const params = decodeElicitationOption(input.request.params);
+  return Option.isSome(params)
+    ? Result.succeed(params.value)
+    : Result.fail(unsupported(input, "input in a form Onicode cannot read"));
+};
+
+/** The refusal for a request no card can answer; undefined for one a card can. */
+export const unsupportedInputRequest = (
+  input: Pick<HubInputAsk, "server" | "tool" | "request">,
+): OniError | undefined => {
+  const elicitation = elicitationOf(input);
+  return Result.isFailure(elicitation) ? elicitation.failure : undefined;
+};
 
 const fieldTitles = (schema: Readonly<Record<string, unknown>>) => {
   const properties = schema.properties;
@@ -157,12 +183,18 @@ const make = Effect.gen(function* () {
     });
 
   const close = (card: PendingCard, status: "expired" | "cancelled") =>
-    record(card, status).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not close a code-mode input card", {
-          requestId: card.requestId,
-          cause,
-        }),
+    Deferred.await(card.shown).pipe(
+      Effect.flatMap((shown) =>
+        shown
+          ? record(card, status).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not close a code-mode input card", {
+                  requestId: card.requestId,
+                  cause,
+                }),
+              ),
+            )
+          : Effect.void,
       ),
       Effect.andThen(Deferred.interrupt(card.answer)),
     );
@@ -195,15 +227,18 @@ const make = Effect.gen(function* () {
       appName: input.server,
       prompt: promptOf(input, params),
       answer: yield* Deferred.make<ProviderApprovalDecision>(),
+      shown: yield* Deferred.make<boolean>(),
     };
     pending.set(requestId, card);
     yield* record(card, "pending").pipe(
+      Effect.onExit((exit) => Deferred.succeed(card.shown, Exit.isSuccess(exit))),
       Effect.tapCause(() => Effect.sync(() => pending.delete(requestId))),
       Effect.mapError(() =>
         oniError("internal", `Onicode could not show ${input.server}'s question.`, {
           tool: `mcp.${input.server}.${input.tool}`,
         }),
       ),
+      Effect.uninterruptible,
     );
     return yield* Deferred.await(card.answer).pipe(
       // Without the exec follower nothing else closes the card of an interrupted script.
@@ -214,13 +249,9 @@ const make = Effect.gen(function* () {
   });
 
   const ask = Effect.fn("HubApprovalRegistry.ask")(function* (input: HubInputAsk) {
-    if (input.request.method === "sampling/createMessage") {
-      return yield* unsupported(input, "a model completion");
-    }
-    if (input.request.method === "roots/list") return yield* unsupported(input, "its roots");
-    const params = yield* decodeElicitation(input.request.params).pipe(
-      Effect.mapError(() => unsupported(input, "input in a form Onicode cannot read")),
-    );
+    const elicitation = elicitationOf(input);
+    if (Result.isFailure(elicitation)) return yield* elicitation.failure;
+    const params = elicitation.success;
     const lane = yield* laneOf(input.execId);
     const decision = yield* lane.withPermits(1)(awaitAnswer(input, params));
     return responseOf(decision, params);
@@ -237,13 +268,14 @@ const make = Effect.gen(function* () {
   });
 
   if (Option.isSome(hub)) {
+    // Subscribed before the layer is built, so an exec that ends at once still closes its cards.
     yield* hub.value.events.pipe(
       Stream.runForEach((event) =>
         event._tag === "ExecEnded"
           ? cancelExec(event.execId, event.cause === "deadline" ? "expired" : "cancelled")
           : Effect.void,
       ),
-      Effect.forkScoped,
+      Effect.forkScoped({ startImmediately: true }),
     );
   }
 

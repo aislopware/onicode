@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
@@ -46,6 +47,7 @@ const launch = Effect.fnUntraced(function* (
     readonly threadId?: ThreadId;
     readonly runId?: RunId;
     readonly scheduledTaskId?: string;
+    readonly onWaiting?: (waiting: boolean) => Effect.Effect<void>;
   } = {},
 ) {
   counter += 1;
@@ -62,6 +64,7 @@ const launch = Effect.fnUntraced(function* (
       scheduledTaskId: options.scheduledTaskId,
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
       threadClosed: Effect.undefined,
+      onWaiting: options.onWaiting,
     },
     Deferred.await(release).pipe(Effect.as("done")),
   );
@@ -270,13 +273,28 @@ describe("HubExecControl", () => {
     () =>
       Effect.gen(function* () {
         const { hub, scope } = yield* setup;
-        const exec = yield* launch(hub, { background: true });
+        const shown = yield* Queue.unbounded<boolean>();
+        const exec = yield* launch(hub, {
+          background: true,
+          onWaiting: (waiting) => Queue.offer(shown, waiting).pipe(Effect.asVoid),
+        });
         const missing = errorOf(yield* hub.status(threadB, exec.execId).pipe(Effect.exit));
         assert.strictEqual(missing.code, "not_found");
         assert.strictEqual(missing.reason, "exec_not_found");
         const timedOut = yield* hub.wait(threadA, exec.execId, 1_000).pipe(Effect.forkChild);
         yield* TestClock.adjust(1_000);
         assert.strictEqual((yield* Fiber.join(timedOut)).status, "running");
+        // A question to the user shows the exec waiting until it is answered.
+        const answer = yield* Deferred.make<void>();
+        const asking = yield* hub
+          .waitingOnUser(exec.execId, Deferred.await(answer))
+          .pipe(Effect.forkChild);
+        assert.isTrue(yield* Queue.take(shown));
+        assert.strictEqual((yield* hub.status(threadA, exec.execId)).status, "waiting");
+        yield* Deferred.succeed(answer, undefined);
+        yield* Fiber.join(asking);
+        assert.isFalse(yield* Queue.take(shown));
+        assert.strictEqual((yield* hub.status(threadA, exec.execId)).status, "running");
         const waiting = yield* hub.wait(threadA, exec.execId, 120_000).pipe(Effect.forkChild);
         yield* exec.finish;
         yield* exec.join;

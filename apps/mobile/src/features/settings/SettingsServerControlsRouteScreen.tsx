@@ -28,6 +28,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
+import { ScriptStateStorageSection } from "./components/ScriptStateStorageSection";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { ComputerProviderRows } from "./components/ComputerProviderRows";
@@ -638,6 +639,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     )}
                   />
                 ) : null}
+                {!projectSelected ? <ScriptStateStorageSection targets={selectedTargets} /> : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (

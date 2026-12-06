@@ -9,6 +9,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +18,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -76,6 +78,8 @@ export interface LaunchInput {
   readonly onAdmitted?: Effect.Effect<void> | undefined;
   /** The thread's archive or delete, read live inside the admission a thread stop waits out. */
   readonly threadClosed: Effect.Effect<ThreadClosure | undefined, OniError>;
+  /** Runs when the exec starts or stops waiting on the user, for its `exec:` item. */
+  readonly onWaiting?: ((waiting: boolean) => Effect.Effect<void>) | undefined;
 }
 
 export type ThreadClosure = "archive" | "delete";
@@ -106,6 +110,8 @@ interface ExecEntry {
   readonly input: LaunchInput;
   cause: ExecStopCause | undefined;
   phase: ExecPhase;
+  /** Open questions to the user; the exec reads `waiting` while any is. */
+  waiting: number;
   /** Counts toward the background caps and holds `backgroundPermits` of the background half. */
   liveBackground: boolean;
   backgroundPermits: number;
@@ -136,6 +142,17 @@ const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
   "delete",
   "shutdown",
 ]);
+
+/** Why an exec ended. The VM runner's wall deadline fails the exec itself; nothing stops it. */
+const endCause = (
+  cause: ExecStopCause | undefined,
+  exit: Exit.Exit<unknown, OniError>,
+): ExecStopCause | "completed" => {
+  if (cause !== undefined) return cause;
+  if (Exit.isSuccess(exit)) return "completed";
+  const error = Cause.findErrorOption(exit.cause);
+  return Option.isSome(error) && error.value.reason === "exec_deadline" ? "deadline" : "completed";
+};
 
 const execNotFound = (execId: string) =>
   oniError("not_found", `No script ${execId} in this thread.`, {
@@ -204,6 +221,11 @@ export class HubExecControl extends Context.Service<
     /** The last exec's journal when its result never reached the model; cleared on read. */
     readonly journal: (threadId: ThreadId) => Effect.Effect<ExecJournal | undefined>;
     readonly clearJournal: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Runs `effect`, a question to the user, with the exec shown `waiting` meanwhile. */
+    readonly waitingOnUser: <A, E, R>(
+      execId: ExecId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly events: Stream.Stream<HubExecEvent>;
   }
 >()("onicode/codeMode/HubExecControl") {}
@@ -343,6 +365,7 @@ const make = Effect.gen(function* () {
       input,
       cause: undefined,
       phase: background ? "queued" : "running",
+      waiting: 0,
       liveBackground: false,
       backgroundPermits: 0,
       detaching: false,
@@ -399,7 +422,7 @@ const make = Effect.gen(function* () {
               _tag: "ExecEnded",
               threadId: input.threadId,
               execId: input.execId,
-              cause: entry.cause ?? "completed",
+              cause: endCause(entry.cause, exit),
             });
             Deferred.doneUnsafe(entry.detached, Exit.void);
             if (entry.cause !== undefined) Deferred.doneUnsafe(entry.settled, Exit.void);
@@ -459,7 +482,7 @@ const make = Effect.gen(function* () {
     if (entry !== undefined && entry.input.threadId === threadId) {
       return {
         execId,
-        status: entry.phase,
+        status: entry.waiting > 0 ? "waiting" : entry.phase,
         callCount: entry.input.callCount?.() ?? 0,
         startedAt: entry.startedAt,
       };
@@ -518,6 +541,27 @@ const make = Effect.gen(function* () {
       for (const entry of entries.values()) entry.cause ??= "shutdown";
     }),
   );
+
+  const waitingOnUser = <A, E, R>(execId: ExecId, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        const entry = entries.get(execId);
+        if (entry === undefined) return Effect.undefined;
+        entry.waiting += 1;
+        const shown = entry.waiting === 1 ? entry.input.onWaiting?.(true) : undefined;
+        return (shown ?? Effect.void).pipe(Effect.as(entry));
+      }),
+      () => effect,
+      (entry) =>
+        Effect.suspend(() => {
+          if (entry === undefined) return Effect.void;
+          entry.waiting -= 1;
+          // An exec that is ending gets its final state from its end, not "running".
+          return entry.waiting === 0 && entry.cause === undefined && entries.has(execId)
+            ? (entry.input.onWaiting?.(false) ?? Effect.void)
+            : Effect.void;
+        }),
+    );
 
   const foregroundOf = (threadId: ThreadId) =>
     execsOf(threadId).filter((entry) => !entry.input.cells.background.value);
@@ -581,6 +625,7 @@ const make = Effect.gen(function* () {
     clearJournal: Effect.fn("HubExecControl.clearJournal")(function* (threadId: ThreadId) {
       journals.delete(threadId);
     }),
+    waitingOnUser,
     events: Stream.fromPubSub(events),
   });
 });

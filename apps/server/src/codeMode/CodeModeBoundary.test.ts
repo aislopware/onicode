@@ -520,6 +520,7 @@ describe("CodeModeBoundary upstream servers", () => {
         assert.deepEqual(shown.extraOptions, [
           { decision: "acceptForSession", label: "Allow linear in this thread" },
         ]);
+        assert.deepEqual(shown.codeMode?.offerServers, ["linear"]);
       }).pipe(Effect.provide(upstreamLayer(pool.layer)));
     },
   );

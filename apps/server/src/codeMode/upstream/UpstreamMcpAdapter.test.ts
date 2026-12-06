@@ -70,6 +70,8 @@ interface Harness {
   readonly asked: Array<HubInputAsk>;
   readonly announced: Array<string>;
   readonly detached: Array<unknown>;
+  /** Each ask, with whether the exec was shown waiting meanwhile. */
+  readonly askedWhileWaiting: Array<boolean>;
 }
 
 const makeLayer = (options: {
@@ -90,7 +92,14 @@ const makeLayer = (options: {
   /** The pool's background half is full. */
   readonly backgroundFull?: boolean;
 }) => {
-  const harness: Harness = { calls: [], asked: [], announced: [], detached: [] };
+  const harness: Harness = {
+    calls: [],
+    asked: [],
+    announced: [],
+    detached: [],
+    askedWhileWaiting: [],
+  };
+  let waiting = false;
   const layer = adapterLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -132,6 +141,7 @@ const makeLayer = (options: {
           ask: (input) =>
             Effect.sync(() => {
               harness.asked.push(input);
+              harness.askedWhileWaiting.push(waiting);
               return { action: "accept" };
             }),
         }),
@@ -142,6 +152,17 @@ const makeLayer = (options: {
               : Effect.sync(() => {
                   harness.detached.push({ execId, cause, waitingOn });
                 }),
+          waitingOnUser: (_execId, effect) =>
+            Effect.acquireUseRelease(
+              Effect.sync(() => {
+                waiting = true;
+              }),
+              () => effect,
+              () =>
+                Effect.sync(() => {
+                  waiting = false;
+                }),
+            ),
         }),
       ),
     ),
@@ -414,6 +435,8 @@ describe("UpstreamMcpAdapter input requests", () => {
         ]),
         [[ctx.execId, "linear", "create_issue", "elicitation/create"]],
       );
+      // The exec shows waiting while the card is open.
+      assert.deepEqual(harness.askedWhileWaiting, [true]);
       assert.deepEqual(harness.calls[1], {
         threadId: testThreadId,
         server: "linear",
@@ -469,6 +492,34 @@ describe("UpstreamMcpAdapter input requests", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("an input request no card can answer fails in the foreground, without a detach", () => {
+    const { layer, harness } = makeLayer({
+      call: () =>
+        Effect.fail(
+          clientError(
+            new McpClientError.InputRequiredError({
+              result: {
+                inputRequests: {
+                  sample: {
+                    method: "sampling/createMessage",
+                    params: { messages: [], maxTokens: 1 },
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const error = failureOf(
+        yield* run("mcp.linear.create_issue", {}, testExecContext("return 1;")).pipe(Effect.exit),
+      );
+      assert.strictEqual(error?.reason, "unsupported_input_request");
+      assert.deepEqual(harness.detached, []);
+      assert.deepEqual(harness.asked, []);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("a refused detach fails only that call with background_full and asks nothing", () => {
     const { layer, harness } = makeLayer({

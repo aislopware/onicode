@@ -1,11 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   ExecId,
+  oniError,
   type OrchestrationV2ServerCommand,
   RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@onicode/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -14,11 +16,17 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { McpSchema } from "effect/ai";
+import { TestClock } from "effect/testing";
 
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { makeCells } from "./CodeModeContext.ts";
 import * as HubApprovalRegistry from "./HubApprovalRegistry.ts";
-import { HubExecControl, type HubExecEvent } from "./HubExecControl.ts";
+import {
+  HubExecControl,
+  type HubExecEvent,
+  layer as HubExecControlLayer,
+} from "./HubExecControl.ts";
 
 type CardCommand = Extract<OrchestrationV2ServerCommand, { type: "code_exec_request.record" }>;
 
@@ -54,9 +62,13 @@ const respond = (requestId: RuntimeRequestId, decision: "accept" | "decline" | "
 const withRegistry = <A, E>(
   body: (
     cards: Queue.Queue<CardCommand>,
-    events: PubSub.PubSub<HubExecEvent>,
+    endExec: (execId: ExecId) => Effect.Effect<void>,
   ) => Effect.Effect<A, E, HubApprovalRegistry.HubApprovalRegistry>,
-  options: { readonly hub?: boolean } = {},
+  options: {
+    readonly hub?: boolean;
+    /** Runs before a card's command reaches the queue. */
+    readonly beforeRecord?: (command: CardCommand) => Effect.Effect<void>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<CardCommand>();
@@ -64,15 +76,23 @@ const withRegistry = <A, E>(
     const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
       dispatch: (command) =>
         (command.type === "code_exec_request.record"
-          ? Queue.offer(cards, command)
+          ? (options.beforeRecord?.(command) ?? Effect.void).pipe(
+              Effect.andThen(Queue.offer(cards, command)),
+            )
           : Effect.void
         ).pipe(Effect.as({} as Orchestrator.OrchestratorV2DispatchResult)),
     });
-    const hub = Layer.mock(HubExecControl)({ events: Stream.fromPubSub(events) });
+    const hub = Layer.mock(HubExecControl)({
+      events: Stream.fromPubSub(events),
+    });
+    const endExec = (execId: ExecId) =>
+      PubSub.publish(events, { _tag: "ExecEnded", threadId, execId, cause: "exec_stop" }).pipe(
+        Effect.asVoid,
+      );
     const layer = HubApprovalRegistry.layer.pipe(
       Layer.provide(options.hub === false ? threads : Layer.merge(threads, hub)),
     );
-    return yield* body(cards, events).pipe(Effect.provide(layer));
+    return yield* body(cards, endExec).pipe(Effect.provide(layer));
   });
 
 describe("HubApprovalRegistry", () => {
@@ -130,27 +150,88 @@ describe("HubApprovalRegistry", () => {
   );
 
   it.effect.each([
-    { case: "a deadline", cause: "deadline", status: "expired" },
-    { case: "a stop", cause: "exec_stop", status: "cancelled" },
+    { case: "its wall deadline", end: "deadline", status: "expired" },
+    { case: "a stop", end: "exec_stop", status: "cancelled" },
   ] as const)("an exec that ends by $case closes its open card", (testCase) =>
-    withRegistry((cards, events) =>
-      Effect.gen(function* () {
-        const execId = ExecId.make(`exec:ended-${testCase.cause}`);
-        const asking = yield* ask(execId).pipe(Effect.forkChild);
-        const card = yield* Queue.take(cards);
-        yield* PubSub.publish(events, {
-          _tag: "ExecEnded",
-          threadId,
+    Effect.gen(function* () {
+      const cards = yield* Queue.unbounded<CardCommand>();
+      const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        dispatch: (command) =>
+          (command.type === "code_exec_request.record"
+            ? Queue.offer(cards, command)
+            : Effect.void
+          ).pipe(Effect.as({} as Orchestrator.OrchestratorV2DispatchResult)),
+      });
+      const layer = HubApprovalRegistry.layer.pipe(
+        Layer.provideMerge(Layer.merge(threads, HubExecControlLayer)),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* HubApprovalRegistry.HubApprovalRegistry;
+        const hub = yield* HubExecControl;
+        const execId = ExecId.make(`exec:ended-${testCase.end}`);
+        const asking = registry.ask({
           execId,
-          cause: testCase.cause,
+          threadId,
+          runId,
+          server: "linear",
+          tool: "create_issue",
+          request: urlRequest,
         });
+        // The VM runner's own deadline: the exec fails, nothing stops it.
+        const deadline = Effect.sleep("1 minute").pipe(
+          Effect.andThen(
+            Effect.fail(
+              oniError("unavailable", "The script ran past its deadline.", {
+                reason: "exec_deadline",
+              }),
+            ),
+          ),
+        );
+        const join = yield* hub.launch(
+          {
+            execId,
+            threadId,
+            runId,
+            cells: makeCells({ background: true, capabilities: new Set(["code-mode"]) }),
+            threadClosed: Effect.undefined,
+          },
+          Effect.raceFirst(asking, deadline),
+        );
+        const card = yield* Queue.take(cards);
+        if (testCase.end === "deadline") yield* TestClock.adjust("1 minute");
+        else yield* hub.stop(execId, "exec_stop");
         const closed = yield* Queue.take(cards);
         assert.deepEqual([closed.requestId, closed.status], [card.requestId, testCase.status]);
-        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(asking)));
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(join)));
         assert.isFalse(yield* respond(card.requestId, "accept"));
-      }),
-    ),
+      }).pipe(Effect.provide(layer));
+    }),
   );
+
+  it.effect("a card closed while it is still being shown closes after it shows", () => {
+    const showing = Deferred.makeUnsafe<void>();
+    const shown = Deferred.makeUnsafe<void>();
+    return withRegistry(
+      (cards, endExec) =>
+        Effect.gen(function* () {
+          const execId = ExecId.make("exec:closed-while-shown");
+          const asking = yield* ask(execId).pipe(Effect.forkChild);
+          yield* Deferred.await(showing);
+          yield* endExec(execId);
+          yield* Deferred.succeed(shown, undefined);
+          const first = yield* Queue.take(cards);
+          const second = yield* Queue.take(cards);
+          assert.deepEqual([first.status, second.status], ["pending", "cancelled"]);
+          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(asking)));
+        }),
+      {
+        beforeRecord: (command) =>
+          command.status === "pending"
+            ? Deferred.succeed(showing, undefined).pipe(Effect.andThen(Deferred.await(shown)))
+            : Effect.void,
+      },
+    );
+  });
 
   it.effect("without the exec follower, an interrupted ask closes its own card", () =>
     withRegistry(

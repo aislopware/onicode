@@ -79,8 +79,14 @@ it.effect("writes the index, each listed server's file, and only real changes", 
 
     yield* typings.listed(thread, "linear", { tools: [listIssues], resources: false });
     assert.notInclude(yield* read(linearFile), "$resources");
-    assert.deepEqual(yield* typings.takeChanges(thread), ["linear"]);
+    const [first] = yield* typings.takeChanges(thread);
+    assert.match(first ?? "", /^linear \(typings [0-9a-f]{8}\)$/);
     assert.deepEqual(yield* typings.takeChanges(thread), []);
+    // A later change of the same server reads differently, so a note filter keyed on text keeps it.
+    yield* typings.listed(thread, "linear", { tools: [listIssues], resources: true });
+    const [second] = yield* typings.takeChanges(thread);
+    assert.match(second ?? "", /^linear \(typings [0-9a-f]{8}\)$/);
+    assert.notStrictEqual(second, first);
 
     yield* typings.failed(thread, "google-drive", "sign_in_required");
     assert.include(
@@ -93,7 +99,7 @@ it.effect("writes the index, each listed server's file, and only real changes", 
 
     yield* typings.setServers(thread, ["google-drive", "sentry"]);
     assert.isFalse(yield* exists(linearFile));
-    assert.deepEqual(yield* typings.takeChanges(thread), ["linear", "sentry"]);
+    assert.deepEqual(yield* typings.takeChanges(thread), ["linear (removed)", "sentry (loading)"]);
 
     // A listing that lands after its server left the thread writes nothing.
     yield* typings.listed(thread, "linear", { tools: [listIssues], resources: false });

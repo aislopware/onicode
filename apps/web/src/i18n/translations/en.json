@@ -3518,6 +3518,7 @@
   "9266950e4a6cc54c": "Script approval",
   "fa01365a5054cb28": "Run this script?",
   "42d7e49094677979": "More calls are not shown.",
+  "ebb7620d5be1052e": ["Allow ", ["servers"], " in this thread"],
   "6002aad08203a189": "Reads",
   "9abcf28cde896569": "Changes",
   "348932aa7cbb0216": "Plans",
@@ -16787,7 +16788,7 @@
   "a9a30551ce8c448f": "Simlock device hosts",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
-  "a5d1a893af7db4ca": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own. Takes effect in new sessions.",
+  "3a904b2cc3249b88": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Takes effect in new sessions.",
   "d8511017f9d132dc": "Code mode",
   "bff0033ea41eb38e": [
     "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",

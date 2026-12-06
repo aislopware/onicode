@@ -373,21 +373,39 @@ export interface CodeModeApprovalRow {
   readonly asks: boolean;
 }
 
+/** The approval's options, with a script card's thread allow named in the client's language. */
+export function approvalOptions(
+  approval: Pick<ThreadPendingApproval, "options" | "codeMode">,
+  resolve: M = mFallback,
+): ReadonlyArray<ProviderApprovalOption> | undefined {
+  const servers = approval.codeMode?.offerServers;
+  if (approval.options === undefined || servers === undefined) return approval.options;
+  const label = resolve(
+    msg({
+      context: "an approval option; the names are MCP servers a script calls",
+    })`Allow ${{ servers: servers.join(", ") }} in this thread`,
+  );
+  return approval.options.map((option) =>
+    option.decision === "acceptForSession" ? { ...option, label } : option,
+  );
+}
+
 /** The calls a script's manifest names, in the order it lists them. */
 export function codeModeApprovalRows(
   card: CodeModeCard,
   resolve: M = mFallback,
 ): ReadonlyArray<CodeModeApprovalRow> {
-  const access = {
-    read: resolve(msg({ context: "what a script's call does" })`Reads`),
-    write: resolve(msg({ context: "what a script's call does" })`Changes`),
-    plan_safe: resolve(msg({ context: "what a script's call does" })`Plans`),
-  };
+  const access = new Map<string, string>([
+    ["read", resolve(msg({ context: "what a script's call does" })`Reads`)],
+    ["write", resolve(msg({ context: "what a script's call does" })`Changes`)],
+    ["plan_safe", resolve(msg({ context: "what a script's call does" })`Plans`)],
+  ]);
   return card.manifest.map((entry) => {
     const target = entry.cwd ?? entry.origin;
     return {
       op: entry.op,
-      access: access[entry.access],
+      // A kind from a newer server shows as it is named.
+      access: access.get(entry.access) ?? entry.access,
       ...(target === undefined ? {} : { target }),
       asks: entry.disposition === "ask",
     };
