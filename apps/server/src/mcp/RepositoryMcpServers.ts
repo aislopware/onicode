@@ -24,6 +24,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { canonicalJson, sha256Hex } from "../codeMode/codeModeHash.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 
 const REPOSITORY_MCP_FILE = ".mcp.json";
@@ -154,6 +155,16 @@ function pinnedEntry(
 const failure = (message: string, changed?: true) =>
   new RepositoryMcpServerError({ message, ...(changed === undefined ? {} : { changed }) });
 
+/** Who asked: the person in Settings or an agent through its tools. */
+export type RepositoryMcpActor = "user" | "agent";
+
+/** A settings read or write that failed is Onicode's fault, whatever the request was. */
+const settingsFailed = (operation: "read" | "save", error: unknown) =>
+  Effect.logError(
+    `Repository MCP servers could not ${operation} settings: ${FeatureMetrics.errorTagOf(error)}`,
+    { cause: error },
+  );
+
 export class RepositoryMcpServers extends Context.Service<
   RepositoryMcpServers,
   {
@@ -163,11 +174,13 @@ export class RepositoryMcpServers extends Context.Service<
     readonly list: (
       projectId: ProjectId,
       root: string,
+      actor?: RepositoryMcpActor,
     ) => Effect.Effect<RepositoryMcpServersResult, RepositoryMcpServerError>;
     /** Copies the file's entry into the project's servers, or with `sha256: null` removes it. */
     readonly trust: (
       input: RepositoryMcpServerTrustInput,
       root: string,
+      actor?: RepositoryMcpActor,
     ) => Effect.Effect<ServerSettings, RepositoryMcpServerError>;
   }
 >()("onicode/mcp/RepositoryMcpServers") {}
@@ -199,10 +212,11 @@ const make = Effect.gen(function* () {
     );
 
   const readSettings = settingsService.getSettings.pipe(
+    Effect.tapError((error) => settingsFailed("read", error)),
     Effect.mapError(() => failure("Couldn't read the environment's settings.")),
   );
 
-  const list = Effect.fn("RepositoryMcpServers.list")(function* (
+  const entries = Effect.fn("RepositoryMcpServers.entries")(function* (
     projectId: ProjectId,
     root: string,
   ) {
@@ -262,42 +276,79 @@ const make = Effect.gen(function* () {
     return { found: true, servers };
   });
 
-  const trust = Effect.fn("RepositoryMcpServers.trust")(function* (
-    input: RepositoryMcpServerTrustInput,
+  const list = Effect.fn("RepositoryMcpServers.list")(function* (
+    projectId: ProjectId,
     root: string,
+    actor?: RepositoryMcpActor,
   ) {
-    const settings = yield* readSettings;
-    const pinned = pinnedEntry(settings, input.projectId, input.name);
-    if (input.sha256 === null) {
-      if (pinned === undefined) return settings;
-      return yield* settingsService
-        .updateProjectMcpServer(input.projectId, McpServerName.make(pinned[0]), null)
-        .pipe(Effect.mapError(() => failure(`Couldn't remove ${input.name}.`)));
+    const listed = yield* entries(projectId, root);
+    const toReview = listed.servers.filter((server) => server.state !== "trusted").length;
+    yield* Effect.annotateCurrentSpan({
+      "mcp.repository.servers": listed.servers.length,
+      "mcp.repository.to_review": toReview,
+    });
+    if (actor !== undefined && toReview > 0) {
+      yield* FeatureMetrics.count(FeatureMetrics.repositoryMcpTrust, { outcome: "shown", actor });
     }
-    const listed = yield* list(input.projectId, root);
-    const server = listed.servers.find((candidate) => candidate.name === input.name);
-    if (server === undefined) {
-      return yield* failure(`The repository no longer names ${input.name}.`, true);
-    }
-    if (server.sha256 !== input.sha256) {
-      return yield* failure(`${input.name} changed in the repository. Review it again.`, true);
-    }
-    const entry = (yield* read(root))?.find((candidate) => candidate.name === input.name);
-    if (entry?.transport === undefined || server.unsupported !== undefined) {
-      return yield* failure(`Onicode can't run ${input.name}.`);
-    }
-    // Compared again on the bytes about to be saved: the file may have changed since the listing.
-    if (sha256(entry.raw) !== input.sha256) {
-      return yield* failure(`${input.name} changed in the repository. Review it again.`, true);
-    }
-    return yield* settingsService
-      .updateProjectMcpServer(input.projectId, McpServerName.make(server.savedAs), {
-        enabled: pinned?.[1].enabled ?? true,
-        transport: entry.transport,
-        repository: { name: entry.name, sha256: input.sha256 },
-      })
-      .pipe(Effect.mapError(() => failure(`Couldn't save ${input.name}.`)));
+    return listed;
   });
+
+  const trust = Effect.fn("RepositoryMcpServers.trust")(
+    function* (input: RepositoryMcpServerTrustInput, root: string, _actor?: RepositoryMcpActor) {
+      const settings = yield* readSettings;
+      const pinned = pinnedEntry(settings, input.projectId, input.name);
+      if (input.sha256 === null) {
+        if (pinned === undefined) return settings;
+        return yield* settingsService
+          .updateProjectMcpServer(input.projectId, McpServerName.make(pinned[0]), null)
+          .pipe(
+            Effect.tapError((error) => settingsFailed("save", error)),
+            Effect.mapError(() => failure(`Couldn't remove ${input.name}.`)),
+          );
+      }
+      const listed = yield* entries(input.projectId, root);
+      const server = listed.servers.find((candidate) => candidate.name === input.name);
+      if (server === undefined) {
+        return yield* failure(`The repository no longer names ${input.name}.`, true);
+      }
+      if (server.sha256 !== input.sha256) {
+        return yield* failure(`${input.name} changed in the repository. Review it again.`, true);
+      }
+      const entry = (yield* read(root))?.find((candidate) => candidate.name === input.name);
+      if (entry?.transport === undefined || server.unsupported !== undefined) {
+        return yield* failure(`Onicode can't run ${input.name}.`);
+      }
+      // Compared again on the bytes about to be saved: the file may have changed since the listing.
+      if (sha256(entry.raw) !== input.sha256) {
+        return yield* failure(`${input.name} changed in the repository. Review it again.`, true);
+      }
+      return yield* settingsService
+        .updateProjectMcpServer(input.projectId, McpServerName.make(server.savedAs), {
+          enabled: pinned?.[1].enabled ?? true,
+          transport: entry.transport,
+          repository: { name: entry.name, sha256: input.sha256 },
+        })
+        .pipe(
+          Effect.tapError((error) => settingsFailed("save", error)),
+          Effect.mapError(() => failure(`Couldn't save ${input.name}.`)),
+        );
+    },
+    (effect, input, _root, actor = "user") =>
+      effect.pipe(
+        Effect.tap(() =>
+          FeatureMetrics.count(FeatureMetrics.repositoryMcpTrust, {
+            outcome: input.sha256 === null ? "untrusted" : "approved",
+            actor,
+          }),
+        ),
+        Effect.tapError((error) =>
+          FeatureMetrics.count(FeatureMetrics.repositoryMcpTrust, {
+            outcome: error.changed === true ? "stale" : "failed",
+            actor,
+          }),
+        ),
+      ),
+  );
 
   return RepositoryMcpServers.of({ names, list, trust });
 });

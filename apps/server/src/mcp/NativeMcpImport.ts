@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 
 import { canonicalJson } from "../codeMode/codeModeHash.ts";
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { configFiles } from "./AgentMcpServers.ts";
@@ -31,6 +32,10 @@ export interface NativeMcpImportResult {
   readonly environment: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<{ readonly projectId: ProjectId; readonly name: string }>;
 }
+
+type ImportOutcome = NonNullable<
+  FeatureMetrics.FeatureAttributes<typeof FeatureMetrics.nativeMcpImports.attributes>["outcome"]
+>;
 
 /** What Onicode would run, whatever the name; a server already saved under another name is kept. */
 const transportKey = (transport: McpServerTransport) => canonicalJson(transport);
@@ -68,6 +73,9 @@ const make = Effect.gen(function* () {
     );
     const projectServers = new Map<ProjectId, Map<string, McpServerConfig>>();
     let ledgerChanged = false;
+    const tally = new Map<string, number>();
+    const counted = (driver: string, outcome: ImportOutcome) =>
+      tally.set(`${driver}\u0000${outcome}`, (tally.get(`${driver}\u0000${outcome}`) ?? 0) + 1);
 
     for (const file of files) {
       const text = yield* fs.readFileString(file.path).pipe(Effect.option);
@@ -75,16 +83,28 @@ const make = Effect.gen(function* () {
       const servers = yield* Effect.try({
         try: () => file.parse(text.value, true),
         catch: () => "unreadable" as const,
-      }).pipe(Effect.orElseSucceed(() => []));
+      }).pipe(
+        Effect.orElseSucceed(() => {
+          counted(file.driver, "unreadable");
+          return [];
+        }),
+      );
       for (const server of servers) {
-        if (server.transport === undefined) continue;
         const key = [file.path, server.project ?? "", server.name].join("\n");
         if (ledger.has(key)) continue;
+        if (server.transport === undefined) {
+          counted(file.driver, "unsupported");
+          continue;
+        }
         const entry = { enabled: !server.disabled, transport: server.transport };
         if (server.project === undefined) {
           ledger.add(key);
           ledgerChanged = true;
-          if (saved.has(transportKey(server.transport))) continue;
+          if (saved.has(transportKey(server.transport))) {
+            counted(file.driver, "already_saved");
+            continue;
+          }
+          counted(file.driver, "imported");
           saved.add(transportKey(server.transport));
           const name = suggestMcpServerName(server.name, taken);
           taken.add(name);
@@ -94,7 +114,10 @@ const make = Effect.gen(function* () {
         const project = yield* projects
           .getByWorkspaceRoot(server.project)
           .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(project)) continue;
+        if (Option.isNone(project)) {
+          counted(file.driver, "no_project");
+          continue;
+        }
         ledger.add(key);
         ledgerChanged = true;
         const projectId = project.value.id;
@@ -106,8 +129,10 @@ const make = Effect.gen(function* () {
           ),
         );
         if (saved.has(transportKey(server.transport)) || keys.has(transportKey(server.transport))) {
+          counted(file.driver, "already_saved");
           continue;
         }
+        counted(file.driver, "imported");
         const name = suggestMcpServerName(
           server.name,
           new Set([...taken, ...Object.keys(own), ...pending.keys()]),
@@ -129,6 +154,20 @@ const make = Effect.gen(function* () {
       yield* fs.makeDirectory(path.dirname(ledgerPath), { recursive: true });
       yield* fs.writeFileString(ledgerPath, encodeLedger([...ledger].toSorted()));
     }
+    for (const [key, amount] of tally) {
+      const [driver, outcome] = key.split("\u0000") as [string, ImportOutcome];
+      yield* FeatureMetrics.count(
+        FeatureMetrics.nativeMcpImports,
+        { provider: FeatureMetrics.providerKind(driver), outcome },
+        amount,
+      );
+    }
+    yield* Effect.annotateCurrentSpan({
+      "mcp.native_import.files": files.length,
+      "mcp.native_import.imported":
+        Object.keys(environment).length +
+        [...projectServers.values()].reduce((total, servers) => total + servers.size, 0),
+    });
     return {
       environment: Object.keys(environment),
       projects: [...projectServers].flatMap(([projectId, servers]) =>
@@ -137,9 +176,15 @@ const make = Effect.gen(function* () {
     };
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning("The agents' own MCP servers could not be copied into Onicode.", {
-        cause,
-      }).pipe(Effect.as<NativeMcpImportResult>({ environment: [], projects: [] })),
+      FeatureMetrics.count(FeatureMetrics.nativeMcpImports, { outcome: "failed" }).pipe(
+        Effect.andThen(
+          Effect.logError(
+            `The agents' own MCP servers could not be copied into Onicode: ${FeatureMetrics.causeTagOf(cause)}`,
+            { cause },
+          ),
+        ),
+        Effect.as<NativeMcpImportResult>({ environment: [], projects: [] }),
+      ),
     ),
     Effect.withSpan("NativeMcpImport.run"),
   );

@@ -611,7 +611,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         current.projectSettingsOverrides[projectId]?.mcpServers ?? {},
       );
       const suggested = yield* (yield* RepositoryMcpServers.RepositoryMcpServers)
-        .list(projectId, project.workspaceRoot)
+        .list(projectId, project.workspaceRoot, "agent")
         .pipe(Effect.mapError(repositoryFailure));
       return suggested.servers.length === 0 ? view : { ...view, suggested: suggested.servers };
     }),
@@ -670,7 +670,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           yield* check;
           const project = yield* requireProject(projectId);
           const saved = yield* repository
-            .trust({ projectId, name, sha256 }, project.workspaceRoot)
+            .trust({ projectId, name, sha256 }, project.workspaceRoot, "agent")
             .pipe(Effect.mapError(repositoryFailure));
           return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         });

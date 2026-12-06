@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 
 interface TokenRequest {
@@ -158,8 +159,14 @@ const layer = McpClientOAuth.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-it.effect("signs a server in, hands sessions its token and refreshes it before it expires", () =>
-  Effect.gen(function* () {
+it.effect("signs a server in, hands sessions its token and refreshes it before it expires", () => {
+  const stages: Array<string> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (_name, _value, { attributes }) =>
+      stages.push([attributes.stage, attributes.errorTag].filter(Boolean).join(" ")),
+    distribution: () => {},
+  };
+  return Effect.gen(function* () {
     const mock = yield* oauthServer();
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
@@ -183,6 +190,12 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     assert.include(misrouted.detail, "isn't from this sign-in");
     yield* oauth.complete(server, callback.toString());
     assert.strictEqual(yield* oauth.status(server), "signedIn");
+    assert.deepStrictEqual(stages, [
+      "started",
+      "failed McpClientOAuthError",
+      "failed McpClientOAuthError",
+      "completed",
+    ]);
 
     // The first token is inside the refresh margin, so reading it refreshes it once.
     assert.strictEqual(yield* oauth.accessToken(server), "second");
@@ -194,8 +207,12 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
       transport: { type: "http", url: `${mock.url}/elsewhere`, headers: [] },
     };
     assert.isUndefined(yield* oauth.accessToken(moved));
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layer),
+    Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+  );
+});
 
 it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine", () =>
   Effect.gen(function* () {

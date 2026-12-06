@@ -33,6 +33,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import { SafeHttpFetch } from "../SafeHttpFetch.ts";
 import { parseCredentialDestination } from "../../mcp/mcpUpstreamDestination.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
@@ -76,6 +77,29 @@ const endsConnection = (error: McpClientError.McpClientError) =>
   error.reason._tag === "TransportError" ||
   error.reason._tag === "ClosedError" ||
   (error.reason._tag === "HttpError" && error.reason.status === 404);
+
+type CallOutcome = NonNullable<
+  FeatureMetrics.FeatureAttributes<typeof FeatureMetrics.mcpUpstreamCalls.attributes>["outcome"]
+>;
+
+const callOutcome = (exit: Exit.Exit<McpSchema.CallToolResult, McpClientError.McpClientError>) => {
+  if (Exit.isSuccess(exit)) return exit.value.isError === true ? "tool_error" : "ok";
+  const error = Exit.findErrorOption(exit);
+  if (error._tag === "None") return undefined;
+  const reason = error.value.reason;
+  switch (reason._tag) {
+    case "HttpError":
+      return reason.status === 401 ? "auth_required" : "failed";
+    case "TimeoutError":
+      return "timeout";
+    case "ToolError":
+      return "tool_error";
+    case "InputRequiredError":
+      return "input_required";
+    default:
+      return "failed";
+  }
+};
 
 const poolError = (description: string) =>
   new McpClientError.McpClientError({
@@ -376,12 +400,20 @@ const make = Effect.gen(function* () {
       remembered === undefined
         ? defaults
         : [remembered, ...defaults.filter((protocol) => protocol !== remembered)];
+    const transport = entry.server.transport.type;
     let failure: McpClientError.McpClientError | undefined;
+    let attempts = 0;
     for (const protocol of order) {
+      attempts += 1;
       const scope = yield* Scope.make();
       const exit = yield* attempt(entry, cwd, protocol).pipe(Scope.provide(scope), Effect.exit);
       if (Exit.isSuccess(exit)) {
         versions.set(entry.fingerprint, protocol);
+        yield* Effect.annotateCurrentSpan({ "mcp.upstream.protocol_attempts": attempts });
+        yield* FeatureMetrics.count(FeatureMetrics.mcpUpstreamConnections, {
+          transport,
+          outcome: "ok",
+        });
         const now = yield* Clock.currentTimeMillis;
         return {
           key: connectionKey(threadId, entry),
@@ -403,7 +435,19 @@ const make = Effect.gen(function* () {
       failure = error.value;
       if (!fallsBackToOlderVersion(failure)) break;
     }
-    return yield* failure ?? poolError(`${entry.server.name} could not be reached.`);
+    const failed = failure ?? poolError(`${entry.server.name} could not be reached.`);
+    yield* Effect.annotateCurrentSpan({ "mcp.upstream.protocol_attempts": attempts });
+    yield* FeatureMetrics.count(FeatureMetrics.mcpUpstreamConnections, {
+      transport,
+      outcome: statusOfError(failed) === "needs-auth" ? "auth_required" : "failed",
+      errorTag: failed.reason._tag,
+    });
+    // The user's own server being down is not an Onicode fault: a breadcrumb, not an issue.
+    yield* Effect.logWarning(`Could not connect to an MCP server: ${failed.reason._tag}`, {
+      server: entry.server.name,
+      transport,
+    });
+    return yield* failed;
   });
 
   const close = Effect.fn("UpstreamMcpPool.close")(function* (connection: Connection) {
@@ -727,32 +771,55 @@ const make = Effect.gen(function* () {
   const fingerprint = (threadId: ThreadId, server: string) =>
     Effect.sync(() => threads.get(threadId)?.servers.get(server)?.fingerprint);
 
-  const call = Effect.fn("UpstreamMcpPool.call")(function* (input: UpstreamCallInput) {
-    const listedTools = yield* tools(input.threadId, input.server);
-    const tool =
-      listedTools.find((candidate) => candidate.name === input.tool) ??
-      (yield* tools(input.threadId, input.server, { refresh: true })).find(
-        (candidate) => candidate.name === input.tool,
-      );
-    if (tool === undefined) {
-      return yield* poolError(`${input.server} no longer lists the tool ${input.tool}.`);
-    }
-    return yield* withConnection(input.threadId, input.server, (connection) =>
-      connection.client.callTool({
-        tool,
-        arguments: input.args as (typeof McpSchema.CallTool.payloadSchema.Type)["arguments"],
-        ...(input.inputResponses === undefined ? {} : { inputResponses: input.inputResponses }),
-        ...(input.requestState === undefined ? {} : { requestState: input.requestState }),
-      }),
-    ).pipe(
-      Effect.tap(() => setStatus(input.threadId, input.server, "connected")),
-      Effect.tapError((error) =>
-        statusOfError(error) === "needs-auth"
-          ? setStatus(input.threadId, input.server, "needs-auth", error.message)
-          : Effect.void,
-      ),
-    );
+  // Inside the call's own span; a span of its own would double every upstream call.
+  const recordCall = Effect.fnUntraced(function* (
+    input: UpstreamCallInput,
+    startedAt: number,
+    exit: Exit.Exit<McpSchema.CallToolResult, McpClientError.McpClientError>,
+  ) {
+    const outcome: CallOutcome | undefined = callOutcome(exit);
+    const transport = threads.get(input.threadId)?.servers.get(input.server)?.server.transport.type;
+    if (outcome === undefined || transport === undefined) return;
+    const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
+    yield* FeatureMetrics.count(FeatureMetrics.mcpUpstreamCalls, { transport, outcome });
+    yield* FeatureMetrics.sample(FeatureMetrics.mcpUpstreamCallDuration, elapsed, {
+      transport,
+      outcome,
+    });
   });
+
+  const call = Effect.fn("UpstreamMcpPool.call")(
+    function* (input: UpstreamCallInput) {
+      const listedTools = yield* tools(input.threadId, input.server);
+      const tool =
+        listedTools.find((candidate) => candidate.name === input.tool) ??
+        (yield* tools(input.threadId, input.server, { refresh: true })).find(
+          (candidate) => candidate.name === input.tool,
+        );
+      if (tool === undefined) {
+        return yield* poolError(`${input.server} no longer lists the tool ${input.tool}.`);
+      }
+      return yield* withConnection(input.threadId, input.server, (connection) =>
+        connection.client.callTool({
+          tool,
+          arguments: input.args as (typeof McpSchema.CallTool.payloadSchema.Type)["arguments"],
+          ...(input.inputResponses === undefined ? {} : { inputResponses: input.inputResponses }),
+          ...(input.requestState === undefined ? {} : { requestState: input.requestState }),
+        }),
+      ).pipe(
+        Effect.tap(() => setStatus(input.threadId, input.server, "connected")),
+        Effect.tapError((error) =>
+          statusOfError(error) === "needs-auth"
+            ? setStatus(input.threadId, input.server, "needs-auth", error.message)
+            : Effect.void,
+        ),
+      );
+    },
+    (effect, input) =>
+      Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
+        effect.pipe(Effect.onExit((exit) => recordCall(input, startedAt, exit))),
+      ),
+  );
 
   const listResources = Effect.fn("UpstreamMcpPool.listResources")(function* (
     threadId: ThreadId,

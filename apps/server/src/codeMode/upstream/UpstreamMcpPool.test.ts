@@ -28,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as SafeHttpFetch from "../SafeHttpFetch.ts";
 import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
@@ -339,13 +340,26 @@ const stdioServer = (name: string): ResolvedMcpServer => ({
   transport: { type: "stdio", command: name, args: [], env: [] },
 });
 
+/** Feature metrics as `name attribute=value ...` lines, without durations' values. */
+const recordedMetrics = () => {
+  const lines: Array<string> = [];
+  const line = (name: string, attributes: Record<string, string | boolean>) =>
+    [name, ...Object.entries(attributes).map(([key, value]) => `${key}=${value}`)].join(" ");
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) => lines.push(line(name, attributes)),
+    distribution: (name, _value, { attributes }) => lines.push(line(name, attributes)),
+  };
+  return { lines, sink };
+};
+
 const initializations = (hits: ReadonlyArray<Hit>, host: string) =>
   hits.filter(
     (hit) => hit.host === host && (hit.method === "initialize" || hit.method === "server/discover"),
   ).length;
 
-it.effect("lists, calls and reads through the newest version a server speaks", () =>
-  Effect.gen(function* () {
+it.effect("lists, calls and reads through the newest version a server speaks", () => {
+  const metrics = recordedMetrics();
+  return Effect.gen(function* () {
     const { pool, typings, hits, fs, path } = yield* setup({
       http: { "linear.localhost": [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] },
     });
@@ -395,8 +409,19 @@ it.effect("lists, calls and reads through the newest version a server speaks", (
     );
     yield* pool.forgetThread(thread);
     assert.isFalse(yield* fs.exists(typings.dir(thread)));
-  }).pipe(Effect.scoped),
-);
+
+    // A server nobody answers for fails to connect; neither server's name is recorded.
+    yield* pool.prime(other, [http("down", "down.localhost")], "/work");
+    yield* pool.tools(other, "down").pipe(Effect.flip);
+    assert.deepEqual(metrics.lines, [
+      "mcp_upstream.connect transport=http outcome=ok",
+      "mcp_upstream.call transport=http outcome=ok",
+      "mcp_upstream.call.duration transport=http outcome=ok",
+      "mcp_upstream.connect transport=http outcome=failed errorTag=HttpError",
+    ]);
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);
+});
 
 it.effect("falls back to an older version and remembers it for the next connection", () =>
   Effect.gen(function* () {
@@ -418,8 +443,9 @@ it.effect("falls back to an older version and remembers it for the next connecti
 
 it.effect(
   "sends Onicode's token, refreshes it once on a 401, and reports a final 401 as sign-in",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const metrics = recordedMetrics();
+    return Effect.gen(function* () {
       const { pool, hits, state } = yield* setup({
         http: { "auth.localhost": [McpProtocol.v2025_11_25] },
         oauth: (refused) =>
@@ -455,8 +481,16 @@ it.effect(
           ?.tools.map((tool) => tool.name),
         ["echo", "wait"],
       );
+      const refused = yield* pool
+        .call({ threadId: thread, server: "auth", tool: "echo", args: { text: "hi" } })
+        .pipe(Effect.flip);
+      assert.equal(refused.reason._tag, "HttpError");
+      assert.includeMembers(metrics.lines, [
+        "mcp_upstream.call transport=http outcome=auth_required",
+      ]);
       yield* pool.forgetThread(thread);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);
+  },
 );
 
 it.effect(
