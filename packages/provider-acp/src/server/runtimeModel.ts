@@ -1187,15 +1187,15 @@ export function isOnicodeRunCodeRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
   tracked: AcpToolCallState | undefined,
 ): boolean {
-  const toolCall =
-    tracked ??
-    makeToolCallState({
-      toolCallId: params.toolCall.toolCallId,
-      title: params.toolCall.title,
-      kind: params.toolCall.kind,
-      rawInput: params.toolCall.rawInput,
-      _meta: params.toolCall._meta,
-    });
+  // A sparse `tool_call` notice can leave the MCP identity to the permission request itself.
+  const incoming = makeToolCallState({
+    toolCallId: params.toolCall.toolCallId,
+    title: params.toolCall.title,
+    kind: params.toolCall.kind,
+    rawInput: params.toolCall.rawInput,
+    _meta: params.toolCall._meta,
+  });
+  const toolCall = incoming === undefined ? tracked : mergeToolCallState(tracked, incoming);
   // Auto-allowed, so never read from a shell command: one could chain other commands after it.
   const identity =
     toolCall === undefined
