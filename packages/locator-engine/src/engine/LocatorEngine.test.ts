@@ -367,6 +367,11 @@ describe("LocatorEngine.act", () => {
       '"css" locators work in the browser only',
     ],
     [
+      "getByTestId on the desktop",
+      { ...exprOn("desktop"), steps: [{ k: "testId", m: { s: "save" } }] },
+      "getByTestId does not work on the desktop: apps report no element identifiers there; use getByRole or getByLabel",
+    ],
+    [
       "contentFrame() off the browser",
       { ...exprOn("desktop"), steps: [{ k: "role", role: "button" }, { k: "frame" }] },
       "contentFrame() works in the browser only",

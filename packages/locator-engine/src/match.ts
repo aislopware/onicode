@@ -158,6 +158,9 @@ export const validateExpr = (
       return step.k === "frame"
         ? "contentFrame() works in the browser only"
         : `"${step.k}" locators work in the browser only`;
+    // cua-driver folds AXIdentifier and AutomationId into `label`; no row carries one on its own.
+    if (surface === "desktop" && step.k === "testId")
+      return "getByTestId does not work on the desktop: apps report no element identifiers there; use getByRole or getByLabel";
     switch (step.k) {
       case "role": {
         for (const [state, roles] of Object.entries(ROLE_STATE_ROLES)) {

@@ -340,8 +340,6 @@ interface Screen {
   getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByAltText(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByTitle(text: string | RegExp, options?: { exact?: boolean }): Locator;
   /** The accessibility identifier (iOS) or resource id without its package (Android). */
   getByTestId(id: string | RegExp): Locator;
 }
