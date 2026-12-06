@@ -162,6 +162,12 @@ row in the thread; open it to see every step.
 user, or project settings turns it off: Onicode then shows **Auto** as unavailable in that project,
 and a thread already set to it asks about each action. See [Permission modes](permission-modes.md).
 
+## Code mode
+
+With **Settings → Labs → [Code mode](./code-mode.md)** on, Claude can batch Onicode and MCP tool
+calls into one script with `run_code`. Your `PreToolUse` hooks, and those of plugins, see the
+script, not each call inside it. Claude's permission rules still apply to each call.
+
 ## Sign in to an MCP server
 
 When an MCP server you added to Claude needs you to sign in, the thread shows a notice with
