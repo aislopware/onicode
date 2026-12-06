@@ -3,12 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { offersScriptState, scriptStateRefreshSignal } from "./scriptState.ts";
 
 describe("script state", () => {
-  it("follows the server's support, not the Labs switch, so state stays in reach", () => {
-    const labsOff = {
+  it("follows the server's support, not an older server's code-mode setting", () => {
+    const settingOff = {
       environment: { capabilities: { codeMode: true } },
       settings: { codeMode: false },
     };
-    expect(offersScriptState(labsOff)).toBe(true);
+    expect(offersScriptState(settingOff)).toBe(true);
     expect(offersScriptState({ environment: { capabilities: {} } })).toBe(false);
     expect(offersScriptState(undefined)).toBe(false);
   });

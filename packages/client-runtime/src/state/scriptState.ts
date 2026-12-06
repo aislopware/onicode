@@ -6,8 +6,8 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
 /**
- * Whether an environment keeps script state; older servers keep none. Not the Labs switch: state
- * and server allows outlive it, so they stay in view to clear and revoke.
+ * Whether an environment keeps script state; older servers keep none. Not an older server's
+ * code-mode setting: state and server allows outlive it, so they stay in view to clear and revoke.
  */
 export const offersScriptState = (
   config:

@@ -233,7 +233,7 @@ export class HubExecControl extends Context.Service<
     ) => Effect.Effect<ExecStatus, OniError>;
     /**
      * A credential issued for the thread: its execs keep only the capabilities it carries, and
-     * one without `code-mode` (Labs off, or a provider without code mode) stops them.
+     * one without `code-mode` (a narrower credential) stops them.
      */
     readonly narrow: (
       threadId: ThreadId,

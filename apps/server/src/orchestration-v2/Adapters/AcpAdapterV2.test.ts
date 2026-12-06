@@ -17285,7 +17285,7 @@ describe("AcpAdapterV2", () => {
             image("exec-gone"),
           ]);
           const withdrawn =
-            "Code mode is off for Antigravity 1.2.3: Onicode no longer recognises its approval requests.";
+            "The script did not run: Onicode does not recognise Antigravity 1.2.3's approval requests. Update Antigravity and try again.";
           const updates = [
             ...runCodeUpdates("call-ok", "completed", { ok: true, execId: "exec-ok", text: "1" }),
             ...runCodeUpdates("call-gone", "failed", {

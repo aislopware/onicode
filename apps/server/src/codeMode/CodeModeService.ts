@@ -309,7 +309,9 @@ const make = Effect.gen(function* () {
   ) {
     const thread = scope.thread;
     if (!scope.capabilities.has("code-mode")) {
-      return yield* off("Code mode is off for this session. Turn it on in Labs.");
+      return yield* off(
+        "This session has no code mode: run_code runs only in an Onicode thread's agent session.",
+      );
     }
     const instance = yield* registry.getInstance(thread.providerInstanceId);
     if (instance === undefined) return yield* off("This thread's provider is not available.");
