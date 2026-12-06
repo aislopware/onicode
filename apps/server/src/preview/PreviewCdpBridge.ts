@@ -107,6 +107,8 @@ interface BridgeSession {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly agentSessionId: string;
   readonly secret: string;
+  /** Open page sockets per target. */
+  readonly attached: Map<string, number>;
 }
 
 const HOST = "127.0.0.1";
@@ -163,9 +165,10 @@ const make = Effect.gen(function* () {
     const requested = stringField(params, "url");
     const blank = typeof requested !== "string" || requested === "" || requested === "about:blank";
     if (blank) {
-      // A driver starts on a blank tab of its own; the one the agent already has is that tab.
+      // A driver starts on a blank tab of its own, asked for before it attaches to any page: the
+      // one the agent already has is that tab. Once a driver works in it, a blank tab is a new one.
       const own = (yield* targetsOf(session)).find((target) => target.own);
-      if (own) return { targetId: own.targetId };
+      if (own && !session.attached.has(own.targetId)) return { targetId: own.targetId };
     }
     const url = blank
       ? undefined
@@ -365,6 +368,15 @@ const make = Effect.gen(function* () {
       .pipe(Effect.option);
     if (Option.isNone(driver)) return notFound;
     const socket = yield* request.upgrade;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => session.attached.set(targetId, (session.attached.get(targetId) ?? 0) + 1)),
+      () =>
+        Effect.sync(() => {
+          const left = (session.attached.get(targetId) ?? 1) - 1;
+          if (left > 0) session.attached.set(targetId, left);
+          else session.attached.delete(targetId);
+        }),
+    );
     yield* serveSocket(
       socket,
       outbound,
@@ -461,7 +473,7 @@ const make = Effect.gen(function* () {
       }
       if (current) sessions.delete(current.secret);
       const secret = NodeCrypto.randomBytes(24).toString("base64url");
-      sessions.set(secret, { scope, agentSessionId, secret });
+      sessions.set(secret, { scope, agentSessionId, secret, attached: new Map() });
       secrets.set(threadId, secret);
       return { host: HOST, port, path: `/k/${secret}` };
     }),

@@ -150,6 +150,14 @@ it.live("serves a thread's panel tabs as a debug endpoint only its driver can re
         },
       ]);
 
+      // A driver's blank start tab, asked for before it attaches to a page, is the agent's tab.
+      const browser = yield* connect(`${socketBase}/devtools/browser/onicode`);
+      expect(yield* browser.call(1, "Target.createTarget", { url: "about:blank" })).toEqual({
+        id: 1,
+        result: { targetId: ownTarget },
+      });
+      expect(invoked).toEqual([]);
+
       const page = yield* connect(`${socketBase}/devtools/page/${ownTarget}`);
       expect(yield* page.call(1, "Runtime.evaluate", { expression: "1" })).toEqual({
         id: 1,
@@ -184,26 +192,23 @@ it.live("serves a thread's panel tabs as a debug endpoint only its driver can re
       });
       expect(sent).toEqual([["Runtime.evaluate", { expression: "1" }]]);
 
-      // A driver's blank start tab is the tab the agent already has; a URL opens a panel tab.
-      const browser = yield* connect(`${socketBase}/devtools/browser/onicode`);
-      expect(yield* browser.call(1, "Target.createTarget", { url: "about:blank" })).toEqual({
-        id: 1,
-        result: { targetId: ownTarget },
-      });
-      expect(invoked).toEqual([]);
-      expect(yield* browser.call(2, "Target.createTarget", { url: "example.org/docs" })).toEqual({
+      // Once a driver works in the agent's tab, a blank tab is a new panel tab, as a URL is.
+      const opened = { targetId: driverTargetId(thread.threadId, "tab_2") };
+      expect(yield* browser.call(2, "Target.createTarget", { url: "about:blank" })).toEqual({
         id: 2,
-        result: { targetId: driverTargetId(thread.threadId, "tab_2") },
+        result: opened,
       });
-      expect(invoked).toMatchObject([
-        {
-          scope,
-          operation: "open",
-          input: { url: "https://example.org/docs", reuseExistingTab: false },
-        },
-      ]);
-      expect(yield* browser.call(3, "Target.closeTarget", { targetId: ownTarget })).toMatchObject({
+      expect(yield* browser.call(3, "Target.createTarget", { url: "example.org/docs" })).toEqual({
         id: 3,
+        result: opened,
+      });
+      expect(invoked.map(({ operation, input }) => ({ operation, input }))).toEqual([
+        { operation: "open", input: { reuseExistingTab: false } },
+        { operation: "open", input: { url: "https://example.org/docs", reuseExistingTab: false } },
+      ]);
+      expect(invoked.every((entry) => entry.scope === scope)).toBe(true);
+      expect(yield* browser.call(4, "Target.closeTarget", { targetId: ownTarget })).toMatchObject({
+        id: 4,
         error: { message: expect.any(String) },
       });
       expect(invoked.at(-1)).toMatchObject({ operation: "close", tabId: ownTab.tabId });
