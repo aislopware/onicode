@@ -427,47 +427,8 @@ describe("DesktopDriver", () => {
     }).pipe(Effect.provide(layer(fake)));
   });
 
-  it.effect(
-    "rebinds tokens on no_change without a full read, and fully re-reads on any other status",
-    () => {
-      let status = "no_change";
-      const fake = makeFake((self) => (call) => {
-        if (call.tool !== "get_window_state" || call.args["since"] === undefined) return undefined;
-        return ok({
-          snapshot_id: nextSid(self),
-          since_status: status,
-          ui_tree_revision: 7,
-          elements: [],
-        });
-      });
-      return Effect.gen(function* () {
-        const first = yield* observeFull(button("7"));
-        expect(first.h).toBe("s00000001:2");
-        const again = yield* first.driver.observe(button("7"), { waitMs: 0 });
-        expect(again).toMatchObject({ total: 1, nodes: [{ h: "s00000002:2" }] });
-        expect(reads(fake).map((call) => call.args["since"])).toEqual([undefined, "latest"]);
-        yield* first.driver.perform(button("7"), "s00000002:2", "click", undefined);
-        expect(writes(fake)[0]?.args["element_token"]).toBe("s00000002:2");
-        status = "diff";
-        const third = yield* first.driver.observe(button("7"), { waitMs: 0 });
-        expect(third).toMatchObject({ total: 1, nodes: [{ h: "s00000004:2" }] });
-        expect(reads(fake).map((call) => call.args["since"])).toEqual([
-          undefined,
-          "latest",
-          "latest",
-          undefined,
-        ]);
-      }).pipe(Effect.provide(layer(fake)));
-    },
-  );
-
   it.effect("paces polls at 100, 250 and 500 ms, then answers unchanged at the deadline", () => {
-    const fake = makeFake(
-      (self) => (call) =>
-        call.tool === "get_window_state" && call.args["since"] !== undefined
-          ? ok({ snapshot_id: nextSid(self), since_status: "no_change", elements: [] })
-          : undefined,
-    );
+    const fake = makeFake();
     return Effect.gen(function* () {
       const { driver, observation } = yield* observeFull(button("7"));
       const before = reads(fake).length;
@@ -687,6 +648,9 @@ describe("DesktopDriver", () => {
           stale = lag;
         }
         if (call.tool !== "get_window_state") return undefined;
+        // cua 0.73.0 keeps ui_tree_revision when only an AXValue changes, so `since` says no_change.
+        if (call.args["since"] !== undefined)
+          return ok({ snapshot_id: nextSid(self), since_status: "no_change", elements: [] });
         const shown = stale > 0 ? !checked : checked;
         stale = Math.max(0, stale - 1);
         return windowState(nextSid(self), calculatorRows({ checked: shown }));

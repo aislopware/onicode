@@ -399,15 +399,13 @@ const make = Effect.gen(function* () {
     const call = callWith(ctx);
     const resolveScope = resolveScopeWith(ctx, root);
     const scopeKind = root.menuBar === true ? "menubar" : "window";
-    const reads = new Map<string, WindowRead>();
     const bySnapshot = new Map<string, WindowRead>();
     const latestSid = new Map<number, string>();
     const maxElementsOf = new Map<number, number>();
     const pidOf = new Map<number, number>();
     let latest: Snapshot | undefined;
 
-    const remember = (key: string, read: WindowRead) => {
-      reads.set(key, read);
+    const remember = (read: WindowRead) => {
       const previous = latestSid.get(read.window.windowId);
       if (previous !== undefined) bySnapshot.delete(previous);
       latestSid.set(read.window.windowId, read.snapshotId);
@@ -457,30 +455,14 @@ const make = Effect.gen(function* () {
       query: string | undefined,
     ) {
       const maxElements = maxElementsOf.get(window.windowId) ?? MAX_ELEMENTS;
-      const key = `${window.windowId}|${maxElements}|${query ?? ""}`;
+      // Always a full read: cua's `since` answers no_change when only an AXValue changed, so a
+      // reused read would miss a toggled checkbox or a display's new text.
       const base = {
         tree_format: "elements",
         include_screenshot: false,
         max_elements: maxElements,
         ...(query === undefined ? {} : { query }),
       };
-      const cached = reads.get(key);
-      if (cached !== undefined) {
-        const polled = yield* windowState(window, { ...base, since: "latest" });
-        const snapshotId = stringField(polled.payload, "snapshot_id");
-        if (polled.payload["since_status"] === "no_change" && snapshotId !== undefined)
-          // The tokens rebind to the new snapshot with the same indices.
-          return remember(key, {
-            ...cached,
-            snapshotId,
-            revision: polled.payload["ui_tree_revision"] ?? cached.revision,
-            elements: cached.elements.map((row) =>
-              row.element_index === undefined || row.element_token === undefined
-                ? row
-                : { ...row, element_token: `${snapshotId}:${row.element_index}` },
-            ),
-          });
-      }
       let full = yield* windowState(window, base);
       let limit = maxElements;
       if (full.payload["truncated"] === true && limit < MAX_ELEMENTS_TRUNCATED) {
@@ -497,7 +479,7 @@ const make = Effect.gen(function* () {
         truncated: full.payload["truncated"] === true,
         ...(full.degraded === undefined ? {} : { degraded: full.degraded }),
       };
-      return remember(`${window.windowId}|${limit}|${query ?? ""}`, read);
+      return remember(read);
     });
 
     /** `undefined` when a scope window went away between the listing and its read. */
