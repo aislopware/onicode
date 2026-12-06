@@ -1354,6 +1354,121 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "memory-save": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Saved ${{ count }} memory note`,
+                other: part`Saved ${{ count }} memory notes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to save ${{ count }} memory note`,
+                other: part`Tried to save ${{ count }} memory notes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated ${{ count }} memory note`,
+                other: part`Updated ${{ count }} memory notes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update ${{ count }} memory note`,
+                other: part`Tried to update ${{ count }} memory notes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted ${{ count }} memory note`,
+                other: part`Deleted ${{ count }} memory notes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete ${{ count }} memory note`,
+                other: part`Tried to delete ${{ count }} memory notes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read memory ${{ count }} time`,
+                other: part`Read memory ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read memory ${{ count }} time`,
+                other: part`Tried to read memory ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched memory ${{ count }} time`,
+                other: part`Searched memory ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search memory ${{ count }} time`,
+                other: part`Tried to search memory ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "thread-transfers": {
       const count = selected.length;
       label = done

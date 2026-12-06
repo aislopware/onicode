@@ -797,6 +797,41 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
+    "Save\nSaving\nSaved\na memory note",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Saving a memory note", completed: "Saved a memory note", failed: "Failed to save a memory note", declined: "Declined to save a memory note", stopped: "Stopped saving a memory note", other: "Saving a memory note" })}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na memory note",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Updating a memory note", completed: "Updated a memory note", failed: "Failed to update a memory note", declined: "Declined to update a memory note", stopped: "Stopped updating a memory note", other: "Updating a memory note" })}`,
+    },
+  ],
+  [
+    "Delete\nDeleting\nDeleted\na memory note",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Deleting a memory note", completed: "Deleted a memory note", failed: "Failed to delete a memory note", declined: "Declined to delete a memory note", stopped: "Stopped deleting a memory note", other: "Deleting a memory note" })}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nmemory notes",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Reading memory notes", completed: "Read memory notes", failed: "Failed to read memory notes", declined: "Declined to read memory notes", stopped: "Stopped reading memory notes", other: "Reading memory notes" })}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nmemory",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Searching memory", completed: "Searched memory", failed: "Failed to search memory", declined: "Declined to search memory", stopped: "Stopped searching memory", other: "Searching memory" })}`,
+    },
+  ],
+  [
     "Read\nReading\nRead\nthemes",
     {
       detail: ({ status }: { status: string }) =>

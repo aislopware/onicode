@@ -29,6 +29,11 @@ export type OniMcpToolSummaryAction =
   | "thread-fork"
   | "thread-merge"
   | "thread-search"
+  | "memory-save"
+  | "memory-update"
+  | "memory-delete"
+  | "memory-read"
+  | "memory-search"
   | "thread-transfers"
   | "thread-organize"
   | "thread-update"
@@ -414,6 +419,11 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     "thread-merge",
   ),
   oni_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
+  oni_memory_save: tool(["Save", "Saving", "Saved", "a memory note"], "memory-save"),
+  oni_memory_update: tool(["Update", "Updating", "Updated", "a memory note"], "memory-update"),
+  oni_memory_delete: tool(["Delete", "Deleting", "Deleted", "a memory note"], "memory-delete"),
+  oni_memory_read: tool(["Read", "Reading", "Read", "memory notes"], "memory-read"),
+  oni_memory_search: tool(["Search", "Searching", "Searched", "memory"], "memory-search"),
   oni_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   oni_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   oni_thread_update: tool(
@@ -497,6 +507,8 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_project_list",
   "oni_project_read",
   "oni_thread_search",
+  "oni_memory_read",
+  "oni_memory_search",
   "oni_preview_list",
   "oni_environment_read",
   "oni_environment_links",
