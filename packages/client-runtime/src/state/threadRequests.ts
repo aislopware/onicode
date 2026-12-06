@@ -378,16 +378,17 @@ export function codeModeApprovalRows(
   card: CodeModeCard,
   resolve: M = mFallback,
 ): ReadonlyArray<CodeModeApprovalRow> {
-  const access = {
-    read: resolve(msg({ context: "what a script's call does" })`Reads`),
-    write: resolve(msg({ context: "what a script's call does" })`Changes`),
-    plan_safe: resolve(msg({ context: "what a script's call does" })`Plans`),
-  };
+  const access = new Map<string, string>([
+    ["read", resolve(msg({ context: "what a script's call does" })`Reads`)],
+    ["write", resolve(msg({ context: "what a script's call does" })`Changes`)],
+    ["plan_safe", resolve(msg({ context: "what a script's call does" })`Plans`)],
+  ]);
   return card.manifest.map((entry) => {
     const target = entry.cwd ?? entry.origin;
     return {
       op: entry.op,
-      access: access[entry.access],
+      // A kind from a newer server shows as it is named.
+      access: access.get(entry.access) ?? entry.access,
       ...(target === undefined ? {} : { target }),
       asks: entry.disposition === "ask",
     };

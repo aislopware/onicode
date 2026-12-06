@@ -224,6 +224,15 @@ describe("a push hooks approval", () => {
       { op: "oni.threads.read", access: "Reads", asks: false },
       { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
     ]);
+    const newer = {
+      op: "oni.net.scan",
+      tool: "oni_net_scan",
+      access: "network",
+      disposition: "review",
+    };
+    expect(codeModeApprovalRows({ ...codeMode, manifest: [newer] })).toEqual([
+      { op: "oni.net.scan", access: "network", asks: false },
+    ]);
   });
 
   it("notes a script's saved state, packages, untrusted reads and background run", () => {

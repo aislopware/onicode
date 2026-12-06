@@ -175,6 +175,17 @@ export const CodeModeManifestEntry = Schema.Struct({
 });
 export type CodeModeManifestEntry = typeof CodeModeManifestEntry.Type;
 
+/**
+ * An entry as a card carries it. `access` and `disposition` are plain strings on the wire, so a
+ * value a newer server adds never breaks an older client's decode of the whole item.
+ */
+export const CodeModeCardEntry = Schema.Struct({
+  ...CodeModeManifestEntry.fields,
+  access: Schema.String,
+  disposition: Schema.String,
+});
+export type CodeModeCardEntry = typeof CodeModeCardEntry.Type;
+
 export const CodeModeCardDeclaration = Schema.Struct({ name: Schema.String, execId: ExecId });
 export type CodeModeCardDeclaration = typeof CodeModeCardDeclaration.Type;
 
@@ -187,7 +198,7 @@ export type CodeModePackage = typeof CodeModePackage.Type;
 
 export const CodeModeCard = Schema.Struct({
   script: Schema.String,
-  manifest: Schema.Array(CodeModeManifestEntry),
+  manifest: Schema.Array(CodeModeCardEntry),
   manifestTruncated: Schema.optional(Schema.Boolean),
   /** Runs past this turn; the prompt says so for older clients. */
   background: Schema.optional(Schema.Literal(true)),

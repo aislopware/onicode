@@ -56,6 +56,11 @@ describe("code mode wire", () => {
     });
   });
 
+  it("a card whose call does or decides something this client doesn't know still decodes", () => {
+    const entry = { ...card.manifest[0]!, access: "network", disposition: "review" };
+    assert.deepEqual(decodeCard({ ...card, manifest: [entry] }).manifest, [entry]);
+  });
+
   it("an older client decodes a storage report that counts script state", () => {
     const report = {
       trigger: "automatic",
