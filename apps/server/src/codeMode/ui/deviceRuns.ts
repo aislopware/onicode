@@ -52,64 +52,100 @@ const notOpen = (on: On | undefined) =>
 const keysOf = <T extends Record<string, unknown>>(table: T) =>
   Object.keys(table) as unknown as ReadonlyArray<Extract<keyof T, string>>;
 
-/** The agent-device call each `device.command` row names (spec-ui §3.4). */
+type CommandArgs<K extends CommandName> = Input<(typeof DEVICE_COMMANDS)[K]["input"]>["args"];
+
+/** The given fields without the unset ones, so each SDK call names its fields one by one. */
+const defined = <T extends Record<string, unknown>>(fields: T) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
+
+const settleOf = (args: {
+  readonly settle?: boolean;
+  readonly settleQuietMs?: number;
+  readonly timeoutMs?: number;
+}) =>
+  defined({ settle: args.settle, settleQuietMs: args.settleQuietMs, timeoutMs: args.timeoutMs });
+
+/**
+ * The agent-device call each `device.command` row names (spec-ui §3.4). Each call names its own
+ * fields: the SDK merges call options over the client's binding, so nothing is spread.
+ */
 const COMMAND_CALLS: {
   readonly [K in CommandName]: (
     client: AgentDeviceClient,
-    args: Readonly<Record<string, unknown>>,
+    args: CommandArgs<K>,
     signal: AbortSignal,
   ) => Promise<unknown>;
 } = {
-  apps: (client, args, signal) => client.apps.list({ ...args, signal }),
+  apps: (client, [args], signal) =>
+    client.apps.list({ ...defined({ appsFilter: args?.appsFilter }), signal }),
   appState: (client, _args, signal) => client.command.appState({ signal }),
   clipboardRead: (client, _args, signal) => client.command.clipboard({ action: "read", signal }),
-  logs: (client, args, signal) =>
-    client.observability.logs({ action: args["action"] as "path" | "doctor", signal }),
-  clipboardWrite: (client, args, signal) =>
-    client.command.clipboard({ action: "write", text: String(args["text"]), signal }),
-  logsControl: (client, args, signal) =>
+  logs: (client, [args], signal) => client.observability.logs({ action: args.action, signal }),
+  clipboardWrite: (client, [args], signal) =>
+    client.command.clipboard({ action: "write", text: args.text, signal }),
+  logsControl: (client, [args], signal) =>
     client.observability.logs({
-      action: args["action"] as "start" | "stop" | "mark" | "clear",
-      ...(typeof args["message"] === "string" ? { message: args["message"] } : {}),
+      action: args.action,
+      ...defined({ message: args.message }),
       signal,
     }),
-  alert: (client, args, signal) => client.command.alert({ ...args, signal }),
+  alert: (client, [args], signal) =>
+    client.command.alert({
+      ...defined({ action: args.action, timeoutMs: args.timeoutMs }),
+      signal,
+    }),
   // The SDK sends positionals from `app` only, so a lone URL goes as the app (a deep link).
-  deepLink: (client, args, signal) =>
+  deepLink: (client, [args], signal) =>
     client.apps.open(
-      typeof args["app"] === "string"
-        ? { app: args["app"], url: String(args["url"]), signal }
-        : { app: String(args["url"]), signal },
+      args.app === undefined ? { app: args.url, signal } : { app: args.app, url: args.url, signal },
     ),
-  settings: (client, args, signal) =>
-    client.settings.update({ ...args, signal } as Parameters<
-      AgentDeviceClient["settings"]["update"]
-    >[0]),
-  permission: (client, args, signal) =>
-    client.settings.update({ ...args, setting: "permission", signal } as Parameters<
-      AgentDeviceClient["settings"]["update"]
-    >[0]),
-  swipe: (client, args, signal) =>
-    client.interactions.swipe({ ...args, signal } as Parameters<
-      AgentDeviceClient["interactions"]["swipe"]
-    >[0]),
-  pinch: (client, args, signal) =>
-    client.interactions.pinch({ ...args, signal } as Parameters<
-      AgentDeviceClient["interactions"]["pinch"]
-    >[0]),
-  longPress: (client, args, signal) =>
-    client.interactions.longPress({ ...args, signal } as Parameters<
-      AgentDeviceClient["interactions"]["longPress"]
-    >[0]),
+  settings: (client, [args], signal) =>
+    client.settings.update({
+      setting: args.setting,
+      ...defined({
+        state: args.state,
+        app: args.app,
+        latitude: args.latitude,
+        longitude: args.longitude,
+      }),
+      signal,
+    } as Parameters<AgentDeviceClient["settings"]["update"]>[0]),
+  permission: (client, [args], signal) =>
+    client.settings.update({
+      setting: "permission",
+      state: args.state,
+      permission: args.permission,
+      ...defined({ mode: args.mode, app: args.app }),
+      signal,
+    } as Parameters<AgentDeviceClient["settings"]["update"]>[0]),
+  swipe: (client, [args], signal) =>
+    client.interactions.swipe({
+      from: { x: args.from.x, y: args.from.y },
+      to: { x: args.to.x, y: args.to.y },
+      ...defined({ count: args.count, pauseMs: args.pauseMs, pattern: args.pattern }),
+      ...settleOf(args),
+      signal,
+    }),
+  pinch: (client, [args], signal) =>
+    client.interactions.pinch({
+      scale: args.scale,
+      ...defined({ x: args.x, y: args.y }),
+      ...settleOf(args),
+      signal,
+    }),
+  longPress: (client, [args], signal) =>
+    client.interactions.longPress({
+      ...("selector" in args ? { selector: args.selector } : { x: args.x, y: args.y }),
+      ...defined({ durationMs: args.durationMs }),
+      ...settleOf(args),
+      signal,
+    }),
   back: (client, _args, signal) => client.command.back({ signal }),
   home: (client, _args, signal) => client.command.home({ signal }),
-  rotate: (client, args, signal) =>
-    client.command.orientation({
-      orientation: args["orientation"] as Parameters<
-        AgentDeviceClient["command"]["orientation"]
-      >[0]["orientation"],
-      signal,
-    }),
+  rotate: (client, [args], signal) =>
+    client.command.orientation({ orientation: args.orientation, signal }),
 };
 
 /**
@@ -418,14 +454,18 @@ export const makeRuns = Effect.gen(function* () {
       `device.command.${name}`,
       (ctx: ExecContext, args: unknown) =>
         Effect.gen(function* () {
-          const list = (args as { readonly args: ReadonlyArray<unknown> }).args;
+          const list = (args as { readonly args: CommandArgs<typeof name> }).args;
           const takesArgs = DEVICE_COMMANDS[name].input.fields.args.elements.length > 1;
-          const callArgs = (takesArgs ? (list[0] ?? {}) : {}) as Readonly<Record<string, unknown>>;
           const on = (takesArgs ? list[1] : list[0]) as On | undefined;
           const session = yield* pick(ctx, on);
           const access = DEVICE_COMMANDS[name].access;
+          const call = COMMAND_CALLS[name] as (
+            client: AgentDeviceClient,
+            args: CommandArgs<typeof name>,
+            signal: AbortSignal,
+          ) => Promise<unknown>;
           const run = clientCall(ctx, session, access, (client, signal) =>
-            COMMAND_CALLS[name](client, callArgs, signal),
+            call(client, list, signal),
           );
           return yield* access === "write" ? onDevice(ctx, session, run) : run;
         }),

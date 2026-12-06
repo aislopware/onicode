@@ -159,9 +159,9 @@ const failure = <A>(exit: Exit.Exit<A, OniError>) => {
   return error.error;
 };
 
-/** Minimal valid arguments per command row; the run passes them through untouched. */
+/** Minimal valid arguments per command row. */
 const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArray<unknown> } = {
-  apps: [{}],
+  apps: [{ appsFilter: "all" }],
   appState: [],
   clipboardRead: [],
   logs: [{ action: "path" }],
@@ -170,8 +170,8 @@ const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArra
   alert: [{ action: "accept" }],
   deepLink: [{ url: "onicode-dev://settings" }],
   settings: [{ setting: "wifi", state: "off" }],
-  permission: [{ state: "grant", target: "location", mode: "always" }],
-  swipe: [{ direction: "up" }],
+  permission: [{ state: "grant", permission: "photos", mode: "limited" }],
+  swipe: [{ from: { x: 1, y: 2 }, to: { x: 1, y: 200 } }],
   pinch: [{ scale: 2 }],
   longPress: [{ x: 1, y: 2 }],
   back: [],
@@ -198,6 +198,10 @@ const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } 
   rotate: "command.orientation",
 };
 
+const COMMAND_DECODERS = DEVICE_SURFACE.ops
+  .filter((row) => row.op.startsWith("device.command."))
+  .map((row) => [row.op, Schema.decodeExit(row.inputSchema as Schema.Codec<unknown>)] as const);
+
 describe("deviceRuns", () => {
   it.effect("each device.command row calls the method its table names; writes hold the lane", () =>
     withRuns(({ runs, harness }) =>
@@ -216,6 +220,46 @@ describe("deviceRuns", () => {
   );
 
   it.effect(
+    "a script cannot rebind a command: binding keys fail decode and never reach the SDK",
+    () =>
+      withRuns(({ runs, harness }) =>
+        Effect.gen(function* () {
+          const binding = {
+            daemonBaseUrl: "http://127.0.0.1:9",
+            daemonAuthToken: "stolen",
+            session: "other-thread",
+            udid: "OTHER",
+            serial: "emulator-5556",
+            cwd: "/",
+            leaseId: "lease",
+            tenant: "t",
+          };
+          for (const [op, decode] of COMMAND_DECODERS) {
+            const name = op.slice("device.command.".length) as keyof typeof DEVICE_COMMANDS;
+            const [args, ...rest] = COMMAND_ARGS[name];
+            const takesArgs = DEVICE_COMMANDS[name].input.fields.args.elements.length > 1;
+            const injected = takesArgs ? [{ ...(args as object), ...binding }, ...rest] : [binding];
+            const decoded = decode({ args: injected }, { onExcessProperty: "error" });
+            expect(Exit.isFailure(decoded), op).toBe(true);
+            if (!takesArgs) continue;
+            harness.calls.length = 0;
+            harness.requests.length = 0;
+            yield* run(runs, op, injected).pipe(Effect.exit);
+            for (const [, options] of harness.calls)
+              for (const key of Object.keys(binding))
+                expect(options as Record<string, unknown>, `${op} ${key}`).not.toHaveProperty(key);
+            for (const request of harness.requests) {
+              expect(request.session, op).toBe("onicode-t1");
+              expect(request.flags?.daemonBaseUrl, op).toBe("http://127.0.0.1:4310");
+              expect(request.flags?.udid, op).toBeUndefined();
+              expect(request.meta?.cwd, op).not.toBe("/");
+            }
+          }
+        }),
+      ),
+  );
+
+  it.effect(
     "permission keeps a moded target's mode, and the clipboard rows pick their action",
     () =>
       withRuns(({ runs, harness }) =>
@@ -226,7 +270,7 @@ describe("deviceRuns", () => {
           expect(harness.calls).toEqual([
             [
               "settings.update",
-              { state: "grant", target: "location", mode: "always", setting: "permission" },
+              { setting: "permission", state: "grant", permission: "photos", mode: "limited" },
             ],
             ["command.clipboard", { action: "read" }],
             ["command.clipboard", { action: "write", text: "hi" }],
