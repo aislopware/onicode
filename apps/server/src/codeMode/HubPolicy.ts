@@ -49,8 +49,16 @@ const PROTECTED_CLAUDE_DIRS: ReadonlySet<string> = new Set([
 ]);
 const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set([".mcp.json", "onicode.json"]);
 
+/**
+ * A segment as APFS, NTFS or Win32 resolves it: case folded, an NTFS stream suffix and trailing
+ * dots and spaces dropped. Folded on every platform; on a case-sensitive volume it fails closed.
+ */
+const foldSegment = (segment: string) =>
+  (segment.split(":", 1)[0] ?? "").replace(/[. ]+$/, "").toLowerCase();
+
 /** Design §4's protected paths, by their segments under a workspace root; any git dir too. */
-const isProtectedRelative = (segments: ReadonlyArray<string>) => {
+const isProtectedRelative = (raw: ReadonlyArray<string>) => {
+  const segments = raw.map(foldSegment);
   const [first, second] = segments;
   if (segments.includes(".git")) return true;
   if (first === undefined) return false;
@@ -165,6 +173,13 @@ const make = Effect.gen(function* () {
         }
       }
     });
+
+  /** Every segment folded; a drive's colon stays. */
+  const foldPath = (value: string) =>
+    value
+      .split(path.sep)
+      .map((segment, index) => (index === 0 ? segment.toLowerCase() : foldSegment(segment)))
+      .join(path.sep);
 
   const refuse = (reason: string, message: string, data?: unknown) =>
     oniError("permission_denied", message, { reason, ...(data === undefined ? {} : { data }) });
@@ -309,7 +324,7 @@ const make = Effect.gen(function* () {
     const hooks = yield* hooksDirectoryOf(ctx, root);
     if (
       isProtectedRelative(path.relative(root, real).split(path.sep)) ||
-      (hooks !== null && within(hooks))
+      (hooks !== null && isWithinRoot(path, foldPath(real), foldPath(hooks)))
     ) {
       return yield* refuse("protected_path", `${raw} is a protected path.`);
     }
