@@ -74,7 +74,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 - [Project file (`onicode.json`)](./onicode-json.md): checked-in project actions and worktree defaults.
 - [Projects with several repositories](./multi-repo-projects.md): folders with several repositories, outside folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md): durable multi-stage workflows (Labs) with schedules, webhooks, and approvals.
-- [Code mode](./code-mode.md): Claude and Antigravity agents batch tool calls into scripts (Labs), with script approvals and saved script state.
+- [Code mode](./code-mode.md): agents of every provider batch tool calls into scripts (Labs), with script approvals and saved script state.
 - [Text generation models](./text-generation.md): fast, cheap models for titles, commit messages, and pull request descriptions.
 - [MCP servers and skills](./tools.md): adding MCP servers to agent sessions and hiding skills, in `settings.json`.
 - [Appearance and themes](./appearance.md): themes, custom CSS, math, and environment themes.

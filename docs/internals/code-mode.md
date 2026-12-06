@@ -1,6 +1,6 @@
 # Code mode
 
-Code mode gives Claude and Antigravity sessions one `run_code` tool whose scripts call Onicode's
+Code mode gives agent sessions one `run_code` tool whose scripts call Onicode's
 ops, the user's MCP servers, and the browser, device and computer drivers in a VM on the server.
 Each call keeps the disposition it would get as a direct call, so one card covers the script. The
 traps below cross the provider adapters, the MCP layer, the contracts, and packaging.
@@ -15,6 +15,20 @@ setting only decides the next credential
 Code that reads `settings.codeMode` to route a live session's call disagrees with what that
 session was told. Clients key on the environment's `codeMode` capability for the same reason:
 script state and server allows outlive the setting, so their surfaces stay while Labs is off.
+
+## An adapter that says nothing takes the generic path
+
+`ProviderSessionManager` issues `code-mode` unless the adapter's `supportsCodeMode` is `false`, and
+`CodeModeService` judges every driver but Claude and Antigravity by the generic rows of
+[`directCallDisposition`](../../apps/server/src/codeMode/directCallDisposition.ts): the runtime mode
+alone, with asks on a `hub-exec` script card (`HubApprovalRegistry.askScript`). An adapter with its
+own boundary must return an explicit boolean, or its sessions get `run_code` judged as generic. The
+generic path decides at entry, so adapters let the provider's own approval of Onicode's `run_code`
+through (ACP permission requests, OpenCode's `onicode_run_code` rule, Pi's `tool_call` hook);
+otherwise the person is asked twice.
+
+A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients
+drop a tool call at about 60 s, and a detached exec's result wakes the thread instead.
 
 ## `run_code` is outside Onicode's allow wildcard
 

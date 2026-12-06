@@ -638,8 +638,8 @@ const make = Effect.gen(function* () {
     if (Object.keys(hooks.success).length === 0) return decided;
     return {
       ...decided,
-      // agy shows hooks only on its own card, so they make it ask (canon 15).
-      _tag: input.provider === "antigravity" && decided._tag === "Allow" ? "Ask" : decided._tag,
+      // agy and tier 2 show hooks only on a card, so they make it ask (canon 15).
+      _tag: input.provider !== "claude" && decided._tag === "Allow" ? "Ask" : decided._tag,
       pushHooksByCwd: mapHooks(hooks.success, (cwdHooks) => cwdHooks.named),
       pushDigests: mapHooks(hooks.success, (cwdHooks) => cwdHooks.digest),
     } satisfies BoundaryDecision;

@@ -5479,6 +5479,8 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(approvalRequired, "doom_loop"), "ask");
     assert.equal(permissionAction(approvalRequired, "unknown_plugin_tool"), "ask");
     assert.equal(permissionAction(approvalRequired, "question"), "allow");
+    // Onicode judges a script at run_code entry and asks on its own card.
+    assert.equal(permissionAction(approvalRequired, "onicode_run_code"), "allow");
 
     const autoAcceptEdits = openCodePermissionRules(runtimePolicy("auto-accept-edits"));
     assert.equal(permissionAction(autoAcceptEdits, "edit"), "allow");
@@ -5557,6 +5559,7 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(readOnly, "webfetch"), "deny");
     assert.equal(permissionAction(readOnly, "doom_loop"), "deny");
     assert.equal(permissionAction(readOnly, "unknown_plugin_tool"), "deny");
+    assert.equal(permissionAction(readOnly, "onicode_run_code"), "allow");
     assert.equal(permissionAction(readOnly, "external_directory"), "allow");
 
     const workspaceWrite = openCodePermissionRules(

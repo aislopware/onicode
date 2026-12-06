@@ -8,6 +8,7 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  isOnicodeRunCodeRequest,
   makeAcpUnreadToolCalls,
   MAX_UNREAD_TOOL_CALLS,
   mergeToolCallState,
@@ -1798,6 +1799,30 @@ describe("AcpRuntimeModel", () => {
         },
       },
     });
+  });
+});
+
+describe("isOnicodeRunCodeRequest", () => {
+  const request = (rawInput: Record<string, unknown>) => ({
+    sessionId: "session-1",
+    toolCall: {
+      toolCallId: "call-1",
+      kind: "execute" as const,
+      title: `mcp.${String(rawInput.server)}.${String(rawInput.tool)}`,
+      rawInput,
+      _meta: { is_mcp_tool_call: true },
+    },
+    options: [],
+  });
+
+  it.each([
+    { server: "onicode", tool: "run_code", expected: true },
+    { server: "other", tool: "run_code", expected: false },
+    { server: "onicode", tool: "oni_thread_send", expected: false },
+  ])("is $expected for $server/$tool", ({ server, tool, expected }) => {
+    expect(isOnicodeRunCodeRequest(request({ server, tool, arguments: {} }), undefined)).toBe(
+      expected,
+    );
   });
 });
 

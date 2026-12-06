@@ -64,7 +64,10 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { oniOrchestrationPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDirectDeviceTools,
+  oniOrchestrationPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
@@ -226,7 +229,9 @@ export function cursorMcpServers(
   if (session === undefined) {
     return undefined;
   }
-  const servers = session.tools?.servers ?? [];
+  // Onicode's own names win: a user server named like one that code mode replaced stays masked.
+  const owned = new Set([ONICODE_MCP_SERVER, ...McpProviderSession.ownedStdioServerNames(session)]);
+  const servers = (session.tools?.servers ?? []).filter((server) => !owned.has(server.name));
   return {
     ...Object.fromEntries(
       servers.map((server): [string, McpServerConfig] => [
@@ -2988,6 +2993,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
+          codeMode: boolean,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
@@ -3012,6 +3018,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             }),
             hasOniMcp: mcpServers !== undefined,
             hasDeviceTools,
+            codeMode,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
@@ -3060,6 +3067,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             harness: "Cursor",
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
+            codeMode,
           });
           // Resend only on a new/compacted/rewound conversation or when the model changes.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
@@ -3142,7 +3150,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ? undefined
                 : cursorMcpServers(mcpSession);
               const hasDeviceTools =
-                mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
+                mcpServers !== undefined && hasDirectDeviceTools(mcpSession?.capabilities);
+              const codeMode =
+                mcpServers !== undefined && mcpSession?.capabilities?.has("code-mode") === true;
               // A replay resends the stopped request as written, Onicode instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3164,6 +3174,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         turnInput,
                         mcpServers,
                         hasDeviceTools,
+                        codeMode,
                         delivered,
                         dropped?.text,
                       );

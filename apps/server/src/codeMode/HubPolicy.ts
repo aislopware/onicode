@@ -438,9 +438,11 @@ const make = Effect.gen(function* () {
     const liveMode =
       ctx.provider === "claude"
         ? permissionModeForClaudeRuntimePolicy(policy)
-        : Option.isSome(sessions)
-          ? ((yield* sessions.value.liveSessionMode(ctx.threadId)) ?? "default")
-          : "default";
+        : ctx.provider === "generic"
+          ? policy.runtimeMode
+          : Option.isSome(sessions)
+            ? ((yield* sessions.value.liveSessionMode(ctx.threadId)) ?? "default")
+            : "default";
     const origin = fetchOrigin(op, args);
     // A revoked server allow fails the next call of a script launched under it (canon 45).
     const allowed =

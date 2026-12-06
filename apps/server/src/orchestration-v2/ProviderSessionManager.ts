@@ -974,9 +974,11 @@ export const layerWithOptions = (
                   capabilities.add("background-wait");
                 }
                 const codeModeSetting = yield* codeModeEnabled;
+                // Every provider runs code mode unless its adapter says it cannot right now (an
+                // old Claude CLI, a withdrawn agy version); tier 2 takes the generic path.
                 const codeMode = Option.map(
                   toolCapabilities,
-                  (tools) => codeModeSetting && tools.supportsCodeMode === true,
+                  (tools) => codeModeSetting && tools.supportsCodeMode !== false,
                 );
                 // A failed read takes code-mode from the credential it replaces (below), so a flaky
                 // read never drops it from a thread that had it.

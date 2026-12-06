@@ -182,10 +182,13 @@ export function oniAcpPromptWithInstructions(input: {
   return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean) =>
-  hasDeviceTools
-    ? `${ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS}\n${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
-    : ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS;
+/** Code mode drives the browser and devices through `run_code`, whose description is the index. */
+const orchestrationInstructions = (hasDeviceTools: boolean, codeMode: boolean) =>
+  codeMode
+    ? ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS
+    : hasDeviceTools
+      ? `${ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS}\n${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
+      : ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS;
 
 function prependOniOrchestrationInstructions(prompt: string, instructions: string): string {
   return `<oni_code_orchestration_instructions>${instructions.trim()}</oni_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -196,6 +199,8 @@ export function oniOrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasOniMcp: boolean;
   readonly hasDeviceTools: boolean;
+  /** The session's credential carries `code-mode`. */
+  readonly codeMode?: boolean | undefined;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
@@ -203,10 +208,11 @@ export function oniOrchestrationPrompt(input: {
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasOniMcp) return input.prompt;
+  const codeMode = input.codeMode === true;
   const instructions = [
     !input.orchestrationDelivered
-      ? orchestrationInstructions(input.hasDeviceTools)
-      : input.hasDeviceTools && !input.deviceInstructionsDelivered
+      ? orchestrationInstructions(input.hasDeviceTools, codeMode)
+      : !codeMode && input.hasDeviceTools && !input.deviceInstructionsDelivered
         ? ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS
         : undefined,
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
@@ -219,6 +225,7 @@ export function oniOrchestrationPrompt(input: {
 export function oniOrchestrationSystemPrompt(
   hasOniMcp: boolean,
   hasDeviceTools: boolean,
+  codeMode = false,
 ): string | undefined {
-  return hasOniMcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+  return hasOniMcp ? orchestrationInstructions(hasDeviceTools, codeMode) : undefined;
 }

@@ -7114,12 +7114,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     driver: CLAUDE_PROVIDER,
     getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function* () {
       const codeMode = adapterOptions.codeMode;
-      if (codeMode === undefined || !(yield* codeMode.supported)) {
-        return ClaudeProviderCapabilitiesV2;
-      }
       return {
         ...ClaudeProviderCapabilitiesV2,
-        tools: { ...ClaudeProviderCapabilitiesV2.tools, supportsCodeMode: true },
+        tools: {
+          ...ClaudeProviderCapabilitiesV2.tools,
+          supportsCodeMode: codeMode !== undefined && (yield* codeMode.supported),
+        },
       };
     }),
     planSelectionTransition: Effect.fn("ClaudeAdapterV2.planSelectionTransition")(function () {

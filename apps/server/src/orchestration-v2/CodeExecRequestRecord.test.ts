@@ -158,6 +158,8 @@ it.effect("opens, answers and closes an upstream input card for a background scr
         appName: "linear",
         prompt: "Which team should the issue go to?",
         options,
+        // A tier-2 script card carries the script for the client's code-mode card.
+        codeMode: { script: "await oni.threads.list()", manifest: [] },
         ...(decision === undefined ? {} : { decision }),
       });
     const read = Effect.gen(function* () {
@@ -199,6 +201,7 @@ it.effect("opens, answers and closes an upstream input card for a background scr
       requestKind: "mcp-elicitation",
       appName: "linear",
       prompt: "Which team should the issue go to?",
+      codeMode: { script: "await oni.threads.list()", manifest: [] },
     });
 
     // No provider session is attached; the answer still reaches the script's registry.

@@ -72,7 +72,10 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
-import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDirectDeviceTools,
+  oniOrchestrationSystemPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
@@ -4901,15 +4904,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
       yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
+      const codeMode = mcpAvailable && mcpSession?.capabilities?.has("code-mode") === true;
       const instructions = [
         buildRuntimeInstructions({
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
+          codeMode,
         }),
         oniOrchestrationSystemPrompt(
           mcpAvailable,
-          mcpSession?.capabilities?.has("device") === true,
+          hasDirectDeviceTools(mcpSession?.capabilities),
+          codeMode,
         ),
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `oni_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.'

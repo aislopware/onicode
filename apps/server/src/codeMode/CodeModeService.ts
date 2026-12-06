@@ -68,10 +68,17 @@ import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
+import { HubApprovalRegistry } from "./HubApprovalRegistry.ts";
 import { threadClosedFrom } from "./HubExecControl.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
+/**
+ * Tier 2: MCP clients Onicode does not configure time a call out at about 60 s (the TS MCP SDK's
+ * default), so a script still running here, card wait included, moves to the background and wakes
+ * the thread with its result.
+ */
+const GENERIC_FOREGROUND_MS = 45 * 1000;
 
 export interface CallMeta {
   /** Claude's `_meta["claudecode/toolUseId"]` from the `tools/call` request itself. */
@@ -127,12 +134,12 @@ const envelopeState = (
   };
 };
 
-const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
+const codeModeProviderOf = (driverKind: string): CodeModeProvider =>
   driverKind === "claudeAgent"
     ? "claude"
     : driverKind === "antigravity"
       ? "antigravity"
-      : undefined;
+      : "generic";
 
 export class CodeModeService extends Context.Service<
   CodeModeService,
@@ -187,6 +194,7 @@ const make = Effect.gen(function* () {
   const store = yield* CodeModeStateStore;
   const npm = yield* NpmModuleResolver;
   const upstreamTypings = yield* Effect.serviceOption(UpstreamMcpTypings);
+  const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
@@ -219,10 +227,8 @@ const make = Effect.gen(function* () {
       return yield* off("Code mode is off for this session. Turn it on in Labs.");
     }
     const instance = yield* registry.getInstance(thread.providerInstanceId);
-    const provider = instance === undefined ? undefined : codeModeProviderOf(instance.driverKind);
-    if (instance === undefined || provider === undefined) {
-      return yield* off("This provider does not run code mode.");
-    }
+    if (instance === undefined) return yield* off("This thread's provider is not available.");
+    const provider = codeModeProviderOf(instance.driverKind);
     const stopped = oniError("unavailable", "The thread has no running turn.", {
       reason: "stopped",
       tool: "run_code",
@@ -337,6 +343,79 @@ const make = Effect.gen(function* () {
         );
       }
     }
+  });
+
+  /**
+   * Tier 2 has no boundary of its own: the runtime mode decides at entry, and a script that asks
+   * waits here on Onicode's own card. The grant context it returns is what the card approved.
+   */
+  const decideGeneric = Effect.fnUntraced(function* (
+    entry: Entry,
+    input: RunCodeInput,
+    prepared: PreparedRun,
+  ) {
+    const threadId = entry.ctx.threadId;
+    const decision = yield* boundary.decide({
+      threadId,
+      prepared,
+      provider: "generic",
+      input,
+      policy: entry.policy,
+      liveMode: entry.policy.runtimeMode,
+      rules: "none",
+      writesEnabled: CODE_MODE_WRITES_ENABLED,
+    });
+    if (decision._tag === "Reject") {
+      return yield* decision.error ?? oniError("invalid_arguments", "The script was rejected.");
+    }
+    if (decision._tag === "Deny") {
+      const denied = decision.entries.find((row) => row.disposition === "deny");
+      return yield* oniError("permission_denied", "A call in the script is not allowed here.", {
+        tool: denied?.op ?? "run_code",
+      });
+    }
+    if (decision.manifest === undefined) {
+      return yield* oniError("internal", "The script has no manifest.", { tool: "run_code" });
+    }
+    const dispositions = decision.entries.flatMap(({ op, origin, disposition }) =>
+      disposition === "deny"
+        ? []
+        : [{ op, ...(origin === undefined ? {} : { origin }), disposition }],
+    );
+    const expanded = { manifest: decision.manifest, ops: decision.ops ?? [] };
+    if (decision._tag === "Allow") {
+      return {
+        ...expanded,
+        grant: { source: "parity" as const, approvedPushDigests: {}, dispositions },
+      };
+    }
+    if (Option.isNone(approvals)) {
+      return yield* oniError("permission_denied", "The script needs approval before it runs.", {
+        reason: "approval_required",
+        tool: "run_code",
+      });
+    }
+    const answer = yield* approvals.value.askScript({
+      execId: entry.ctx.execId,
+      threadId,
+      runId: entry.ctx.runId,
+      card: boundary.card(decision),
+    });
+    if (answer !== "accept" && answer !== "acceptForSession") {
+      return yield* oniError("permission_denied", "The person declined the script. Nothing ran.", {
+        reason: "declined",
+        tool: "run_code",
+      });
+    }
+    if (answer === "acceptForSession") yield* boundary.allowServers(threadId, decision);
+    return {
+      ...expanded,
+      grant: {
+        source: "user_card" as const,
+        approvedPushDigests: { ...decision.pushDigests },
+        dispositions,
+      },
+    };
   });
 
   /**
@@ -481,29 +560,40 @@ const make = Effect.gen(function* () {
       inputDigest: prepared.inputDigest,
     };
     // A Claude grant binds to its call id; without one, only agy's code-keyed lookup would match.
+    // Tier 2 has no boundary that writes grants.
     const grant =
-      entry.provider === "claude" && meta.toolUseId === undefined
+      entry.provider === "generic" || (entry.provider === "claude" && meta.toolUseId === undefined)
         ? undefined
         : yield* grants.peek(key);
+    const generic =
+      entry.provider === "generic" ? yield* decideGeneric(entry, input, prepared) : undefined;
     const expanded =
-      grant === undefined
-        ? yield* decideWithoutGrant(entry, input, prepared).pipe(
-            Effect.flatMap((decision) =>
-              decision.manifest === undefined
-                ? Effect.fail(
-                    oniError("internal", "The script has no manifest.", { tool: "run_code" }),
-                  )
-                : Effect.succeed({
-                    manifest: decision.manifest,
-                    ops: decision.ops ?? [],
-                  }),
-            ),
-          )
-        : yield* expandGranted(entry, input, grant, prepared);
+      generic !== undefined
+        ? generic
+        : grant === undefined
+          ? yield* decideWithoutGrant(entry, input, prepared).pipe(
+              Effect.flatMap((decision) =>
+                decision.manifest === undefined
+                  ? Effect.fail(
+                      oniError("internal", "The script has no manifest.", { tool: "run_code" }),
+                    )
+                  : Effect.succeed({
+                      manifest: decision.manifest,
+                      ops: decision.ops ?? [],
+                    }),
+              ),
+            )
+          : yield* expandGranted(entry, input, grant, prepared);
     const approvedPushDigests =
       grant === undefined
         ? undefined
         : yield* approvePushHooks(entry, grant, expanded.manifest, hardEndAt);
+    const grantContext: ExecContext["grant"] =
+      generic !== undefined
+        ? generic.grant
+        : grant === undefined || approvedPushDigests === undefined
+          ? undefined
+          : { source: grant.source, approvedPushDigests, dispositions: grant.dispositions };
     const loaded =
       prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
     const { hydration, built } = prepared;
@@ -543,15 +633,7 @@ const make = Effect.gen(function* () {
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
       ...scriptTaint(expanded.manifest, expanded.ops),
-      ...(grant === undefined || approvedPushDigests === undefined
-        ? {}
-        : {
-            grant: {
-              source: grant.source,
-              approvedPushDigests,
-              dispositions: grant.dispositions,
-            },
-          }),
+      ...(grantContext === undefined ? {} : { grant: grantContext }),
     };
     let committed: CommitResult | undefined;
     // Canon 49: nothing about taint is committed; the store reads values, declarations and calls.
@@ -585,7 +667,10 @@ const make = Effect.gen(function* () {
       code: input.code,
       arrivedAt,
       // The VM's own wall deadline is at least this, so the detach comes first.
-      foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
+      foregroundDeadline: Math.min(
+        arrivedAt + (entry.provider === "generic" ? GENERIC_FOREGROUND_MS : VM_WALL_MS),
+        hardEndAt,
+      ),
       scheduledTaskId: entry.scheduledTaskId,
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
       exec: workers.exec({
@@ -624,7 +709,9 @@ const make = Effect.gen(function* () {
     const provider =
       executed._tag === "Success"
         ? executed.success.entry.provider
-        : (codeModeProviderOf(instance?.driverKind ?? "") ?? "claude");
+        : instance === undefined
+          ? "generic"
+          : codeModeProviderOf(instance.driverKind);
 
     let built: BuiltResult;
     if (executed._tag === "Failure") {

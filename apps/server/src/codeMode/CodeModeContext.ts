@@ -6,8 +6,11 @@ import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcp
 import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import type { Manifest } from "./CodeModeManifestAnalyser.ts";
 
-/** Mapped from `ProviderInstance.driverKind` at the `run_code` entry. */
-export type CodeModeProvider = "claude" | "antigravity";
+/**
+ * Mapped from `ProviderInstance.driverKind` at the `run_code` entry. Every provider without its own
+ * boundary (tier 2) is `generic`: Onicode's runtime mode decides and Onicode's own card asks.
+ */
+export type CodeModeProvider = "claude" | "antigravity" | "generic";
 
 /**
  * Synchronous per-exec cells, read live by every call. `HubExecControl` is the only writer of

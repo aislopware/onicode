@@ -796,9 +796,8 @@ export function makeAntigravityAcpAdapterFlavor(
                 ? Effect.undefined
                 : pushHooksPermission(input, pushHookServices),
         }),
-    ...(options.supportsCodeMode === undefined
-      ? {}
-      : { supportsCodeMode: options.supportsCodeMode }),
+    // Absent would read as the generic path, which agy never takes: its boundary is its own.
+    supportsCodeMode: options.supportsCodeMode ?? Effect.succeed(false),
     ...(hubExecControl === undefined
       ? {}
       : {

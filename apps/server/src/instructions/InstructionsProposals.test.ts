@@ -32,6 +32,7 @@ const withAnswers = <A, E, R>(
       Effect.map(InstructionsService.InstructionsService, (instructions) =>
         HubApprovalRegistry.of({
           ask: () => Effect.die("unused"),
+          askScript: () => Effect.die("unused"),
           respond: () => Effect.succeed(false),
           cancelExec: () => Effect.void,
           confirm: (input) =>

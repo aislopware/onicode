@@ -110,6 +110,7 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  isOnicodeRunCodeRequest,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
@@ -10041,10 +10042,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
               const claimed = flavor.claimsPermission?.(params) === true;
+              // The provider's own ask would come before Onicode's card for the same script.
+              const onicodeRunCode = !claimed && isOnicodeRunCodeRequest(params, arrivalTool);
               if (
                 (followsAgentWorkState &&
                   (claimed ||
-                    dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask")) ||
+                    (!onicodeRunCode &&
+                      dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) ===
+                        "ask"))) ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
@@ -10065,8 +10070,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           request: params,
                         })
                       : undefined;
-                  const disposition =
-                    onicode === undefined
+                  const disposition = onicodeRunCode
+                    ? "allow"
+                    : onicode === undefined
                       ? dispositionFor(
                           policy,
                           policyRequest(

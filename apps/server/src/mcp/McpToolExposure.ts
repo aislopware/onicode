@@ -1,3 +1,4 @@
+import { RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import type { McpToolExposureMode } from "@onicode/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,11 +8,15 @@ import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/cod
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
-/** What a deferring client lists before it searches. Pi's extension declares the same three. */
+/**
+ * What a deferring client lists before it searches. Pi's extension declares the same set. A
+ * code-mode session lists `run_code` instead of the three ops it covers; others never see it.
+ */
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
+  RUN_CODE_TOOL_NAME,
   TOOL_SEARCH,
 ]);
 
