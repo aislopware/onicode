@@ -17,7 +17,9 @@ import * as BrowserUseService from "../../browserUse/BrowserUseService.ts";
 import * as ServerConfig from "../../config.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
-import { permissiveHubPolicyLayer, testExecContext } from "../codeModeTestkit.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import { permissiveHubPolicyLayer, testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as HubExecControl from "../HubExecControl.ts";
 import * as BrowserRuns from "./browserRuns.ts";
 import { BROWSER_OPS } from "./browserSurface.ts";
@@ -90,25 +92,42 @@ const withRuns = <A, E>(
   options: {
     readonly browserUse?: { readonly target: AgentBrowserUseTarget; readonly port: number | null };
     readonly perform?: Record<string, unknown>;
+    /** The thread's live provider session over `browserUse`'s default; null when it ended. */
+    readonly live?: Partial<McpProviderSessionConfig> | null;
+    /** What each bearer token resolves to. */
+    readonly credentials?: Readonly<Record<string, McpThreadInvocationScope>>;
   },
   body: (input: {
     readonly runs: Effect.Success<typeof BrowserRuns.makeRuns>;
     readonly obu: ReturnType<typeof fakeObu>;
+    readonly opened: ReadonlyArray<McpThreadInvocationScope>;
   }) => Effect.Effect<A, E>,
 ) => {
   const obu = fakeObu(options.perform);
+  const opened: Array<McpThreadInvocationScope> = [];
   const hub = Layer.mock(HubExecControl.HubExecControl)({ events: Stream.never });
   const sessions = Layer.mock(McpProviderSessions.McpProviderSessions)({
     read: () =>
       Effect.succeed(
-        options.browserUse === undefined
+        options.live === null || (options.browserUse === undefined && options.live === undefined)
           ? undefined
-          : ({ browserUse: options.browserUse } as unknown as McpProviderSessionConfig),
+          : ({
+              providerSessionId: testScope.thread.providerSessionId,
+              browserUse: options.browserUse,
+              ...options.live,
+            } as McpProviderSessionConfig),
       ),
+  });
+  const registry = Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+    resolve: (token) => Effect.succeed(options.credentials?.[token]),
   });
   const browserUse = Layer.mock(BrowserUseService.BrowserUseService)({
     dataMode: true,
-    dataSession: () => Effect.succeed(obu.client),
+    dataSession: ({ scope }) =>
+      Effect.sync(() => {
+        opened.push(scope);
+        return obu.client;
+      }),
   });
   const layer = Layer.mergeAll(
     LocatorEngine.layer,
@@ -117,6 +136,7 @@ const withRuns = <A, E>(
     CodeModeMedia.layer,
     permissiveHubPolicyLayer,
     sessions,
+    registry,
     browserUse,
   ).pipe(
     Layer.provideMerge(
@@ -127,7 +147,7 @@ const withRuns = <A, E>(
   );
   return Effect.gen(function* () {
     const runs = yield* BrowserRuns.makeRuns;
-    return yield* body({ runs, obu });
+    return yield* body({ runs, obu, opened });
   }).pipe(
     Effect.provide(layer),
     Effect.provideService(HostProcess.Platform, "darwin"),
@@ -290,6 +310,36 @@ describe("browserRuns", () => {
       );
     }),
   );
+
+  it.effect("a background exec keeps its launch browser after its provider session ends", () =>
+    withRuns({ live: null }, ({ runs, opened }) =>
+      Effect.gen(function* () {
+        const ctx = testExecContext("return 1;", {
+          browserUse: { target: "isolated", port: null },
+        });
+        const info = yield* run(runs, "browser.info", ctx, { args: [] });
+        assert.deepStrictEqual(info, { target: "isolated", note: BrowserUseService.ISOLATED_NOTE });
+        yield* run(runs, "browser.tabs", ctx, { args: [] });
+        assert.deepStrictEqual(opened, [testScope]);
+      }),
+    ),
+  );
+
+  it.effect("an exec launched under an older credential drives the panel as the live one", () => {
+    const current = { ...testScope, thread: { ...testScope.thread, providerSessionId: "next" } };
+    return withRuns(
+      {
+        browserUse: panel,
+        live: { providerSessionId: "next", authorizationHeader: "Bearer next-token" },
+        credentials: { "next-token": current },
+      },
+      ({ runs, opened }) =>
+        Effect.gen(function* () {
+          yield* run(runs, "browser.tabs", testExecContext("return 1;"), { args: [] });
+          assert.deepStrictEqual(opened, [current]);
+        }),
+    );
+  });
 
   it.effect("obu's tools run on their page's tab, not on obu's working tab", () =>
     withRuns({ browserUse: panel }, ({ runs, obu }) =>
