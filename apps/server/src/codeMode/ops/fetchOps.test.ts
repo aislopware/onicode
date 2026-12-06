@@ -120,7 +120,7 @@ describe("oni.fetch", () => {
     const net = network(() => Effect.succeed(""));
     return Effect.gen(function* () {
       const { exit, manifest } = yield* runScript(
-        "await oni.fetch('http://localhost:3000/a', { method: 'post', body: 'x=1', headers: { 'x-a': '1' } });\nawait oni.fetch('http://localhost:3000/b', { method: 'PUT', body: new Uint8Array([0, 255, 7]) });\nreturn 1;",
+        "await oni.fetch('http://localhost:3000/a', { method: 'post', body: 'x=1', headers: { 'x-a': '1' } });\nawait oni.fetch('http://localhost:3000/b', { method: 'PUT', body: new Uint8Array([0, 255, 7]) });\nawait oni.fetch('http://localhost:3000/c', { __proto__: { method: 'DELETE' } });\nreturn 1;",
       );
       assert.isTrue(Exit.isSuccess(exit));
       assert.deepEqual(
@@ -132,6 +132,7 @@ describe("oni.fetch", () => {
         [
           ["POST", [["x-a", "1"]], [...encoder.encode("x=1")]],
           ["PUT", [], [0, 255, 7]],
+          ["DELETE", [], []],
         ],
       );
     }).pipe(Effect.provide(layerWith(net)));

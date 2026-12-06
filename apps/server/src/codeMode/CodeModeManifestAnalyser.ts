@@ -1247,14 +1247,17 @@ const analyseProgram = (
     if (!fetches.has(key)) fetches.set(key, origin === undefined ? { op } : { op, origin });
   };
   // A read only when `init` is absent, or a literal object whose `method` is absent or folds to
-  // GET/HEAD; a spread, a computed key that does not fold or any other `init` may write.
+  // GET/HEAD; a spread, an accessor, a computed key that does not fold, a `__proto__` (a
+  // prototype `method`) or any other `init` may write.
   const readsOnly = (init: AstNode | null | undefined) => {
     if (init === undefined || init === null) return true;
     const node = unwrap(init);
     if (node.type !== "ObjectExpression") return false;
     let method: AstNode | undefined;
     for (const property of children(node, "properties")) {
-      if (property === null || property.type !== "Property") return false;
+      if (property === null || property.type !== "Property" || property.kind !== "init") {
+        return false;
+      }
       const keyNode = child(property, "key");
       const key =
         property.computed === true
@@ -1263,7 +1266,7 @@ const analyseProgram = (
             ? undefined
             : (text(keyNode, "name") ??
               (typeof keyNode.value === "string" ? keyNode.value : undefined));
-      if (key === undefined) return false;
+      if (key === undefined || (key === "__proto__" && property.computed !== true)) return false;
       if (key === "method") method = child(property, "value");
     }
     if (method === undefined) return true;
