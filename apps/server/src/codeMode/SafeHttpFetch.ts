@@ -580,12 +580,13 @@ export const make = (options: {
         (method === "GET" || method === "HEAD" || (profile === "npm" && method === "GET"));
       if (!follows) return { response, url: hop.url, redirected };
       const next = URL.canParse(location, hop.url) ? new URL(location, hop.url) : undefined;
-      // A loopback-literal request never leaves loopback through a redirect (canon 50 R4), and no
-      // hop reaches an origin the caller did not admit: either would be a destination nobody
-      // approved, so the 3xx is returned.
+      // A loopback-literal request never leaves loopback through a redirect (canon 50 R4), a
+      // remote one never enters it, and no hop reaches an origin the caller did not admit: each
+      // would be a destination nobody approved, so the 3xx is returned.
       if (
         next === undefined ||
         (hop.policy === "loopback" && !isLoopbackLiteralHost(next.hostname)) ||
+        (profile === "code" && hop.policy !== "loopback" && isLoopbackLiteralHost(next.hostname)) ||
         (input.admits !== undefined && !input.admits(next))
       ) {
         return { response, url: hop.url, redirected };

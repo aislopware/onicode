@@ -355,6 +355,18 @@ describe("SafeHttpFetch redirects", () => {
     }),
   );
 
+  it.effect("returns a remote 302 into loopback unfollowed, whatever the caller admits", () =>
+    Effect.gen(function* () {
+      const net = fakeNet({ "a.test": ["93.184.216.34"] }, () => ({
+        status: 302,
+        headers: [["location", "http://127.0.0.1:9222/json/new"]],
+      }));
+      const response = yield* fetchWith(net).fetch(get("https://a.test/"));
+      expect(response.status).toBe(302);
+      expect(net.connections.map((connection) => connection.url)).toEqual(["https://a.test/"]);
+    }),
+  );
+
   it.effect("follows loopback hops but stops where a chain leaves loopback at hop 3", () =>
     Effect.gen(function* () {
       const chain: Record<string, string> = {
