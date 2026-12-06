@@ -123,7 +123,9 @@ const REFUSAL_WHY: Record<RefusalCode, string> = {
   OUTSIDE_VIEWPORT: "outside_viewport",
 };
 
-const isEnterKey = (args: unknown) => {
+/** `press` args: the key, `{ key }`, or a script's `[key, options?]`. */
+const isEnterKey = (args: unknown): boolean => {
+  if (Array.isArray(args)) return isEnterKey(args[0]);
   const key =
     typeof args === "string"
       ? args

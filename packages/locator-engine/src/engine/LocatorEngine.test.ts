@@ -309,13 +309,18 @@ describe("LocatorEngine.act", () => {
       }),
   );
 
-  it.effect("never dispatches device press Enter on a node that is not editable", () =>
-    Effect.gen(function* () {
-      const { driver, state } = fakeDriver({ observations: [seen([node({ editable: false })])] });
-      const error = yield* errorOf(engine.act(driver, exprOn("device"), "press", "Enter"));
-      expect(error.data).toMatchObject({ why: "not_editable" });
-      expect(state.performCalls).toHaveLength(0);
-    }),
+  it.effect.each([
+    ["the key", "Enter"],
+    ["a script's arguments", ["Return", { timeout: 1000 }]],
+  ] as const)(
+    "never dispatches device press Enter on a node that is not editable, given %s",
+    ([, args]) =>
+      Effect.gen(function* () {
+        const { driver, state } = fakeDriver({ observations: [seen([node({ editable: false })])] });
+        const error = yield* errorOf(engine.act(driver, exprOn("device"), "press", args));
+        expect(error.data).toMatchObject({ why: "not_editable" });
+        expect(state.performCalls).toHaveLength(0);
+      }),
   );
 
   it.effect("refuses a device action outside the viewport before dispatch", () =>
