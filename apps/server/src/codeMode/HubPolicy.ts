@@ -368,7 +368,11 @@ const make = Effect.gen(function* () {
       disposition: direct,
       call: { op, origin },
       readsUntrusted: ctx.readsUntrusted,
-      unrestricted: taintUnrestricted({ runtimeMode: policy.runtimeMode, liveMode }),
+      unrestricted: taintUnrestricted({
+        provider: ctx.provider,
+        runtimeMode: policy.runtimeMode,
+        liveMode,
+      }),
       approvalNever: policy.approvalPolicy === "never",
     });
     const covered = liveCallCovered({

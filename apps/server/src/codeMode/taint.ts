@@ -1,6 +1,8 @@
 import type { CodeModeDisposition, OpAccess } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 
+import type { CodeModeProvider } from "./CodeModeContext.ts";
+
 export const FETCH_READ_OP = "oni.fetch.read";
 export const FETCH_WRITE_OP = "oni.fetch.write";
 
@@ -34,8 +36,10 @@ const offLoopback = (entry: Pick<TaintEntry, "origin">) =>
 
 type TaintCall = Pick<TaintEntry, "op" | "origin">;
 
+/** A remote fetch of either method answers with someone else's text, as the runtime latch says. */
 export const isTaintSource = (entry: TaintCall) =>
-  entry.op.taintSource === true || (entry.op.op === FETCH_READ_OP && offLoopback(entry));
+  entry.op.taintSource === true ||
+  ((entry.op.op === FETCH_READ_OP || entry.op.op === FETCH_WRITE_OP) && offLoopback(entry));
 
 const isTaintSink = (entry: TaintCall) =>
   entry.op.publishSink === true || (entry.op.op === FETCH_WRITE_OP && offLoopback(entry));
@@ -64,7 +68,9 @@ export const applyTaint = <E extends TaintEntry>(input: {
 }): { readonly entries: ReadonlyArray<E>; readonly taint?: TaintSummary } => {
   const sources = input.entries.filter(isSource);
   const sinks = input.entries.filter(isSink);
-  if (sources.length === 0 || sinks.length === 0 || input.unrestricted) {
+  // A lone remote write is both, but its answer cannot feed its own request.
+  const alone = sources.length === 1 && sinks.length === 1 && sources[0] === sinks[0];
+  if (sources.length === 0 || sinks.length === 0 || alone || input.unrestricted) {
     return { entries: input.entries };
   }
   const raised: CodeModeDisposition = input.approvalNever ? "deny" : "ask";
@@ -98,6 +104,10 @@ export const liveTaint = (input: {
 
 /** Full access on agy, bypass on Claude: the modes the taint rule leaves alone. */
 export const taintUnrestricted = (input: {
+  readonly provider: CodeModeProvider;
   readonly runtimeMode: string;
   readonly liveMode: string;
-}): boolean => input.runtimeMode === "full-access" || input.liveMode === "bypassPermissions";
+}): boolean =>
+  input.provider === "claude"
+    ? input.liveMode === "bypassPermissions"
+    : input.runtimeMode === "full-access";

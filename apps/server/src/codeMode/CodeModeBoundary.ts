@@ -301,6 +301,7 @@ const judge = (
   return applyTaint({
     entries: rows,
     unrestricted: taintUnrestricted({
+      provider: input.provider,
       runtimeMode: input.policy.runtimeMode,
       liveMode: input.liveMode,
     }),
