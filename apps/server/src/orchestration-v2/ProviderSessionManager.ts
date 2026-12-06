@@ -82,6 +82,7 @@ import { linkedNativeSkills } from "../skills/providerSkills.ts";
 import { expandSkillMentions } from "../skills/skillExpansion.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
 import { PluginService, pluginSessionTools } from "../plugins/PluginService.ts";
+import { NativeMcpImport } from "../mcp/NativeMcpImport.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -1024,6 +1025,11 @@ export const layerWithOptions = (
       });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       const pluginService = yield* Effect.serviceOption(PluginService);
+      // Sessions run with the agents' own servers off: an edit of their config is copied first.
+      const nativeMcpImport = yield* Effect.serviceOption(NativeMcpImport);
+      const importChangedNativeMcp = Option.isSome(nativeMcpImport)
+        ? Effect.asVoid(nativeMcpImport.value.runIfChanged)
+        : Effect.void;
       /**
        * What a thread's skills and plugins are read from: the store, the plugins and the skill
        * switches of the environment and its projects (a thread's own switches replace its session).
@@ -1068,6 +1074,7 @@ export const layerWithOptions = (
           : mcpPrepareLock.withLock(
               threadId,
               Effect.gen(function* () {
+                yield* importChangedNativeMcp;
                 const skillInputs = yield* skillInputsKey;
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const {

@@ -522,12 +522,14 @@ export const layerProduction = Layer.mergeAll(
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
-  NativeMcpImport.layerStartup.pipe(Layer.provide(NativeMcpImport.layer)),
+  NativeMcpImport.layerStartup,
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestoreProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  // Session prepares in `layer` read it too, to copy edits of the agents' own MCP config.
+  Layer.provideMerge(NativeMcpImport.layer),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),

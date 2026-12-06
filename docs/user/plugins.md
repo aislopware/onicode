@@ -62,6 +62,11 @@ switched on if they were on there. Onicode copies them once and turns the agents
 the threads it runs, so each agent loads a plugin once. It never changes the agents' files, so the
 plugins still work when you use those agents outside Onicode.
 
+When an agent updates a plugin Onicode copied, the plugin says the agent has a newer version: choose
+**Check for update…** to review and install it. When you uninstall it in the agent, the plugin says
+so and Onicode keeps using its copy until you uninstall it here too. Onicode notices both when it
+starts and when you choose **Look again**.
+
 **Installed by your agents** lists the ones Onicode did not take over: a plugin you uninstalled in
 Onicode (choose **Import** to bring it back), one whose name another plugin already uses, or one
 Onicode could not read. **Look again** checks the agents for new plugins; an agent with full access

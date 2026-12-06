@@ -11,10 +11,12 @@ running threads right away; other changes reach a thread when its agent next sta
 
 Onicode turns off the servers Claude, Codex, Antigravity, Grok Build and fx load from their own
 config files, so a server runs once, through Onicode, with one sign-in. Kiro has no switch for this,
-so Kiro threads also start the servers in Kiro's own `mcp.json` files. When the server starts, Onicode copies each
-server it finds in those files into its own list, once: keys written in the file go to the secret
-store, and a server that belongs to one project goes to that project. A server you remove from
-Onicode's list stays removed. Onicode never changes the agents' files, so the same servers still work
+so Kiro threads also start the servers in Kiro's own `mcp.json` files. When the server starts, and
+when a thread's agent starts after one of those files changed, Onicode copies each new server it
+finds there into its own list: keys written in the file go to the secret store, and a server that
+belongs to one project goes to that project. A server edited in the agent's file is updated in
+Onicode's list too, unless you edited or removed Onicode's copy. A server you remove from Onicode's
+list stays removed. Onicode never changes the agents' files, so the same servers still work
 when you use those agents outside Onicode.
 
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,

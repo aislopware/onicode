@@ -293,10 +293,19 @@ export const pluginActions = counter(
 
 export const nativeMcpImports = counter(
   "mcp_hub.native_import",
-  "Servers in the agents' own config files at startup: copied into Onicode, or why not.",
+  "Servers in the agents' own config files: copied or updated in Onicode, or why not.",
   {
     provider: PROVIDER_KINDS,
-    outcome: ["imported", "already_saved", "unsupported", "no_project", "unreadable", "failed"],
+    outcome: [
+      "imported",
+      "already_saved",
+      "updated",
+      "user_edited",
+      "unsupported",
+      "no_project",
+      "unreadable",
+      "failed",
+    ],
   },
 );
 

@@ -5,7 +5,11 @@ import type {
   PluginSource,
   PluginSummary,
 } from "@onicode/contracts";
-import { pluginNativeAttention, pluginSurfaceSummary } from "@onicode/client-runtime/plugins";
+import {
+  pluginNativeAttention,
+  pluginNativeChangeNote,
+  pluginSurfaceSummary,
+} from "@onicode/client-runtime/plugins";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "~/icons";
@@ -205,6 +209,7 @@ function PluginRow({
   };
 
   const parts = pluginSurfaceSummary(plugin.surfaces, m);
+  const nativeNote = pluginNativeChangeNote(plugin, m);
   return (
     <>
       <SettingsRow
@@ -228,6 +233,9 @@ function PluginRow({
                 </>
               )}
             </span>
+            {nativeNote === null ? null : (
+              <span className="text-warning-foreground">{nativeNote}</span>
+            )}
             {plugin.missingConfig.length === 0 ? null : (
               <span className="text-warning-foreground">
                 <T>Needs settings before its servers start.</T>

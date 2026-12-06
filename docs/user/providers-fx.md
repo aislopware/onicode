@@ -39,7 +39,7 @@ fx also has an **Effort** control. A new thread starts at Medium.
 
 Type `$` in the composer to list the skills fx finds in its skill folders, in the order fx's own skill menu shows them. When two different skills share a name, the menu lists the one fx loads for that name: the first copy in fx's folder order, starting with the workspace. The menu shows one skill per name regardless of case; to run a skill whose name differs only in case, such as `Review` next to `review`, type its exact name.
 
-fx threads get MCP servers from Onicode, not from fx's profile config, `~/.fx/mcp.json`: Onicode copies the servers there into its own list once. See [MCP servers and skills](./tools.md).
+fx threads get MCP servers from Onicode, not from fx's profile config, `~/.fx/mcp.json`: Onicode copies the servers there into its own list. See [MCP servers and skills](./tools.md).
 
 ## Permission modes
 

@@ -3,9 +3,11 @@ import {
   pluginDelivery,
   type PluginList,
   type PluginNativeEntry,
+  type PluginNativeProvider,
   type PluginProviderGroup,
   type PluginSource,
   type PluginSurfaceName,
+  type PluginSummary,
   type PluginSurfaces,
   type PluginUserConfigField,
   type PluginUserConfigInput,
@@ -153,6 +155,29 @@ export function pluginNativeAttention(
   list: PluginList | undefined,
 ): ReadonlyArray<PluginNativeEntry> {
   return (list?.native ?? []).filter((entry) => entry.state !== "imported");
+}
+
+const NATIVE_PROVIDER_NAMES: Readonly<Record<PluginNativeProvider, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  antigravity: "Antigravity",
+};
+
+/** How the provider install a plugin was copied from changed since; null when it did not. */
+export function pluginNativeChangeNote(
+  plugin: Pick<PluginSummary, "source" | "nativeChange">,
+  resolve: M = mFallback,
+): string | null {
+  if (plugin.source.type !== "native" || plugin.nativeChange === undefined) return null;
+  const provider = NATIVE_PROVIDER_NAMES[plugin.source.provider];
+  return (
+    resolve(
+      plugin.nativeChange === "updated"
+        ? msg`${{ provider }} has a newer version. Check for update to review it.`
+        : msg`${{ provider }} no longer has it installed. Onicode still uses this copy.`,
+    ) ?? null
+  );
 }
 
 /** What a plugin brings, counted: "2 skills, 1 command, hooks"; empty when it brings nothing. */

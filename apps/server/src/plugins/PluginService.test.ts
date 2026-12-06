@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { PluginId } from "@onicode/contracts";
+import { PluginId, type PluginSummary } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -435,6 +435,50 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               (yield* plugins.list).native?.map((entry) => entry.state),
               ["imported"],
             );
+          }),
+        );
+      }),
+    );
+
+    it.effect("shows a copy whose provider install moved or is gone, until a reviewed update", () =>
+      Effect.gen(function* () {
+        const { path, home, base } = yield* tempDirs();
+        const kitAt = (version: string) => path.join(home, "cache/market/kit", version);
+        yield* claudeInstall(
+          home,
+          [
+            ["kit@market", kitAt("1.0.0")],
+            ["quiet@market", path.join(home, "cache/market/quiet/1.0.0")],
+          ],
+          { "kit@market": true, "quiet@market": true },
+        );
+        yield* withStore(home, base, ({ plugins }) =>
+          Effect.gen(function* () {
+            const changes = (list: { readonly plugins: ReadonlyArray<PluginSummary> }) =>
+              list.plugins.map((plugin) => [plugin.id, plugin.nativeChange]);
+            assert.deepStrictEqual(changes(yield* plugins.rescanNative), [
+              ["kit", undefined],
+              ["quiet", undefined],
+            ]);
+
+            // The provider moves kit to a new version's folder and uninstalls quiet.
+            yield* claudeInstall(home, [["kit@market", kitAt("1.1.0")]], { "kit@market": true });
+            assert.deepStrictEqual(changes(yield* plugins.rescanNative), [
+              ["kit", "updated"],
+              ["quiet", "removed"],
+            ]);
+            assert.strictEqual((yield* plugins.get(KIT)).nativeChange, "updated");
+
+            const review = yield* plugins.checkUpdate(KIT);
+            const updated = yield* plugins.applyUpdate({ id: KIT, stagingId: review.stagingId });
+            assert.deepStrictEqual(
+              updated.source.type === "native" ? updated.source.path : undefined,
+              kitAt("1.1.0"),
+            );
+            assert.deepStrictEqual(changes(yield* plugins.list), [
+              ["kit", undefined],
+              ["quiet", "removed"],
+            ]);
           }),
         );
       }),
