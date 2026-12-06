@@ -10,12 +10,16 @@ export type LaneKey =
   | "builtins"
   | "waits"
   | "fds"
+  | "fetches"
   | `browser:${ThreadId}:${string}`
   | `device:${string}:${string}`
   | "desktop-focus";
 
-/** Per exec: `Promise.all` over waits never serialises behind another exec's permits. */
-const EXEC_LANE_PERMITS = { builtins: 12, waits: 32, fds: 32 } as const;
+/**
+ * Per exec: `Promise.all` over waits never serialises behind another exec's permits. Fetches
+ * hold up to 12 MiB of body each on the host, so few run at once.
+ */
+const EXEC_LANE_PERMITS = { builtins: 12, waits: 32, fds: 32, fetches: 4 } as const;
 
 const isExecLane = (key: LaneKey): key is keyof typeof EXEC_LANE_PERMITS =>
   key in EXEC_LANE_PERMITS;

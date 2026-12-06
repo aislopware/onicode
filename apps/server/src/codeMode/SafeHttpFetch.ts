@@ -1,10 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- the connect-time lookup is a Node callback API.
 import * as NodeDns from "node:dns";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodeStream from "node:stream";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";
 
 import { oniError, type OniError } from "@onicode/contracts";
@@ -42,10 +45,15 @@ export interface SafeFetchInput {
   readonly method: string;
   readonly headers: SafeHttpHeaders;
   readonly body?: Uint8Array | undefined;
-  /** Bodies larger than this come back with `overflow: true` (up to `overflowBytes`) or fail. */
+  /** The most body bytes held in memory; a larger body goes to `overflow`'s file, or fails. */
   readonly maxBytes: number;
-  /** When set, a body over `maxBytes` but within this is still read and returned with `overflow: true`. */
-  readonly overflowBytes?: number | undefined;
+  /** Where a body over `maxBytes` is streamed, up to `maxBytes` of its own; then `spilled` is set. */
+  readonly overflow?:
+    | {
+        readonly maxBytes: number;
+        readonly file: Effect.Effect<string, OniError>;
+      }
+    | undefined;
   /** Whether a redirect may go to this URL; a hop it refuses returns the 3xx unfollowed. */
   readonly admits?: ((url: URL) => boolean) | undefined;
 }
@@ -56,8 +64,9 @@ export interface SafeFetchResponse {
   readonly url: string;
   readonly redirected: boolean;
   readonly headers: SafeHttpHeaders;
+  /** Empty when the body went to a file. */
   readonly body: Uint8Array;
-  readonly overflow?: true;
+  readonly spilled?: { readonly path: string; readonly bytes: number };
 }
 
 /**
@@ -99,6 +108,7 @@ export interface TransportResponse {
 }
 
 const BLOCKED_ADDRESS_CODE = "ONICODE_FETCH_BLOCKED_ADDRESS";
+const OWN_SERVER_CODE = "ONICODE_FETCH_OWN_SERVER";
 
 class SafeHttpRefused extends Schema.TaggedError<SafeHttpRefused>()("SafeHttpRefused", {
   message: Schema.String,
@@ -148,6 +158,11 @@ const blocked = (host: string) =>
     data: { host },
   });
 
+const ownServer = () =>
+  fetchError("permission_denied", "Scripts cannot call the Onicode server.", {
+    reason: "fetch_own_server",
+  });
+
 const DROPPED_REQUEST_HEADERS = new Set([
   "host",
   "connection",
@@ -193,14 +208,17 @@ export const makeNodeTransport = (): {
   readonly transport: SafeHttpTransport;
   readonly close: () => void;
 } => {
-  const agents = new Map<string, NodeHttp.Agent>();
-  const agentFor = (policy: AddressPolicy, https: boolean, lookup: NodeNet.LookupFunction) => {
-    const key = `${policy}:${https ? "https" : "http"}`;
-    const existing = agents.get(key);
+  // One agent per lookup (an address policy and a port) and scheme: an agent's own lookup
+  // overrides a request's, so the lookup that checks the port must be the agent's.
+  const agents = new Map<NodeNet.LookupFunction, Map<boolean, NodeHttp.Agent>>();
+  const agentFor = (https: boolean, lookup: NodeNet.LookupFunction) => {
+    const byScheme = agents.get(lookup) ?? new Map<boolean, NodeHttp.Agent>();
+    agents.set(lookup, byScheme);
+    const existing = byScheme.get(https);
     if (existing !== undefined) return existing;
     const options = { keepAlive: true, lookup };
     const agent = https ? new NodeHttps.Agent(options) : new NodeHttp.Agent(options);
-    agents.set(key, agent);
+    byScheme.set(https, agent);
     return agent;
   };
   const transport: SafeHttpTransport = (request) =>
@@ -208,7 +226,7 @@ export const makeNodeTransport = (): {
       const https = request.url.protocol === "https:";
       const send = https ? NodeHttps.request : NodeHttp.request;
       const nodeRequest = send(request.url, {
-        agent: agentFor(request.policy, https, request.lookup),
+        agent: agentFor(https, request.lookup),
         method: request.method,
         headers: request.headers,
         signal: request.signal,
@@ -227,7 +245,8 @@ export const makeNodeTransport = (): {
   return {
     transport,
     close: () => {
-      for (const agent of agents.values()) agent.destroy();
+      for (const byScheme of agents.values())
+        for (const agent of byScheme.values()) agent.destroy();
       agents.clear();
     },
   };
@@ -248,27 +267,85 @@ const decoded = (body: NodeStream.Readable, headers: SafeHttpHeaders): NodeStrea
   }
 };
 
-/** Reads a body with a cap; `undefined` once it passes `limit`, after destroying the stream. */
-const readCapped = (body: NodeStream.Readable, limit: number) =>
+const bodyFailed = (cause: unknown) =>
+  fetchError("upstream_error", `Reading the response failed: ${String(cause)}`, {
+    data: { cause: "body" },
+  });
+
+const OVER_CAP = "ONICODE_FETCH_OVER_CAP";
+const overCap = () => Object.assign(new Error("over the cap"), { code: OVER_CAP });
+
+const asBuffer = (chunk: unknown) =>
+  Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+
+/**
+ * Reads up to `limit` bytes into memory. Past it, the chunks read so far come back and `chunks`
+ * stays open, so the rest can go to a file. Aborting destroys the stream.
+ */
+const readUpTo = (body: NodeStream.Readable, chunks: AsyncIterator<unknown>, limit: number) =>
   Effect.tryPromise({
-    try: async () => {
-      const chunks: Array<Buffer> = [];
-      let total = 0;
-      for await (const chunk of body) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-        total += buffer.byteLength;
-        if (total > limit) {
-          body.destroy();
-          return undefined;
+    try: async (signal) => {
+      const abort = () => body.destroy();
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        const head: Array<Buffer> = [];
+        let total = 0;
+        for (;;) {
+          const next = await chunks.next();
+          if (next.done === true) {
+            return { done: true as const, bytes: new Uint8Array(Buffer.concat(head, total)) };
+          }
+          const buffer = asBuffer(next.value);
+          total += buffer.byteLength;
+          head.push(buffer);
+          if (total > limit) return { done: false as const, head };
         }
-        chunks.push(buffer);
+      } finally {
+        signal.removeEventListener("abort", abort);
       }
-      return new Uint8Array(Buffer.concat(chunks, total));
     },
-    catch: (cause) =>
-      fetchError("upstream_error", `Reading the response failed: ${String(cause)}`, {
-        data: { cause: "body" },
-      }),
+    catch: bodyFailed,
+  });
+
+/** Writes `head` then the rest of `chunks` to `file`; `undefined`, and no file, past `limit`. */
+const streamToFile = (
+  chunks: AsyncIterator<unknown>,
+  head: ReadonlyArray<Buffer>,
+  file: string,
+  limit: number,
+) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      let total = 0;
+      async function* capped() {
+        for (const chunk of head) {
+          total += chunk.byteLength;
+          if (total > limit) throw overCap();
+          yield chunk;
+        }
+        for (;;) {
+          const next = await chunks.next();
+          if (next.done === true) return;
+          const buffer = asBuffer(next.value);
+          total += buffer.byteLength;
+          if (total > limit) throw overCap();
+          yield buffer;
+        }
+      }
+      try {
+        await NodeStreamPromises.pipeline(
+          capped(),
+          NodeFS.createWriteStream(file, { mode: 0o600 }),
+          { signal },
+        );
+        return total;
+      } catch (cause) {
+        await NodeFSP.rm(file, { force: true });
+        if ((cause as { code?: unknown } | null)?.code === OVER_CAP) return undefined;
+        throw cause;
+      }
+    },
+    catch: bodyFailed,
   });
 
 interface Hop {
@@ -303,8 +380,12 @@ export const make = (options: {
     ]).finally(() => clearTimeout(timer));
   };
 
+  const isOwnServer = (host: string, port: number) =>
+    options.ownPorts().includes(port) &&
+    (isLoopbackLiteralHost(host) || ownAddresses().includes(host));
+
   const lookupFor =
-    (policy: AddressPolicy): NodeNet.LookupFunction =>
+    (policy: AddressPolicy, port: number): NodeNet.LookupFunction =>
     (hostname, lookupOptions, callback) => {
       const host = normalizeHostname(hostname);
       // Only `localhost` reaches loopback by name; any other name is resolved and checked.
@@ -334,6 +415,15 @@ export const make = (options: {
             "",
           );
         }
+        // The pre-check saw other addresses; a name that rebinds to this host must not reach the server.
+        if (addresses.some((address) => isOwnServer(normalizeHostname(address), port))) {
+          return callback(
+            Object.assign(new Error(`${hostname} is the Onicode server`), {
+              code: OWN_SERVER_CODE,
+            }),
+            "",
+          );
+        }
         const entries = addresses.map((address) => ({
           address,
           family: NodeNet.isIP(address),
@@ -346,16 +436,15 @@ export const make = (options: {
         return callback(null, preferred.address, preferred.family);
       });
     };
-  const lookups = new Map<AddressPolicy, NodeNet.LookupFunction>(
-    (["allowed", "plaintext", "loopback", "global"] as const).map((policy) => [
-      policy,
-      lookupFor(policy),
-    ]),
-  );
-
-  const isOwnServer = (host: string, port: number) =>
-    options.ownPorts().includes(port) &&
-    (isLoopbackLiteralHost(host) || ownAddresses().includes(host));
+  const lookups = new Map<string, NodeNet.LookupFunction>();
+  const lookupOf = (policy: AddressPolicy, port: number) => {
+    const key = `${policy}:${port}`;
+    const known = lookups.get(key);
+    if (known !== undefined) return known;
+    const made = lookupFor(policy, port);
+    lookups.set(key, made);
+    return made;
+  };
 
   /** The pre-check: scheme, credentials, literal addresses, own server; resolves names for an early error. */
   const check = Effect.fn("SafeHttpFetch.check")(function* (url: URL, profile: SafeFetchProfile) {
@@ -385,11 +474,7 @@ export const make = (options: {
       return { url, policy: "global" } satisfies Hop;
     }
     if (isLoopbackLiteralHost(host)) {
-      if (isOwnServer(host, defaultPort(url))) {
-        return yield* fetchError("permission_denied", "Scripts cannot call the Onicode server.", {
-          reason: "fetch_own_server",
-        });
-      }
+      if (isOwnServer(host, defaultPort(url))) return yield* ownServer();
       return { url, policy: "loopback" } satisfies Hop;
     }
     const addresses =
@@ -400,9 +485,7 @@ export const make = (options: {
       });
     }
     if (addresses.some((address) => isOwnServer(normalizeHostname(address), defaultPort(url)))) {
-      return yield* fetchError("permission_denied", "Scripts cannot call the Onicode server.", {
-        reason: "fetch_own_server",
-      });
+      return yield* ownServer();
     }
     if (url.protocol === "http:") {
       if (!addresses.every(isAllowedAddress)) return yield* blocked(host);
@@ -422,6 +505,7 @@ export const make = (options: {
   const transportError = (url: URL, cause: unknown): OniError => {
     const code = (cause as { code?: unknown } | null)?.code;
     if (code === BLOCKED_ADDRESS_CODE) return blocked(normalizeHostname(url.hostname));
+    if (code === OWN_SERVER_CODE) return ownServer();
     return fetchError("upstream_error", `Request to ${url.origin} failed: ${String(cause)}`, {
       data: { url: url.origin, cause: typeof code === "string" ? code : "network" },
     });
@@ -443,7 +527,7 @@ export const make = (options: {
           headers: request.headers,
           body: request.body,
           policy: hop.policy,
-          lookup: lookups.get(hop.policy)!,
+          lookup: lookupOf(hop.policy, defaultPort(hop.url)),
           signal,
         }),
       catch: (cause) => transportError(hop.url, cause),
@@ -517,28 +601,53 @@ export const make = (options: {
 
   const fetch = Effect.fn("SafeHttpFetch.fetch")(
     function* (input: SafeFetchInput) {
-      const { response, url, redirected } = yield* exchange(input, "code");
-      const limit = Math.max(input.maxBytes, input.overflowBytes ?? 0);
-      const bytes =
-        input.method.toUpperCase() === "HEAD" || response.status === 204 || response.status === 304
-          ? (response.body.destroy(), new Uint8Array())
-          : yield* readCapped(decoded(response.body, response.headers), limit);
-      if (bytes === undefined) {
-        return yield* fetchError(
-          "result_too_large",
-          `The response body is larger than ${limit} bytes.`,
-          { data: { bytes: limit } },
-        );
-      }
-      return {
-        status: response.status,
-        statusText: response.statusText,
-        url: url.href,
-        redirected,
-        headers: response.headers,
-        body: bytes,
-        ...(bytes.byteLength > input.maxBytes ? { overflow: true as const } : {}),
-      } satisfies SafeFetchResponse;
+      return yield* Effect.acquireUseRelease(
+        exchange(input, "code"),
+        ({ response, url, redirected }) =>
+          Effect.gen(function* () {
+            const answer = {
+              status: response.status,
+              statusText: response.statusText,
+              url: url.href,
+              redirected,
+              headers: response.headers,
+            };
+            const bodyless =
+              input.method.toUpperCase() === "HEAD" ||
+              response.status === 204 ||
+              response.status === 304;
+            if (bodyless) return { ...answer, body: new Uint8Array() } satisfies SafeFetchResponse;
+            const body = decoded(response.body, response.headers);
+            const chunks = body[Symbol.asyncIterator]();
+            const read = yield* readUpTo(body, chunks, input.maxBytes).pipe(
+              Effect.onError(() => Effect.sync(() => body.destroy())),
+            );
+            if (read.done) return { ...answer, body: read.bytes } satisfies SafeFetchResponse;
+            const tooLarge = (limit: number) =>
+              fetchError("result_too_large", `The response body is larger than ${limit} bytes.`, {
+                data: { bytes: limit },
+              });
+            if (input.overflow === undefined) {
+              body.destroy();
+              return yield* tooLarge(input.maxBytes);
+            }
+            const file = yield* input.overflow.file;
+            const bytes = yield* streamToFile(
+              chunks,
+              read.head,
+              file,
+              input.overflow.maxBytes,
+            ).pipe(Effect.onExit(() => Effect.sync(() => body.destroy())));
+            if (bytes === undefined) return yield* tooLarge(input.overflow.maxBytes);
+            return {
+              ...answer,
+              body: new Uint8Array(),
+              spilled: { path: file, bytes },
+            } satisfies SafeFetchResponse;
+          }),
+        // A body left unread (an error, a timeout, a Stop) must not hold its socket open.
+        ({ response }) => Effect.sync(() => response.body.destroy()),
+      );
     },
     (effect) =>
       Effect.timeoutOrElse(effect, {

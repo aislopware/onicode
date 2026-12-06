@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { cellReaders, makeCells } from "../CodeModeContext.ts";
+import { laneOf } from "../CodeModeInterpreter.ts";
 import * as CodeModeSpills from "../CodeModeSpills.ts";
 import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as CodeModeVmRunner from "../CodeModeVmRunner.ts";
@@ -69,6 +70,7 @@ const layerWith = (net: ReturnType<typeof network>) =>
     Layer.mock(CodeModeSpills.CodeModeSpills)({
       admit: () => ({ admitted: true, estimate: 0 }),
       spill: () => Effect.succeed({ path: "/spills/body.json", bytes: 1, format: "json" as const }),
+      reserve: () => Effect.succeed("/spills/body"),
     }),
     CodeModeVmRunner.layerInProcessWith(FETCH_OPS.map((op) => op.op)).pipe(
       Layer.provide(NodeServices.layer),
@@ -153,6 +155,10 @@ describe("oni.fetch", () => {
       yield* runs["oni.fetch.read"](anyOrigin, { url: "https://elsewhere.example/" });
       assert.isTrue(net.requests[1]?.admits?.(new URL("http://192.168.1.1/")));
     }).pipe(Effect.provide(layerWith(net)));
+  });
+
+  it("runs at most four fetches of one exec at a time", () => {
+    for (const op of FETCH_OPS) assert.equal(laneOf(op, {}), "fetches");
   });
 
   it.effect("an origin the manifest did not name is refused before any request", () => {

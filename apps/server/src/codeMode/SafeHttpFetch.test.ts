@@ -4,9 +4,12 @@ import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";
 import * as NodeZlib from "node:zlib";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -196,6 +199,23 @@ describe("SafeHttpFetch addresses", () => {
     }),
   );
 
+  it.effect(
+    "refuses a name that rebinds to this host on the server's own port at connect time",
+    () =>
+      Effect.gen(function* () {
+        const net = fakeNet({ "rebind.test": [["93.184.216.34"], ["192.168.1.20"]] }, () => ({}));
+        const safe = fetchWith(net, [4321]);
+        const exit = yield* Effect.exit(safe.fetch(get("https://rebind.test:4321/")));
+        expect(failureReason(exit)).toBe("fetch_own_server");
+        expect(net.resolved).toEqual(["rebind.test", "rebind.test"]);
+        expect(net.connections).toEqual([]);
+        // Another port of the same address is not the server.
+        const other = fakeNet({ "me.lan": ["192.168.1.20"] }, () => ({ body: "dev" }));
+        const response = yield* fetchWith(other, [4321]).fetch(get("http://me.lan:3000/"));
+        expect(new TextDecoder().decode(response.body)).toBe("dev");
+      }),
+  );
+
   it("treats only localhost, 127/8 and ::1 as loopback literals", () => {
     for (const host of [
       "localhost",
@@ -376,13 +396,60 @@ describe("SafeHttpFetch bodies", () => {
       expect(new TextDecoder().decode(response.body)).toBe(plain);
       const over = yield* Effect.exit(safe.fetch({ ...get("https://a.test/"), maxBytes: 1000 }));
       expect(Exit.isFailure(over) && failureReason(over)).not.toBe("success");
-      const overflow = yield* safe.fetch({
+    }),
+  );
+
+  it.effect("streams a body over the memory cap to a file, within the overflow cap", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-fetch-spill-" });
+      const plain = "y".repeat(64 * 1024);
+      const net = fakeNet({ "a.test": ["93.184.216.34"] }, () => ({
+        headers: [["content-encoding", "gzip"]],
+        body: NodeZlib.gzipSync(plain),
+      }));
+      const safe = fetchWith(net);
+      let files = 0;
+      const overflow = (maxBytes: number) => ({
+        maxBytes,
+        file: Effect.sync(() => `${dir}/body-${++files}`),
+      });
+      const spilled = yield* safe.fetch({
         ...get("https://a.test/"),
         maxBytes: 1000,
-        overflowBytes: 8192,
+        overflow: overflow(128 * 1024),
       });
-      expect(overflow.overflow).toBe(true);
-      expect(overflow.body.byteLength).toBe(4096);
+      expect(spilled.body.byteLength).toBe(0);
+      expect(spilled.spilled).toEqual({ path: `${dir}/body-1`, bytes: plain.length });
+      expect(yield* fs.readFileString(`${dir}/body-1`)).toBe(plain);
+      const over = yield* Effect.exit(
+        safe.fetch({ ...get("https://a.test/"), maxBytes: 1000, overflow: overflow(32 * 1024) }),
+      );
+      expect(failureReason(over)).not.toBe("success");
+      expect(yield* fs.exists(`${dir}/body-2`)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("an interrupted read destroys the source stream", () =>
+    Effect.gen(function* () {
+      const source = new NodeStream.PassThrough();
+      source.write("partial");
+      let answer = () => {};
+      const answered = new Promise<void>((done) => {
+        answer = done;
+      });
+      const safe = make({
+        resolve: async () => ["93.184.216.34"],
+        ownPorts: () => [],
+        transport: async () => {
+          answer();
+          return { status: 200, statusText: "", headers: [], body: source };
+        },
+      });
+      const fiber = yield* Effect.forkChild(safe.fetch(get("https://a.test/")));
+      yield* Effect.promise(() => answered);
+      yield* Fiber.interrupt(fiber);
+      expect(source.destroyed).toBe(true);
     }),
   );
 });

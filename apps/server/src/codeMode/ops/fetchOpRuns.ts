@@ -8,7 +8,7 @@ import { SafeHttpFetch, type SafeFetchResponse } from "../SafeHttpFetch.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP, isLoopbackLiteralUrl } from "../taint.ts";
 import type { FetchInput } from "./fetchOps.ts";
 
-/** A body over the reply cap but within this is spilled; a larger one fails. */
+/** A body over the reply cap is streamed to a spill file up to this; a larger one fails. */
 const FETCH_SPILL_MAX_BYTES = CodeModeSpills.SPILL_THREAD_MAX_BYTES;
 const READ_METHODS = new Set(["GET", "HEAD"]);
 const encoder = new TextEncoder();
@@ -73,13 +73,17 @@ export const makeRuns = Effect.gen(function* () {
         headers: input.headers ?? [],
         body,
         maxBytes: CodeModeSpills.SPILL_REPLY_MAX_BYTES,
-        overflowBytes: FETCH_SPILL_MAX_BYTES,
+        overflow: {
+          maxBytes: FETCH_SPILL_MAX_BYTES,
+          file: spills.reserve({ threadId: ctx.threadId, execId: ctx.execId }, "body"),
+        },
         // Each redirect hop is admitted as the first URL was.
         admits: (url) => originAdmitted(ctx, op, url.href),
       });
       // Canon 50 R5: a response from anywhere but this machine's loopback taints the exec.
       if (!isLoopbackLiteralUrl(input.url)) ctx.markTainted();
-      if (response.overflow === true) {
+      if (response.spilled !== undefined) {
+        const body = response.spilled;
         const spilled = yield* spills.spill(
           { threadId: ctx.threadId, execId: ctx.execId },
           {
@@ -87,17 +91,22 @@ export const makeRuns = Effect.gen(function* () {
             statusText: response.statusText,
             url: response.url,
             headers: response.headers,
-            text: new TextDecoder().decode(response.body),
+            body: { spilledTo: body.path, bytes: body.bytes },
           },
         );
         return yield* oniError(
           "result_too_large",
-          `The response body is ${response.body.byteLength} bytes; it was spilled to ${spilled.path}.`,
+          `The response body is ${body.bytes} bytes; it was spilled to ${body.path}, with the status and headers in ${spilled.path}.`,
           {
             reason: "spilled",
             tool: op,
             hint: "Read it with oni.fs.read or oni.fs.lines.",
-            data: { spilled: spilled.path, bytes: spilled.bytes, format: spilled.format },
+            data: {
+              spilled: spilled.path,
+              body: body.path,
+              bytes: body.bytes,
+              format: spilled.format,
+            },
           },
         );
       }

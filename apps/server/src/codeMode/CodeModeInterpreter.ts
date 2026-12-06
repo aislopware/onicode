@@ -31,6 +31,7 @@ import { STATE_CALL_RESULT_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import { CodecValue } from "./ValueCodec.ts";
 import * as HubPolicy from "./HubPolicy.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
 import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
 const CALL_CAP = 1_000;
@@ -92,8 +93,12 @@ const callCap = (ctx: ExecContext, op: string) =>
 const decodeFailed = (op: string, message: string) =>
   oniError("invalid_arguments", message, { reason: "decode_failed", tool: op, data: { message } });
 
-const laneOf = (op: CodeModeRegistry.OpSpec, args: unknown): CodeModeLanes.LaneKey | undefined => {
+export const laneOf = (
+  op: Pick<CodeModeRegistry.OpSpec, "op" | "server" | "tool">,
+  args: unknown,
+): CodeModeLanes.LaneKey | undefined => {
   if (op.op.startsWith("oni.fs.")) return "fds";
+  if (op.op === FETCH_READ_OP || op.op === FETCH_WRITE_OP) return "fetches";
   const waits =
     WAITING_OPS.has(op.op) ||
     (op.op === "oni.tasks.status" &&
