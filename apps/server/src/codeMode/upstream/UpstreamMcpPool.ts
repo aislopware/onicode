@@ -17,6 +17,7 @@ import * as McpClient from "effect/ai/McpClient";
 import * as McpClientError from "effect/ai/McpClientError";
 import * as McpProtocol from "effect/ai/McpProtocol";
 import type * as McpSchema from "effect/ai/McpSchema";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -135,7 +136,7 @@ interface ServerEntry {
  * Reads the thread's hub servers again, for `policyChanged`; the pool reads no settings itself. It
  * fails when it cannot tell, so the thread keeps the set it has.
  */
-type CurrentServers = Effect.Effect<ReadonlyArray<ResolvedMcpServer>, unknown>;
+type CurrentServers = Effect.Effect<ReadonlyArray<ResolvedMcpServer>, Cause.YieldableError>;
 
 interface ThreadEntry {
   readonly cwd: string;

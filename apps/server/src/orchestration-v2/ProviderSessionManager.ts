@@ -804,12 +804,7 @@ export const layerWithOptions = (
         );
         const providerAllowsComputer =
           settings.agentComputerAccessProviders[providerInstanceId] !== false;
-        if (
-          browserOverridden ||
-          deviceOverridden ||
-          computerOverridden ||
-          browserUseOverridden
-        ) {
+        if (browserOverridden || deviceOverridden || computerOverridden || browserUseOverridden) {
           const project = Option.isSome(projectService)
             ? yield* projectService.value.getById(thread.projectId)
             : Option.none();
@@ -822,9 +817,7 @@ export const layerWithOptions = (
                 !deviceOverridden &&
                 settings.enableAgentDeviceAccess,
               computer:
-                !computerOverridden &&
-                settings.enableAgentComputerAccess &&
-                providerAllowsComputer,
+                !computerOverridden && settings.enableAgentComputerAccess && providerAllowsComputer,
               browserUse: browserUse(
                 !browserUseOverridden && settings.enableAgentBrowserUse,
                 browser,
@@ -3271,7 +3264,13 @@ export const layerWithOptions = (
             const providerInstanceId = entry.runtime.instanceId;
             const { tools } = yield* agentAccessSettings(threadId, providerInstanceId);
             const { direct, hub } = splitUserServers(tools);
-            yield* routeToHub(threadId, providerInstanceId, entry.runtime.providerSession.cwd, hub);
+            yield* routeToHub(
+              threadId,
+              providerInstanceId,
+              entry.runtime.providerSession.cwd,
+              hub,
+              existing.providerSessionId,
+            );
             const latest = yield* mcpSessions.read(threadId);
             if (latest?.providerSessionId !== existing.providerSessionId) return false;
             yield* mcpSessions.set({ ...latest, tools: direct });

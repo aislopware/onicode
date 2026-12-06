@@ -116,7 +116,10 @@ const make = Effect.gen(function* () {
   const readStamps = Effect.forEach(files, (file) =>
     fs.stat(file.path).pipe(
       Effect.map((info) => {
-        const modified = Option.match(info.mtime, { onNone: () => 0, onSome: (at) => at.getTime() });
+        const modified = Option.match(info.mtime, {
+          onNone: () => 0,
+          onSome: (at) => at.getTime(),
+        });
         return `${modified}:${info.size}`;
       }),
       Effect.orElseSucceed(() => "missing"),

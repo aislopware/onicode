@@ -3790,7 +3790,7 @@ it.effect(
         readonly servers: ReadonlyArray<string>;
         readonly cwd: string;
         readonly current:
-          | Effect.Effect<ReadonlyArray<{ readonly name: string }>, unknown>
+          | Effect.Effect<ReadonlyArray<{ readonly name: string }>, Cause.YieldableError>
           | undefined;
       }
       const scenario = (options: {
@@ -3820,9 +3820,7 @@ it.effect(
           const settingsFail = yield* Ref.make(false);
           const primed = yield* Ref.make<ReadonlyArray<Primed>>([]);
           const forgotten = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
-          const ended = yield* Ref.make<ReadonlyArray<readonly [ThreadId, string | undefined]>>(
-            [],
-          );
+          const ended = yield* Ref.make<ReadonlyArray<readonly [ThreadId, string | undefined]>>([]);
           const settingsLayer = Layer.effect(
             ServerSettings.ServerSettingsService,
             Effect.map(ServerSettings.ServerSettingsService, (real) => ({
@@ -4041,7 +4039,7 @@ it.effect(
               (yield* hub!.current!).map((server) => server.name),
               ["docs", "plugin_kit_files"],
             );
-          }),
+          }).pipe(Effect.orDie),
       });
     }),
 );

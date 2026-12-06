@@ -359,7 +359,10 @@ it.effect(
       const saved = yield* settings.getSettings;
       assert.deepEqual(
         saved.mcpServers.linear?.transport.type === "http"
-          ? [saved.mcpServers.linear.transport.url, saved.mcpServers.linear.transport.headers[0]?.value]
+          ? [
+              saved.mcpServers.linear.transport.url,
+              saved.mcpServers.linear.transport.headers[0]?.value,
+            ]
           : [],
         ["https://b.example/mcp", "Bearer tok-b"],
       );
