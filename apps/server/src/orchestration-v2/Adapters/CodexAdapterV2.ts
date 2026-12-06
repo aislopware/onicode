@@ -993,6 +993,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
+    /** The user's `sandbox_workspace_write.network_access` from the Codex config, when set. */
+    readonly configuredNetworkAccess?: boolean;
   }) {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
     const approvalPolicy =
@@ -1004,13 +1006,22 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         ? runtimeModeDefaults.sandboxPolicy
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
+    // A turn's policy replaces the thread's, network included, and Codex defaults it to off.
     const sandboxPolicy =
-      baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0
+      baseSandboxPolicy?.type === "workspaceWrite"
         ? {
             ...baseSandboxPolicy,
-            writableRoots: [
-              ...new Set([...(baseSandboxPolicy.writableRoots ?? []), ...extraRoots]),
-            ],
+            ...(baseSandboxPolicy.networkAccess === undefined &&
+            input.configuredNetworkAccess !== undefined
+              ? { networkAccess: input.configuredNetworkAccess }
+              : {}),
+            ...(extraRoots.length > 0
+              ? {
+                  writableRoots: [
+                    ...new Set([...(baseSandboxPolicy.writableRoots ?? []), ...extraRoots]),
+                  ],
+                }
+              : {}),
           }
         : baseSandboxPolicy;
     const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
@@ -8861,6 +8872,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
+            const configuredNetworkAccess =
+              config?.sandbox_workspace_write?.network_access ?? undefined;
             const stdioMcpServers =
               config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
             const pinned = pinnedStdioMcpServers.get(threadId);
@@ -8896,6 +8909,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
+              ...(configuredNetworkAccess === undefined ? {} : { configuredNetworkAccess }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0 };
             yield* Ref.update(pendingRootTurns, (current) => {

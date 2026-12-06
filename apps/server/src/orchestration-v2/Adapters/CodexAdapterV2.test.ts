@@ -281,6 +281,36 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect("keeps the user's sandbox network access, which each turn's policy replaces", () =>
+    Effect.gen(function* () {
+      const build = (
+        runtimeMode: "approval-required" | "auto",
+        configuredNetworkAccess: boolean | undefined,
+        sandboxPolicy?: { readonly type: "workspaceWrite"; readonly networkAccess: boolean },
+      ) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: `native-network-${runtimeMode}`,
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: {
+            runtimeMode,
+            interactionMode: "default",
+            cwd: null,
+            ...(sandboxPolicy === undefined ? {} : { sandboxPolicy }),
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          ...(configuredNetworkAccess === undefined ? {} : { configuredNetworkAccess }),
+        }).pipe(Effect.map((params) => params.sandboxPolicy));
+
+      assert.deepEqual(yield* build("auto", true), { type: "workspaceWrite", networkAccess: true });
+      assert.deepEqual(yield* build("auto", undefined), { type: "workspaceWrite" });
+      assert.deepEqual(yield* build("approval-required", true), { type: "readOnly" });
+      assert.deepEqual(
+        yield* build("auto", true, { type: "workspaceWrite", networkAccess: false }),
+        { type: "workspaceWrite", networkAccess: false },
+      );
+    }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {
