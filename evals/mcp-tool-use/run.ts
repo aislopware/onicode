@@ -3903,6 +3903,10 @@ const main = Effect.gen(function* () {
     ),
   );
   const inFlight = yield* Semaphore.make(flags.concurrency);
+  // Each sample is appended as it finishes, so a run that dies keeps the samples it paid for.
+  const resultsPath = path.join(out, "results.jsonl");
+  yield* fs.makeDirectory(out, { recursive: true });
+  yield* fs.writeFileString(resultsPath, "");
   const runOne = (testCase: McpToolUseCase) => {
     const { id, kind, pattern } = testCase;
     const identity = {
@@ -3951,6 +3955,14 @@ const main = Effect.gen(function* () {
       }),
       Effect.tap((row) =>
         Effect.log(`${row.id}: ${"error" in row ? "ERROR" : row.pass ? "pass" : "FAIL"}`),
+      ),
+      Effect.tap((row) =>
+        encodeJson(row).pipe(
+          Effect.flatMap((line) => fs.writeFileString(resultsPath, `${line}\n`, { flag: "a" })),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`Could not append ${row.id} to ${resultsPath}`, cause),
+          ),
+        ),
       ),
     );
   };
@@ -4005,9 +4017,8 @@ const main = Effect.gen(function* () {
     },
     flags.baseline === undefined ? undefined : baseline,
   );
-  yield* fs.makeDirectory(out, { recursive: true });
   const lines = yield* Effect.forEach(rows, (row) => encodeJson(row));
-  yield* fs.writeFileString(path.join(out, "results.jsonl"), `${lines.join("\n")}\n`);
+  yield* fs.writeFileString(resultsPath, `${lines.join("\n")}\n`);
   yield* fs.writeFileString(path.join(out, "summary.md"), summary);
   yield* Effect.log(`Wrote ${rows.length} samples to ${out}.\n\n${summary}`);
 });
