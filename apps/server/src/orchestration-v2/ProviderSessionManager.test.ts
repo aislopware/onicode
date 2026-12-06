@@ -4322,27 +4322,27 @@ it.effect(
         Effect.provideService(HostProcess.Platform, "win32"),
         // The user's servers reach the agent only through code mode's hub.
         Effect.provide(
-          Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
-            prime: (_threadId, servers) => Ref.set(hub, servers),
-            forgetThread: () => Effect.void,
-            listed: () => new Map(),
-          }),
-        ),
-        Effect.provide(
-          Layer.mock(SkillStore.SkillStore)({
-            list: Effect.succeed([
-              {
-                slug: "deploy",
-                name: "deploy",
-                directory: "/state/skills/deploy",
-                source: { _tag: "git", url: "https://example.com/acme/skills.git" },
-                installedAt: "2026-12-01T00:00:00.000Z",
-                updatedAt: "2026-12-01T00:00:00.000Z",
-                contentHash: "abc",
-              },
-            ]),
-            revision: Effect.succeed(1),
-          }),
+          Layer.merge(
+            Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+              prime: (_threadId, servers) => Ref.set(hub, servers),
+              forgetThread: () => Effect.void,
+              listed: () => new Map(),
+            }),
+            Layer.mock(SkillStore.SkillStore)({
+              list: Effect.succeed([
+                {
+                  slug: "deploy",
+                  name: "deploy",
+                  directory: "/state/skills/deploy",
+                  source: { _tag: "git", url: "https://example.com/acme/skills.git" },
+                  installedAt: "2026-12-01T00:00:00.000Z",
+                  updatedAt: "2026-12-01T00:00:00.000Z",
+                  contentHash: "abc",
+                },
+              ]),
+              revision: Effect.succeed(1),
+            }),
+          ),
         ),
       );
       assert.deepEqual(captured?.tools?.servers, []);
