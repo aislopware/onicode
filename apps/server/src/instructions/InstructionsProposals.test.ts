@@ -159,7 +159,10 @@ it.effect.each([
           assert.deepEqual(outcomes, ["asked", status]);
           assert.strictEqual(yield* savedText, saved);
           const [card] = yield* Ref.get(cards);
-          assert.deepEqual(yield* Ref.get(withdrawn), status === "conflict" ? [card?.key] : []);
+          assert.deepEqual(
+            yield* Ref.get(withdrawn),
+            status === "conflict" ? [card?.key ?? ""] : [],
+          );
         }),
       // A later save carries a later `updatedAt`, which is what the approval's write checks.
       TestClock.adjust("1 second").pipe(

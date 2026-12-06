@@ -236,7 +236,7 @@ const make = Effect.gen(function* () {
         })),
         Effect.catchIf(
           (error) => error.reason === "conflict",
-          () => Effect.succeed(undefined),
+          () => Effect.undefined,
         ),
       );
     // The card waited up to an hour: another approval or a Settings edit may have saved since.
