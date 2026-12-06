@@ -450,7 +450,10 @@ function NativePluginRow({
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    const result = await importNative({ environmentId, input: { nativeId: entry.nativeId } });
+    const result = await importNative({
+      environmentId,
+      input: { nativeId: entry.nativeId, provider: entry.provider },
+    });
     setBusy(false);
     if (result._tag === "Failure") {
       toastManager.add({

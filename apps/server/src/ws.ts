@@ -2846,7 +2846,8 @@ export const layerWsRpc = (
         [WS_METHODS.pluginsSetConfig]: (input) => plugins.setConfig(input),
         [WS_METHODS.pluginsUninstall]: (input) => plugins.uninstall(input.id),
         [WS_METHODS.pluginsDiscardStaging]: (input) => plugins.discardStaging(input.stagingId),
-        [WS_METHODS.pluginsImportNative]: (input) => plugins.importNative(input.nativeId),
+        [WS_METHODS.pluginsImportNative]: (input) =>
+          plugins.importNative(input.nativeId, input.provider),
         [WS_METHODS.pluginsRescanNative]: () => plugins.rescanNative,
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */

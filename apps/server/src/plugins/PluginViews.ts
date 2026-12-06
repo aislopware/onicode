@@ -7,11 +7,12 @@ import type {
   McpProviderSessionTools,
   SessionPlugin,
 } from "@onicode/provider-core/server/mcpSession";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
 import { markdownFrontmatter } from "./PluginManifest.ts";
 
@@ -28,18 +29,21 @@ const encodeJsonObject = Schema.encodeEffect(JsonObject);
 
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 
-/** The plugin's skills a thread has switched off, by plain or `<plugin>:<skill>` name. */
+/**
+ * The plugin's skills, and commands that copies turn into skills, a thread has switched off, by
+ * plain or `<plugin>:<name>` name.
+ */
 function disabledPluginSkills(
-  plugin: Pick<SessionPlugin, "name" | "skills">,
+  plugin: Pick<SessionPlugin, "name" | "skills" | "commands">,
   disabledSkills: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  return plugin.skills
+  return [...plugin.skills, ...plugin.commands]
     .filter(
-      (skill) =>
-        isSkillDisabled(disabledSkills, `${plugin.name}:${skill.name}`) ||
-        isSkillDisabled(disabledSkills, skill.name),
+      (entry) =>
+        isSkillDisabled(disabledSkills, `${plugin.name}:${entry.name}`) ||
+        isSkillDisabled(disabledSkills, entry.name),
     )
-    .map((skill) => skill.name)
+    .map((entry) => entry.name)
     .toSorted();
 }
 
@@ -55,7 +59,7 @@ function pluginViewKey(
 
 /** Where a provider's copy of a plugin lives, for these disabled skills. */
 function pluginViewPath(
-  plugin: Pick<SessionPlugin, "id" | "name" | "skills" | "contentHash" | "viewsRoot">,
+  plugin: Pick<SessionPlugin, "id" | "name" | "skills" | "commands" | "contentHash" | "viewsRoot">,
   driver: PluginViewDriver,
   disabledSkills: ReadonlyArray<string>,
 ): string {
@@ -93,7 +97,7 @@ export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: 
   const disabled = disabledPluginSkills(plugin, input.disabledSkills);
   const target = pluginViewPath(plugin, driver, input.disabledSkills);
   if (yield* fs.exists(target)) return target;
-  const temp = `${target}.${process.pid}.${(yield* Clock.currentTimeMillis).toString(36)}.tmp`;
+  const temp = `${target}.${yield* randomUuidV4}.tmp`;
   const disabledDirs = plugin.skills
     .filter((skill) => disabled.includes(skill.name))
     .map((skill) => `${skill.dir}/`);
@@ -229,12 +233,13 @@ export function codexPluginHooksConfig(
   const events: Record<string, Array<{ readonly [key: string]: Schema.Json }>> = {};
   const state: Record<string, { trusted_hash: string }> = {};
   for (const plugin of plugins) {
-    const prefix = [
+    // Exported, so every command of a compound hook (`a && b`, `if …`) sees them.
+    const prefix = `export ${[
       `PLUGIN_ROOT=${shellQuote(plugin.root)}`,
       `CLAUDE_PLUGIN_ROOT=${shellQuote(plugin.root)}`,
       `PLUGIN_DATA=${shellQuote(plugin.dataDir)}`,
       `CLAUDE_PLUGIN_DATA=${shellQuote(plugin.dataDir)}`,
-    ].join(" ");
+    ].join(" ")};`;
     for (const [event, groups] of Object.entries(plugin.hooks)) {
       const label = CODEX_EVENT_LABELS[event];
       if (label === undefined) continue;
@@ -290,12 +295,9 @@ export function codexPluginHooksConfig(
 
 // ── Antigravity: plugin folders in Onicode's own profile ─────────────
 
-/**
- * Puts each view at `<profile>/config/plugins/<id>`, each file only when it differs, and removes
- * folders Onicode wrote earlier for plugins no longer given. Folders without the marker, such as
- * Onicode's own `onicode` plugin or anything the user put there, are never touched.
- */
-export const syncAntigravityPlugins = Effect.fn("PluginViews.syncAntigravity")(function* (input: {
+const profileLocks = new Map<string, Semaphore.Semaphore>();
+
+const syncProfile = Effect.fnUntraced(function* (input: {
   readonly profileDirectory: string;
   readonly views: ReadonlyArray<{
     readonly id: string;
@@ -323,12 +325,34 @@ export const syncAntigravityPlugins = Effect.fn("PluginViews.syncAntigravity")(f
   for (const entry of wanted.values()) {
     const dir = path.join(pluginsDir, entry.id);
     if (yield* fs.exists(dir)) continue;
-    const temp = `${dir}.${process.pid}.tmp`;
+    const temp = `${dir}.${yield* randomUuidV4}.tmp`;
     yield* fs.remove(temp, { recursive: true, force: true });
     yield* fs.copy(entry.view, temp);
     yield* fs.writeFileString(path.join(temp, ANTIGRAVITY_PLUGIN_MARKER), `${entry.key}\n`);
     yield* fs.rename(temp, dir);
   }
+});
+
+/**
+ * Puts each view at `<profile>/config/plugins/<id>`, each file only when it differs, and removes
+ * folders Onicode wrote earlier for plugins no longer given. Folders without the marker, such as
+ * Onicode's own `onicode` plugin or anything the user put there, are never touched.
+ */
+export const syncAntigravityPlugins = Effect.fn("PluginViews.syncAntigravity")(function* (input: {
+  readonly profileDirectory: string;
+  readonly views: ReadonlyArray<{
+    readonly id: string;
+    readonly view: string;
+    readonly key: string;
+  }>;
+}) {
+  // Sessions of one instance share its profile and can start together.
+  let lock = profileLocks.get(input.profileDirectory);
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1);
+    profileLocks.set(input.profileDirectory, lock);
+  }
+  yield* lock.withPermit(syncProfile(input));
 });
 
 /**
@@ -365,7 +389,7 @@ export const sessionPluginViews = Effect.fn("PluginViews.forSession")(function* 
       ),
     );
     if (dir !== undefined) {
-      views.push({ plugin, dir, key: dir.slice(dir.lastIndexOf("/") + 1) });
+      views.push({ plugin, dir, key: NodePath.basename(dir) });
     }
   }
   return views;

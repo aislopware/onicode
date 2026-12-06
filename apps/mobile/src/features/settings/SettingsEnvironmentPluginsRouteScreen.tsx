@@ -271,7 +271,10 @@ function NativePlugins({
           loading={busy === entry.nativeId}
           onPress={() =>
             void run(entry.nativeId, () =>
-              importNative({ environmentId, input: { nativeId: entry.nativeId } }),
+              importNative({
+                environmentId,
+                input: { nativeId: entry.nativeId, provider: entry.provider },
+              }),
             )
           }
         />

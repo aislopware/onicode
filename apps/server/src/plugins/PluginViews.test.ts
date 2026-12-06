@@ -117,6 +117,14 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
           yield* fs.readFileString(path.join(view, "skills/ship/SKILL.md")),
           '---\nname: "ship"\ndescription: "Ship it"\n---\nShip the change.',
         );
+        // A switched-off command is left out like a skill.
+        const off = yield* buildPluginView({
+          plugin,
+          driver: "antigravity",
+          disabledSkills: ["kit:ship"],
+        });
+        assert.notStrictEqual(off, view);
+        assert.isFalse(yield* fs.exists(path.join(off, "skills/ship/SKILL.md")));
       }),
     );
   });
@@ -190,7 +198,7 @@ describe("Codex plugin hooks", () => {
       },
     ]);
     const prefix =
-      "PLUGIN_ROOT='/v/kit' CLAUDE_PLUGIN_ROOT='/v/kit' PLUGIN_DATA='/d/kit' CLAUDE_PLUGIN_DATA='/d/kit'";
+      "export PLUGIN_ROOT='/v/kit' CLAUDE_PLUGIN_ROOT='/v/kit' PLUGIN_DATA='/d/kit' CLAUDE_PLUGIN_DATA='/d/kit';";
     const pre = { type: "command", command: `${prefix} /v/kit/pre.sh`, timeout: 600, async: false };
     const end = { type: "command", command: `${prefix} end.sh`, timeout: 3, async: false };
     assert.deepStrictEqual(config, {
