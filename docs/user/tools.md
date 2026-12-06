@@ -13,6 +13,8 @@ into Onicode's list, so every agent gets it. `${NAME}` references come along; ke
 written into the agent's config don't, so the form asks for them again. Onicode never changes those
 files. A server that signs in with OAuth needs signing in again in Onicode.
 
+To install a bundle of skills, commands, hooks, rules and MCP servers at once, see [Plugins](./plugins.md).
+
 If the file isn't valid JSON or holds a value Onicode can't read, Onicode runs on default settings
 until the file is fixed. The server log says what it couldn't read.
 
