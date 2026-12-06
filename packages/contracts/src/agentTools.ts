@@ -28,7 +28,7 @@ const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9-]*(?:_[a-z0-9-]+)*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
 /** Onicode's own server, which every session already gets. */
 const ONICODE_MCP_SERVER_NAME = "onicode";
-/** Reserved for Onicode's own servers: Codex also gets a direct-only `onicode-direct`. */
+/** Reserved for Onicode's own servers; tool presentation reads `onicode-direct` as Onicode's. */
 const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([
   ONICODE_MCP_SERVER_NAME,
   "onicode-direct",
@@ -240,7 +240,7 @@ export const AgentToolsMcpServer = Schema.Struct({
   enabled: Schema.Boolean,
   /** Left out of sessions while these environment variables aren't set. */
   missingVariables: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** Onicode's own computer or browser server, which is on, replaces it. */
+  /** Never set: Onicode's own servers no longer mask a user's server. Kept for released clients. */
   replacedByOnicode: Schema.optionalKey(Schema.Boolean),
   /** Trusted from the repository; it runs a file in the workspace, so only Full access threads start it. */
   fullAccessOnly: Schema.optionalKey(Schema.Literal(true)),

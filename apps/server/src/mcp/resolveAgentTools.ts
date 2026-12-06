@@ -23,8 +23,6 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
-  BROWSER_MCP_SERVER_NAME,
-  COMPUTER_MCP_SERVER_NAME,
   type McpLeftOutServer,
   type McpProviderSessionTools,
   type OnicodeSessionSkill,
@@ -72,11 +70,6 @@ export function withPluginServers(
 ): ServerSettings {
   if (Object.keys(plugins.servers).length === 0) return settings;
   return { ...settings, mcpServers: { ...plugins.servers, ...settings.mcpServers } };
-}
-
-/** The servers plugins bring, which reach agents only through code mode's pool. */
-export function pluginServerNames(tools: McpProviderSessionTools): ReadonlySet<string> {
-  return new Set(tools.plugins?.flatMap((plugin) => plugin.mcpServerNames) ?? []);
 }
 
 export function agentTools(
@@ -192,26 +185,6 @@ export const agentToolExtras = (
   ...(tools.nativePluginsOff === undefined ? {} : { nativePluginsOff: tools.nativePluginsOff }),
 });
 
-/** Onicode's own servers that replace a user server of the same name, while their setting is on. */
-function onicodeMcpServerNames(
-  settings: ServerSettings,
-  projectId: ProjectId | null,
-  providerInstanceId: ProviderInstanceId | undefined,
-) {
-  const effective = resolveProjectSettings(settings, projectId).settings;
-  const computer =
-    effective.enableAgentComputerAccess &&
-    (providerInstanceId === undefined ||
-      settings.agentComputerAccessProviders[providerInstanceId] !== false);
-  const browserUse =
-    effective.enableAgentBrowserUse &&
-    (settings.agentBrowserUseTarget !== "panel" || effective.enableAgentBrowserAccess);
-  return new Set([
-    ...(computer ? [COMPUTER_MCP_SERVER_NAME] : []),
-    ...(browserUse ? [BROWSER_MCP_SERVER_NAME] : []),
-  ]);
-}
-
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name.localeCompare(right.name);
 
@@ -229,8 +202,6 @@ export function listAgentTools(input: {
   readonly cwd?: string | undefined;
   /** Enabled servers sessions leave out, from {@link leftOutEnvironmentReferences}. */
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
-  /** The thread's provider; computer use can be off for one provider. */
-  readonly providerInstanceId?: ProviderInstanceId | undefined;
   /** Trusted repository servers that run a workspace file: only Full access threads start them. */
   readonly fullAccessOnly?: ReadonlySet<string>;
   readonly plugins?: PluginToolsSnapshot;
@@ -250,11 +221,6 @@ export function listAgentTools(input: {
     input.projectId === null
       ? undefined
       : input.settings.projectSettingsOverrides[input.projectId]?.mcpServers;
-  const onicodeServers = onicodeMcpServerNames(
-    input.settings,
-    input.projectId,
-    input.providerInstanceId,
-  );
   const mcpServers = Object.entries(project.mcpServers)
     .map(([name, server]): AgentToolsMcpServer => {
       const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
@@ -266,7 +232,6 @@ export function listAgentTools(input: {
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
         ...(missingVariables === undefined ? {} : { missingVariables }),
-        ...(onicodeServers.has(name) ? { replacedByOnicode: true } : {}),
         ...(input.fullAccessOnly?.has(name) === true ? { fullAccessOnly: true } : {}),
         ...(pluginOf.has(name) && !Object.hasOwn(input.settings.mcpServers, name)
           ? { plugin: pluginOf.get(name)! }
@@ -331,7 +296,6 @@ export function withThreadToolSwitches(
 export interface AgentToolsThread {
   readonly worktreePath: string | null;
   readonly toolOverrides?: ThreadToolOverrides | undefined;
-  readonly modelSelection?: { readonly instanceId: ProviderInstanceId } | undefined;
 }
 
 /**
@@ -419,7 +383,6 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     providers,
     cwd,
     leftOut,
-    providerInstanceId: input.thread?.modelSelection?.instanceId,
     fullAccessOnly,
     plugins,
   });
