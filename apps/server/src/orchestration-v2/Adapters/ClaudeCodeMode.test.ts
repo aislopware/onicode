@@ -104,6 +104,23 @@ describe("claudeRunCodePreToolUse", () => {
       const grant = yield* grantFor(codeMode);
       assert.strictEqual(grant?.stage, "approved");
       assert.strictEqual(grant?.source, "parity");
+      // A background fetch re-checks against its own origin's launch row.
+      const fetches =
+        "await oni.fetch('http://localhost:5173/'); return await oni.fetch('https://api.example.com/x');";
+      yield* ClaudeCodeMode.claudeRunCodePreToolUse(
+        codeMode,
+        call({ toolInput: { code: fetches }, toolUseId: "toolu_fetch" }),
+      );
+      const fetchGrant = yield* codeMode.grants.peek({
+        threadId: testThreadId,
+        toolUseId: "toolu_fetch",
+        codeSha256: runCodeSha256({ code: fetches }),
+        inputDigest: runCodeInputDigest({ code: fetches }),
+      });
+      assert.deepEqual(
+        fetchGrant?.dispositions.map(({ op, origin }) => `${op} ${origin}`).toSorted(),
+        ["oni.fetch.read http://localhost:5173", "oni.fetch.read https://api.example.com"],
+      );
     }).pipe(Effect.provide(driverServicesLayer)),
   );
 

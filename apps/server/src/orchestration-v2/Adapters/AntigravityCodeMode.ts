@@ -40,8 +40,10 @@ const approvedGrant = (threadId: ThreadId, decision: BoundaryDecision, onCard = 
   codeSha256: decision.codeSha256,
   approvedPushDigests: onCard ? { ...decision.pushDigests } : {},
   manifestDigest: decision.manifestDigest,
-  dispositions: decision.entries.flatMap((entry) =>
-    entry.disposition === "deny" ? [] : [{ op: entry.op, disposition: entry.disposition }],
+  dispositions: decision.entries.flatMap(({ op, origin, disposition }) =>
+    disposition === "deny"
+      ? []
+      : [{ op, ...(origin === undefined ? {} : { origin }), disposition }],
   ),
   stage: "approved" as const,
 });
