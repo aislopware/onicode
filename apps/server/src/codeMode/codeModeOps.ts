@@ -341,7 +341,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.plugins.install", "oni_plugin_install", "none"),
   write("oni.plugins.update", "oni_plugin_update", "none"),
   write("oni.plugins.uninstall", "oni_plugin_uninstall", "none"),
-  read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
+  read("oni.theme.read", "oni_theme_read", "none"),
   write("oni.theme.set", "oni_theme_set", "none"),
   // Memory
   read("oni.memory.read", "oni_memory_read", "source"),

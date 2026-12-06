@@ -125,4 +125,4 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
 
 /** The session's appended instructions with code mode's docs index; byte-stable per build. */
 export const antigravityCodeModeSystemPrompt = (index: string) =>
-  `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`;
+  `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}`;

@@ -112,17 +112,11 @@ describe("code mode op rows", () => {
     }
   });
 
-  it.each([["oni.theme.read", "guide"]])(
-    "%s types its result without %s, the direct call's guidance",
-    (op, key) => {
-      const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === op)!;
-      expect(row.omitResult).toEqual([key]);
-      expect(jsonKeysOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.successSchema as Schema.Top)).toContain(
-        key,
-      );
-      expect(jsonKeysOf(row.docsResultSchema)).not.toContain(key);
-    },
-  );
+  it("oni.theme.read returns the restyling guide, which no other path gives an agent", () => {
+    const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.theme.read")!;
+    expect(row.omitResult).toBeUndefined();
+    expect(jsonKeysOf(row.docsResultSchema)).toContain("guide");
+  });
 
   it("keeps every field that writes out of the read side of oni_thread_configure", () => {
     const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.threads.configuration")!;
