@@ -383,6 +383,30 @@ describe("LocatorEngine.act", () => {
       }),
   );
 
+  it.effect.each([
+    ["device", false],
+    ["desktop", false],
+    // obu retargets a label to its control, as Playwright does.
+    ["browser", true],
+  ] as const)(
+    "check on a %s control that exposes no checked state clicks: %s",
+    ([surface, clicks]) =>
+      Effect.gen(function* () {
+        const { driver, state } = fakeDriver({
+          observations: [seen([node({ role: "generic", name: "Remember me" })])],
+        });
+        const result = engine.act(driver, exprOn(surface), "check", undefined);
+        if (clicks) {
+          expect(yield* result).toBe("check done");
+        } else {
+          const error = yield* errorOf(result);
+          expect(error).toMatchObject({ code: "conflict", reason: "NOT_ACTIONABLE" });
+          expect(error.data).toMatchObject({ why: "not_checkable", dispatched: "no" });
+        }
+        expect(state.performCalls).toHaveLength(clicks ? 1 : 0);
+      }),
+  );
+
   const framed = (steps: LocatorExpr["steps"]): LocatorExpr => ({ ...exprOn("browser"), steps });
   const IFRAME_BUTTON: LocatorExpr["steps"] = [
     { k: "css", selector: "iframe" },

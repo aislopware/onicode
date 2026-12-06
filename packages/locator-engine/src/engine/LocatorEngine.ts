@@ -207,6 +207,32 @@ const notToggled = (
     },
   );
 
+/**
+ * A device or desktop row with no checked state would be clicked with no way to tell the result.
+ * The browser is left to obu, which retargets a label to its control as Playwright does.
+ */
+const notCheckable = (
+  expr: LocatorExpr,
+  action: UiAction,
+  observation: FullObservation,
+): OniError | undefined =>
+  (action === "check" || action === "uncheck") &&
+  expr.surface !== "browser" &&
+  observation.nodes[0]?.checked === undefined
+    ? oniError(
+        "conflict",
+        `${describeExpr(expr)} exposes no checked state, so ${action} cannot tell what a click would do; it was not clicked. Use click() if a click is what you want.`,
+        {
+          reason: "NOT_ACTIONABLE",
+          data: {
+            why: "not_checkable",
+            dispatched: "no",
+            candidates: candidatesOf(observation.nodes),
+          },
+        },
+      )
+    : undefined;
+
 const badLocator = (expr: LocatorExpr, why: string): OniError =>
   oniError("invalid_arguments", `${describeExpr(expr)}: ${why}`, { reason: "bad_locator" });
 
@@ -407,6 +433,8 @@ export const make = LocatorEngine.of({
             sinceRev = observation.rev;
             continue;
           }
+          const uncheckable = notCheckable(expr, action, observation);
+          if (uncheckable !== undefined) return yield* uncheckable;
         }
         const outcome = yield* driver.perform(expr, node?.h, action, args).pipe(
           Effect.map((result) => ({ _tag: "Done" as const, result })),

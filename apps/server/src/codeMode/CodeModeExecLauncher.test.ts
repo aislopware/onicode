@@ -253,7 +253,7 @@ describe("CodeModeExecLauncher", () => {
   );
 
   it.effect.each([true, false])(
-    "an exec whose item cannot be written is stopped and its call fails (background: %s)",
+    "an exec whose item cannot be written is stopped, drops what it held, and its call fails (background: %s)",
     (background) =>
       Effect.gen(function* () {
         const log = yield* Queue.unbounded<Recorded>();
@@ -263,7 +263,7 @@ describe("CodeModeExecLauncher", () => {
         yield* Effect.gen(function* () {
           const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
           const hub = yield* HubExecControl.HubExecControl;
-          const exec = yield* controlled(background);
+          const exec = yield* controlled(background, log);
           const call = launcher.run(
             background
               ? exec.input
@@ -280,7 +280,7 @@ describe("CodeModeExecLauncher", () => {
           yield* launcher.idle;
           assert.deepEqual(
             (yield* Queue.clear(log)).filter((entry) => entry[0] !== "extend"),
-            [],
+            [["discard", exec.ctx.execId]],
           );
         }).pipe(Effect.provide(layer));
       }),
@@ -384,6 +384,47 @@ describe("CodeModeExecLauncher", () => {
           ["progress", queued.ctx.execId, "running", 3],
         ]);
         for (const exec of [holders[1]!, queued]) yield* Deferred.succeed(exec.release, "done");
+        yield* launcher.idle;
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("a background exec that asks the user before its item exists shows waiting", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      const gate = yield* Deferred.make<void>();
+      const asked = yield* Deferred.make<void>();
+      const layer = layerWith(log, {
+        logProgress: true,
+        onProgress: (_execId, update) =>
+          update.status === "waiting" ? Deferred.succeed(asked, undefined) : Effect.void,
+        beforeStarted: Deferred.await(gate),
+      });
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const hub = yield* HubExecControl.HubExecControl;
+        const exec = yield* controlled(true);
+        const call = yield* launcher
+          .run({
+            ...exec.input,
+            exec: hub.waitingOnUser(exec.ctx.execId, Deferred.await(exec.release)),
+          })
+          .pipe(Effect.forkChild);
+        // The question opens while the item is still being written, so its update finds none.
+        yield* Deferred.await(asked);
+        yield* Deferred.succeed(gate, undefined);
+        assert.deepEqual(yield* Fiber.join(call), {
+          _tag: "Answered",
+          envelope: { ok: true, execId: exec.ctx.execId, status: "running" },
+        });
+        const shown = (yield* Queue.clear(log)).filter(
+          (entry) => !(entry[0] === "progress" && entry[2] === undefined),
+        );
+        assert.deepEqual(shown, [
+          ["started", exec.ctx.execId, false],
+          ["progress", exec.ctx.execId, "waiting", 3],
+        ]);
+        yield* Deferred.succeed(exec.release, "answered");
         yield* launcher.idle;
       }).pipe(Effect.provide(layer));
     }),

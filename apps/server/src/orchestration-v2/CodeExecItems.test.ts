@@ -277,6 +277,63 @@ it.effect("thread Stop ends every active exec item; a plain run interrupt keeps 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  ["Stop reached the run, its provider not yet stopped", "stop"],
+  ["the run ended", "ended"],
+] as const)("a new exec item is refused once %s; existing items still end", ([, closed]) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make(`thread:code-exec-late-${closed}`);
+    const run = yield* threadWithRun(threadId);
+    yield* record(threadId, run, "exec-13", 1, "running");
+    const now = yield* DateTime.now;
+    if (closed === "stop") {
+      assert.isNotNull(run.rootNodeId);
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:stop`),
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`interrupt:${run.id}`),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: ProviderThreadId.make(`provider-thread:${threadId}`),
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 100,
+          status: "completed",
+          title: "Interrupt requested",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "run_interrupt_request",
+          message: "Stopped",
+        },
+      });
+    } else {
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:ended`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...runs.find((candidate) => candidate.id === run.id)!, status: "completed" },
+      });
+    }
+    // A launch admitted before the Stop committed records its item after it.
+    const refused = yield* record(threadId, run, "exec-14", 1, "running").pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "OrchestratorDispatchError");
+    assert.isUndefined((yield* execItem(threadId, "exec-14")).item);
+    yield* record(threadId, run, "exec-13", 2, "completed");
+    assert.strictEqual((yield* execItem(threadId, "exec-13")).item?.status, "completed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("the item's Stop reaches the exec through the reactor; archive stops the rest", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

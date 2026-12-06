@@ -165,8 +165,8 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Gives a launched exec its item and watcher, or stops it when the item cannot be written: an
-   * exec without either is one Stop cannot reach. Runs uninterruptibly.
+   * Gives a launched exec its item and watcher, or stops it and drops what it held when the item
+   * cannot be written: an exec without either is one Stop cannot reach. Runs uninterruptibly.
    */
   const adopt = Effect.fnUntraced(function* <A, R>(
     input: LaunchExecInput<A, R>,
@@ -182,9 +182,19 @@ const make = Effect.gen(function* () {
         code: input.code,
         queued,
       })
-      .pipe(Effect.tapError(() => hub.stop(ctx.execId, "interrupted")));
-    // An admission between the launch and the item found nothing to update.
-    if (queued && (yield* hub.phase(ctx.execId)) === "running") yield* admittedProgress(ctx);
+      .pipe(
+        Effect.tapError(() =>
+          hub.stop(ctx.execId, "interrupted").pipe(Effect.andThen(input.discard ?? Effect.void)),
+        ),
+      );
+    // An admission or a question between the launch and the item found nothing to update.
+    const live = yield* hub.status(ctx.threadId, ctx.execId).pipe(
+      Effect.map((found) => found.status),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (live === "waiting" || (queued && live === "running")) {
+      yield* recorder.progress(ctx.execId, { status: live, callCount: interpreter.callCount(ctx) });
+    }
     yield* forkWatcher(input, join);
   });
 
