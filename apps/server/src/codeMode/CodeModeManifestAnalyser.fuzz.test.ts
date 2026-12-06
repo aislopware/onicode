@@ -187,6 +187,10 @@ describe("CodeModeManifestAnalyser", () => {
         [{ kind: "literal", head: "feat/b" }],
       ],
       [`const head = \`x\`; await ${create}({ head })`, [{ kind: "literal", head: "x" }]],
+      [
+        `const n = 2999 + 1; await ${create}({ head: n + 1 + \`-\${n + 0.5}\` })`,
+        [{ kind: "literal", head: "3001-3000.5" }],
+      ],
       [`await ${create}({ ["he" + "ad"]: "c" })`, [{ kind: "literal", head: "c" }]],
       [`await ${create}({ head: "a", head: "z" })`, [{ kind: "literal", head: "z" }]],
       [`let b = "x"; await ${create}({ head: b })`, [{ kind: "dynamic" }]],

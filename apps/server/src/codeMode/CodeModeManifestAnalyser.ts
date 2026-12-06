@@ -518,13 +518,14 @@ const analyseProgram = (
     }
   };
 
-  const constants = new Map<ScopeVariable, string | undefined>();
-  const fold = (node: AstNode | undefined | null): string | undefined => {
+  // Numbers stay numbers until a string joins them, so `1 + 2 + "x"` folds to "3x" as it runs.
+  const constants = new Map<ScopeVariable, string | number | undefined>();
+  const foldValue = (node: AstNode | undefined | null): string | number | undefined => {
     if (node === undefined || node === null) return undefined;
     switch (node.type) {
       case "Literal":
         return typeof node.value === "string" || typeof node.value === "number"
-          ? String(node.value)
+          ? node.value
           : undefined;
       case "TemplateLiteral": {
         const quasis = children(node, "quasis");
@@ -538,7 +539,7 @@ const analyseProgram = (
         let result = cooked(quasis[0]);
         if (result === undefined) return undefined;
         for (const [index, expression] of expressions.entries()) {
-          const part = fold(expression);
+          const part = foldValue(expression);
           const tail = cooked(quasis[index + 1]);
           if (part === undefined || tail === undefined) return undefined;
           result += part + tail;
@@ -547,9 +548,12 @@ const analyseProgram = (
       }
       case "BinaryExpression": {
         if (node.operator !== "+") return undefined;
-        const left = fold(child(node, "left"));
-        const right = fold(child(node, "right"));
-        return left === undefined || right === undefined ? undefined : left + right;
+        const left = foldValue(child(node, "left"));
+        const right = foldValue(child(node, "right"));
+        if (left === undefined || right === undefined) return undefined;
+        return typeof left === "number" && typeof right === "number"
+          ? left + right
+          : `${left}${right}`;
       }
       case "Identifier": {
         const variable = variableOf.get(node);
@@ -567,13 +571,17 @@ const analyseProgram = (
         }
         if (constants.has(variable)) return constants.get(variable);
         constants.set(variable, undefined);
-        const result = fold(init);
+        const result = foldValue(init);
         constants.set(variable, result);
         return result;
       }
       default:
         return undefined;
     }
+  };
+  const fold = (node: AstNode | undefined | null) => {
+    const value = foldValue(node);
+    return value === undefined ? undefined : String(value);
   };
   const memberKey = (member: AstNode) => {
     const property = child(member, "property");
