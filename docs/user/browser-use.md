@@ -63,8 +63,5 @@ little.
 - obu dismisses a page's alert and confirm dialogs itself.
 - The first page an agent opens in the Browser panel can take longer while
   Onicode installs the panel's browser.
-- Onicode adds obu as an MCP server named `browser`, so a provider has to
-  accept MCP servers to use it. With [code mode](./code-mode.md) on, Claude and
-  Antigravity threads reach the same browser from `run_code` scripts instead
-  (`browser.page()`), and their `browser` server is left out. Other providers
-  keep the server.
+- Agents reach the browser only from [code mode](./code-mode.md) scripts
+  (`browser.page()`), so a provider has to accept MCP servers to use it.

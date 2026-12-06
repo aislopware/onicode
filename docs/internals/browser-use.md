@@ -1,9 +1,9 @@
 # Browser use
 
 Agents browse with [obu](https://github.com/aislopware/oni-browser-use), our
-fork of a browser driver written for agents. Onicode wraps none of its tools:
-each provider session launches `obu mcp` over stdio as the MCP server
-`browser`, and obu's own tool list and instructions reach the model unchanged.
+fork of a browser driver written for agents. Every thread runs code mode, so
+its `browser.*` ops drive obu through `obu data` (below); no provider session
+gets an obu MCP server.
 [`BrowserUseService`](../../apps/server/src/browserUse/BrowserUseService.ts)
 builds that launch for one of three browsers.
 
@@ -104,16 +104,12 @@ tool list. Two ways to read and act on one page make an agent mix their
 element refs. The capability is part of the credential, so changing the target
 issues a new one.
 
-Onicode's instructions tell an agent that the `browser` tools are its browser
-and that it starts none of its own. Which browser that is comes from obu:
-`OBU_HOST_NOTE` adds one line to obu's MCP instructions and to its first
-result. Both texts are model-facing; `evals/mcp-tool-use` replays them with
-obu's captured tool list (`cases/browser-driver.ndjson`).
+Onicode's instructions tell an agent that `browser.*` is its browser and that
+it starts none of its own. Which browser that is, `browser.info()` says.
 
 ## Code mode drives the page through `obu data`
 
-A code-mode thread gets no `browser` MCP server (`suppressedStdioServerNames`
-keeps a user server of that name out too). Its `browser.*` ops talk to a
+A thread's `browser.*` ops talk to a
 per-thread `obu data` child over NDJSON JSON-RPC
 ([`ObuDataSessions`](../../apps/server/src/browserUse/ObuDataSessions.ts)), and
 locators run in `@onicode/locator-engine`: the matcher evaluates in the page's
@@ -143,12 +139,5 @@ desktop, or a tab an agent once touched would never rest.
 The release is pinned in
 [`pinnedTools.json`](../../apps/server/src/tools/pinnedTools.json), which holds
 the version, sizes and hashes together. The panel target depends on fork
-features (`OBU_SESSION`, `OBU_ENDPOINT_PATH`, `OBU_HOST_NOTE`), so an upstream
+features (`OBU_SESSION`, `OBU_ENDPOINT_PATH`), so an upstream
 build cannot stand in for it.
-
-## Adding a provider
-
-An adapter gets the launch as `browserMcpServer` on its
-[`McpProviderSessionConfig`](../../packages/provider-core/src/server/mcpSession.ts)
-and registers it under `BROWSER_MCP_SERVER_NAME`; `stdioMcpServers` returns it
-together with the computer driver.

@@ -91,16 +91,15 @@ a device from the thread, choose **Close device** in the viewer's menu; it keeps
 running. **Shut down device** also powers it off. Device activity also appears
 in the thread timeline.
 
-Agents drive the device through the `agent-device` command line. Onicode
-Code installs and starts it only after **Agents can use devices** is on. iOS
-taps build a small test runner on first use, which takes a couple of minutes
-once per server. Restart an existing agent session after granting access so it
-receives the device CLI environment. Claude and Antigravity drive devices from
-their [code mode](./code-mode.md) scripts through `device.*` instead of the
-device tools: open, launch an app, then find and tap elements by role and name.
+Agents drive devices from their [code mode](./code-mode.md) scripts through
+`device.*`: open, launch an app, then find and tap elements by role and name.
+Onicode Code runs those through the `agent-device` command line, which it
+installs and starts only after **Agents can use devices** is on. iOS taps build
+a small test runner on first use, which takes a couple of minutes once per
+server. Restart an existing agent session after granting access.
 
 To keep agents away from simulators, turn off **Agents can use devices** in
-**Settings → Devices**. This hides the device tools from agents
+**Settings → Devices**. This takes `device.*` away from agents
 started from then on; your own Device panel is unaffected.
 
 ## Remote connections

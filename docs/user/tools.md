@@ -107,15 +107,7 @@ use the server without asking. **Script state** in Thread details lists those se
 lists them too.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
-`onicode-direct` are taken by Onicode's own servers. While computer use or browser use is on,
-Onicode's own `computer` or `browser` server replaces one of yours with that name. On OpenCode 2.x
-both run side by side.
-
-Antigravity loads every server's tools at the start of a session and keeps only as many as fit its
-tool budget, so a large server can lose tools. Its Gemini models also refuse a turn when one tool
-definition is malformed. When that happens, the turn fails with Gemini's message, and Antigravity
-runs without your servers in that thread until its tools change. Switch the server with the bad tool
-off with `"enabled": false`; the others come back the next time Antigravity starts for the thread.
+`onicode-direct` are reserved for Onicode.
 
 ## Skills
 
