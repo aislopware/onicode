@@ -402,6 +402,11 @@ it.effect("lists, calls and reads through the newest version a server speaks", (
       tools: [{ name: "echo", description: "Echoes the text." }, { name: "wait" }],
       usedThroughCodeMode: true,
     });
+    // Another thread on the same config is served the shared listing, and shows it connected.
+    yield* pool.prime(other, [http("linear", "linear.localhost")], "/work");
+    yield* pool.tools(other, "linear");
+    assert.equal((yield* pool.statusForThread(other))[0]?.status, "connected");
+    yield* pool.forgetThread(other);
     const file = path.join(typings.dir(thread), "mcp-linear.d.ts");
     assert.include(
       yield* fs.readFileString(file),

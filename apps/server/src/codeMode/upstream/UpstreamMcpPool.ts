@@ -657,6 +657,10 @@ const make = Effect.gen(function* () {
       options?.refresh !== true &&
       now - cached.fetchedAt < cached.ttlMs
     ) {
+      // Another thread on this config listed it; this thread's server counts as reached too.
+      if ((statuses.get(threadServerKey(threadId, server))?.status ?? "pending") === "pending") {
+        yield* setStatus(threadId, server, "connected");
+      }
       return cached.tools;
     }
     const key = threadServerKey(threadId, server);
