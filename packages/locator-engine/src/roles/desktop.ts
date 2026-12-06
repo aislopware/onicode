@@ -90,10 +90,11 @@ const contains = (outer: CuaFrame, inner: CuaFrame) =>
   inner.x + inner.w <= outer.x + outer.w &&
   inner.y + inner.h <= outer.y + outer.h;
 
+/** A checkable's value is its state; cua emits `selected: false` on every macOS row. */
 const checkedOf = (row: CuaElement | CuaObservation): boolean | undefined => {
-  if ("selected" in row && row.selected !== undefined) return row.selected;
   if (row.value === "1" || row.value === "true" || row.value === "on") return true;
   if (row.value === "0" || row.value === "false" || row.value === "off") return false;
+  if ("selected" in row && row.selected !== undefined) return row.selected;
   return undefined;
 };
 
