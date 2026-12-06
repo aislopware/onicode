@@ -1101,7 +1101,10 @@ export const ObservabilitySettings = Schema.Struct({
   otlpTracesUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpMetricsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpLogsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** Sends crash reports, errors and performance traces to the build's Sentry project, if it has one. */
+  /**
+   * Sends crash reports, errors, performance traces and anonymous feature usage metrics to the
+   * build's Sentry project, if it has one.
+   */
   errorReporting: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ObservabilitySettings = typeof ObservabilitySettings.Type;
