@@ -1,4 +1,4 @@
-import { ThreadId, type OrchestrationV2DomainEvent } from "@onicode/contracts";
+import { ExecId, ThreadId, type OrchestrationV2DomainEvent } from "@onicode/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,12 +15,13 @@ import * as UpstreamMcpPool from "./upstream/UpstreamMcpPool.ts";
 const event = (fields: object) => fields as unknown as OrchestrationV2DomainEvent;
 
 it.effect(
-  "archive and delete stop the thread's execs; an interrupted run stops its foreground one",
+  "archive and delete stop the thread's execs; an interrupted run stops its foreground one; an ended exec reaches the pool",
   () =>
     Effect.gen(function* () {
       const stops = yield* Queue.unbounded<readonly [ThreadId, HubExecControl.ExecStopCause]>();
       const forgotten = yield* Queue.unbounded<ThreadId>();
       const rulesCleared = yield* Queue.unbounded<ThreadId>();
+      const execsEnded = yield* Queue.unbounded<ThreadId>();
       const thread = (name: string) => ThreadId.make(`thread:reactor-${name}`);
       // The events it ignores come first, so a wrong stop would be among the first taken.
       const events = [
@@ -39,6 +40,15 @@ it.effect(
           streamDomainEvents: Stream.fromIterable(events),
         }),
         Layer.mock(HubExecControl.HubExecControl)({
+          events: Stream.fromIterable<HubExecControl.HubExecEvent>([
+            { _tag: "ThreadEnded", threadId: thread("archive"), cause: "archive" },
+            {
+              _tag: "ExecEnded",
+              threadId: thread("background"),
+              execId: ExecId.make("exec:reactor-background"),
+              cause: "completed",
+            },
+          ]),
           stopThread: (threadId, cause) =>
             Queue.offer(stops, [threadId, cause]).pipe(Effect.asVoid),
           stopForeground: (threadId, cause) =>
@@ -49,6 +59,7 @@ it.effect(
         }),
         Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
           forgetThread: (threadId) => Queue.offer(forgotten, threadId).pipe(Effect.asVoid),
+          execEnded: (threadId) => Queue.offer(execsEnded, threadId).pipe(Effect.asVoid),
           listed: () => new Map(),
         }),
         Layer.mock(ClaudeRuleCache.ClaudeRuleCache)({
@@ -79,6 +90,9 @@ it.effect(
         const cleared = yield* Effect.forEach([1, 2], () => Queue.take(rulesCleared));
         assert.sameMembers(cleared, [thread("archive"), thread("delete")]);
         assert.strictEqual(yield* Queue.size(rulesCleared), 0);
+        // The pool decides whether the thread still has a session to keep its connections for.
+        assert.strictEqual(yield* Queue.take(execsEnded), thread("background"));
+        assert.strictEqual(yield* Queue.size(execsEnded), 0);
       }).pipe(Effect.scoped, Effect.provide(dependencies));
     }),
 );
