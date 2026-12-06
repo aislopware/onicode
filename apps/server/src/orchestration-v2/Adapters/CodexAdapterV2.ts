@@ -180,6 +180,11 @@ import {
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@onicode/provider-core/server/runtimeInstructions";
+import {
+  CODEX_VIEW_DISABLED_SKILLS,
+  codexSessionPluginConfig,
+  sessionPluginViews,
+} from "../../plugins/PluginViews.ts";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CODEX_CAPACITY_MAX_RETRIES = 5;
@@ -1860,6 +1865,8 @@ function codexThreadRuntimeParams(input: {
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
+  /** Set where Codex (0.172+) takes plugins: the host's platform, which decides on hooks. */
+  readonly pluginPlatform?: NodeJS.Platform | undefined;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1946,6 +1953,9 @@ function codexThreadRuntimeParams(input: {
               config: tools.disabledSkills.map((name) => ({ name, enabled: false })),
             },
           }),
+      ...(input.pluginPlatform === undefined
+        ? {}
+        : codexSessionPluginConfig(tools, input.pluginPlatform)),
     },
   };
 }
@@ -2369,6 +2379,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // The elicitation handler shows Onicode's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
+  const pluginFileSystem = yield* FileSystem.FileSystem;
+  const hostPlatform = yield* HostProcess.Platform;
+  const pathService = yield* Path.Path;
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
       .read(threadId)
@@ -2456,6 +2469,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
+        let pluginsSupported = false;
+        /** The skill folders last given to this app-server, which holds them for every thread. */
+        let pluginSkillRoots = "";
+        /** Builds Codex's copies of the session's plugins and points the app-server at their skills. */
+        const preparePlugins = Effect.fn("CodexAdapterV2.preparePlugins")(function* (
+          mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+        ) {
+          if (!pluginsSupported) return;
+          const views = yield* sessionPluginViews(
+            {
+              plugins: mcpSession?.tools?.plugins ?? [],
+              disabledSkills: CODEX_VIEW_DISABLED_SKILLS,
+            },
+            "codex",
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, pluginFileSystem),
+            Effect.provideService(Path.Path, pathService),
+          );
+          const roots = views
+            .filter((view) => view.plugin.skills.length + view.plugin.commands.length > 0)
+            .map((view) => pathService.join(view.dir, "skills"))
+            .toSorted();
+          const key = roots.join("\n");
+          if (key === pluginSkillRoots) return;
+          yield* client.request("skills/extraRoots/set", { extraRoots: roots }).pipe(
+            withAppServerDeadline("skills/extraRoots/set"),
+            Effect.tap(() => Effect.sync(() => (pluginSkillRoots = key))),
+            Effect.catch((cause) =>
+              Effect.logWarning("Codex did not take the plugins' skill folders.", { cause }),
+            ),
+          );
+        });
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
@@ -2550,6 +2595,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (parsedVersion)
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+            if (parsedVersion)
+              pluginsSupported = parsedVersion.major > 0 || parsedVersion.minor >= 172;
             const advisory =
               version && adapterOptions.compatibility
                 ? yield* adapterOptions.compatibility(version)
@@ -8849,6 +8896,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* reportStartupPhase();
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            yield* preparePlugins(mcpSession);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
@@ -8875,6 +8923,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* resumeNativeThread(threadId, stdioMcpServers, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  pluginPlatform: pluginsSupported ? hostPlatform : undefined,
                   threadId: turnInput.threadId,
                   mcpSession,
                   stdioMcpServers,
@@ -9163,10 +9212,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     readStdioMcpServers(cwd),
                   ]),
                 ),
+                Effect.tap(([mcpSession]) => preparePlugins(mcpSession)),
                 Effect.flatMap(([mcpSession, stdioMcpServers]) =>
                   resumeNativeThread(threadId, stdioMcpServers, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
+                      pluginPlatform: pluginsSupported ? hostPlatform : undefined,
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       stdioMcpServers,
@@ -9355,10 +9406,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   adapterOptions.models ?? Effect.succeed([]),
                 ]),
               ),
+              Effect.tap(([mcpSession]) => preparePlugins(mcpSession)),
               Effect.flatMap(([mcpSession, stdioMcpServers, models]) =>
                 client
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
+                      pluginPlatform: pluginsSupported ? hostPlatform : undefined,
                       threadId: threadInput.threadId,
                       mcpSession,
                       stdioMcpServers,
@@ -9410,8 +9463,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  pluginPlatform: pluginsSupported ? hostPlatform : undefined,
                   threadId: appThreadId,
-                  mcpSession: yield* readMcpSession(appThreadId),
+                  mcpSession: yield* readMcpSession(appThreadId).pipe(Effect.tap(preparePlugins)),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined
                     ? {}
@@ -10649,8 +10703,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* resumeNativeThread(threadId, stdioMcpServers, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
+                    pluginPlatform: pluginsSupported ? hostPlatform : undefined,
                     threadId: threadInput.providerThread.appThreadId,
-                    mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
+                    mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId).pipe(
+                      Effect.tap(preparePlugins),
+                    ),
                     stdioMcpServers,
                   }),
                 });
@@ -10709,8 +10766,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
+                  pluginPlatform: pluginsSupported ? hostPlatform : undefined,
                   threadId: threadInput.targetThreadId,
-                  mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
+                  mcpSession: yield* mcpSessions
+                    .read(threadInput.targetThreadId)
+                    .pipe(Effect.tap(preparePlugins)),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined
                     ? {}

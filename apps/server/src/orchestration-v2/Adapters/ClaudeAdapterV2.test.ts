@@ -414,7 +414,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
+  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
@@ -430,6 +430,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
         launchArgs:
           '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --append-system-prompt "--plugin-dir=./prompt"',
       },
+      pluginViews: ["/plugins/views/claude/kit/abc"],
     });
     assert.deepEqual(options.additionalDirectories, [
       "/workspace",
@@ -451,6 +452,8 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },
       { type: "local", path: "./b.zip" },
+      // Onicode serves an installed plugin's MCP servers itself.
+      { type: "local", path: "/plugins/views/claude/kit/abc", skipMcpDiscovery: true },
     ]);
     assert.isUndefined(options.extraArgs?.["plugin-dir"]);
     const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -945,6 +948,25 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       }),
     );
     assert.notEqual(clearedKey, initialKey);
+
+    // Provider installs Onicode imported are off natively; its copies load at process start.
+    const nativeOff = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSession,
+        tools: {
+          servers: [],
+          disabledSkills: [],
+          fingerprint: "native-off",
+          nativePluginsOff: { claude: ["kit@market"], codex: ["docs@curated"] },
+        },
+      },
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(nativeOff.sdkSettings, { enabledPlugins: { "kit@market": false } });
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, ["/v/kit"]),
+      initialKey,
+    );
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {

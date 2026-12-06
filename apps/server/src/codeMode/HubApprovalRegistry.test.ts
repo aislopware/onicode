@@ -247,6 +247,40 @@ describe("HubApprovalRegistry", () => {
     ),
   );
 
+  it.effect(
+    "a consent card answers its change, and closes itself when the wait is interrupted",
+    () =>
+      withRegistry((cards) =>
+        Effect.gen(function* () {
+          const consent = (key: string) =>
+            HubApprovalRegistry.HubApprovalRegistry.use((registry) =>
+              registry.askConsent({
+                threadId,
+                runId,
+                key,
+                appName: "Plugins",
+                prompt: "Install kit?",
+              }),
+            );
+          const asking = yield* consent("install:kit").pipe(Effect.forkChild);
+          const card = yield* Queue.take(cards);
+          assert.deepEqual(
+            [card.execId, card.appName, card.prompt],
+            ["consent:install:kit", "Plugins", "Install kit?"],
+          );
+          assert.isTrue(yield* respond(card.requestId, "accept"));
+          assert.strictEqual(yield* Fiber.join(asking), "accept");
+
+          // Nothing ends a consent card's exec, so it closes its own card even with the follower.
+          const abandoned = yield* consent("uninstall:kit").pipe(Effect.forkChild);
+          const open = yield* Queue.take(cards);
+          yield* Fiber.interrupt(abandoned);
+          const closed = yield* Queue.take(cards);
+          assert.deepEqual([closed.requestId, closed.status], [open.requestId, "cancelled"]);
+        }),
+      ),
+  );
+
   it.effect.each([
     { case: "a model completion", request: { method: "sampling/createMessage", params: {} } },
     { case: "the client's roots", request: { method: "roots/list" } },

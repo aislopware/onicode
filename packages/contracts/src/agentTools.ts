@@ -233,6 +233,8 @@ export const AgentToolsMcpServer = Schema.Struct({
   missingVariables: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Onicode's own computer or browser server, which is on, replaces it. */
   replacedByOnicode: Schema.optionalKey(Schema.Boolean),
+  /** The installed plugin that brings it; `definedBy` stays "settings" for older clients. */
+  plugin: Schema.optionalKey(Schema.String),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

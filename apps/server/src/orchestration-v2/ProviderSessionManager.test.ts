@@ -55,6 +55,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
+import * as PluginService from "../plugins/PluginService.ts";
+import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -3681,6 +3683,8 @@ it.effect(
       }
       const scenario = (options: {
         readonly supportsCodeMode: boolean;
+        /** An installed plugin with one server. */
+        readonly plugin?: boolean;
         readonly steps: (helpers: {
           readonly open: (threadId: ThreadId) => Effect.Effect<{
             readonly providerSessionId: ProviderSessionId;
@@ -3771,10 +3775,37 @@ it.effect(
                   serverSettingsLayer: settingsLayer,
                 }).pipe(Layer.provide(poolLayer)),
                 settingsLayer,
+                options.plugin === true ? pluginLayer : Layer.empty,
               ),
             ),
           );
         });
+      const pluginLayer = Layer.mock(PluginService.PluginService)({
+        sessionTools: Effect.succeed({
+          ...EMPTY_PLUGIN_TOOLS,
+          servers: { plugin_kit_files: docs },
+          plugins: [
+            {
+              id: "kit",
+              name: "kit",
+              format: "claude",
+              root: "/plugins/kit",
+              viewsRoot: "/plugins/views",
+              dataDir: "/plugins/data/kit",
+              contentHash: "0".repeat(64),
+              files: [],
+              mcpFiles: [],
+              ruleFiles: [],
+              mcpServerNames: ["plugin_kit_files"],
+              manifestHasMcp: false,
+              skills: [],
+              commands: [],
+              hookFormat: null,
+              claudeHooks: {},
+            },
+          ],
+        }),
+      });
 
       yield* scenario({
         supportsCodeMode: true,
@@ -3844,6 +3875,25 @@ it.effect(
             assert.deepEqual(opened.servers, ["docs"]);
             assert.deepEqual(yield* Ref.get(primed), []);
             assert.deepEqual(yield* Ref.get(forgotten), []);
+          }),
+      });
+
+      // A plugin's servers reach agents only through the hub, even without code mode.
+      yield* scenario({
+        supportsCodeMode: false,
+        plugin: true,
+        steps: ({ open, primed }) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-provider-session-manager-plugin");
+            const opened = yield* open(threadId);
+            assert.isFalse(opened.codeMode);
+            assert.deepEqual(opened.servers, ["docs"]);
+            const [hub] = yield* Ref.get(primed);
+            assert.deepEqual([hub?.threadId, hub?.servers], [threadId, ["plugin_kit_files"]]);
+            assert.deepEqual(
+              (yield* hub!.current!).map((server) => server.name),
+              ["plugin_kit_files"],
+            );
           }),
       });
     }),

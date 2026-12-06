@@ -1,5 +1,8 @@
 import {
   type McpServerConfig,
+  type PluginError,
+  type PluginSource,
+  type PluginUserConfigInput,
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
@@ -11,7 +14,14 @@ import { secretDestination } from "@onicode/shared/secretDestination";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HubApprovalRegistry from "../../../codeMode/HubApprovalRegistry.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import {
+  pluginInstallConsentPrompt,
+  pluginUninstallConsentPrompt,
+} from "../../../plugins/pluginConsent.ts";
+import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -367,6 +377,93 @@ const access = Effect.gen(function* () {
     });
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
+const pluginFailure = (error: PluginError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "not_found"
+        ? "not_found"
+        : error.reason === "exists"
+          ? "conflict"
+          : error.reason === "storage"
+            ? "orchestration_error"
+            : "invalid_request",
+    message: error.detail,
+  });
+
+/** The calling thread's live run, where the consent card shows; agents outside a turn cannot ask. */
+const consentRun = Effect.gen(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const parent =
+    scope.thread === undefined
+      ? undefined
+      : yield* threads
+          .getLiveThreadRecords(scope.thread.threadId, ["runs"])
+          .pipe(Effect.mapError(unavailable));
+  const run = parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent);
+  if (scope.thread === undefined || run === undefined || run.rootNodeId === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "parent_not_active",
+      message:
+        "Plugins change what every agent here runs, so the user approves each one on a card in the calling thread. Call this during a turn of that thread.",
+    });
+  }
+  return { threadId: scope.thread.threadId, runId: run.id };
+});
+
+const askPluginConsent = Effect.fn("EnvironmentToolkit.askPluginConsent")(function* (
+  key: string,
+  prompt: string,
+) {
+  const where = yield* consentRun;
+  const cards = yield* HubApprovalRegistry.HubApprovalRegistry;
+  const decision = yield* cards
+    .askConsent({ ...where, key, appName: "Plugins", prompt })
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+      ),
+    );
+  return decision === "accept";
+});
+
+/** Settings values with each `secretRef` read once, from the calling thread's project. */
+const pluginConfigValues = Effect.fn("EnvironmentToolkit.pluginConfigValues")(function* (
+  values: Readonly<Record<string, string | number | boolean | { readonly secretRef: SecretRef }>>,
+  projectId: ProjectId | undefined,
+) {
+  const secretRequests = yield* SecretRequests.SecretRequests;
+  const result: Record<string, PluginUserConfigInput> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value !== "object") {
+      result[key] = value;
+      continue;
+    }
+    if (projectId === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "A `secretRef` can only be used from the thread that asked for it.",
+      });
+    }
+    result[key] = yield* secretRequests.consume({ ref: value.secretRef, projectId }).pipe(
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The secret for ${key} is no longer available. Ask for it again with request_secret.`,
+          }),
+      ),
+    );
+  }
+  return result;
+});
+
+const pluginLists = Effect.gen(function* () {
+  const list = yield* (yield* PluginService.PluginService).list;
+  return { plugins: list.plugins, native: list.native ?? [] };
+});
+
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   oni_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
@@ -450,6 +547,125 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return yield* scope.thread === undefined
         ? update
         : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+  oni_plugins_read: McpToolAccess.reads(({ id }) =>
+    Effect.gen(function* () {
+      yield* access;
+      const lists = yield* pluginLists;
+      if (id === undefined) return lists;
+      const plugin = lists.plugins.find((entry) => entry.id === id);
+      if (plugin === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "not_found",
+          message: `No plugin ${id} is installed.`,
+        });
+      }
+      return { plugins: [plugin], native: lists.native.filter((entry) => entry.pluginId === id) };
+    }),
+  ),
+  oni_plugin_install: McpToolAccess.writesEnvironment(({ source, userConfig }, check) =>
+    Effect.gen(function* () {
+      const { caller } = yield* check;
+      yield* access;
+      const plugins = yield* PluginService.PluginService;
+      let resolved: PluginSource;
+      if ("nativeId" in source) {
+        const native = (yield* pluginLists).native.find(
+          (entry) => entry.nativeId === source.nativeId && entry.state !== "imported",
+        );
+        if (native === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "not_found",
+            message: `No provider install ${source.nativeId} is waiting to be imported. See oni_plugins_read.`,
+          });
+        }
+        resolved = {
+          type: "native",
+          provider: native.provider,
+          nativeId: native.nativeId,
+          path: native.path,
+        };
+      } else if ("url" in source) {
+        resolved = { type: "git", ...source };
+      } else {
+        resolved = { type: "local", path: source.path };
+      }
+      const inspection = yield* plugins.inspect(resolved).pipe(Effect.mapError(pluginFailure));
+      if (inspection.update !== undefined) {
+        yield* plugins.discardStaging(inspection.stagingId);
+        return yield* new OrchestratorMcpFailure({
+          code: "conflict",
+          message: `${inspection.name} is already installed as ${inspection.id}. Use oni_plugin_update with update: true.`,
+        });
+      }
+      const approved = yield* askPluginConsent(
+        inspection.stagingId,
+        pluginInstallConsentPrompt(inspection),
+      ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId)));
+      if (!approved) {
+        yield* plugins.discardStaging(inspection.stagingId);
+        return { status: "declined" as const };
+      }
+      const values = yield* pluginConfigValues(userConfig ?? {}, caller?.projectId);
+      const plugin = yield* plugins
+        .install({ stagingId: inspection.stagingId, userConfig: values })
+        .pipe(Effect.mapError(pluginFailure));
+      return { status: "installed" as const, plugin };
+    }),
+  ),
+  oni_plugin_update: McpToolAccess.writesEnvironment(({ id, enabled, userConfig, update }, check) =>
+    Effect.gen(function* () {
+      const { caller } = yield* check;
+      yield* access;
+      const plugins = yield* PluginService.PluginService;
+      let plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
+      let status: "updated" | "unchanged" | "declined" = "unchanged";
+      if (update === true) {
+        const inspection = yield* plugins.checkUpdate(id).pipe(Effect.mapError(pluginFailure));
+        if (inspection.update?.changed !== true) {
+          yield* plugins.discardStaging(inspection.stagingId);
+        } else {
+          const approved = yield* askPluginConsent(
+            inspection.stagingId,
+            pluginInstallConsentPrompt(inspection),
+          ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId)));
+          if (!approved) {
+            yield* plugins.discardStaging(inspection.stagingId);
+            return { status: "declined" as const, plugin };
+          }
+          plugin = yield* plugins
+            .applyUpdate({ id, stagingId: inspection.stagingId })
+            .pipe(Effect.mapError(pluginFailure));
+          status = "updated";
+        }
+      }
+      if (userConfig !== undefined) {
+        plugin = yield* plugins
+          .setConfig({ id, userConfig: yield* pluginConfigValues(userConfig, caller?.projectId) })
+          .pipe(Effect.mapError(pluginFailure));
+        status = "updated";
+      }
+      if (enabled !== undefined && enabled !== plugin.enabled) {
+        plugin = yield* plugins.setEnabled({ id, enabled }).pipe(Effect.mapError(pluginFailure));
+        status = "updated";
+      }
+      return { status, plugin };
+    }),
+  ),
+  oni_plugin_uninstall: McpToolAccess.writesEnvironment(({ id }, check) =>
+    Effect.gen(function* () {
+      yield* check;
+      yield* access;
+      const plugins = yield* PluginService.PluginService;
+      const plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
+      const approved = yield* askPluginConsent(
+        `uninstall:${id}:${plugin.updatedAt}`,
+        pluginUninstallConsentPrompt(plugin),
+      );
+      if (!approved) return { status: "declined" as const };
+      yield* plugins.uninstall(id).pipe(Effect.mapError(pluginFailure));
+      return { status: "uninstalled" as const };
     }),
   ),
 });

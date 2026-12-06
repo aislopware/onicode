@@ -29,6 +29,8 @@ import {
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+import { EMPTY_PLUGIN_TOOLS, type PluginToolsSnapshot } from "../plugins/PluginMcpServers.ts";
+import { pluginSessionTools } from "../plugins/PluginService.ts";
 import { leftOutEnvironmentReferences } from "./mcpEnvironmentReferences.ts";
 
 /**
@@ -40,29 +42,66 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  plugins: PluginToolsSnapshot = EMPTY_PLUGIN_TOOLS,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
-    resolveProjectSettings(settings, projectId).settings,
+    resolveProjectSettings(withPluginServers(settings, plugins), projectId).settings,
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills);
+  return agentTools(servers, effective.disabledSkills, [], plugins);
+}
+
+/**
+ * Settings with enabled plugins' servers beside the user's, so project and thread switches apply
+ * to them by name. A server the user configured under the same name wins.
+ */
+export function withPluginServers(
+  settings: ServerSettings,
+  plugins: PluginToolsSnapshot,
+): ServerSettings {
+  if (Object.keys(plugins.servers).length === 0) return settings;
+  return { ...settings, mcpServers: { ...plugins.servers, ...settings.mcpServers } };
+}
+
+/** The servers plugins bring, which reach agents only through code mode's pool. */
+export function pluginServerNames(tools: McpProviderSessionTools): ReadonlySet<string> {
+  return new Set(tools.plugins?.flatMap((plugin) => plugin.mcpServerNames) ?? []);
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
   leftOut: ReadonlyArray<McpLeftOutServer> = [],
+  pluginTools: Pick<McpProviderSessionTools, "plugins" | "nativePluginsOff"> = {},
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const plugins = pluginTools.plugins ?? [];
+  const nativeOff = pluginTools.nativePluginsOff;
+  const hasNativeOff =
+    nativeOff !== undefined && nativeOff.claude.length + nativeOff.codex.length > 0;
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 && disabledSkills.length === 0 && plugins.length === 0 && !hasNativeOff
       ? ""
-      : JSON.stringify({ servers, disabledSkills });
-  return { servers, disabledSkills, fingerprint, ...(leftOut.length === 0 ? {} : { leftOut }) };
+      : JSON.stringify({
+          servers,
+          disabledSkills,
+          ...(plugins.length === 0
+            ? {}
+            : { plugins: plugins.map((plugin) => [plugin.id, plugin.contentHash]) }),
+          ...(hasNativeOff ? { nativeOff } : {}),
+        });
+  return {
+    servers,
+    disabledSkills,
+    fingerprint,
+    ...(leftOut.length === 0 ? {} : { leftOut }),
+    ...(plugins.length === 0 ? {} : { plugins }),
+    ...(hasNativeOff ? { nativePluginsOff: nativeOff } : {}),
+  };
 }
 
 /** Onicode's own servers that replace a user server of the same name, while their setting is on. */
@@ -104,8 +143,18 @@ export function listAgentTools(input: {
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
   /** The thread's provider; computer use can be off for one provider. */
   readonly providerInstanceId?: ProviderInstanceId | undefined;
+  readonly plugins?: PluginToolsSnapshot;
 }): AgentToolsList {
-  const project = resolveProjectSettings(input.settings, input.projectId).settings;
+  const plugins = input.plugins ?? EMPTY_PLUGIN_TOOLS;
+  const pluginOf = new Map(
+    plugins.plugins.flatMap((plugin) =>
+      plugin.mcpServerNames.map((name) => [name, plugin.name] as const),
+    ),
+  );
+  const project = resolveProjectSettings(
+    withPluginServers(input.settings, plugins),
+    input.projectId,
+  ).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
   const projectEntries =
     input.projectId === null
@@ -128,6 +177,9 @@ export function listAgentTools(input: {
         enabled: effective.mcpServers[name]!.enabled,
         ...(missingVariables === undefined ? {} : { missingVariables }),
         ...(onicodeServers.has(name) ? { replacedByOnicode: true } : {}),
+        ...(pluginOf.has(name) && !Object.hasOwn(input.settings.mcpServers, name)
+          ? { plugin: pluginOf.get(name)! }
+          : {}),
       };
     })
     .toSorted(byName);
@@ -228,10 +280,11 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     );
   }
   const settings = yield* (yield* ServerSettingsService.ServerSettingsService).getSettings;
+  const plugins = yield* pluginSessionTools;
   const overrides = input.thread?.toolOverrides;
   // Sessions read the login shell through the server's spawner; without one, only the environment.
   const leftOut = yield* leftOutEnvironmentReferences(
-    resolveAgentTools(settings, input.projectId, overrides).servers,
+    resolveAgentTools(settings, input.projectId, overrides, plugins).servers,
     yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
   );
   return listAgentTools({
@@ -242,5 +295,6 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     cwd,
     leftOut,
     providerInstanceId: input.thread?.modelSelection?.instanceId,
+    plugins,
   });
 });

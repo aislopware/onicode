@@ -68,7 +68,8 @@ import {
 } from "@onicode/provider-core/server/mcpSession";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { agentTools, pluginServerNames, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { pluginSessionTools } from "../plugins/PluginService.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -595,7 +596,7 @@ export const layerWithOptions = (
             leftOut: expanded.leftOut,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills, expanded.leftOut);
+        return agentTools(expanded.servers, tools.disabledSkills, expanded.leftOut, tools);
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -685,7 +686,12 @@ export const layerWithOptions = (
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    resolveAgentTools(
+                      settings,
+                      thread.projectId,
+                      thread.toolOverrides,
+                      yield* pluginSessionTools,
+                    ),
                   ),
                 };
               }
@@ -701,7 +707,12 @@ export const layerWithOptions = (
               ),
               tools: yield* withEnvironmentReferences(
                 threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                resolveAgentTools(
+                  settings,
+                  thread.projectId,
+                  thread.toolOverrides,
+                  yield* pluginSessionTools,
+                ),
               ),
             };
           }).pipe(
@@ -843,17 +854,38 @@ export const layerWithOptions = (
       const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
       /** Threads whose last prepare gave the user's servers to code mode's hub. */
       const hubRoutedThreads = new Set<ThreadId>();
-      /** One route per server: a code-mode thread's scripts reach them all, its provider none. */
-      const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
-        codeModeThread && Option.isSome(upstreamPool)
-          ? { direct: agentTools([], tools.disabledSkills, tools.leftOut), hub: tools.servers }
-          : { direct: tools, hub: undefined };
+      /**
+       * One route per server: a code-mode thread's scripts reach them all, its provider none.
+       * Plugins' servers only ever reach agents through code mode.
+       */
+      const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) => {
+        if (Option.isNone(upstreamPool)) return { direct: tools, hub: undefined };
+        if (codeModeThread) {
+          return {
+            direct: agentTools([], tools.disabledSkills, tools.leftOut, tools),
+            hub: tools.servers,
+          };
+        }
+        const fromPlugins = pluginServerNames(tools);
+        const hub = tools.servers.filter((server) => fromPlugins.has(server.name));
+        if (hub.length === 0) return { direct: tools, hub: undefined };
+        return {
+          direct: agentTools(
+            tools.servers.filter((server) => !fromPlugins.has(server.name)),
+            tools.disabledSkills,
+            tools.leftOut,
+            tools,
+          ),
+          hub,
+        };
+      };
       /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
       const routeToHub = Effect.fn("ProviderSessionManagerV2.routeToHub")(function* (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
         cwd: string,
         hub: McpProviderSessionTools["servers"] | undefined,
+        codeModeThread: boolean,
       ) {
         if (Option.isNone(upstreamPool)) return;
         if (hub === undefined) {
@@ -862,7 +894,7 @@ export const layerWithOptions = (
         }
         hubRoutedThreads.add(threadId);
         const current = agentAccessSettings(threadId, providerInstanceId).pipe(
-          Effect.map(({ tools }) => splitUserServers(true, tools).hub ?? []),
+          Effect.map(({ tools }) => splitUserServers(codeModeThread, tools).hub ?? []),
         );
         yield* upstreamPool.value.prime(threadId, hub, cwd, current);
       });
@@ -1063,17 +1095,15 @@ export const layerWithOptions = (
                         browserUse: _browserUse,
                         ...kept
                       } = existing;
-                      const { direct, hub } = splitUserServers(
-                        resolved.capabilities.has("code-mode"),
-                        tools,
-                      );
+                      const codeModeThread = resolved.capabilities.has("code-mode");
+                      const { direct, hub } = splitUserServers(codeModeThread, tools);
                       const routedTools = yield* routeThroughGateway(
                         threadId,
                         providerInstanceId,
                         existing,
                         direct,
                       );
-                      yield* routeToHub(threadId, providerInstanceId, cwd, hub);
+                      yield* routeToHub(threadId, providerInstanceId, cwd, hub, codeModeThread);
                       yield* mcpSessions.set({
                         ...kept,
                         ...(browserMcpServer ? { browserMcpServer } : {}),
@@ -1120,14 +1150,15 @@ export const layerWithOptions = (
                 );
                 const browserMcpServer =
                   issuedScope === undefined ? undefined : yield* browserMcpServerFor(issuedScope);
-                const { direct, hub } = splitUserServers(capabilities.has("code-mode"), tools);
+                const codeModeThread = capabilities.has("code-mode");
+                const { direct, hub } = splitUserServers(codeModeThread, tools);
                 const routedTools = yield* routeThroughGateway(
                   threadId,
                   providerInstanceId,
                   credential.config,
                   direct,
                 );
-                yield* routeToHub(threadId, providerInstanceId, cwd, hub);
+                yield* routeToHub(threadId, providerInstanceId, cwd, hub, codeModeThread);
                 yield* mcpSessions.set({
                   ...credential.config,
                   ...(browserMcpServer ? { browserMcpServer } : {}),

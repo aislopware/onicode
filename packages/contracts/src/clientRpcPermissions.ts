@@ -26,6 +26,17 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
+  // A plugin runs code in every agent session, as an MCP server does.
+  [WS_METHODS.pluginsInspect]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsInstall]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsCheckUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsApplyUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetEnabled]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetConfig]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsUninstall]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsDiscardStaging]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsImportNative]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsRescanNative]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.

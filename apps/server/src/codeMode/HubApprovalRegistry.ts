@@ -1,6 +1,6 @@
 import {
   CommandId,
-  type ExecId,
+  ExecId,
   type NodeId,
   oniError,
   type OniError,
@@ -43,6 +43,9 @@ const OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "decline", label: "Decline" },
   { decision: "accept", label: "Approve" },
 ];
+
+/** Cards show the prompt whole; a longer one is cut. */
+const CONSENT_PROMPT_LIMIT = 4_000;
 
 const decodeElicitationOption = Schema.decodeUnknownOption(McpSchema.ElicitRequestParams);
 
@@ -144,6 +147,18 @@ export class HubApprovalRegistry extends Context.Service<
     }) => Effect.Effect<boolean>;
     /** Closes the exec's open cards; its script is already ending. */
     readonly cancelExec: (execId: ExecId, status: "cancelled" | "expired") => Effect.Effect<void>;
+    /**
+     * Asks the person in the caller's thread to approve one change an agent asked for, such as
+     * installing a plugin. Waits for the answer; interrupting the wait closes the card.
+     */
+    readonly askConsent: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      /** Unique per change, so a retried call finds its own card. */
+      readonly key: string;
+      readonly appName: string;
+      readonly prompt: string;
+    }) => Effect.Effect<ProviderApprovalDecision, OniError>;
   }
 >()("onicode/codeMode/HubApprovalRegistry") {}
 
@@ -211,8 +226,11 @@ const make = Effect.gen(function* () {
   });
 
   const awaitAnswer = Effect.fnUntraced(function* (
-    input: HubInputAsk,
-    params: McpSchema.ElicitRequestParams,
+    input: Pick<HubInputAsk, "execId" | "threadId" | "runId" | "server" | "tool">,
+    appName: string,
+    prompt: string,
+    // Without the exec follower nothing else closes the card of an interrupted wait.
+    closeOnInterrupt: boolean = Option.isNone(hub),
   ) {
     const seq = (asked.get(input.execId) ?? 0) + 1;
     asked.set(input.execId, seq);
@@ -224,8 +242,8 @@ const make = Effect.gen(function* () {
       requestId,
       nodeId: ids.derive.approvalNode({ requestId }),
       turnItemId: ids.derive.approvalTurnItem({ requestId }),
-      appName: input.server,
-      prompt: promptOf(input, params),
+      appName,
+      prompt,
       answer: yield* Deferred.make<ProviderApprovalDecision>(),
       shown: yield* Deferred.make<boolean>(),
     };
@@ -241,9 +259,8 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible,
     );
     return yield* Deferred.await(card.answer).pipe(
-      // Without the exec follower nothing else closes the card of an interrupted script.
       Effect.onInterrupt(() =>
-        Option.isNone(hub) && pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
+        closeOnInterrupt && pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
       ),
     );
   });
@@ -253,8 +270,47 @@ const make = Effect.gen(function* () {
     if (Result.isFailure(elicitation)) return yield* elicitation.failure;
     const params = elicitation.success;
     const lane = yield* laneOf(input.execId);
-    const decision = yield* lane.withPermits(1)(awaitAnswer(input, params));
+    const decision = yield* lane.withPermits(1)(
+      awaitAnswer(input, input.server, promptOf(input, params)),
+    );
     return responseOf(decision, params);
+  });
+
+  const askConsent = Effect.fn("HubApprovalRegistry.askConsent")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly key: string;
+    readonly appName: string;
+    readonly prompt: string;
+  }) {
+    const execId = ExecId.make(`consent:${input.key}`);
+    const lane = yield* laneOf(execId);
+    return yield* lane
+      .withPermits(1)(
+        awaitAnswer(
+          {
+            execId,
+            threadId: input.threadId,
+            runId: input.runId,
+            server: "onicode",
+            tool: "consent",
+          },
+          input.appName,
+          input.prompt.length > CONSENT_PROMPT_LIMIT
+            ? `${input.prompt.slice(0, CONSENT_PROMPT_LIMIT - 1)}…`
+            : input.prompt,
+          true,
+        ),
+      )
+      .pipe(
+        // Nothing else ends a consent card: its exec is not a script.
+        Effect.ensuring(
+          Effect.sync(() => {
+            lanes.delete(execId);
+            asked.delete(execId);
+          }),
+        ),
+      );
   });
 
   const respond = Effect.fn("HubApprovalRegistry.respond")(function* (input: {
@@ -279,7 +335,7 @@ const make = Effect.gen(function* () {
     );
   }
 
-  return HubApprovalRegistry.of({ ask, respond, cancelExec });
+  return HubApprovalRegistry.of({ ask, respond, cancelExec, askConsent });
 });
 
 export const layer = Layer.effect(HubApprovalRegistry, make).pipe(Layer.provide(IdAllocator.layer));

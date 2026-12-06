@@ -288,6 +288,11 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
     docsSchema: withRequiredField("server"),
   }),
   write("oni.mcpServers.remove", "oni_mcp_server_update", "none", { fixed: { server: null } }),
+  // Plugin names and descriptions come from their authors.
+  read("oni.plugins.list", "oni_plugins_read", "source"),
+  write("oni.plugins.install", "oni_plugin_install", "none"),
+  write("oni.plugins.update", "oni_plugin_update", "none"),
+  write("oni.plugins.uninstall", "oni_plugin_uninstall", "none"),
   read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set", "none"),
   // Worktrees

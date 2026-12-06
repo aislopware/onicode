@@ -48,6 +48,50 @@ export interface McpLeftOutServer {
 }
 
 /**
+ * An installed, enabled plugin as sessions get it: each adapter builds its provider's copy of
+ * `root` (minus MCP declarations, which Onicode serves, and minus disabled skills).
+ */
+export interface SessionPlugin {
+  readonly id: string;
+  readonly name: string;
+  readonly version?: string;
+  readonly description?: string;
+  readonly format: "claude" | "agentPlugins" | "antigravity" | "codex" | "cursor";
+  /** The installed copy, read-only. */
+  readonly root: string;
+  /** Where adapters keep their per-provider copies. */
+  readonly viewsRoot: string;
+  /** The plugin's writable data folder, kept until uninstall. */
+  readonly dataDir: string;
+  readonly contentHash: string;
+  /** Every file, relative and `/`-separated. */
+  readonly files: ReadonlyArray<string>;
+  /** Files declaring MCP servers, left out of every copy. */
+  readonly mcpFiles: ReadonlyArray<string>;
+  /** Rule files, left out of every copy: Onicode's instructions block carries them. */
+  readonly ruleFiles: ReadonlyArray<string>;
+  /** The MCP servers Onicode serves for it, by the name agents see. */
+  readonly mcpServerNames: ReadonlyArray<string>;
+  readonly manifestPath?: string;
+  /** The manifest declares servers inline, which copies must drop. */
+  readonly manifestHasMcp: boolean;
+  readonly skills: ReadonlyArray<{ readonly name: string; readonly dir: string }>;
+  readonly commands: ReadonlyArray<{ readonly name: string; readonly file: string }>;
+  /** The format its hooks are in, or null when it has none. */
+  readonly hookFormat: "claude" | "antigravity" | null;
+  /** Claude-format hooks, event → matcher groups; empty for other formats. */
+  readonly claudeHooks: Readonly<
+    Record<
+      string,
+      ReadonlyArray<{
+        readonly matcher?: string;
+        readonly hooks: ReadonlyArray<Readonly<Record<string, unknown>>>;
+      }>
+    >
+  >;
+}
+
+/**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
  * session is prepared. Adapters add the servers next to `onicode` and hide
  * the skills where their provider can.
@@ -59,8 +103,18 @@ export interface McpProviderSessionTools {
   readonly disabledSkills: ReadonlyArray<string>;
   /** Enabled servers that `servers` lacks, so clients can say why. */
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
+  /** Enabled plugins, by id; their MCP servers are already in `servers`. */
+  readonly plugins?: ReadonlyArray<SessionPlugin>;
   /**
-   * Changes whenever `servers` or `disabledSkills` do, without exposing a
+   * Plugins providers installed themselves that Onicode imported, by the provider's id. Sessions
+   * turn these copies off through flags, so the agent sees each plugin once, from Onicode.
+   */
+  readonly nativePluginsOff?: {
+    readonly claude: ReadonlyArray<string>;
+    readonly codex: ReadonlyArray<string>;
+  };
+  /**
+   * Changes whenever `servers`, `disabledSkills` or `plugins` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
    */
   readonly fingerprint: string;

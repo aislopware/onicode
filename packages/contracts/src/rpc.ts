@@ -62,6 +62,20 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { TailnetDevicesResult } from "./tailnet.ts";
+import {
+  PluginApplyUpdateInput,
+  PluginError,
+  PluginIdInput,
+  PluginImportNativeInput,
+  PluginInspectInput,
+  PluginInspection,
+  PluginInstallInput,
+  PluginList,
+  PluginSetConfigInput,
+  PluginSetEnabledInput,
+  PluginStagingInput,
+  PluginSummary,
+} from "./plugins.ts";
 import { ThreadScriptState, ThreadScriptStateError } from "./codeMode.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
@@ -589,6 +603,17 @@ export const WS_METHODS = {
   mcpGatewaySignInStart: "mcpGateway.signIn.start",
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
   mcpGatewaySignOut: "mcpGateway.signOut",
+  pluginsSubscribe: "plugins.subscribe",
+  pluginsInspect: "plugins.inspect",
+  pluginsInstall: "plugins.install",
+  pluginsCheckUpdate: "plugins.checkUpdate",
+  pluginsApplyUpdate: "plugins.applyUpdate",
+  pluginsSetEnabled: "plugins.setEnabled",
+  pluginsSetConfig: "plugins.setConfig",
+  pluginsUninstall: "plugins.uninstall",
+  pluginsDiscardStaging: "plugins.discardStaging",
+  pluginsImportNative: "plugins.importNative",
+  pluginsRescanNative: "plugins.rescanNative",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -2092,6 +2117,75 @@ const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const PluginRpcError = Schema.Union([PluginError, EnvironmentAuthorizationError]);
+
+const WsPluginsSubscribeRpc = Rpc.make(WS_METHODS.pluginsSubscribe, {
+  payload: Schema.Struct({}),
+  success: PluginList,
+  error: PluginRpcError,
+  stream: true,
+});
+
+const WsPluginsInspectRpc = Rpc.make(WS_METHODS.pluginsInspect, {
+  payload: PluginInspectInput,
+  success: PluginInspection,
+  error: PluginRpcError,
+});
+
+const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
+  payload: PluginInstallInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsCheckUpdateRpc = Rpc.make(WS_METHODS.pluginsCheckUpdate, {
+  payload: PluginIdInput,
+  success: PluginInspection,
+  error: PluginRpcError,
+});
+
+const WsPluginsApplyUpdateRpc = Rpc.make(WS_METHODS.pluginsApplyUpdate, {
+  payload: PluginApplyUpdateInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsSetEnabledRpc = Rpc.make(WS_METHODS.pluginsSetEnabled, {
+  payload: PluginSetEnabledInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsSetConfigRpc = Rpc.make(WS_METHODS.pluginsSetConfig, {
+  payload: PluginSetConfigInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
+  payload: PluginIdInput,
+  success: Schema.Void,
+  error: PluginRpcError,
+});
+
+const WsPluginsDiscardStagingRpc = Rpc.make(WS_METHODS.pluginsDiscardStaging, {
+  payload: PluginStagingInput,
+  success: Schema.Void,
+  error: PluginRpcError,
+});
+
+const WsPluginsImportNativeRpc = Rpc.make(WS_METHODS.pluginsImportNative, {
+  payload: PluginImportNativeInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsRescanNativeRpc = Rpc.make(WS_METHODS.pluginsRescanNative, {
+  payload: Schema.Struct({}),
+  success: PluginList,
+  error: PluginRpcError,
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -3033,6 +3127,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpGatewaySignInStartRpc,
   WsMcpGatewaySignInCompleteRpc,
   WsMcpGatewaySignOutRpc,
+  WsPluginsSubscribeRpc,
+  WsPluginsInspectRpc,
+  WsPluginsInstallRpc,
+  WsPluginsCheckUpdateRpc,
+  WsPluginsApplyUpdateRpc,
+  WsPluginsSetEnabledRpc,
+  WsPluginsSetConfigRpc,
+  WsPluginsUninstallRpc,
+  WsPluginsDiscardStagingRpc,
+  WsPluginsImportNativeRpc,
+  WsPluginsRescanNativeRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,

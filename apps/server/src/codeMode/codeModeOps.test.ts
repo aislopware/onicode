@@ -159,6 +159,7 @@ describe("code mode op rows", () => {
       "oni.issues.read",
       "oni.pendingRequests.list",
       "oni.pendingRequests.read",
+      "oni.plugins.list",
       "oni.pullRequests.list",
       "oni.pullRequests.listLinked",
       "oni.pullRequests.read",

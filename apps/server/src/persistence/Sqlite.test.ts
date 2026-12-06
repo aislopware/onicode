@@ -221,7 +221,11 @@ const layerOniHome = ServerConfig.layerTest(process.cwd(), { prefix: "oni-sqlite
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
   it.effect("does not migrate an Onicode home a running server owns", () =>
     Effect.gen(function* () {
-      const recorded = Math.max(...migrationManifest.map(([id]) => id)) - 1;
+      // The migration before the last; ids can skip a number another branch holds.
+      const recorded = migrationManifest
+        .map(([id]) => id)
+        .toSorted((a, b) => a - b)
+        .at(-2)!;
       yield* migrateTo(recorded);
       yield* ownOniHome();
 
