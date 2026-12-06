@@ -1157,8 +1157,8 @@ describe("CursorAdapterV2", () => {
         ).length;
         const sent = sentMessages.at(-1)!;
         return {
-          orchestration: sent.includes("## Onicode orchestration"),
-          devices: sent.includes("## Onicode devices"),
+          orchestration: sent.includes("## Onicode\n"),
+          devices: sent.includes("Simulators and emulators: `device.*`"),
           runtime: sent.includes("<runtime_info>"),
         };
       });

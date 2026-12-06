@@ -1,6 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
 
-import { ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@onicode/provider-core/server/orchestrationInstructions";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -44,38 +43,17 @@ describe("Codex runtime context", () => {
 });
 
 describe("Codex orchestration context", () => {
-  it("routes subagents native first, delegate_task for the rest", () => {
-    const orchestration = Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }))
+  const orchestration = (device: boolean) =>
+    Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser: true, device }))
       .filter(([key]) => key.startsWith("oni_code_orchestration_"))
       .map(([, entry]) => entry.value)
       .join("\n");
 
-    NodeAssert.ok(orchestration.includes("use your native tool when the child uses your provider"));
-    NodeAssert.ok(orchestration.includes("`run_in_background:false`"));
-    NodeAssert.ok(orchestration.includes("A native type on another provider's model"));
-    NodeAssert.ok(
-      orchestration.includes("Background agent: `delegate_task`, never a background `Agent`."),
-    );
-    NodeAssert.ok(
-      orchestration.includes("Every new delegate review or re-check is a new `delegate_task`"),
-    );
-    NodeAssert.ok(orchestration.includes("never a `oni_thread_send`"));
-    NodeAssert.ok(!orchestration.includes("inheritedOptions"));
-    NodeAssert.ok(!orchestration.includes("Prefer native"));
-    // The ACP terminal fallback is ACP-only; Codex agents never need it.
-    NodeAssert.ok(!orchestration.includes("acp-mcp-call"));
-  });
-});
-
-describe("Codex device context", () => {
-  it("adds the shared device block only when the session holds device access", () => {
-    const tools = (device: boolean) =>
-      buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser: true, device })
-        .oni_code_tools?.value ?? "";
-
-    NodeAssert.ok(tools(true).includes(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS));
-    NodeAssert.ok(!tools(true).includes("ToolSearch"));
-    NodeAssert.ok(!tools(false).includes("## Onicode devices"));
+  it("routes subagents native first and gives the device line only with device access", () => {
+    NodeAssert.ok(orchestration(false).includes("your native subagent tool for a child"));
+    NodeAssert.ok(orchestration(false).includes("otherwise `oni.tasks.delegate`"));
+    NodeAssert.ok(orchestration(true).includes("Simulators and emulators: `device.*`"));
+    NodeAssert.ok(!orchestration(false).includes("`device.*`"));
   });
 });
 

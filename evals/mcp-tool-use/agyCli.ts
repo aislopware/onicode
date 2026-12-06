@@ -8,10 +8,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
-import {
-  hasDirectDeviceTools,
-  oniAcpPromptWithInstructions,
-} from "@onicode/provider-core/server/orchestrationInstructions";
+import { oniAcpPromptWithInstructions } from "@onicode/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import { HttpClient } from "effect/http";
@@ -466,13 +463,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       state: {
         interactionMode: "default",
         hasOniMcp: true,
-        hasDeviceTools: hasDirectDeviceTools(
-          new Set([
-            ...(world?.deviceAgentAccess === false ? [] : ["device"]),
-            ...(codeMode ? ["code-mode"] : []),
-          ]),
-        ),
-        codeMode,
+        hasDeviceTools: world?.deviceAgentAccess !== false,
       },
     });
     const result = await peer.request("session/prompt", {

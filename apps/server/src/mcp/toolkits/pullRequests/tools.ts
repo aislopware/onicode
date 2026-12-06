@@ -329,7 +329,7 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
-    "Link a PR to this thread. Onicode shows its status. For several PRs, use `link_pull_requests`.",
+    "Link a PR to this thread. Onicode shows its status. Link each PR you create, take over or push to, by full URL and every stack layer, as your next call; host tools don't link for you. Skip PRs you only read or review. If linking fails, say so. Links persist across pushes. For several PRs, use `link_pull_requests`.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -422,7 +422,7 @@ const WatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. Onicode wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn unless `next` says otherwise. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+    "Watch an open PR for this thread, linking it if needed. Onicode wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn unless `next` says otherwise. The watch stays on across pushes: do not call this again on a wake, only after an earlier unwatch. Push any branch update first. Wait on a PR with this, not sleep, loops, `gh --watch` or Monitor. A wake is not a merge decision. Check readiness yourself. A delegated child cannot watch: its last line after PR work is `PR <full URL>, head <SHA>, checks and reviews <state>`.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -436,7 +436,8 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
+  description:
+    "Stop watching a PR for this thread. It stays linked. Unwatch the PRs you watch before you hand a thread back.",
   parameters: PullRequestTargetInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

@@ -56,6 +56,7 @@ describe("CodeModeDocs", () => {
     assert.include(index, "- `browser`: page, newPage, tabs, info, obu;");
     assert.include(index, "/state/code-mode-docs/hash");
     assert.include(index, "one parallel batch");
+    assert.include(index, "`task_status`, means its op (`oni.tasks.status`)");
     assert.include(index, "under `/state/code-mode-mcp-docs`");
   });
 

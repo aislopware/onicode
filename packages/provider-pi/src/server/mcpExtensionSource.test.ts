@@ -100,7 +100,7 @@ describe("Pi orchestration prompt section", () => {
       const result = await hook(event, { ui: { notify: assert.fail } });
       assert.isDefined(result);
       assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
-      assert.include(result!.systemPrompt, "orchestrator_capabilities");
+      assert.include(result!.systemPrompt, "oni.orchestrator.capabilities");
       assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
     }
   });
@@ -113,7 +113,7 @@ describe("Pi orchestration prompt section", () => {
       { ui: { notify: assert.fail } },
     );
     assert.isUndefined(result);
-    assert.include(sections.oni_code_orchestration, "orchestrator_capabilities");
+    assert.include(sections.oni_code_orchestration, "oni.orchestrator.capabilities");
     assert.include(sections.oni_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
 });
@@ -256,7 +256,7 @@ describe("Pi MCP tool exposure", () => {
     const start = bridge.handlers.get("before_agent_start");
     assert.isDefined(start);
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
-    assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
+    assert.include(prompt?.systemPrompt ?? "", "oni.orchestrator.capabilities");
     assert.deepEqual(bridge.servers, [
       { name: "computer", config: computer },
       { name: "browser", config: browser },

@@ -282,10 +282,8 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import {
-  hasDirectDeviceTools,
-  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
-  ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
+  hasDeviceAccess,
+  onicodeOrchestrationInstructions,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import {
@@ -2883,31 +2881,14 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for oni_background_wait.
-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+// Claude Code's background shells and Monitor end with the turn unless Onicode keeps it working.
+const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `### Claude Code in Onicode
 
-### Background work you wait on
-
-To wait for a background command or Monitor you started (tests, a build), call \`oni_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. Load deferred tools with ToolSearch first.
-`;
+- Before ending your turn on a background command or Monitor whose result you need, pass its id to \`oni_background_wait\` (\`taskIds\`) so the thread stays working.`;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
 // returns only as a summary.
-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
-### Text the user must read mid-turn
-
-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
-`;
-
-// Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
+const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `- Text before a tool call may reach the user only as a one-line summary: send what they must read in full mid-turn (a draft, code, what your question refers to) with \`send_to_user\`.`;
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -3102,30 +3083,27 @@ export function makeClaudeQueryOptions(input: {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: [
-        buildRuntimeInstructions({
-          harness: "Claude Code",
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-          codeMode: input.codeMode !== undefined,
-        }) +
-          (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
-            ? ""
-            : (input.codeMode === undefined
-                ? ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS
-                : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS) +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (deviceInstructions
-                ? `\n${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
+        ...(input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
+          ? [
+              buildRuntimeInstructions({
+                harness: "Claude Code",
+                runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+              }),
+            ]
+          : [
+              onicodeOrchestrationInstructions(deviceInstructions).trim(),
+              buildRuntimeInstructions({
+                harness: "Claude Code",
+                runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+              }),
+              `${CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS}\n${CLAUDE_SEND_TO_USER_INSTRUCTIONS}`,
+            ]),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined || input.codeMode !== undefined
+    ...(input.onStop !== undefined || input.codeMode !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
-              : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
             ...Object.fromEntries(
               Object.entries(input.codeMode?.hooks ?? {}).map(([event, matchers]) => [
@@ -15947,7 +15925,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
+            deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

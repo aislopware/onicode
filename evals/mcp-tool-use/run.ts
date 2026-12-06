@@ -747,8 +747,7 @@ export const claudeQueryOptions = (
     cwd: null,
     mcpServers: { onicode: { type: "http", url: launch.mcpUrl } },
     environment: {},
-    // As hasDirectDeviceTools: code mode withholds the direct device tools and their text.
-    deviceToolsAvailable: device && !codeMode,
+    deviceToolsAvailable: device,
     browserToolsAvailable: browser,
     ...(codeMode ? { codeMode: { hooks: {}, directories: [] } } : {}),
   };

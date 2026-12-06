@@ -869,8 +869,8 @@ it("rebuilds the template from this checkout and sends a child Onicode's task pr
     "You are Claude Code.",
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${oniSystemAppend("claude-sonnet-5-5")}`,
   ]);
-  // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(oniSystemAppend("claude-sonnet-5-5"), "## Onicode devices");
+  // The eval offers device access, so Claude's append carries the device line.
+  assert.include(oniSystemAppend("claude-sonnet-5-5"), "Simulators and emulators: `device.*`");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];

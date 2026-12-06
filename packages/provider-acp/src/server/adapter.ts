@@ -155,7 +155,7 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  hasDirectDeviceTools,
+  hasDeviceAccess,
   oniAcpPromptWithInstructions,
   type OniAcpInstructionState,
 } from "@onicode/provider-core/server/orchestrationInstructions";
@@ -3367,8 +3367,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return created;
         };
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
-        // What the live runtime was spawned with; prompts follow it, not a later read.
-        let runtimeOnicodeDelivery: AcpOnicodeDelivery = "session";
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
@@ -4305,7 +4303,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
-          runtimeOnicodeDelivery = mcpContext.onicodeDelivery;
           return {
             threadId: input.threadId,
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
@@ -12076,16 +12073,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const toolExposure =
-            runtimeOnicodeDelivery === "plugin"
-              ? undefined
-              : mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
-            hasDeviceTools: hasDirectDeviceTools(mcpSession?.capabilities),
-            ...(toolExposure === undefined ? {} : { toolExposure }),
-            codeMode: mcpSession?.capabilities?.has("code-mode") === true,
+            hasDeviceTools: hasDeviceAccess(mcpSession?.capabilities),
           } satisfies OniAcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined
@@ -12134,7 +12125,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             pullRequestLinking:
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
-            codeMode: instructionState.codeMode,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =

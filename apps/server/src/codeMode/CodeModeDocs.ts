@@ -414,7 +414,7 @@ export const buildIndex = (
   mcpDocsRoot: string,
 ) => {
   const index = [
-    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data.",
+    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data. An Onicode tool name in a note or result, such as `task_status`, means its op (`oni.tasks.status`).",
     "",
     "The sandbox has no files, network, shell or `process`. `setTimeout`, `setInterval` and `AbortController` work as on the web.",
     "",

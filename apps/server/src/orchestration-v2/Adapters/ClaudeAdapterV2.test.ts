@@ -99,7 +99,6 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
-import { ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@onicode/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
@@ -1059,25 +1058,12 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
-    assert.include(
-      systemPrompt.append ?? "",
-      "Link each PR you create, take over, or push to: link_pull_request",
-    );
-    assert.include(systemPrompt.append ?? "", "call `oni_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## Onicode devices");
-    // Code mode withholds the direct orchestration and PR tools, so the text names their ops.
-    const codeModeAppend =
-      (
-        ClaudeAdapterV2.makeClaudeQueryOptions({
-          ...queryInput,
-          codeMode: { hooks: {}, directories: [] },
-        }).systemPrompt as { readonly append?: string }
-      ).append ?? "";
-    assert.include(codeModeAppend, "Use `oni.tasks.delegate`");
-    assert.include(codeModeAppend, "push to: oni.pullRequests.link");
-    assert.include(codeModeAppend, "call `oni_background_wait`");
-    assert.notMatch(codeModeAppend, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
+    // Every session runs code mode, so the text names ops, never the tools code mode withholds.
+    const append = systemPrompt.append ?? "";
+    assert.include(append, "`oni.tasks.delegate`");
+    assert.include(append, "`oni.pullRequests.link`");
+    assert.include(append, "`oni_background_wait`");
+    assert.notMatch(append, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
     assert.deepEqual(options.disallowedTools, [
       "ListAgents",
       "ReportFindings",
@@ -1134,51 +1120,16 @@ describe("ClaudeAdapterV2 device instructions", () => {
   const append = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
     (options(input).systemPrompt as { readonly append?: string }).append ?? "";
 
-  it("gives a session with device access the device block and the ToolSearch line to load it", () => {
+  it("opens with Onicode's harness and gives the device line only with device access", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
-    assert.include(text, ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "Use `delegate_task`");
-  });
-
-  it("leaves the device block out without device access or without Onicode tools", () => {
-    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Onicode devices");
-    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Onicode devices");
-  });
-
-  it("gives native subagents the device block only in a session with device access", async () => {
-    // Subagents start from their task prompt, not the parent's system prompt.
-    const subagentContext = (input: {
-      readonly mcp: boolean;
-      readonly deviceToolsAvailable: boolean;
-    }) =>
-      Promise.all(
-        (options(input).hooks?.SubagentStart ?? []).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "SubagentStart",
-                agent_id: "agent-1",
-                agent_type: "general-purpose",
-                session_id: "native-thread-claude-devices",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          ),
-        ),
-      );
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), [
-      {
-        hookSpecificOutput: {
-          hookEventName: "SubagentStart",
-          additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        },
-      },
-    ]);
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
-    assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
+    assert.match(text, /^## Onicode\n\nThe user's current message/);
+    assert.include(text, "Simulators and emulators: `device.*`");
+    assert.include(text, "<runtime_info>");
+    assert.include(text, "`send_to_user`");
+    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "`device.*`");
+    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Onicode");
+    // Native subagents start from their task; the session adds no context for them.
+    assert.isUndefined(options({ mcp: true, deviceToolsAvailable: true }).hooks?.SubagentStart);
   });
 });
 
