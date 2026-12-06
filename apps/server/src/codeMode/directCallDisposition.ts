@@ -170,7 +170,14 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return input.liveMode === "dontAsk" || never ? "deny" : "ask";
     }
     if (input.acpBase === "deny") return "deny";
-    if (policy.runtimeMode === "full-access") return "allow";
+    // agy's own curl asks under an approval policy and is refused in a read-only sandbox.
+    if (
+      policy.runtimeMode === "full-access" &&
+      (policy.approvalPolicy === undefined || never) &&
+      !isReadOnlySandbox(policy.sandboxPolicy)
+    ) {
+      return "allow";
+    }
     return askOrDeny;
   }
   // Row 8
