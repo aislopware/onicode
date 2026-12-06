@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { ForgeRetryInFlightError } from "./ForgeRetryKeys.ts";
 import * as BuiltInOpRun from "./builtInOpRun.ts";
@@ -60,7 +61,11 @@ const SnapshotTool = Tool.make("preview_snapshot", {
   failureMode: "return",
 });
 const TestToolkit = Toolkit.make(ReturnTool, ErrorTool, ActionTool, SnapshotTool);
-const actions: Array<string> = [];
+const actions: Array<{
+  readonly action: string;
+  readonly capabilities: ReadonlyArray<string>;
+  readonly execId: string | undefined;
+}> = [];
 
 const handlers = McpToolAccess.toLayer(TestToolkit, {
   t_return: McpToolAccess.reads(({ threadId }) =>
@@ -83,8 +88,13 @@ const handlers = McpToolAccess.toLayer(TestToolkit, {
     ),
   ),
   t_action: McpToolAccess.reads(({ action }) =>
-    Effect.sync(() => {
-      actions.push(action);
+    Effect.gen(function* () {
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      actions.push({
+        action,
+        capabilities: scope._tag === "Some" ? [...scope.value.capabilities] : [],
+        execId: scope._tag === "Some" ? scope.value.codeExec?.execId : undefined,
+      });
       return { action };
     }),
   ),
@@ -217,15 +227,17 @@ describe("builtInOpRun", () => {
     ),
   );
 
-  it.effect("a split's fixed arguments reach the handler once", () =>
+  it.effect("a split's fixed arguments reach the handler once, as the exec's live caller", () =>
     withRuns((runs) =>
       Effect.gen(function* () {
         actions.length = 0;
-        const result = yield* runs["oni.test.pin"]!(testExecContext("return 1;"), {
-          threadId: "t-1",
-        });
+        // A newer credential narrowed the exec since its entry scope was captured.
+        const ctx = testExecContext("return 1;", { capabilities: () => new Set(["code-mode"]) });
+        const result = yield* runs["oni.test.pin"]!(ctx, { threadId: "t-1" });
         assert.deepEqual(result, { action: "pin" });
-        assert.deepEqual(actions, ["pin"]);
+        assert.deepEqual(actions, [
+          { action: "pin", capabilities: ["code-mode"], execId: ctx.execId },
+        ]);
       }),
     ),
   );

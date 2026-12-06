@@ -3594,6 +3594,14 @@
   "6002aad08203a189": "Lê",
   "9abcf28cde896569": "Altera",
   "348932aa7cbb0216": "Planeja",
+  "1629e29d244649dd": "Valores salvos",
+  "d02b63ef65ca79ac": ["de ", ["exec"]],
+  "657f2f28c5b9b9ae": "Funções salvas",
+  "198717d445e6cbf1": "Pacotes npm",
+  "c809d64f6ec58833": "Conteúdo não confiável",
+  "3a7db4b8920a8a11": ["Lê ", ["sources"], " e depois publica com ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Em segundo plano",
+  "0976c71cb6c8778d": "Continua por até 6 horas depois deste turno.",
   "983f531acc51c3c2": "Por que estou recebendo esta pergunta?",
   "2f74dfe54d8347e3": "O acesso total ignora as aprovações, mas uma regra de pergunta nas configurações do próprio agente corresponde a esta ação, então ele ainda pergunta. Remova ou restrinja essa regra para parar esses pedidos.",
   "bf542c83b78ca890": "O acesso total ignora as aprovações, mas o agente ainda para em algumas verificações de segurança próprias que nenhuma configuração ignora, como uma exclusão cujo caminho ele não consegue verificar. O Onicode não consegue desativá-las, então confira a solicitação e aprove se for o que você espera.",
@@ -8000,6 +8008,7 @@
   "d06b4f34bb41ab30": "Copiar link do PR ou thread",
   "37217296b2d03faf": "Mover para projeto…",
   "338147cdb95ab166": "Continuar em outra máquina",
+  "369efa3060356fc6": "Limpar o estado dos scripts…",
   "4e5476e3ca5fb3ab": ["Nova thread · ", ["environment"]],
   "f101ed3586e8039c": "Fechar paleta de comandos",
   "fc080539514cc277": "Pesquisar comandos, projetos e threads",
@@ -10971,6 +10980,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Parar",
+  "e8d429770e168b94": "Parar o script em segundo plano",
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
@@ -11498,9 +11509,13 @@
   "7acbbca42cc7672d": "Depois de aprovar o acesso, o navegador abre uma página que não carrega. Copie o endereço dessa página e cole aqui.",
   "eb84517c95dccad2": "Enviar",
   "6d395572447e63c8": ["Não foi possível concluir o login em ", ["server"]],
+  "548b1bc3d309ba01": "Usado pelo modo de código",
   "3e93242e22a2d838": ["Ativar ", ["server"]],
   "f65632b9b8b6d3ac": ["Desativar ", ["server"]],
   "79041c11efe7d5b1": ["Não iniciado: defina ", ["variables"], " onde o Onicode é executado."],
+  "60212d4d567e4978": "Permitido nesta thread",
+  "c3634a39f8c033a6": "Revogar",
+  "0149e7cd56e46893": ["Revogar ", ["server"], " nesta thread"],
   "02af0d53a39cabae": "Colar endereço de login",
   "6af68a174ef7fe5e": [
     [
@@ -11616,6 +11631,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarefa em segundo plano",
   "a3a757da09429992": "Trabalho em segundo plano",
+  "5fd3e9d8430ef53c": "Na fila",
   "f23bdd9e60895d3b": ["Abrir subagente ", ["label"]],
   "c3ae82e703d6e80b": "Nada em execução em segundo plano.",
   "ea582287833b8fde": "Enfileirar",
@@ -12087,6 +12103,10 @@
   "10521545b6e92148": "O projeto selecionado não está disponível. Reconecte e tente novamente.",
   "d34728de093178e2": "O servidor não informou se este projeto está na raiz do repositório, então este worktree não pode ser reutilizado com segurança. Atualize o servidor ou escolha outro branch.",
   "19884bc2089327b0": "Este projeto é um subdiretório do repositório. Escolha outro branch ou adicione a raiz do repositório como projeto para reutilizar este worktree.",
+  "056c43c2cb2c46c6": "Limpar o estado dos scripts desta conversa?",
+  "78ad7b9b879112c6": "Os próximos scripts desta conversa começam sem os valores, funções e pacotes que os anteriores salvaram.",
+  "6dc0b766fcf1afbd": "Limpar",
+  "af45ec83ba959d2e": "Não foi possível limpar o estado dos scripts",
   "f79e35cb72c72980": "Enfileirar",
   "106be1e8dc6f2be8": "Direcionar",
   "c09ec4b564598a2f": "Reiniciar",
@@ -12301,6 +12321,18 @@
   "ab6c733017464571": "Abre o login. Mantenha pressionado para copiar.",
   "27846e85774afe71": "Toque duas vezes para ocultar os detalhes completos. Mantenha pressionado para copiar.",
   "cb17ac36a6e97019": "Toque duas vezes para mostrar os detalhes completos. Mantenha pressionado para copiar.",
+  "cd0af7f2bb84fae5": "Na fila",
+  "642b740546ce4fc4": "Em execução",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Em execução · ", ["count"], " chamada"],
+        "other": ["Em execução · ", ["count"], " chamadas"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

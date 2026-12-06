@@ -75,6 +75,7 @@ import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as CodeModeDirs from "../codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
 import { codeModeThreadDirs } from "../codeMode/codeModePaths.ts";
+import { makeCells } from "../codeMode/CodeModeContext.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -708,12 +709,14 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         const execs = yield* HubExecControl.HubExecControl;
         const grants = yield* CodeModeGrants.CodeModeGrants;
         const fileSystem = yield* FileSystem.FileSystem;
-        const { spills } = codeModeThreadDirs(
+        const { spills, mcpDocs } = codeModeThreadDirs(
           (yield* ServerConfig.ServerConfig).stateDir,
           threadId,
         );
         yield* fileSystem.makeDirectory(spills, { recursive: true });
         yield* fileSystem.writeFileString(`${spills}/result.json`, "{}");
+        yield* fileSystem.makeDirectory(mcpDocs, { recursive: true });
+        yield* fileSystem.writeFileString(`${mcpDocs}/index.d.ts`, "");
         const hooks = { threadId, cwd: "/work/device-cleanup", digest: "hooks" };
         yield* grants.putPushHooks(hooks);
         const script = yield* execs.launch(
@@ -721,6 +724,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             execId: ExecId.make(`exec:${lifecycle}`),
             threadId,
             runId: RunId.make(`run:${lifecycle}`),
+            cells: makeCells({ background: false, capabilities: new Set() }),
           },
           Effect.never,
         );
@@ -742,6 +746,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.isTrue((yield* devices.state).devices[0]?.booted);
         assert.equal((yield* Effect.flip(script)).reason, "stopped");
         assert.isFalse(yield* fileSystem.exists(spills));
+        assert.isFalse(yield* fileSystem.exists(mcpDocs));
         assert.isFalse(yield* grants.consumePushHooks(hooks));
       }),
   );

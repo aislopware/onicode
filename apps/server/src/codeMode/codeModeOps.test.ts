@@ -2,13 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
 import * as Schema from "effect/Schema";
 
-import { CODE_MODE_COVERED_TOOLS } from "./codeModeCatalogue.ts";
+import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import {
   CODE_MODE_BUILT_IN_TOOLS,
   CODE_MODE_NOT_IN_CODE_MODE,
   CODE_MODE_OP_ROW_METAS,
   CODE_MODE_OP_ROWS,
+  CODE_MODE_PUBLISH_SINK_TOOLS,
+  CODE_MODE_TAINT_SOURCE_TOOLS,
 } from "./codeModeOps.ts";
+import { BROWSER_OPS } from "./ui/browserSurface.ts";
 
 const fieldsOf = (schema: Schema.Top) =>
   (schema as Schema.Top & { readonly fields?: Readonly<Record<string, Schema.Top>> }).fields ?? {};
@@ -127,6 +130,44 @@ describe("code mode op rows", () => {
         if (row.op === "oni.mcpServers.set" && key === "server") continue;
         expect(schema, `${row.op} ${key}`).toBe(parameters[key]);
       }
+    }
+  });
+
+  it("flags exactly the taint sources and publish sinks", () => {
+    const sources = CODE_MODE_OP_ROW_METAS.filter((meta) => meta.taintSource === true);
+    const sinks = CODE_MODE_OP_ROW_METAS.filter((meta) => meta.publishSink === true);
+    expect(sources.map((meta) => meta.op).toSorted()).toEqual([
+      "oni.ci.logs",
+      "oni.issues.list",
+      "oni.issues.read",
+      "oni.pullRequests.list",
+      "oni.pullRequests.read",
+      "oni.threads.read",
+      "oni.threads.readAndAcknowledge",
+      "oni.threads.search",
+    ]);
+    expect(new Set(sinks.map((meta) => meta.tool))).toEqual(CODE_MODE_PUBLISH_SINK_TOOLS);
+    for (const tool of [...CODE_MODE_TAINT_SOURCE_TOOLS, ...CODE_MODE_PUBLISH_SINK_TOOLS]) {
+      expect(CODE_MODE_BUILT_IN_TOOLS[tool], tool).toBeDefined();
+    }
+    // Device, desktop and preview reads show the user's own apps and dev servers.
+    for (const meta of sources) {
+      expect(meta.op.startsWith("oni.preview.") || meta.op.startsWith("oni.device.")).toBe(false);
+    }
+    // A sink always writes, so the plan and approval rows already see it.
+    for (const meta of sinks) expect(meta.access, meta.op).toBe("write");
+    // Of the UI surfaces, only browser reads are sources: device and desktop show the user's apps.
+    const uiSources = CODE_MODE_OP_CATALOGUE.filter(
+      (meta) => meta.taintSource === true && !meta.op.startsWith("oni."),
+    );
+    for (const meta of uiSources) {
+      expect(meta.op.startsWith("browser.") && meta.access === "read", meta.op).toBe(true);
+    }
+    expect(uiSources.map((meta) => meta.op)).toEqual(
+      expect.arrayContaining(["browser.page.screenshot", "browser.obu.see", "browser.tabs"]),
+    );
+    for (const meta of BROWSER_OPS.filter((op) => op.access === "read")) {
+      expect(meta.taintSource, meta.op).toBe(true);
     }
   });
 });

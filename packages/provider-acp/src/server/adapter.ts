@@ -533,6 +533,8 @@ export interface OnicodeApprovalCard {
   readonly pushHooks?: ProviderApprovalPushHooks;
   readonly codeMode?: CodeModeCard;
   readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>>;
+  /** Offered after the flavor's accept option, e.g. a thread-wide allow Onicode keeps itself. */
+  readonly extraOptions?: ReadonlyArray<ProviderApprovalOption>;
 }
 
 export type OnicodePermissionDecision =
@@ -542,7 +544,8 @@ export type OnicodePermissionDecision =
   | {
       readonly _tag: "Ask";
       readonly card: OnicodeApprovalCard;
-      readonly onDecision: (accepted: boolean) => Effect.Effect<void>;
+      /** `forThread`: the person chose the card's `acceptForSession` option. */
+      readonly onDecision: (accepted: boolean, forThread?: boolean) => Effect.Effect<void>;
     };
 
 export interface AcpAdapterV2Flavor {
@@ -2091,6 +2094,16 @@ function completedAtForStatus(status: ProjectedToolStatus, now: DateTime.Utc): D
 function isAcpPlanModeId(id: string): boolean {
   const name = id.slice(id.lastIndexOf("#") + 1);
   return name === "plan" || name === "architect";
+}
+
+function withExtraOptions(
+  options: ReadonlyArray<ProviderApprovalOption> | undefined,
+  extra: ReadonlyArray<ProviderApprovalOption> | undefined,
+): ReadonlyArray<ProviderApprovalOption> | undefined {
+  if (extra === undefined || extra.length === 0) return options;
+  const base = options ?? [];
+  const at = base.findIndex((option) => option.decision === "accept") + 1;
+  return [...base.slice(0, at), ...extra, ...base.slice(at)];
 }
 
 function selectPermissionOptionId(
@@ -8937,7 +8950,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
-          const approvalOptions = flavor.approvalOptions?.(claim?.answerableParams ?? params);
+          const approvalOptions = withExtraOptions(
+            flavor.approvalOptions?.(claim?.answerableParams ?? params),
+            claim?.card?.extraOptions,
+          );
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
@@ -10103,6 +10119,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         : undefined,
                     ),
                     onDecision: onicode?._tag === "Ask" ? onicode.onDecision : undefined,
+                    extraOptions: onicode?._tag === "Ask" ? onicode.card.extraOptions : undefined,
                   };
                 }),
               );
@@ -10151,7 +10168,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
-              const offeredOptions = flavor.approvalOptions?.(claimed ? answerableParams : params);
+              const offeredOptions = withExtraOptions(
+                flavor.approvalOptions?.(claimed ? answerableParams : params),
+                admitted.value.extraOptions,
+              );
               const decision =
                 answered === "acceptForSession" &&
                 offeredOptions !== undefined &&
@@ -10176,7 +10196,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   : ({ outcome: { outcome: "selected", optionId } } as const);
               })();
               if (onDecision !== undefined) {
-                yield* onDecision(decision === "accept" || decision === "acceptForSession");
+                yield* onDecision(
+                  decision === "accept" || decision === "acceptForSession",
+                  decision === "acceptForSession",
+                );
               }
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,

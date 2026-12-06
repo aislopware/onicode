@@ -453,3 +453,45 @@ function pullRequestWatchTasks(
         ],
   );
 }
+
+/** A background script's timeline item: a server-owned `run_code` item keyed `exec:<execId>`. */
+export const CODE_EXEC_NATIVE_ID_PREFIX = "exec:";
+
+/** The exec id of a background script's item, or undefined for any other item. */
+export function codeExecIdOfTurnItem(
+  item: Pick<OrchestrationV2TurnItem, "type" | "nativeItemRef">,
+): string | undefined {
+  const nativeId = item.nativeItemRef?.nativeId;
+  return item.type === "dynamic_tool" &&
+    typeof nativeId === "string" &&
+    nativeId.startsWith(CODE_EXEC_NATIVE_ID_PREFIX) &&
+    nativeId.length > CODE_EXEC_NATIVE_ID_PREFIX.length
+    ? nativeId.slice(CODE_EXEC_NATIVE_ID_PREFIX.length)
+    : undefined;
+}
+
+export interface ActiveCodeExec {
+  readonly execId: string;
+  /** Waiting for a background slot or memory. */
+  readonly queued: boolean;
+  /** Refreshed at most every 30 s while the script runs; absent when the client holds no output. */
+  readonly callCount?: number;
+}
+
+/** A background script that is still queued or running, read from its timeline item. */
+export function activeCodeExecOfTurnItem(
+  item: Pick<OrchestrationV2TurnItem, "type" | "nativeItemRef" | "status"> & {
+    readonly output?: unknown;
+  },
+): ActiveCodeExec | undefined {
+  const execId = codeExecIdOfTurnItem(item);
+  if (execId === undefined || !isOrchestrationV2WorkActive(item.status)) return undefined;
+  const callCount = Predicate.isObject(item.output)
+    ? Reflect.get(item.output, "callCount")
+    : undefined;
+  return {
+    execId,
+    queued: item.status === "pending",
+    ...(typeof callCount === "number" ? { callCount } : {}),
+  };
+}

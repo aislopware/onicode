@@ -18,7 +18,12 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { testExecContext, testScope, testThreadId } from "./codeModeTestkit.ts";
+import {
+  testExecContext,
+  testLiveThreadLayer,
+  testScope,
+  testThreadId,
+} from "./codeModeTestkit.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 import * as OniAttachments from "./OniAttachments.ts";
 
@@ -59,6 +64,7 @@ const withStage = <A, E>(
       Layer.provideMerge(PendingUploadOwners.layer),
       Layer.provideMerge(ClaudeRuleCache.layer),
       Layer.provide(GitVcsDriver.layer),
+      Layer.provide(testLiveThreadLayer()),
       Layer.provide(DocumentText.layer),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "oni-att-state" }).pipe(
@@ -68,7 +74,7 @@ const withStage = <A, E>(
     );
     return yield* Effect.gen(function* () {
       yield* ClaudeRuleCache.ClaudeRuleCache.use((cache) =>
-        cache.refresh(testThreadId, Effect.succeed([])),
+        cache.refresh(testThreadId, Effect.succeed({ rules: [] })),
       );
       const { stage } = yield* OniAttachments.OniAttachments;
       const owners = yield* PendingUploadOwners.PendingUploadOwners;

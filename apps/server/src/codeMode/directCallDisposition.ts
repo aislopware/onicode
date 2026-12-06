@@ -1,8 +1,10 @@
 import type { CodeModeDisposition } from "@onicode/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
+import { claudeMcpToolPrefix } from "@onicode/shared/mcpApp";
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import type { OpSpec } from "./CodeModeRegistry.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP, isLoopbackLiteralUrl } from "./taint.ts";
 
 export interface ClaudeRule {
   readonly behavior: "allow" | "deny" | "ask";
@@ -89,7 +91,7 @@ const ruleMatchesOp = (rule: ClaudeRule, op: DispositionOp, behavior: "deny" | "
   return behavior === "ask" || !ruleHasSpecifier(rule.rule);
 };
 
-const isReadOnlySandbox = (sandboxPolicy: unknown) =>
+export const isReadOnlySandbox = (sandboxPolicy: unknown) =>
   typeof sandboxPolicy === "object" &&
   sandboxPolicy !== null &&
   (sandboxPolicy as { readonly type?: unknown }).type === "readOnly";
@@ -117,6 +119,28 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return askOrDeny;
     }
   }
+  // Row 7 (step 4): a tool of the user's own MCP server gets what its direct call would get.
+  if (code && op.server === "upstream") {
+    const readOnly = isReadOnlySandbox(policy.sandboxPolicy) || policy.interactionMode === "plan";
+    const allowed = rules.some(
+      (rule) =>
+        rule.behavior === "allow" &&
+        // A session rule is lost on a CLI restart and revocable only inside another answer.
+        rule.source !== "session" &&
+        claudeRuleMatches(rule, ruleNameOf(op)),
+    );
+    if (provider === "claude") {
+      if (op.access === "write" && readOnly) return askOrDeny;
+      if (input.liveMode === "bypassPermissions" || allowed) return "allow";
+      return input.liveMode === "dontAsk" || never ? "deny" : "ask";
+    }
+    // agy: plan and a read-only sandbox ask even for reads (canon 26); `rules` is the server allows.
+    if (readOnly) return askOrDeny;
+    const base = input.acpBase ?? "ask";
+    if (base === "deny") return "deny";
+    if (allowed) return "allow";
+    return policy.runtimeMode === "auto" ? "ask" : base;
+  }
   // Row 6
   if (code && op.access === "write" && policy.interactionMode === "plan") return askOrDeny;
   // Row 7a: a stand-in for the provider's own file edit takes the provider's own answer.
@@ -133,6 +157,21 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return "allow";
     }
     return input.acpBase ?? "ask";
+  }
+  // Row 7b: oni.fetch stands in for the provider's own curl, so the Onicode pre-allow is not its
+  // consent. Only a loopback-literal origin stays an Onicode read or write (rows 8–9).
+  if (
+    code &&
+    (op.op === FETCH_READ_OP || op.op === FETCH_WRITE_OP) &&
+    (input.origin === undefined || !isLoopbackLiteralUrl(input.origin))
+  ) {
+    if (provider === "claude") {
+      if (input.liveMode === "bypassPermissions") return "allow";
+      return input.liveMode === "dontAsk" || never ? "deny" : "ask";
+    }
+    if (input.acpBase === "deny") return "deny";
+    if (policy.runtimeMode === "full-access") return "allow";
+    return askOrDeny;
   }
   // Row 8
   if (provider === "claude") {
@@ -175,6 +214,28 @@ export const claudeHookMayDefer = (input: {
     (rule) => rule.behavior === "allow" && claudeRuleMatches(rule, RUN_CODE_RULE_NAME),
   );
   return !innerAsk && !allowsRunCode;
+};
+
+/**
+ * Canon 45: the thread's server allows as the user's own `mcp__<s>__*` allow rules. On agy they are
+ * the whole list; on Claude they join the CLI's rules, except under `managedOnly`, where only
+ * managed rules hold, and except when the rules could not be read.
+ */
+export const withServerAllows = (input: {
+  readonly provider: CodeModeProvider;
+  readonly rules: ClaudeRules | "unreadable" | "none";
+  readonly servers: ReadonlyArray<string>;
+  readonly managedOnly?: boolean | undefined;
+}): ClaudeRules | "unreadable" | "none" => {
+  const allows = input.servers.map((server): ClaudeRule => ({
+    behavior: "allow",
+    rule: `${claudeMcpToolPrefix(server)}*`,
+  }));
+  if (input.provider === "antigravity") return allows.length === 0 ? "none" : allows;
+  if (input.rules === "unreadable" || input.managedOnly === true || allows.length === 0) {
+    return input.rules;
+  }
+  return [...(input.rules === "none" ? [] : input.rules), ...allows];
 };
 
 export const scriptDisposition = (

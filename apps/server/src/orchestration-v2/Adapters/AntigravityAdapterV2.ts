@@ -172,7 +172,7 @@ export interface AntigravityAdapterV2Options {
   readonly mcpSessions?: McpProviderSessions.McpProviderSessions["Service"];
   readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
   /** Labs code mode decides a claimed `run_code` request; without it agy decides as for any tool. */
-  readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card">;
+  readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly hubExecControl?: Pick<HubExecControl["Service"], "hasForegroundExec" | "stopForeground">;
   /** Whether agy can be given `run_code` now: the plugin route on a version code mode still trusts. */
   readonly supportsCodeMode?: Effect.Effect<boolean>;
@@ -338,10 +338,12 @@ export function makeAntigravityAcpAdapterFlavor(
       options.host.paths.attachmentsDir,
       // agy reads the schemas of the tools it listed lazily from here.
       ...(profileDirectory === undefined ? [] : [lazySchemasDir(options.path, profileDirectory)]),
-      // Code mode's docs, and this thread's spills and images, which run_code results name.
+      // Code mode's docs, this thread's spills and images, which run_code results name, and the
+      // typings of the user's MCP servers its scripts call.
       codeModeRoots(options.host.paths.stateDir).docs,
       threadDirs.spills,
       threadDirs.media,
+      threadDirs.mcpDocs,
     ];
   };
   // Only a credential that carries code mode gets the index; otherwise the text stays as it was.

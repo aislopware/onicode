@@ -24,6 +24,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { hubExecIdOf } from "../codeMode/hubExecSession.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
@@ -688,6 +689,65 @@ export const make = Effect.gen(function* () {
             resolvedAt: now,
           },
         });
+      }
+      // A background script's card hangs in the run that launched it, which has usually completed,
+      // so the run loop below never reaches its node or item.
+      const hubExecRequests = requests.filter(
+        (request) =>
+          request.responseCapability.type === "live" &&
+          hubExecIdOf(request.responseCapability.providerSessionId) !== undefined,
+      );
+      if (hubExecRequests.length > 0) {
+        const recoveredRunIds = new Set(runs.map((run) => run.id));
+        const hubExecRequestIds = new Set(hubExecRequests.map((request) => request.id));
+        const cards = yield* projections
+          .getThreadRecords(projection.thread.id, ["nodes", "turnItems"], {
+            nodeIds: hubExecRequests.map((request) => request.nodeId),
+            turnItemRequestIds: hubExecRequests.map((request) => request.id),
+            turnItemTypes: ["approval_request"],
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+        const active = (status: string) =>
+          status === "pending" || status === "running" || status === "waiting";
+        for (const node of cards.nodes) {
+          if (node.runId !== null && recoveredRunIds.has(node.runId)) continue;
+          if (node.runtimeRequestId === null || !hubExecRequestIds.has(node.runtimeRequestId)) {
+            continue;
+          }
+          if (!active(node.status)) continue;
+          events.push({
+            id: yield* allocateEventId(),
+            type: "node.updated",
+            threadId: projection.thread.id,
+            ...(node.runId === null ? {} : { runId: node.runId }),
+            nodeId: node.id,
+            occurredAt: now,
+            payload: { ...node, status: "cancelled", completedAt: now },
+          });
+        }
+        for (const item of cards.turnItems) {
+          if (item.type !== "approval_request" || !hubExecRequestIds.has(item.requestId)) continue;
+          if (item.runId !== null && recoveredRunIds.has(item.runId)) continue;
+          if (!active(item.status)) continue;
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            occurredAt: now,
+            payload: cancelledItem(item, now),
+          });
+        }
       }
       for (const run of runs) {
         events.push({

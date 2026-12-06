@@ -1,6 +1,7 @@
 import {
   type AuthMcpClientAccess,
   type EnvironmentId,
+  type ExecId,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
   PreviewAutomationUnavailableError,
@@ -181,6 +182,8 @@ export interface McpInvocationScope {
    * the same for all of them and the thread's own rules apply when a tool is called.
    */
   readonly toolList?: "stable" | undefined;
+  /** Set only by the code-mode interpreter, for the calls one of its execs makes. */
+  readonly codeExec?: { readonly execId: ExecId } | undefined;
 }
 
 /**

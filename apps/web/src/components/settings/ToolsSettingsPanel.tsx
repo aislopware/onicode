@@ -192,11 +192,13 @@ function McpServerRows({
       />
     );
   }
+  const gatewayEnabled = query.data.enabled;
   return query.data.servers.map((server) => (
     <McpGatewayServerRow
       key={server.name}
       environmentId={environmentId}
       server={server}
+      gatewayEnabled={gatewayEnabled}
       config={configOf(configs, server.name)}
       canManage={canManage}
       canEdit={canEdit}
@@ -212,6 +214,7 @@ function McpServerRows({
 function McpGatewayServerRow({
   environmentId,
   server,
+  gatewayEnabled,
   config,
   canManage,
   canEdit,
@@ -223,6 +226,8 @@ function McpGatewayServerRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
+  /** The gateway serves every agent; without it only code-mode scripts reach a signed-in server. */
+  readonly gatewayEnabled: boolean;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
@@ -382,12 +387,25 @@ function McpGatewayServerRow({
         }
         description={server.summary}
         status={
-          lockedReason === undefined ? (
-            <McpGatewayServerStatus server={server} config={config} />
+          lockedReason === undefined && server.usedThroughCodeMode !== true ? (
+            <McpGatewayServerStatus
+              server={server}
+              gatewayEnabled={gatewayEnabled}
+              config={config}
+            />
           ) : (
             <div className="grid gap-1">
-              <McpGatewayServerStatus server={server} config={config} />
-              <ManagedNotice>{lockedReason}</ManagedNotice>
+              <McpGatewayServerStatus
+                server={server}
+                gatewayEnabled={gatewayEnabled}
+                config={config}
+              />
+              {server.usedThroughCodeMode ? (
+                <span>
+                  <T>Used through code mode: scripts call it through Onicode.</T>
+                </span>
+              ) : null}
+              {lockedReason === undefined ? null : <ManagedNotice>{lockedReason}</ManagedNotice>}
             </div>
           )
         }
@@ -435,9 +453,11 @@ function McpGatewayServerRow({
 
 function McpGatewayServerStatus({
   server,
+  gatewayEnabled,
   config,
 }: {
   readonly server: McpGatewayServer;
+  readonly gatewayEnabled: boolean;
   readonly config: McpServerConfig | undefined;
 }) {
   // Without an OAuth sign-in, the Labs switch changes nothing for the server.
@@ -459,16 +479,25 @@ function McpGatewayServerStatus({
       return <T>Plain HTTP to another machine; Onicode won't send it a sign-in.</T>;
     case "labs-off":
       return server.signIn === "signed-in" ? (
-        <T>Signed in. Turn on Labs → MCP gateway for agents to use it.</T>
+        <T>Signed in. Turn on Labs → MCP gateway or Code mode for agents to use it.</T>
       ) : (
-        <T>Turn on Labs → MCP gateway to sign in here.</T>
+        <T>Turn on Labs → MCP gateway or Code mode to sign in here.</T>
       );
     case undefined:
       switch (server.signIn) {
+        // Code mode alone signs in for its scripts; the row's code-mode line says so.
         case "signed-in":
-          return <T>Signed in. Every agent reaches it through Onicode.</T>;
+          return gatewayEnabled ? (
+            <T>Signed in. Every agent reaches it through Onicode.</T>
+          ) : (
+            <T>Signed in.</T>
+          );
         case "signed-out":
-          return <T>Signs in with OAuth. Sign in once and every agent can use it.</T>;
+          return gatewayEnabled ? (
+            <T>Signs in with OAuth. Sign in once and every agent can use it.</T>
+          ) : (
+            <T>Signs in with OAuth.</T>
+          );
         case "unreachable":
           return <T>Couldn't reach it to check for a sign-in.</T>;
         case "no-sign-in":

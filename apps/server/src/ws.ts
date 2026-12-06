@@ -20,6 +20,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import { CodeModeStateStore } from "./codeMode/CodeModeStateStore.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -110,6 +111,7 @@ import {
   RpcClientId,
   EnvironmentAuthorizationError,
   ThreadId,
+  ThreadScriptStateError,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
@@ -1599,6 +1601,7 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      const scriptState = yield* CodeModeStateStore;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const directorySearch = yield* DirectorySearch.DirectorySearch;
@@ -2970,6 +2973,21 @@ export const layerWsRpc = (
         [WS_METHODS.threadHandoffCancel]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadHandoff.cancel(input)),
+            Effect.as({}),
+          ),
+        [WS_METHODS.threadScriptStateRead]: ({ threadId }) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
+            Effect.andThen(scriptState.summary(threadId)),
+            Effect.mapError(
+              (cause) => new ThreadScriptStateError({ message: cause.message, cause }),
+            ),
+          ),
+        [WS_METHODS.threadScriptStateClear]: ({ threadId }) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
+            Effect.andThen(scriptState.clear(threadId)),
+            Effect.mapError(
+              (cause) => new ThreadScriptStateError({ message: cause.message, cause }),
+            ),
             Effect.as({}),
           ),
         [WS_METHODS.serverUpdateSettings]:

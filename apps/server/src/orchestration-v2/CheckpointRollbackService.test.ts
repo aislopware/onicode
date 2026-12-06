@@ -1013,9 +1013,12 @@ const seedRollbackHistory = Effect.gen(function* () {
         }),
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
         Layer.mock(HubExecControl.HubExecControl)({
-          stopThread: (stopped, cause) =>
+          stopRuns: (stopped, runIds, cause) =>
             Effect.sync(
-              () => void steps.push(`stop ${stopped === threadId ? "thread" : stopped} ${cause}`),
+              () =>
+                void steps.push(
+                  `stop ${stopped === threadId ? "thread" : stopped} ${[...runIds].toSorted().join(",")} ${cause}`,
+                ),
             ),
         }),
       ),
@@ -1089,8 +1092,11 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
       assert.deepEqual(history.rollbackCounts, [4]);
       assert.deepEqual(history.restored, [checkpointId(2)]);
-      // The thread's scripts end before any file is restored.
-      assert.deepEqual(history.steps, ["stop thread rollback", "restore"]);
+      // Scripts of the rolled-back runs end before any file is restored; earlier runs' keep going.
+      assert.deepEqual(history.steps, [
+        `stop thread ${[3, 4, 5, 6].map(runId).toSorted().join(",")} rollback`,
+        "restore",
+      ]);
       assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(checkpointId));
       const runs = yield* sql<{ ordinal: number; status: string }>`
           SELECT ordinal, status FROM orchestration_v2_projection_runs

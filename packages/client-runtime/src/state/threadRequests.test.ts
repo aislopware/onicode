@@ -3,6 +3,7 @@ import { threadKey } from "./entities.ts";
 import {
   EnvironmentId,
   EventId,
+  ExecId,
   MessageId,
   ThreadId,
   type ScopedThreadRef,
@@ -29,6 +30,7 @@ import {
   approvalPushHooksRows,
   pushHooksApprovalRows,
   codeModeApprovalRows,
+  codeModeCardNotes,
   codeModeScriptPreview,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
@@ -221,6 +223,33 @@ describe("a push hooks approval", () => {
     expect(codeModeApprovalRows(codeMode)).toEqual([
       { op: "oni.threads.read", access: "Reads", asks: false },
       { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
+    ]);
+  });
+
+  it("notes a script's saved state, packages, untrusted reads and background run", () => {
+    expect(codeModeCardNotes(codeMode)).toEqual([]);
+    expect(
+      codeModeCardNotes({
+        ...codeMode,
+        background: true,
+        hydrated: {
+          from: ExecId.make("exec-7"),
+          names: ["rows", "cfg"],
+          declarations: [{ name: "parseRow", execId: ExecId.make("exec-3") }],
+        },
+        packages: [{ name: "yaml", version: "2.9.1", integrity: "sha512-x" }],
+        taint: { sources: ["oni.fetch"], sinks: ["oni.git.push"] },
+      }),
+    ).toEqual([
+      { label: "Saved values", items: ["rows", "cfg"], detail: "from exec-7" },
+      { label: "Saved functions", items: ["parseRow"] },
+      { label: "npm packages", items: ["yaml@2.9.1"] },
+      {
+        label: "Untrusted content",
+        items: [],
+        detail: "Reads oni.fetch, then publishes with oni.git.push.",
+      },
+      { label: "Background", items: [], detail: "Runs for up to 6 hours after this turn." },
     ]);
   });
 

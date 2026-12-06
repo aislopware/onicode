@@ -20,6 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as CodeModeServerAllows from "../codeMode/upstream/CodeModeServerAllows.ts";
+import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -54,6 +56,13 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  // Code mode's pieces live outside the runtime; without them no server runs through code mode.
+  const upstream = Option.getOrUndefined(
+    yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool),
+  );
+  const serverAllows = Option.getOrUndefined(
+    yield* Effect.serviceOption(CodeModeServerAllows.CodeModeServerAllows),
+  );
 
   const fail = (
     threadId: ThreadId,
@@ -136,6 +145,17 @@ const make = Effect.gen(function* () {
     const leftOut = ((yield* mcpSessions.read(input.threadId))?.tools?.leftOut ?? []).filter(
       (left) => !servers.some((server) => server.name === left.name),
     );
+    // Servers code mode routes left the provider's config, so the pool reports them instead.
+    const hub = (
+      upstream === undefined ? [] : yield* upstream.statusForThread(input.threadId)
+    ).filter(
+      (routed) =>
+        !servers.some((server) => server.name === routed.name) &&
+        !leftOut.some((left) => left.name === routed.name),
+    );
+    const allowed = new Set(
+      serverAllows === undefined ? [] : yield* serverAllows.list(input.threadId),
+    );
     return {
       servers: [
         ...servers,
@@ -146,16 +166,38 @@ const make = Effect.gen(function* () {
           tools: [],
           missingVariables: left.missingVariables,
         })),
-      ],
+        ...hub,
+      ].map((server): ProviderMcpServer =>
+        allowed.has(server.name) ? { ...server, allowedInThread: true as const } : server,
+      ),
     };
   });
 
   const mcpServerAction = Effect.fn("ProviderSessionRequests.mcpServerAction")(function* (
     input: ProviderMcpServerActionInput,
   ) {
+    const action = input.action;
+    // Onicode's own consent, so it needs no live provider session.
+    if (action === "revoke-thread-allow") {
+      if (serverAllows === undefined) return yield* fail(input.threadId, "provider-unsupported");
+      yield* serverAllows
+        .revoke(input.threadId, input.server)
+        .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
+      return {};
+    }
+    if (
+      upstream !== undefined &&
+      (yield* upstream.serversForThread(input.threadId)).includes(input.server)
+    ) {
+      return yield* new ProviderSessionRequestError({
+        threadId: input.threadId,
+        reason: "provider-unsupported",
+        detail: `${input.server} runs through code mode; manage it in Settings → Tools.`,
+      });
+    }
     const { providerThread, mcpServers } = yield* resolveMcp(input.threadId);
     return yield* mcpServers
-      .act({ providerThread, server: input.server, action: input.action })
+      .act({ providerThread, server: input.server, action })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
   });
 

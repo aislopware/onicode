@@ -16,6 +16,8 @@ export const codeModeRoots = (stateDir: string) => ({
   docs: NodePath.join(stateDir, "code-mode-docs"),
   spills: NodePath.join(stateDir, "code-mode-spills"),
   media: NodePath.join(stateDir, "code-mode-media"),
+  /** Per thread: the typings of the user's own MCP servers that scripts call (step 4). */
+  mcpDocs: NodePath.join(stateDir, "code-mode-mcp-docs"),
   typecheck: NodePath.join(stateDir, "code-mode-typecheck"),
   withdrawals: NodePath.join(stateDir, "code-mode-withdrawn.json"),
 });
@@ -26,5 +28,6 @@ export const codeModeThreadDirs = (stateDir: string, threadId: ThreadId | string
   return {
     spills: NodePath.join(roots.spills, segment),
     media: NodePath.join(roots.media, segment),
+    mcpDocs: NodePath.join(roots.mcpDocs, segment),
   };
 };

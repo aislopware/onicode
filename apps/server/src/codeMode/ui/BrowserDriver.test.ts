@@ -19,7 +19,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
 import { codeModeThreadDirs } from "../codeModePaths.ts";
-import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
+import { testExecContext, testLiveThreadLayer, testThreadId } from "../codeModeTestkit.ts";
 import * as HubPolicy from "../HubPolicy.ts";
 import * as BrowserDriver from "./BrowserDriver.ts";
 
@@ -69,6 +69,7 @@ const withDriver = <A, E>(
     ).pipe(Layer.provide(CodeModeMedia.layer));
     const layer = Layer.mergeAll(HubPolicy.layer, countedMedia, CodeModeLanes.layer).pipe(
       Layer.provideMerge(GitVcsDriver.layer),
+      Layer.provide(testLiveThreadLayer()),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "code-mode-browser-state" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

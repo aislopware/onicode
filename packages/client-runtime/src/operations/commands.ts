@@ -1117,6 +1117,22 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
   },
 );
 
+export interface StopCodeExecInput extends ThreadCommandInput {
+  readonly execId: string;
+}
+
+/** Ends one background script from its timeline item; other scripts keep running. */
+export const stopCodeExec = Effect.fn("EnvironmentCommands.stopCodeExec")(function* (
+  input: StopCodeExecInput,
+) {
+  return yield* dispatch({
+    type: "code-exec.stop",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    execId: input.execId,
+  });
+});
+
 export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSession")(function* (
   input: StopThreadSessionInput,
 ) {

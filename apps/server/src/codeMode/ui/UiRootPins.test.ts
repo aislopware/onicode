@@ -22,22 +22,12 @@ import * as UiRootPins from "./UiRootPins.ts";
 const harness = Effect.gen(function* () {
   const events = yield* Queue.unbounded<HubExecControl.HubExecEvent>();
   const ready = yield* Queue.unbounded<void>();
-  const hub = HubExecControl.HubExecControl.of({
-    launch: () => Effect.die("unused"),
-    stop: () => Effect.void,
-    stopForeground: () => Effect.void,
-    stopThread: () => Effect.void,
-    hasForegroundExec: () => Effect.succeed(false),
-    hasActiveExec: () => Effect.succeed(false),
-    journal: () => Effect.undefined,
-    clearJournal: () => Effect.void,
+  const hub = Layer.mock(HubExecControl.HubExecControl)({
     events: Stream.fromEffectRepeat(
       Queue.offer(ready, undefined).pipe(Effect.andThen(Queue.take(events))),
     ),
   });
-  const context = yield* Layer.build(
-    UiRootPins.layer.pipe(Layer.provide(Layer.succeed(HubExecControl.HubExecControl, hub))),
-  );
+  const context = yield* Layer.build(UiRootPins.layer.pipe(Layer.provide(hub)));
   const pins = Context.get(context, UiRootPins.UiRootPins);
   const emit = (event: HubExecControl.HubExecEvent) =>
     Queue.take(ready).pipe(

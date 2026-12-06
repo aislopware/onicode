@@ -44,12 +44,19 @@ describe("CodeModeDocs", () => {
 
   it("keeps the index within 4,000 characters, with one line per namespace", () => {
     const { files } = CodeModeDocs.buildDocFiles();
-    const index = CodeModeDocs.buildIndex("/state/code-mode-docs/hash", files);
-    assert.isAtMost(index.length, CodeModeDocs.CODE_MODE_INDEX_MAX_CHARS);
+    const index = CodeModeDocs.buildIndex(
+      "/state/code-mode-docs/hash",
+      files,
+      "/state/code-mode-mcp-docs",
+    );
+    // A cut index ends in "…" and loses its last namespaces.
+    assert.isBelow(index.length, CodeModeDocs.CODE_MODE_INDEX_MAX_CHARS);
+    assert.notStrictEqual(index.at(-1), "…");
     assert.include(index, "`oni.threads`:");
     assert.include(index, "- `browser`: page, newPage, tabs, info, obu;");
     assert.include(index, "/state/code-mode-docs/hash");
     assert.include(index, "one parallel batch");
+    assert.include(index, "under `/state/code-mode-mcp-docs`");
   });
 
   it.effect("writes the files read-only once per build, and the type-check copy apart", () =>

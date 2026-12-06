@@ -15,11 +15,23 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
-import { testExecContext, testThreadId } from "./codeModeTestkit.ts";
+import { makeCells } from "./CodeModeContext.ts";
+import {
+  testExecContext,
+  testLiveThread,
+  type TestLiveThread,
+  testLiveThreadLayer,
+  testThreadId,
+} from "./codeModeTestkit.ts";
 import type { ClaudeRules } from "./directCallDisposition.ts";
 import * as HubPolicy from "./HubPolicy.ts";
+import type { ExecContext } from "./CodeModeContext.ts";
+import type { OpMeta } from "./CodeModeRegistry.ts";
+import { FETCH_READ_OP } from "./taint.ts";
+import * as CodeModeServerAllows from "./upstream/CodeModeServerAllows.ts";
 
 const reasonOf = (exit: Exit.Exit<string, OniError>) =>
   Exit.isFailure(exit)
@@ -38,8 +50,10 @@ const withWorkspace = <
     readonly root: string;
     readonly policy: HubPolicy.HubPolicy["Service"];
     readonly rules: ClaudeRuleCache.ClaudeRuleCache["Service"];
+    readonly allows: CodeModeServerAllows.CodeModeServerAllows["Service"];
     readonly stateDir: string;
   }) => Effect.Effect<A, E, R>,
+  live: TestLiveThread = testLiveThread(),
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -56,7 +70,11 @@ const withWorkspace = <
     );
     const layer = Layer.mergeAll(HubPolicy.layer, ClaudeRuleCache.layer).pipe(
       Layer.provideMerge(ClaudeRuleCache.layer),
+      Layer.provideMerge(
+        CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      ),
       Layer.provideMerge(GitVcsDriver.layer),
+      Layer.provideMerge(testLiveThreadLayer(live)),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "code-mode-policy-state" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -67,7 +85,8 @@ const withWorkspace = <
       const policy = yield* HubPolicy.HubPolicy;
       const rules = yield* ClaudeRuleCache.ClaudeRuleCache;
       const config = yield* ServerConfig.ServerConfig;
-      return yield* body({ root, policy, rules, stateDir: config.stateDir });
+      const allows = yield* CodeModeServerAllows.CodeModeServerAllows;
+      return yield* body({ root, policy, rules, allows, stateDir: config.stateDir });
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -104,7 +123,7 @@ describe("HubPolicy.confineRead", () => {
           [{ behavior: "deny", rule: "Edit(.env)" }, ".env", "allowed"],
         ];
         for (const [rule, path, expected] of table) {
-          yield* rules.refresh(testThreadId, Effect.succeed([rule]));
+          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [rule] }));
           const exit = yield* policy.confineRead(ctx, path).pipe(Effect.exit);
           assert.strictEqual(reasonOf(exit), expected, `${rule.rule} on ${path}`);
         }
@@ -123,7 +142,7 @@ describe("HubPolicy.confineRead", () => {
         });
         yield* rules.refresh(
           testThreadId,
-          Effect.succeed([{ behavior: "deny", rule: "Read(private/**)" }]),
+          Effect.succeed({ rules: [{ behavior: "deny", rule: "Read(private/**)" }] }),
         );
         assert.strictEqual(
           reasonOf(yield* policy.confineRead(ctx, "link.txt").pipe(Effect.exit)),
@@ -143,7 +162,7 @@ describe("HubPolicy.confineRead", () => {
       Effect.gen(function* () {
         yield* rules.refresh(
           testThreadId,
-          Effect.succeed([{ behavior: "deny", rule: "Read(.env)" }]),
+          Effect.succeed({ rules: [{ behavior: "deny", rule: "Read(.env)" }] }),
         );
         const ctx = testExecContext("return 1;", { cwd: root, provider: "antigravity" });
         assert.strictEqual(
@@ -158,7 +177,7 @@ describe("HubPolicy.confineRead", () => {
     withWorkspace(({ root, policy, rules, stateDir }) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        yield* rules.refresh(testThreadId, Effect.succeed([]));
+        yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
         const ctx = claudeCtx(path.join(root, "repo"));
         const own = codeModeThreadDirs(stateDir, testThreadId);
         const other = codeModeThreadDirs(stateDir, ThreadId.make("another-thread"));
@@ -166,7 +185,9 @@ describe("HubPolicy.confineRead", () => {
           [path.join(root, "repo", "src", "a.ts"), "allowed"],
           [path.join(own.spills, "x.json"), "allowed"],
           [path.join(own.media, "img.png"), "allowed"],
+          [path.join(own.mcpDocs, "index.d.ts"), "allowed"],
           [path.join(other.spills, "x.json"), "other_thread_path"],
+          [path.join(other.mcpDocs, "mcp-linear.d.ts"), "other_thread_path"],
           [path.join(stateDir, "settings.json"), "server_internal_path"],
           [path.join(stateDir, "providers", "claude", "creds"), "server_internal_path"],
           ["/etc/hosts", "outside_roots"],
@@ -197,7 +218,7 @@ describe("HubPolicy.check", () => {
   it.effect("lets plan write only on the user's card", () =>
     withWorkspace(({ root, policy, rules }) =>
       Effect.gen(function* () {
-        yield* rules.refresh(testThreadId, Effect.succeed([]));
+        yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
         const inPlan = (source: "parity" | "auto" | "user_card" | undefined) =>
           policy
             .check(
@@ -205,7 +226,9 @@ describe("HubPolicy.check", () => {
                 cwd: root,
                 provider: "claude",
                 policy: { runtimeMode: "full-access", interactionMode: "plan", cwd: root },
-                ...(source === undefined ? {} : { grant: { source, approvedPushDigests: {} } }),
+                ...(source === undefined
+                  ? {}
+                  : { grant: { source, approvedPushDigests: {}, dispositions: [] } }),
               }),
               writeOp,
               { path: "a.txt" },
@@ -219,6 +242,40 @@ describe("HubPolicy.check", () => {
         assert.strictEqual(reasonOf(yield* inPlan(undefined)), "plan_write_unapproved");
       }),
     ),
+  );
+
+  it.effect(
+    "agy runs an upstream read or write in plan or a read-only sandbox only on the user's card",
+    () =>
+      withWorkspace(({ root, policy }) =>
+        Effect.gen(function* () {
+          const plan = { runtimeMode: "full-access", interactionMode: "plan", cwd: root } as const;
+          const readOnly = {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: root,
+            sandboxPolicy: { type: "readOnly" },
+          } as const;
+          const rows = [
+            [plan, upstreamRead, "user_card", "allowed"],
+            [plan, upstreamRead, "parity", "plan_write_unapproved"],
+            [readOnly, upstreamRead, undefined, "plan_write_unapproved"],
+            [readOnly, upstreamWrite, "user_card", "allowed"],
+            [{ ...readOnly, sandboxPolicy: undefined }, upstreamRead, undefined, "allowed"],
+          ] as const;
+          for (const [turnPolicy, op, source, expected] of rows) {
+            const ctx = testExecContext("return 1;", {
+              cwd: root,
+              provider: "antigravity",
+              policy: turnPolicy,
+              ...(source === undefined
+                ? {}
+                : { grant: { source, approvedPushDigests: {}, dispositions: [] } }),
+            });
+            assert.strictEqual(yield* checkReason(policy, ctx, op), expected, `${op.op} ${source}`);
+          }
+        }),
+      ),
   );
 });
 
@@ -244,7 +301,7 @@ describe("HubPolicy.confineWrite", () => {
           [{ behavior: "deny", rule: "Bash(rm:*)" }, "rm.txt", "allowed"],
         ];
         for (const [rule, path, expected] of table) {
-          yield* rules.refresh(testThreadId, Effect.succeed([rule]));
+          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [rule] }));
           const exit = yield* policy.confineWrite(ctx, path).pipe(Effect.exit);
           assert.strictEqual(reasonOf(exit), expected, `${rule.rule} on ${path}`);
         }
@@ -257,7 +314,7 @@ describe("HubPolicy.confineWrite", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const git = yield* GitVcsDriver.GitVcsDriver;
-        yield* rules.refresh(testThreadId, Effect.succeed([]));
+        yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
         const repo = path.join(root, "repo");
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(path.join(repo, "src"), { recursive: true });
@@ -290,6 +347,7 @@ describe("HubPolicy.confineWrite", () => {
           ["tools/other.sh", "allowed"],
           ["etc-link/hosts", "outside_roots"],
           [path.join(own.spills, "x.json"), "read_only_root"],
+          [path.join(own.mcpDocs, "index.d.ts"), "read_only_root"],
           [path.join(stateDir, "settings.json"), "server_internal_path"],
         ];
         for (const [target, expected] of table) {
@@ -308,5 +366,251 @@ describe("HubPolicy.confineWrite", () => {
         );
       }),
     ),
+  );
+});
+
+const sendOp: OpMeta = {
+  op: "oni.threads.send",
+  tool: "oni_thread_send",
+  server: "onicode",
+  access: "write",
+  directOnly: false,
+  inputSchema: Schema.Struct({}),
+};
+const planSafeOp: OpMeta = {
+  ...sendOp,
+  op: "oni.exec.stop",
+  tool: "oni.exec.stop",
+  access: "plan_safe",
+};
+const fetchOp: OpMeta = { ...sendOp, op: FETCH_READ_OP, tool: FETCH_READ_OP, access: "read" };
+const upstreamWrite: OpMeta = {
+  op: "mcp.linear.create_issue",
+  tool: "create_issue",
+  server: "upstream",
+  access: "write",
+  directOnly: false,
+  directEquivalent: "mcp__linear__create_issue",
+  inputSchema: Schema.Struct({}),
+};
+const upstreamRead: OpMeta = {
+  ...upstreamWrite,
+  op: "mcp.linear.list_issues",
+  tool: "list_issues",
+  access: "read",
+  directEquivalent: "mcp__linear__list_issues",
+};
+
+type Grant = NonNullable<ExecContext["grant"]>;
+
+/** A background exec launched under `grant`; its cells start background. */
+const backgroundCtx = (
+  root: string,
+  provider: ExecContext["provider"],
+  grant: Grant | undefined,
+  background = true,
+) => {
+  const cells = makeCells({ background, capabilities: new Set() });
+  return testExecContext("return 1;", {
+    cwd: root,
+    provider,
+    extraRoots: [],
+    grant,
+    isBackground: () => cells.background.value,
+  });
+};
+
+const checkReason = (
+  policy: HubPolicy.HubPolicy["Service"],
+  ctx: ExecContext,
+  op: OpMeta,
+  args: unknown = {},
+) =>
+  policy.check(ctx, op, args).pipe(
+    Effect.exit,
+    Effect.map((exit) => reasonOf(Exit.map(exit, () => ""))),
+  );
+
+describe("HubPolicy live re-check (canon 43)", () => {
+  it("covers a live ask only when it asked at launch and the grant still holds", () => {
+    const rows: ReadonlyArray<
+      readonly [
+        Grant["source"] | undefined,
+        "allow" | "ask",
+        "allow" | "ask" | "deny",
+        string,
+        boolean,
+      ]
+    > = [
+      ["parity", "allow", "allow", "default", true],
+      ["parity", "allow", "ask", "default", false],
+      ["parity", "ask", "ask", "default", false],
+      ["user_card", "ask", "ask", "plan", true],
+      ["user_card", "allow", "ask", "default", false],
+      ["user_card", "ask", "deny", "default", false],
+      ["auto", "ask", "ask", "auto", true],
+      ["auto", "ask", "ask", "default", false],
+      ["auto", "allow", "ask", "auto", false],
+      [undefined, "allow", "ask", "default", false],
+      [undefined, "allow", "allow", "default", true],
+    ];
+    for (const [source, launch, live, liveMode, covered] of rows) {
+      assert.strictEqual(
+        HubPolicy.liveCallCovered({ live, launch, source, liveMode }),
+        covered,
+        `${source} ${launch} → ${live} in ${liveMode}`,
+      );
+    }
+  });
+
+  it("finds a call's launch disposition by op and origin, else the op's origin-less entry", () => {
+    const grant: Grant = {
+      source: "user_card",
+      approvedPushDigests: {},
+      dispositions: [
+        { op: FETCH_READ_OP, origin: "https://a.example", disposition: "ask" },
+        { op: FETCH_READ_OP, disposition: "allow" },
+      ],
+    };
+    assert.strictEqual(
+      HubPolicy.launchDisposition(grant, FETCH_READ_OP, "https://a.example"),
+      "ask",
+    );
+    assert.strictEqual(
+      HubPolicy.launchDisposition(grant, FETCH_READ_OP, "https://b.example"),
+      "allow",
+    );
+    assert.strictEqual(HubPolicy.launchDisposition(undefined, FETCH_READ_OP, undefined), "allow");
+  });
+
+  const parity: Grant = {
+    source: "parity",
+    approvedPushDigests: {},
+    dispositions: [{ op: sendOp.op, disposition: "allow" }],
+  };
+
+  it.effect(
+    "a parity exec switched to plan fails its next write with mode_changed; stop still runs",
+    () => {
+      const live = testLiveThread();
+      return withWorkspace(
+        ({ root, policy, rules }) =>
+          Effect.gen(function* () {
+            yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+            const ctx = backgroundCtx(root, "claude", parity);
+            assert.strictEqual(yield* checkReason(policy, ctx, sendOp), "allowed");
+            live.interactionMode = "plan";
+            assert.strictEqual(yield* checkReason(policy, ctx, sendOp), "mode_changed");
+            assert.strictEqual(yield* checkReason(policy, ctx, planSafeOp), "allowed");
+          }),
+        live,
+      );
+    },
+  );
+
+  it.effect("a user_card exec keeps an entry that asked at launch, not one that was allow", () => {
+    const live = testLiveThread({ interactionMode: "plan" });
+    return withWorkspace(
+      ({ root, policy, rules }) =>
+        Effect.gen(function* () {
+          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+          const asked = backgroundCtx(root, "claude", {
+            ...parity,
+            source: "user_card",
+            dispositions: [{ op: sendOp.op, disposition: "ask" }],
+          });
+          assert.strictEqual(yield* checkReason(policy, asked, sendOp), "allowed");
+          const allowed = backgroundCtx(root, "claude", { ...parity, source: "user_card" });
+          assert.strictEqual(yield* checkReason(policy, allowed, sendOp), "mode_changed");
+        }),
+      live,
+    );
+  });
+
+  it.effect("an auto grant covers its ask entry only while Claude stays in auto", () => {
+    const live = testLiveThread({ runtimeMode: "auto" });
+    const url = "https://example.com/data";
+    return withWorkspace(
+      ({ root, policy, rules }) =>
+        Effect.gen(function* () {
+          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+          const ctx = backgroundCtx(root, "claude", {
+            source: "auto",
+            approvedPushDigests: {},
+            dispositions: [
+              { op: FETCH_READ_OP, origin: "https://example.com", disposition: "ask" },
+            ],
+          });
+          assert.strictEqual(yield* checkReason(policy, ctx, fetchOp, { url }), "allowed");
+          live.runtimeMode = "approval-required";
+          assert.strictEqual(yield* checkReason(policy, ctx, fetchOp, { url }), "mode_changed");
+        }),
+      live,
+    );
+  });
+
+  it.effect("the agy guard path never covers ask; a tightened ceiling fails mode_changed", () => {
+    const live = testLiveThread();
+    return withWorkspace(
+      ({ root, policy, rules }) =>
+        Effect.gen(function* () {
+          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+          const agy = backgroundCtx(root, "antigravity", undefined);
+          assert.strictEqual(yield* checkReason(policy, agy, sendOp), "allowed");
+          live.runtimeMode = "approval-required";
+          assert.strictEqual(yield* checkReason(policy, agy, sendOp), "mode_changed");
+          live.runtimeMode = "full-access";
+          live.aboveCeiling = true;
+          const claude = backgroundCtx(root, "claude", parity);
+          assert.strictEqual(yield* checkReason(policy, claude, sendOp), "mode_changed");
+        }),
+      live,
+    );
+  });
+
+  it.effect("a foreground exec keeps its turn's policy", () => {
+    const live = testLiveThread({ interactionMode: "plan", aboveCeiling: true });
+    return withWorkspace(
+      ({ root, policy, rules }) =>
+        Effect.gen(function* () {
+          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+          const ctx = backgroundCtx(root, "claude", parity, false);
+          assert.strictEqual(yield* checkReason(policy, ctx, sendOp), "allowed");
+        }),
+      live,
+    );
+  });
+
+  it.effect.each(["claude", "antigravity"] as const)(
+    "a revoked server allow fails the next call of an exec launched under it: %s",
+    (provider) => {
+      const live = testLiveThread({ runtimeMode: "approval-required" });
+      return withWorkspace(
+        ({ root, policy, rules, allows }) =>
+          Effect.gen(function* () {
+            yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+            yield* allows.add(testThreadId, ["linear"]);
+            const underAllow = backgroundCtx(root, provider, {
+              source: "parity",
+              approvedPushDigests: {},
+              dispositions: [{ op: upstreamWrite.op, disposition: "allow" }],
+            });
+            // The script whose card added the allow asked at launch, and the person approved it.
+            const fromCard = backgroundCtx(root, provider, {
+              source: "user_card",
+              approvedPushDigests: {},
+              dispositions: [{ op: upstreamWrite.op, disposition: "ask" }],
+            });
+            assert.strictEqual(yield* checkReason(policy, underAllow, upstreamWrite), "allowed");
+            yield* allows.revoke(testThreadId, "linear");
+            assert.strictEqual(
+              yield* checkReason(policy, underAllow, upstreamWrite),
+              "mode_changed",
+            );
+            assert.strictEqual(yield* checkReason(policy, fromCard, upstreamWrite), "allowed");
+          }),
+        live,
+      );
+    },
   );
 });

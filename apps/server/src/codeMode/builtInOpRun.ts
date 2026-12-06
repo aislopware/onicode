@@ -15,7 +15,7 @@ import type * as ServerConfig from "../config.ts";
 import { type BuiltInToolkit, decodeAsAdvertised } from "../mcp/builtInToolkits.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { saveScreenshot, screenshotPixels } from "../mcp/screenshotResults.ts";
-import type { ExecContext } from "./CodeModeContext.ts";
+import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import { ForgeRetryInFlightError } from "./ForgeRetryKeys.ts";
 import type { CodeModeOpRow } from "./codeModeOps.ts";
@@ -186,7 +186,7 @@ export const makeRuns = Effect.fnUntraced(function* <Tools extends AnyTools, EX,
         .pipe(Stream.unwrap, Stream.runLast);
       return call.pipe(
         Effect.updateContext((context: Context.Context<never>) => Context.merge(services, context)),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, ctx.scope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, innerCallScope(ctx)),
         Effect.catchCause((cause) => {
           const failure = cause.reasons.find(Cause.isFailReason);
           if (failure === undefined) return Effect.failCause(cause as Cause.Cause<never>);

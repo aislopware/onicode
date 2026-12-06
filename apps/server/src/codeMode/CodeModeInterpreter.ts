@@ -20,16 +20,22 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import * as CodeModeBreakers from "./CodeModeBreakers.ts";
-import type { ExecContext } from "./CodeModeContext.ts";
+import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import { CODE_MODE_BUILT_IN_TOOLS } from "./codeModeOps.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
+import type { RecordedCall } from "./CodeModeStateStore.ts";
+import { STATE_CALL_RESULT_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits.ts";
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
+import { CodecValue } from "./ValueCodec.ts";
 import * as HubPolicy from "./HubPolicy.ts";
+import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
 const CALL_CAP = 1_000;
+/** Background scripts poll, so they get a larger cap; a detached exec moves to it at the detach. */
+const BACKGROUND_CALL_CAP = 10_000;
 const EXEC_JOURNAL_MAX_ROWS = 100;
 const EXEC_JOURNAL_MAX_TEXT = 2_048;
 const isOniError = Schema.is(OniError);
@@ -37,7 +43,11 @@ const decodeImageRef = Schema.decodeUnknownEffect(ImageRef);
 /** The reserved gate op `image(ref)` emits; never in a manifest, counted against the cap. */
 const IMAGE_GATE_OP = "image";
 
-const WAITING_OPS: ReadonlySet<string> = new Set(["oni.threads.wait", "oni.preview.waitFor"]);
+const WAITING_OPS: ReadonlySet<string> = new Set([
+  "oni.threads.wait",
+  "oni.preview.waitFor",
+  "oni.exec.wait",
+]);
 
 const enabledWhenClient = {
   protocolVersion: "2025-06-18",
@@ -49,10 +59,32 @@ interface ExecState {
   charged: number;
   readonly rows: Array<ExecJournalRow>;
   dropped: number;
+  readonly calls: Array<RecordedCall>;
+  recordedBytes: number;
 }
 
-const callCap = (op: string) =>
-  oniError("call_limit", `A script makes at most ${CALL_CAP} calls.`, {
+/** Spec §2.3: a result over 2 MiB is not recorded; an exec records at most its capture budget. */
+const RECORDED_RESULTS_MAX_BYTES = STATE_RUN_RAW_BYTES;
+const textEncoder = new TextEncoder();
+
+/** A recorded result: one tag byte (0 JSON text, 1 raw bytes, 2 codec text), then the payload. */
+const recordedResult = (reply: GateReply): Uint8Array => {
+  const body =
+    reply._tag === "Bytes"
+      ? reply.value
+      : textEncoder.encode(
+          reply._tag === "Codec" ? reply.value : JSON.stringify(reply.value ?? null),
+        );
+  const out = new Uint8Array(body.byteLength + 1);
+  out[0] = reply._tag === "Bytes" ? 1 : reply._tag === "Codec" ? 2 : 0;
+  out.set(body, 1);
+  return out;
+};
+
+const capOf = (ctx: ExecContext) => (ctx.isBackground() ? BACKGROUND_CALL_CAP : CALL_CAP);
+
+const callCap = (ctx: ExecContext, op: string) =>
+  oniError("call_limit", `A script makes at most ${capOf(ctx)} calls.`, {
     reason: "call_cap",
     tool: op,
   });
@@ -86,6 +118,10 @@ export class CodeModeInterpreter extends Context.Service<
     readonly gate: (ctx: ExecContext, call: GateMessage) => Effect.Effect<GateReply, OniError>;
     /** What the exec has called so far, newest rows kept. */
     readonly journal: (ctx: ExecContext) => ExecJournal;
+    /** Calls charged so far. */
+    readonly callCount: (ctx: ExecContext) => number;
+    /** Every call so far with its result when recorded, for `code_mode_calls`. */
+    readonly calls: (ctx: ExecContext) => ReadonlyArray<RecordedCall>;
   }
 >()("onicode/codeMode/CodeModeInterpreter") {}
 
@@ -113,7 +149,7 @@ const make = Effect.gen(function* () {
   const stateOf = (ctx: ExecContext) => {
     let state = states.get(ctx);
     if (state === undefined) {
-      state = { charged: 0, rows: [], dropped: 0 };
+      state = { charged: 0, rows: [], dropped: 0, calls: [], recordedBytes: 0 };
       states.set(ctx, state);
     }
     return state;
@@ -136,7 +172,7 @@ const make = Effect.gen(function* () {
       Effect.updateContext((context: Context.Context<never>) =>
         Context.omit(McpClientInput.McpClientInput, McpSchema.McpServerClient)(context),
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, ctx.scope),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, innerCallScope(ctx)),
       Effect.provideService(PushHooksPolicy, {
         _tag: "refuse",
         approvedDigests: ctx.grant?.approvedPushDigests ?? {},
@@ -154,6 +190,7 @@ const make = Effect.gen(function* () {
     );
 
   const enabledInThread = (ctx: ExecContext, op: CodeModeRegistry.OpSpec) => {
+    if (op.server === "upstream") return Effect.succeed(true);
     const annotations = CODE_MODE_BUILT_IN_TOOLS[op.tool]?.annotations;
     const enabledWhen =
       annotations === undefined
@@ -161,7 +198,10 @@ const make = Effect.gen(function* () {
         : Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
     if (enabledWhen === undefined) return Effect.succeed(true);
     return Effect.sync(() => enabledWhen(enabledWhenClient)).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, ctx.scope),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...ctx.scope,
+        capabilities: ctx.capabilities(),
+      }),
     );
   };
 
@@ -177,6 +217,8 @@ const make = Effect.gen(function* () {
     value: unknown,
   ) {
     if (value instanceof Uint8Array) return { _tag: "Bytes", value } satisfies GateReply;
+    if (value instanceof CodecValue)
+      return { _tag: "Codec", value: value.text } satisfies GateReply;
     const admission = spills.admit(value, {
       allocated: call.allocated,
       heapBytes: CODE_MODE_VM_LIMITS.heapBytes,
@@ -202,7 +244,7 @@ const make = Effect.gen(function* () {
   ) {
     // 1. Every call is charged before anything else can refuse it.
     state.charged += 1;
-    if (state.charged > CALL_CAP) return yield* callCap(call.op);
+    if (state.charged > capOf(ctx)) return yield* callCap(ctx, call.op);
     if (call.op === IMAGE_GATE_OP) {
       const ref = yield* decodeImageRef(call.args).pipe(
         Effect.mapError(() => decodeFailed("image", "image() takes an image reference.")),
@@ -222,9 +264,22 @@ const make = Effect.gen(function* () {
     }
     const op = registry.op(call.op, ctx.threadId);
     if (op === undefined) {
+      const upstream = parseUpstreamOp(call.op);
+      // The server left the thread, or a re-list dropped the tool, after the script was admitted.
+      if (upstream !== undefined) {
+        return yield* oniError(
+          "unavailable",
+          `${call.op} is no longer offered by ${upstream.server}.`,
+          {
+            reason: "upstream_unreachable",
+            tool: call.op,
+            data: upstream,
+          },
+        );
+      }
       return yield* oniError("internal", `${call.op} has no implementation.`, { tool: call.op });
     }
-    if (!(yield* enabledInThread(ctx, op)) || isOpWithheld(ctx.scope.capabilities, op)) {
+    if (!(yield* enabledInThread(ctx, op)) || isOpWithheld(ctx.capabilities(), op)) {
       return yield* hidden(call.op);
     }
     // 3. Decode, then charge the rest of the op's cost.
@@ -233,7 +288,7 @@ const make = Effect.gen(function* () {
       errors: "all",
     }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message)));
     const extra = Math.max(0, (op.callCost?.(decoded) ?? 1) - 1);
-    if (state.charged + extra > CALL_CAP) return yield* callCap(call.op);
+    if (state.charged + extra > capOf(ctx)) return yield* callCap(ctx, call.op);
     state.charged += extra;
     // 4. Policy; a refused write counts toward the write breaker too.
     const breakerCall = { op: call.op, args: decoded, write: op.access === "write" };
@@ -257,6 +312,8 @@ const make = Effect.gen(function* () {
           ),
     );
     const value = yield* exit;
+    // The latch only marks: the background wake of a tainted exec carries no result.
+    if (op.taintSource === true) ctx.markTainted();
     // 9. Bytes go back as bytes; anything too large for the VM is spilled.
     return yield* toReply(ctx, call, value);
   });
@@ -266,6 +323,31 @@ const make = Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     const exit = yield* dispatch(ctx, call, state).pipe(Effect.exit);
     const ended = yield* Clock.currentTimeMillis;
+    let result: Uint8Array | undefined;
+    if (exit._tag === "Success" && call.op !== IMAGE_GATE_OP) {
+      const bytes = recordedResult(exit.value);
+      if (
+        bytes.byteLength <= STATE_CALL_RESULT_BYTES &&
+        state.recordedBytes + bytes.byteLength <= RECORDED_RESULTS_MAX_BYTES
+      ) {
+        result = bytes;
+        state.recordedBytes += bytes.byteLength;
+      }
+    }
+    state.calls.push({
+      seq: call.seq,
+      op: call.op,
+      status:
+        exit._tag === "Success"
+          ? "ok"
+          : Option.match(Cause.findErrorOption(exit.cause), {
+              onNone: () => "internal",
+              onSome: (error) => error.code,
+            }),
+      result,
+      startedAt: started,
+      completedAt: ended,
+    });
     // 10. One summary row per call, refusals included.
     record(state, {
       seq: call.seq,
@@ -292,6 +374,8 @@ const make = Effect.gen(function* () {
         text: journalText(state.rows, state.dropped),
       };
     },
+    callCount: (ctx) => stateOf(ctx).charged,
+    calls: (ctx) => [...stateOf(ctx).calls],
   });
 });
 

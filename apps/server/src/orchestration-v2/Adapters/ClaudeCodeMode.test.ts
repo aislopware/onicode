@@ -32,6 +32,7 @@ const makeCodeMode = (forced: { current: Forced }) =>
       supported: Effect.succeed(true),
       boundary: {
         card: boundary.card,
+        allowServers: boundary.allowServers,
         decide: (input) =>
           boundary.decide(input).pipe(
             Effect.map((decision): CodeModeBoundary.BoundaryDecision => {
@@ -87,7 +88,7 @@ const grantFor = (codeMode: ClaudeCodeMode.ClaudeCodeMode, toolUseId = "toolu_1"
 const withRules = (codeMode: ClaudeCodeMode.ClaudeCodeMode, rules: ClaudeRules | "unreadable") =>
   codeMode.rules.refresh(
     testThreadId,
-    rules === "unreadable" ? Effect.fail("unreadable" as const) : Effect.succeed(rules),
+    rules === "unreadable" ? Effect.fail("unreadable" as const) : Effect.succeed({ rules }),
   );
 
 describe("claudeRunCodePreToolUse", () => {
@@ -244,16 +245,18 @@ describe("Claude code-mode launch options", () => {
       docs: "C:\\state\\code-mode-docs\\b1",
       spills: "/state/spills/t",
       media: "/state/media/t",
+      mcpDocs: "/state/code-mode-mcp-docs/t",
     };
     const { directories, deny } = ClaudeCodeMode.claudeCodeModeDirectoryRules(dirs, [
       "/private/state/spills/t",
     ]);
-    assert.deepEqual(directories, [dirs.docs, dirs.spills, dirs.media]);
+    assert.deepEqual(directories, [dirs.docs, dirs.spills, dirs.media, dirs.mcpDocs]);
     assert.includeMembers(deny, [
       "Write(//c/state/code-mode-docs/b1/**)",
       "Edit(//state/spills/t/**)",
       "NotebookEdit(//private/state/spills/t/**)",
+      "Write(//state/code-mode-mcp-docs/t/**)",
     ]);
-    assert.strictEqual(deny.length, 12);
+    assert.strictEqual(deny.length, 15);
   });
 });

@@ -1268,6 +1268,8 @@ export interface CodeModeNativeVersions {
   readonly "oxc-parser": string;
   readonly "oxc-transform": string;
   readonly tsrs: string;
+  /** Bundles npm imports; absent from builds that predate it. */
+  readonly rolldown?: string | undefined;
 }
 
 /** electron-builder drops pnpm-nested platform packages, so code mode's become direct dependencies. */
@@ -1289,6 +1291,9 @@ export function resolveCodeModeNativeDependencies(
         [`@oxc-parser/binding-${binding}`, versions["oxc-parser"]],
         [`@oxc-transform/binding-${binding}`, versions["oxc-transform"]],
         [`@tsrs/${tsrs}`, versions.tsrs],
+        ...(versions.rolldown === undefined
+          ? []
+          : [[`@rolldown/binding-${binding}`, versions.rolldown] as const]),
       ];
     }),
   );

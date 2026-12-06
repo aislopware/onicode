@@ -11,6 +11,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
+import { hubExecIdOf } from "../codeMode/hubExecSession.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -73,6 +75,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const hubApprovals = yield* Effect.serviceOption(HubApprovalRegistry);
 
     return RuntimeRequestServiceV2.of({
       respond: Effect.fn("RuntimeRequestService.respond")(
@@ -101,6 +104,22 @@ export const layer: Layer.Layer<
           ) {
             return yield* new RuntimeRequestResponseExecutionError({
               reason: "request-not-resumable",
+              threadId: input.threadId,
+              providerSessionId: input.providerSessionId,
+              requestId: input.requestId,
+            });
+          }
+          // A script's input card: no provider session holds it, the script waits on Onicode.
+          if (hubExecIdOf(input.providerSessionId) !== undefined) {
+            const delivered = Option.isSome(hubApprovals)
+              ? yield* hubApprovals.value.respond({
+                  requestId: input.requestId,
+                  decision: input.decision ?? "cancel",
+                })
+              : false;
+            if (delivered) return;
+            return yield* new RuntimeRequestResponseExecutionError({
+              reason: "provider-session-not-active",
               threadId: input.threadId,
               providerSessionId: input.providerSessionId,
               requestId: input.requestId,

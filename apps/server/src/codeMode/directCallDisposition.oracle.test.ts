@@ -95,6 +95,36 @@ const OPS = {
     access: "read",
     directOnly: false,
   },
+  upstreamRead: {
+    op: "mcp.linear.list_issues",
+    tool: "list_issues",
+    server: "upstream",
+    access: "read",
+    directOnly: false,
+    directEquivalent: "mcp__linear__list_issues",
+  },
+  upstreamWrite: {
+    op: "mcp.linear.delete_issue",
+    tool: "delete_issue",
+    server: "upstream",
+    access: "write",
+    directOnly: false,
+    directEquivalent: "mcp__linear__delete_issue",
+  },
+  fetchRead: {
+    op: "oni.fetch.read",
+    tool: "oni.fetch.read",
+    server: "onicode",
+    access: "read",
+    directOnly: false,
+  },
+  fetchWrite: {
+    op: "oni.fetch.write",
+    tool: "oni.fetch.write",
+    server: "onicode",
+    access: "write",
+    directOnly: false,
+  },
 } as const satisfies Record<string, DispositionOp>;
 type OpKey = keyof typeof OPS;
 const CODE_OPS: ReadonlyArray<OpKey> = [
@@ -107,13 +137,31 @@ const CODE_OPS: ReadonlyArray<OpKey> = [
   "browserRead",
   "browserWrite",
   "computerWrite",
+  "upstreamRead",
+  "upstreamWrite",
+  "fetchRead",
+  "fetchWrite",
+];
+/** No literal origin, a loopback literal, a LAN host, a public host. */
+const ORIGINS = [
+  undefined,
+  "http://localhost:3000",
+  "http://192.168.1.20:8080",
+  "https://example.com",
 ];
 const AGY_DIRECT_OPS: ReadonlyArray<OpKey> = ["onicodeRead", "onicodeWrite", "toolSearch"];
 
-/** Which ops each rule reaches, for deny and for ask, written out instead of derived. */
+/**
+ * Which ops each rule reaches, for deny and for ask, written out instead of derived; `allow` is
+ * the upstream ops an allow rule lets run (only the user's own server rules count).
+ */
 const RULE_POOL: Record<
   string,
-  { readonly deny: ReadonlyArray<OpKey>; readonly ask: ReadonlyArray<OpKey> }
+  {
+    readonly deny: ReadonlyArray<OpKey>;
+    readonly ask: ReadonlyArray<OpKey>;
+    readonly allow?: ReadonlyArray<OpKey>;
+  }
 > = (() => {
   // Anything matching `mcp__onicode__run_code` reaches every op but the bare stand-ins.
   const mcpNamed: ReadonlyArray<OpKey> = [
@@ -125,14 +173,25 @@ const RULE_POOL: Record<
     "browserRead",
     "browserWrite",
     "computerWrite",
+    "upstreamRead",
+    "upstreamWrite",
+    "fetchRead",
+    "fetchWrite",
   ];
   const every = Object.keys(OPS) as ReadonlyArray<OpKey>;
+  const linear: ReadonlyArray<OpKey> = ["upstreamRead", "upstreamWrite"];
   return {
     "mcp__onicode__*": { deny: mcpNamed, ask: mcpNamed },
     mcp__onicode: { deny: mcpNamed, ask: mcpNamed },
     mcp__onicode__run_code: { deny: every, ask: every },
     mcp__onicode__oni_thread_send: { deny: ["onicodeWrite"], ask: ["onicodeWrite"] },
-    mcp__linear__delete_issue: { deny: [], ask: [] },
+    mcp__linear__delete_issue: {
+      deny: ["upstreamWrite"],
+      ask: ["upstreamWrite"],
+      allow: ["upstreamWrite"],
+    },
+    "mcp__linear__*": { deny: linear, ask: linear, allow: linear },
+    mcp__linear: { deny: linear, ask: linear, allow: linear },
     "mcp__browser__*": {
       deny: ["browserRead", "browserWrite"],
       ask: ["browserRead", "browserWrite"],
@@ -162,6 +221,8 @@ interface DrawnRule {
   readonly behavior: ClaudeRule["behavior"];
   readonly name: string;
   readonly notInEffect: boolean;
+  /** A session rule never allows an upstream op. */
+  readonly session: boolean;
 }
 
 /** Drawn from primitive leaves only, so constructed histories shrink; `view` reads it. */
@@ -178,6 +239,10 @@ interface History {
   readonly writesEnabled: boolean;
   readonly unreadable: boolean;
   readonly rules: ReadonlyArray<DrawnRule>;
+  /** agy: the thread allowed `linear`, so its `rules` hold `allow mcp__linear__*`. */
+  readonly serverAllow: boolean;
+  /** `oni.fetch.*` only: an index into `ORIGINS`. */
+  readonly origin: number;
 }
 
 interface View extends History {
@@ -215,14 +280,17 @@ const historyArb: fc.Arbitrary<History> = fc.record({
   sandbox: fc.integer({ min: 0, max: SANDBOXES.length - 1 }),
   writesEnabled: fc.boolean(),
   unreadable: fc.boolean(),
+  origin: fc.integer({ min: 0, max: ORIGINS.length - 1 }),
   rules: fc.array(
     fc.record({
       behavior: fc.constantFrom("allow" as const, "deny" as const, "ask" as const),
       name: fc.constantFrom(...RULE_NAMES),
       notInEffect: fc.boolean(),
+      session: fc.boolean(),
     }),
     { maxLength: 3 },
   ),
+  serverAllow: fc.boolean(),
 });
 
 const permissionRequest = (tool: string): EffectAcpSchema.RequestPermissionRequest => ({
@@ -230,6 +298,9 @@ const permissionRequest = (tool: string): EffectAcpSchema.RequestPermissionReque
   toolCall: { toolCallId: "call-1", title: `Run mcp_onicode_${tool}`, rawInput: {} },
   options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
 });
+
+const isFetch = (op: OpKey) => op === "fetchRead" || op === "fetchWrite";
+const LOOPBACK_ORIGINS = new Set(["http://localhost:3000"]);
 
 const resolve = (drawn: History): Plan => {
   const history = view(drawn);
@@ -244,13 +315,16 @@ const resolve = (drawn: History): Plan => {
   const request = permissionRequest(op.tool);
   const agy = history.provider === "antigravity";
   const rules: DirectCallDispositionInput["rules"] = agy
-    ? "none"
+    ? history.serverAllow
+      ? [{ behavior: "allow", rule: "mcp__linear__*" }]
+      : "none"
     : history.claudeRules === "unreadable"
       ? "unreadable"
       : history.claudeRules.map((rule) => ({
           behavior: rule.behavior,
           rule: rule.name,
           ...(rule.notInEffect ? { notInEffect: true } : {}),
+          ...(rule.session ? { source: "session" } : {}),
         }));
   return {
     history,
@@ -269,6 +343,9 @@ const resolve = (drawn: History): Plan => {
       rules,
       writesEnabled: history.writesEnabled,
       op,
+      ...(isFetch(history.op) && ORIGINS[history.origin] !== undefined
+        ? { origin: ORIGINS[history.origin] }
+        : {}),
       ...(agy
         ? {
             acpBase:
@@ -309,6 +386,30 @@ const reference = (plan: Plan): Expected => {
     if (covers("deny")) return at("rule-deny", "deny");
     if (covers("ask")) return at("rule-ask", askOrDeny);
   }
+  if (code && op.server === "upstream") {
+    const readOnly = readOnlySandbox || history.interactionMode === "plan";
+    if (history.provider === "claude") {
+      if (write && readOnly) return at("upstream-read-only-write", askOrDeny);
+      if (history.claudeMode === "bypassPermissions") return at("upstream-claude-bypass", "allow");
+      const live = history.claudeRules === "unreadable" ? [] : history.claudeRules;
+      const allowed = live.some(
+        (rule) =>
+          rule.behavior === "allow" &&
+          !rule.notInEffect &&
+          !rule.session &&
+          (RULE_POOL[rule.name]!.allow ?? []).includes(history.op),
+      );
+      if (allowed) return at("upstream-claude-allow", "allow");
+      if (history.claudeMode === "dontAsk" || never) return at("upstream-claude-deny", "deny");
+      return at("upstream-claude-ask", "ask");
+    }
+    if (readOnly) return at("upstream-agy-read-only", askOrDeny);
+    const base = input.acpBase ?? "ask";
+    if (base === "deny") return at("upstream-agy-base-deny", "deny");
+    if (history.serverAllow) return at("upstream-agy-server-allow", "allow");
+    if (history.runtimeMode === "auto") return at("upstream-agy-auto-ask", "ask");
+    return at("upstream-agy-base", base);
+  }
   if (code && write && history.interactionMode === "plan") return at("plan-write", askOrDeny);
   if (code && history.op === "fsWrite") {
     if (history.provider === "claude") {
@@ -324,6 +425,16 @@ const reference = (plan: Plan): Expected => {
     const autoEdits = history.runtimeMode !== "approval-required";
     const quiet = history.approvalPolicy === undefined || never;
     return at("edit-stand-in", autoEdits && quiet ? "allow" : (input.acpBase ?? "ask"));
+  }
+  const origin = ORIGINS[history.origin];
+  if (code && isFetch(history.op) && (origin === undefined || !LOOPBACK_ORIGINS.has(origin))) {
+    if (history.provider === "claude") {
+      if (history.claudeMode === "bypassPermissions") return at("fetch-off-loopback", "allow");
+      return at("fetch-off-loopback", history.claudeMode === "dontAsk" || never ? "deny" : "ask");
+    }
+    if (input.acpBase === "deny") return at("fetch-off-loopback", "deny");
+    if (history.runtimeMode === "full-access") return at("fetch-off-loopback", "allow");
+    return at("fetch-off-loopback", askOrDeny);
   }
   if (history.provider === "claude") {
     if (!write) return at("claude-read", "allow");
@@ -350,6 +461,7 @@ const STATES = [
   "rule-ask",
   "plan-write",
   "edit-stand-in",
+  "fetch-off-loopback",
   "claude-read",
   "claude-read-only-sandbox",
   "claude-pre-allowed",
@@ -359,6 +471,16 @@ const STATES = [
   "agy-auto-ask",
   "agy-base",
   "agy-direct",
+  "upstream-read-only-write",
+  "upstream-claude-bypass",
+  "upstream-claude-allow",
+  "upstream-claude-deny",
+  "upstream-claude-ask",
+  "upstream-agy-read-only",
+  "upstream-agy-base-deny",
+  "upstream-agy-server-allow",
+  "upstream-agy-auto-ask",
+  "upstream-agy-base",
 ] as const;
 
 const constructed = (
@@ -372,6 +494,7 @@ const constructed = (
     ...base,
     rules: [],
     unreadable: false,
+    serverAllow: false,
     interactionMode: "default",
     approvalPolicy: undefined,
     sandbox: 0,
@@ -389,8 +512,7 @@ oracleProperty({
     statement:
       "For every provider, caller, live mode, interaction mode, approval policy, sandbox, writes flag, rule table and op, directCallDisposition returns the first matching row of spec-core §3.4, and an agy direct call to an Onicode tool gets exactly what antigravityPermissionDisposition gives today.",
     authority: "spec-core §3.4 and AntigravityAcpSupport.ts antigravityPermissionDisposition",
-    limits:
-      "Rows 7 and 7b (upstream and oni.fetch) ship in later steps; rule coverage uses a fixed pool of rule strings.",
+    limits: "Rule coverage uses a fixed pool of rule strings, and origins a fixed pool of four.",
   },
   histories: {
     arbitrary: historyArb,
@@ -421,14 +543,21 @@ oracleProperty({
         caller: "code",
         codeOp: "onicodeWrite",
         writesEnabled: true,
-        rules: [{ behavior: "deny", name: "mcp__onicode__oni_thread_send", notInEffect: false }],
+        rules: [
+          {
+            behavior: "deny",
+            name: "mcp__onicode__oni_thread_send",
+            notInEffect: false,
+            session: false,
+          },
+        ],
       }),
       constructed("rule ask", ["rule-ask"], {
         provider: "claude",
         caller: "code",
         codeOp: "fsWrite",
         writesEnabled: true,
-        rules: [{ behavior: "ask", name: "Edit(src/**)", notInEffect: false }],
+        rules: [{ behavior: "ask", name: "Edit(src/**)", notInEffect: false, session: false }],
       }),
       constructed("plan write", ["plan-write"], {
         provider: "claude",
@@ -443,6 +572,20 @@ oracleProperty({
         codeOp: "fsWrite",
         writesEnabled: true,
         runtimeMode: "auto",
+      }),
+      constructed("remote fetch in Claude default", ["fetch-off-loopback"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "fetchRead",
+        claudeMode: "default",
+        origin: 3,
+      }),
+      constructed("loopback fetch follows the Onicode read row", ["claude-read"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "fetchRead",
+        claudeMode: "default",
+        origin: 1,
       }),
       constructed("Claude read and pre-allowed write", ["claude-read"], {
         provider: "claude",
@@ -497,6 +640,79 @@ oracleProperty({
         runtimeMode: "approval-required",
         approvalPolicy: "on-request",
       }),
+      constructed("upstream write in plan on Claude", ["upstream-read-only-write"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamWrite",
+        writesEnabled: true,
+        claudeMode: "bypassPermissions",
+        interactionMode: "plan",
+      }),
+      constructed("upstream read under bypass", ["upstream-claude-bypass"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamRead",
+        claudeMode: "bypassPermissions",
+      }),
+      constructed("upstream write under the user's server allow", ["upstream-claude-allow"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamWrite",
+        writesEnabled: true,
+        claudeMode: "default",
+        rules: [{ behavior: "allow", name: "mcp__linear__*", notInEffect: false, session: false }],
+      }),
+      constructed("upstream read under dontAsk", ["upstream-claude-deny"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamRead",
+        claudeMode: "dontAsk",
+      }),
+      constructed("upstream read asks under a session allow", ["upstream-claude-ask"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamRead",
+        claudeMode: "acceptEdits",
+        rules: [{ behavior: "allow", name: "mcp__linear__*", notInEffect: false, session: true }],
+      }),
+      constructed("agy upstream read in plan", ["upstream-agy-read-only"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "upstreamRead",
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        serverAllow: true,
+      }),
+      constructed("agy upstream write under never", ["upstream-agy-base-deny"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "upstreamWrite",
+        writesEnabled: true,
+        runtimeMode: "approval-required",
+        approvalPolicy: "never",
+        serverAllow: true,
+      }),
+      constructed("agy upstream write a server allow covers", ["upstream-agy-server-allow"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "upstreamWrite",
+        writesEnabled: true,
+        runtimeMode: "approval-required",
+        serverAllow: true,
+      }),
+      constructed("agy upstream read in auto", ["upstream-agy-auto-ask"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "upstreamRead",
+        runtimeMode: "auto",
+      }),
+      constructed("agy upstream write under Full access", ["upstream-agy-base"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "upstreamWrite",
+        writesEnabled: true,
+        runtimeMode: "full-access",
+      }),
     ],
   },
   resolve,
@@ -527,6 +743,28 @@ oracleProperty({
       name: "rejects-an-allowed-plan-write",
       law: "plan-write",
       history: { constructed: "plan write" },
+      corrupt: (trace) =>
+        trace.map((observation) =>
+          observation.checkpoint === "disposition"
+            ? { ...observation, value: "allow" }
+            : observation,
+        ),
+    },
+    {
+      name: "rejects-an-upstream-read-allowed-on-a-session-rule",
+      law: "upstream-claude-ask",
+      history: { constructed: "upstream read asks under a session allow" },
+      corrupt: (trace) =>
+        trace.map((observation) =>
+          observation.checkpoint === "disposition"
+            ? { ...observation, value: "allow" }
+            : observation,
+        ),
+    },
+    {
+      name: "rejects-an-unasked-remote-fetch",
+      law: "fetch-off-loopback",
+      history: { constructed: "remote fetch in Claude default" },
       corrupt: (trace) =>
         trace.map((observation) =>
           observation.checkpoint === "disposition"
@@ -574,6 +812,125 @@ const agyCode = (runtimeMode: RuntimeMode, op: DispositionOp): CodeModeDispositi
     acpBase: acpClientExecuteDisposition(policy),
   });
 };
+
+const fetchCall = (input: {
+  readonly provider: "claude" | "antigravity";
+  readonly mode: string;
+  readonly op: DispositionOp;
+  readonly origin?: string;
+  readonly interactionMode?: "default" | "plan";
+  readonly approvalPolicy?: "never";
+  readonly readOnly?: boolean;
+}): CodeModeDisposition => {
+  const agy = input.provider === "antigravity";
+  const runtimeMode = (agy ? input.mode : "approval-required") as RuntimeMode;
+  const acpPolicy: AcpRuntimePolicy = {
+    runtimeMode,
+    cwd: "/workspace",
+    ...(input.approvalPolicy === undefined ? {} : { approvalPolicy: input.approvalPolicy }),
+    ...(input.readOnly === true ? { sandboxPolicy: { type: "readOnly" } } : {}),
+  };
+  return directCallDisposition({
+    caller: "code",
+    provider: input.provider,
+    policy: {
+      runtimeMode,
+      interactionMode: input.interactionMode ?? "default",
+      approvalPolicy: input.approvalPolicy,
+      ...(input.readOnly === true ? { sandboxPolicy: { type: "readOnly" } } : {}),
+    },
+    liveMode: input.mode,
+    rules: agy ? "none" : [{ behavior: "allow", rule: "mcp__onicode__*" }],
+    writesEnabled: true,
+    op: input.op,
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
+    ...(agy ? { acpBase: acpClientExecuteDisposition(acpPolicy) } : {}),
+  });
+};
+
+describe("oni.fetch rows (canon 42)", () => {
+  const remote = [undefined, "http://192.168.1.20", "http://100.64.0.7", "https://example.com"];
+
+  it.each(["default", "plan", "acceptEdits", "auto"])(
+    "a non-loopback read or write asks under Claude %s",
+    (mode) => {
+      for (const origin of remote) {
+        for (const op of [OPS.fetchRead, OPS.fetchWrite]) {
+          const interactionMode = mode === "plan" ? "plan" : "default";
+          expect(
+            fetchCall({
+              provider: "claude",
+              mode,
+              op,
+              ...(origin === undefined ? {} : { origin }),
+              interactionMode,
+            }),
+          ).toBe("ask");
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["approval-required", false],
+    ["auto", false],
+    ["auto-accept-edits", false],
+    ["auto", true],
+  ] as const)("a non-loopback read or write asks under agy %s (read-only %s)", (mode, readOnly) => {
+    for (const origin of remote) {
+      for (const op of [OPS.fetchRead, OPS.fetchWrite]) {
+        expect(
+          fetchCall({
+            provider: "antigravity",
+            mode,
+            op,
+            ...(origin === undefined ? {} : { origin }),
+            readOnly,
+          }),
+        ).toBe(readOnly ? "deny" : "ask");
+      }
+    }
+    expect(
+      fetchCall({ provider: "antigravity", mode, op: OPS.fetchRead, interactionMode: "plan" }),
+    ).toBe("ask");
+  });
+
+  it("bypass and Full access allow; never and dontAsk deny", () => {
+    const op = OPS.fetchWrite;
+    const origin = "https://example.com";
+    expect(fetchCall({ provider: "claude", mode: "bypassPermissions", op, origin })).toBe("allow");
+    expect(fetchCall({ provider: "antigravity", mode: "full-access", op, origin })).toBe("allow");
+    expect(fetchCall({ provider: "claude", mode: "dontAsk", op, origin })).toBe("deny");
+    expect(
+      fetchCall({ provider: "claude", mode: "default", op, origin, approvalPolicy: "never" }),
+    ).toBe("deny");
+    expect(
+      fetchCall({ provider: "antigravity", mode: "auto", op, origin, approvalPolicy: "never" }),
+    ).toBe("deny");
+  });
+
+  it("a loopback-literal read follows the Onicode read rows; a write the write rows", () => {
+    const origin = "http://localhost:5173";
+    expect(fetchCall({ provider: "claude", mode: "default", op: OPS.fetchRead, origin })).toBe(
+      "allow",
+    );
+    expect(
+      fetchCall({ provider: "antigravity", mode: "approval-required", op: OPS.fetchRead, origin }),
+    ).toBe(agyCode("approval-required", OPS.onicodeRead));
+    expect(fetchCall({ provider: "claude", mode: "default", op: OPS.fetchWrite, origin })).toBe(
+      "allow",
+    );
+    expect(
+      fetchCall({
+        provider: "claude",
+        mode: "default",
+        op: OPS.fetchWrite,
+        origin,
+        interactionMode: "plan",
+      }),
+    ).toBe("ask");
+  });
+});
 
 describe("directCallDisposition canon rows", () => {
   const onicodeAllow: ClaudeRule = { behavior: "allow", rule: "mcp__onicode__*" };

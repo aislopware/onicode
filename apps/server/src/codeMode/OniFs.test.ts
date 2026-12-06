@@ -18,7 +18,7 @@ import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.t
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
-import { testExecContext, testThreadId } from "./codeModeTestkit.ts";
+import { testExecContext, testLiveThreadLayer, testThreadId } from "./codeModeTestkit.ts";
 import type { ClaudeRules } from "./directCallDisposition.ts";
 import * as HubPolicy from "./HubPolicy.ts";
 import * as OniFs from "./OniFs.ts";
@@ -47,6 +47,7 @@ const withFs = <A, E>(
       Layer.provide(CodeModeSpills.layer),
       Layer.provideMerge(ClaudeRuleCache.layer),
       Layer.provide(GitVcsDriver.layer),
+      Layer.provide(testLiveThreadLayer()),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "oni-fs-state" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -55,7 +56,7 @@ const withFs = <A, E>(
     );
     return yield* Effect.gen(function* () {
       yield* ClaudeRuleCache.ClaudeRuleCache.use((cache) =>
-        cache.refresh(testThreadId, Effect.succeed(rules)),
+        cache.refresh(testThreadId, Effect.succeed({ rules: rules })),
       );
       const fs = yield* OniFs.OniFs;
       const config = yield* ServerConfig.ServerConfig;

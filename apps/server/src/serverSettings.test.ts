@@ -2234,6 +2234,95 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("a kept MCP secret is dropped when the server's address changes", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project-app");
+      const linear = (
+        url: string,
+        secret: { value: string; valueRedacted?: true },
+        pins: { issuer?: string; tokenEndpoint?: string } = {},
+      ) => ({
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url,
+          headers: [{ name: "X-Api-Key", sensitive: true, ...secret }],
+          oauth: { clientId: "c", ...pins, clientSecret: { sensitive: true, ...secret } },
+        },
+      });
+      const kept = { value: "", valueRedacted: true } as const;
+      const where = [
+        {
+          patch: (server: ReturnType<typeof linear>) => ({ mcpServers: { linear: server } }),
+          read: (settings: ServerSettings) => settings.mcpServers.linear?.transport,
+        },
+        {
+          patch: (server: ReturnType<typeof linear>) => ({
+            projectSettingsOverrides: { [project]: { mcpServers: { linear: server } } },
+          }),
+          read: (settings: ServerSettings) =>
+            settings.projectSettingsOverrides[project]?.mcpServers?.linear?.transport,
+        },
+      ];
+      for (const { patch, read } of where) {
+        const secrets = (settings: ServerSettings) => {
+          const transport = read(settings);
+          return transport?.type === "http"
+            ? [transport.headers[0]?.value, transport.oauth?.clientSecret?.value]
+            : [];
+        };
+        const flags = (settings: ServerSettings) => {
+          const transport = read(settings);
+          return transport?.type === "http"
+            ? [transport.headers[0]?.valueRedacted, transport.oauth?.clientSecret?.valueRedacted]
+            : [];
+        };
+        const save = (
+          url: string,
+          secret: { value: string; valueRedacted?: true },
+          pins?: { issuer?: string; tokenEndpoint?: string },
+        ) => service.updateSettings(patch(linear(url, secret, pins)));
+        yield* save("https://mcp.linear.app/mcp", { value: "k" });
+        assert.deepEqual(secrets(yield* save("https://MCP.linear.app/mcp/", kept)), ["k", "k"]);
+        assert.deepEqual(secrets(yield* save("https://elsewhere.test/mcp", kept)), ["", ""]);
+        // A stale form saving again at the new address finds nothing to keep, and shows none.
+        assert.deepEqual(flags(yield* save("https://elsewhere.test/mcp", kept)), [
+          undefined,
+          undefined,
+        ]);
+        // Moving back finds nothing: the secret was forgotten, not hidden.
+        assert.deepEqual(secrets(yield* save("https://mcp.linear.app/mcp", kept)), ["", ""]);
+        // A value typed with the new address is the user's choice for it.
+        assert.deepEqual(secrets(yield* save("https://elsewhere.test/mcp", { value: "n" })), [
+          "n",
+          "n",
+        ]);
+        // A client secret goes where the issuer and token endpoint send it: pinning either anew
+        // drops it, though the header, sent only to the server, stays.
+        const issuer = "https://accounts.test";
+        assert.deepEqual(secrets(yield* save("https://elsewhere.test/mcp", kept, { issuer })), [
+          "n",
+          "",
+        ]);
+        yield* save("https://elsewhere.test/mcp", { value: "m" }, { issuer });
+        assert.deepEqual(
+          secrets(yield* save("https://elsewhere.test/mcp", kept, { issuer: `${issuer}/` })),
+          ["m", "m"],
+        );
+        assert.deepEqual(
+          secrets(
+            yield* save("https://elsewhere.test/mcp", kept, {
+              issuer,
+              tokenEndpoint: `${issuer}/token`,
+            }),
+          ),
+          ["m", ""],
+        );
+      }
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -2540,6 +2629,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         Object.keys(removed.projectSettingsOverrides[project]?.mcpServers ?? {}),
         ["linear"],
       );
+      // The last one goes too, though the entry keeps its other keys.
+      const emptied = yield* serverSettings.updateProjectMcpServer(project, "linear", null);
+      assert.deepStrictEqual(emptied.projectSettingsOverrides[project], { defaultAutoPull: false });
 
       // Removing the last server drops the key, and an entry left empty goes with it.
       const other = ProjectId.make("project-other");

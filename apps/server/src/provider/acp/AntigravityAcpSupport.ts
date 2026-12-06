@@ -337,8 +337,8 @@ function antigravityReadDisposition(
   // Code mode's per-thread directories; one thread never reads another's.
   const roots = codeModeRoots(scope.stateDir);
   const own = codeModeThreadDirs(scope.stateDir, scope.threadId);
-  const anyThreads = canonical([roots.spills, roots.media]);
-  const ownThread = canonical([own.spills, own.media]);
+  const anyThreads = canonical([roots.spills, roots.media, roots.mcpDocs]);
+  const ownThread = canonical([own.spills, own.media, own.mcpDocs]);
   const anotherThreads = (path: string) =>
     anyThreads.some((dir) => acpPathIsWithinRoot(path, dir)) &&
     !ownThread.some((dir) => acpPathIsWithinRoot(path, dir));

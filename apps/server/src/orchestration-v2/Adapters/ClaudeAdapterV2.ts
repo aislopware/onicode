@@ -45,7 +45,7 @@ import {
   type ClaudeLedgerUsage,
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
-import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
+import { mcpElicitationConsent } from "../../provider/CodexMcpElicitation.ts";
 import {
   type CanUseTool,
   type ElicitationRequest,
@@ -201,6 +201,10 @@ import {
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import * as ClaudeSessionSettings from "./ClaudeSessionSettings.ts";
 import * as ClaudeRuleCache from "./ClaudeRuleCache.ts";
+import {
+  permissionModeForClaudeRuntimePolicy,
+  sandboxPolicyKindForClaudeRuntimePolicy,
+} from "./claudePermissionMode.ts";
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
@@ -211,6 +215,7 @@ import {
   type ClaudeCodeMode,
   type ClaudeRunCodeCall,
   claudeCodeModeCompactionHooks,
+  claudeCodeModeDirectories,
   claudeCodeModeDirectoryRules,
   claudeRunCodeAnswer,
   claudeRunCodeCanUseTool,
@@ -857,7 +862,10 @@ export interface ClaudeAgentSdkQuerySession {
     readonly arguments: Record<string, unknown>;
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   readonly listPermissionRules: Effect.Effect<
-    ReadonlyArray<ClaudePermissionRule>,
+    {
+      readonly rules: ReadonlyArray<ClaudePermissionRule>;
+      readonly managedOnly?: boolean | undefined;
+    },
     ClaudeAgentSdkQueryRunnerError
   >;
   readonly getContextUsage: Effect.Effect<
@@ -1139,6 +1147,7 @@ const ClaudePermissionRules = Schema.Struct({
       }),
     ),
     errors: Schema.optional(Schema.Array(Schema.Unknown)),
+    managedOnly: Schema.optional(Schema.Boolean),
   }),
 });
 export type ClaudePermissionRule = (typeof ClaudePermissionRules.Type)["state"]["rules"][number];
@@ -2466,7 +2475,7 @@ export const layerQueryRunner: Layer.Layer<
             ({ state }) => (state.errors ?? []).length === 0,
             ({ state }) => new Error(`Claude skipped ${state.errors?.length} settings file(s)`),
           ),
-          Effect.map(({ state }) => state.rules),
+          Effect.map(({ state }) => ({ rules: state.rules, managedOnly: state.managedOnly })),
           Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
         ),
         getContextUsage: Effect.tryPromise({
@@ -4218,13 +4227,6 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled Claude SDK variant: ${jsonStringifyForTool(value)}`);
 }
 
-const ClaudeRuntimeSandboxPolicyKind = Schema.Struct({
-  type: Schema.Literals(["dangerFullAccess", "externalSandbox", "readOnly", "workspaceWrite"]),
-});
-type ClaudeRuntimeSandboxPolicy = typeof ClaudeRuntimeSandboxPolicyKind.Type;
-type ClaudeRuntimeSandboxPolicyKindName = ClaudeRuntimeSandboxPolicy["type"];
-const isClaudeRuntimeSandboxPolicyKind = Schema.is(ClaudeRuntimeSandboxPolicyKind);
-
 const ClaudeRuntimeReadOnlyFullAccessSandboxPolicy = Schema.Struct({
   type: Schema.Literal("readOnly"),
   access: Schema.Struct({
@@ -4235,15 +4237,6 @@ const isClaudeRuntimeReadOnlyFullAccessSandboxPolicy = Schema.is(
   ClaudeRuntimeReadOnlyFullAccessSandboxPolicy,
 );
 
-function sandboxPolicyKindForClaudeRuntimePolicy(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-): ClaudeRuntimeSandboxPolicyKindName | undefined {
-  return runtimePolicy.sandboxPolicy !== undefined &&
-    isClaudeRuntimeSandboxPolicyKind(runtimePolicy.sandboxPolicy)
-    ? runtimePolicy.sandboxPolicy.type
-    : undefined;
-}
-
 function readOnlyPolicyAllowsGlobalReads(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
 ): boolean {
@@ -4251,55 +4244,6 @@ function readOnlyPolicyAllowsGlobalReads(
     runtimePolicy.sandboxPolicy !== undefined &&
     isClaudeRuntimeReadOnlyFullAccessSandboxPolicy(runtimePolicy.sandboxPolicy)
   );
-}
-
-function permissionModeForClaudeRuntimePolicy(
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-): PermissionMode {
-  if (runtimePolicy.interactionMode === "plan") {
-    return "plan";
-  }
-  if (runtimePolicy.approvalPolicy === "never") {
-    switch (sandboxPolicyKindForClaudeRuntimePolicy(runtimePolicy)) {
-      case "readOnly":
-        return "dontAsk";
-      case "dangerFullAccess":
-      case "externalSandbox":
-        return "bypassPermissions";
-      case "workspaceWrite":
-      case undefined:
-        return runtimePolicy.runtimeMode === "approval-required"
-          ? "dontAsk"
-          : runtimePolicy.runtimeMode === "auto-accept-edits"
-            ? "acceptEdits"
-            : "bypassPermissions";
-    }
-  }
-  if (runtimePolicy.approvalPolicy !== undefined && runtimePolicy.approvalPolicy !== "never") {
-    return "default";
-  }
-
-  switch (sandboxPolicyKindForClaudeRuntimePolicy(runtimePolicy)) {
-    case "readOnly":
-      return "dontAsk";
-    case "dangerFullAccess":
-      return runtimePolicy.runtimeMode === "approval-required" ? "default" : "bypassPermissions";
-    case "externalSandbox":
-    case "workspaceWrite":
-    case undefined:
-      break;
-  }
-
-  switch (runtimePolicy.runtimeMode) {
-    case "approval-required":
-      return "default";
-    case "auto-accept-edits":
-      return "acceptEdits";
-    case "auto":
-      return "auto";
-    case "full-access":
-      return "bypassPermissions";
-  }
 }
 
 export interface ClaudeRuntimeQueryPolicy {
@@ -5636,61 +5580,6 @@ const CLAUDE_MCP_ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "acceptForSession", label: "Always allow this session" },
   { decision: "accept", label: "Approve" },
 ];
-
-type ClaudeMcpElicitationContent = NonNullable<ElicitationResult["content"]>;
-
-const isClaudeMcpElicitationValue = (
-  value: unknown,
-): value is ClaudeMcpElicitationContent[string] =>
-  typeof value === "string" ||
-  typeof value === "number" ||
-  typeof value === "boolean" ||
-  (Array.isArray(value) && value.every((item) => typeof item === "string"));
-
-const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, unknown> => {
-  const properties = schema.properties;
-  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
-    return schema;
-  }
-  return {
-    ...schema,
-    properties: Object.fromEntries(
-      Object.entries(properties).map(([key, field]) => [
-        key,
-        typeof field === "object" && field !== null
-          ? Object.fromEntries(Object.entries(field).filter(([name]) => name !== "default"))
-          : field,
-      ]),
-    ),
-  };
-};
-
-// The card collects consent only; schema defaults must never grant unseen permissions.
-export function claudeMcpElicitationAcceptance(
-  request: ElicitationRequest,
-): ElicitationResult | undefined {
-  if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
-  const response = toMcpElicitationResponse(
-    { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
-    "accept",
-  );
-  // The helper leaves content out when the schema is not a form it can read.
-  const filled = response.content;
-  if (
-    response.action !== "accept" ||
-    typeof filled !== "object" ||
-    filled === null ||
-    Array.isArray(filled)
-  ) {
-    return undefined;
-  }
-  const content: ClaudeMcpElicitationContent = {};
-  for (const [key, value] of Object.entries(filled)) {
-    if (!isClaudeMcpElicitationValue(value)) return undefined;
-    content[key] = value;
-  }
-  return { action: "accept", content };
-}
 
 const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(function* (
   answers: Deferred.Deferred<ProviderUserInputAnswers>,
@@ -7216,15 +7105,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     }),
     // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
     // so a steer naming one would sit unread until the running turn ends.
-    needsOwnTurn: Effect.fn("ClaudeAdapterV2.needsOwnTurn")(function* ({
+    needsOwnTurn: Effect.fn("ClaudeAdapterV2.needsOwnTurn")(function ({
       text,
       providerThreadId,
     }: {
       readonly text: string;
       readonly providerThreadId: string;
     }) {
-      const skills = runningTurnSkills.get(providerThreadId)?.skills;
-      return skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined;
+      return Effect.sync(() => {
+        const skills = runningTurnSkills.get(providerThreadId)?.skills;
+        return skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined;
+      });
     }),
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
@@ -14922,7 +14813,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeRequestId: toolUseID,
             requestKind: "permission",
             prompt: card.prompt,
-            options: CLAUDE_NO_STANDING_GRANT_OPTIONS,
+            options: [...CLAUDE_NO_STANDING_GRANT_OPTIONS, ...(card.extraOptions ?? [])],
             ...(card.codeMode === undefined ? {} : { codeMode: card.codeMode }),
             ...(card.pushHooksByCwd === undefined ? {} : { pushHooksByCwd: card.pushHooksByCwd }),
           });
@@ -14931,11 +14822,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             "permission",
             callbackOptions.signal,
           );
-          // A stale "Always allow" answer approves this call only: run_code never gets a session rule.
+          // run_code never gets a session rule; "this thread" is honoured only where the card offered it.
           const approved =
             !callbackOptions.signal.aborted &&
             (resolved.decision === "accept" || resolved.decision === "acceptForSession");
-          yield* claudeRunCodeAnswer(codeMode, call, verdict.decision, approved);
+          yield* claudeRunCodeAnswer(
+            codeMode,
+            call,
+            verdict.decision,
+            approved,
+            resolved.decision === "acceptForSession" && card.extraOptions !== undefined,
+          );
           if (approved) {
             return {
               behavior: "allow",
@@ -15173,7 +15070,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ) {
           if (callbackOptions.signal.aborted)
             return { action: "cancel" } satisfies ElicitationResult;
-          const acceptance = claudeMcpElicitationAcceptance(request);
+          const acceptance = mcpElicitationConsent(request);
           const context = yield* Ref.get(activeTurn);
           if (acceptance === undefined || context === null) {
             yield* Effect.logWarning(
@@ -15696,7 +15593,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           const realPaths = Option.isNone(dirs)
             ? []
-            : yield* Effect.forEach([dirs.value.docs, dirs.value.spills, dirs.value.media], (dir) =>
+            : yield* Effect.forEach(claudeCodeModeDirectories(dirs.value), (dir) =>
                 fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
               );
           const preToolUse: HookCallback = (hookInput, toolUseID) =>
@@ -17579,6 +17476,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const { liveQuery, statuses } = yield* mcpAppServerStatuses(providerThread, server);
               const status = statuses.find((candidate) => candidate.name === server);
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
+                Effect.map((state) => state.rules),
                 Effect.orElseSucceed(() => null),
               );
               return (status?.tools ?? []).map((tool) => claudeMcpToolForApps(tool, rules));
@@ -17601,6 +17499,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               // mcp_call skips Claude's permission check, so its deny rules are applied here.
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
+                Effect.map((state) => state.rules),
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterProtocolError({

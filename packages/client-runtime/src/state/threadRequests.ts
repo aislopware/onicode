@@ -394,6 +394,75 @@ export function codeModeApprovalRows(
   });
 }
 
+export interface CodeModeCardNote {
+  readonly label: string;
+  /** Names or packages, shown as code. */
+  readonly items: ReadonlyArray<string>;
+  readonly detail?: string;
+}
+
+/** What a script runs with beyond its calls: saved state, packages, untrusted reads, background. */
+export function codeModeCardNotes(
+  card: CodeModeCard,
+  resolve: M = mFallback,
+): ReadonlyArray<CodeModeCardNote> {
+  const hydrated = card.hydrated;
+  const from = hydrated?.from;
+  return [
+    ...(hydrated === undefined || hydrated.names.length === 0
+      ? []
+      : [
+          {
+            label: resolve(msg`Saved values`),
+            items: hydrated.names,
+            ...(from === undefined
+              ? {}
+              : {
+                  detail: resolve(
+                    msg({ context: "where saved values come from" })`from ${{ exec: from }}`,
+                  ),
+                }),
+          },
+        ]),
+    ...(hydrated === undefined || hydrated.declarations.length === 0
+      ? []
+      : [
+          {
+            label: resolve(msg`Saved functions`),
+            items: hydrated.declarations.map((declaration) => declaration.name),
+          },
+        ]),
+    ...(card.packages === undefined || card.packages.length === 0
+      ? []
+      : [
+          {
+            label: resolve(msg`npm packages`),
+            items: card.packages.map((entry) => `${entry.name}@${entry.version}`),
+          },
+        ]),
+    ...(card.taint === undefined
+      ? []
+      : [
+          {
+            label: resolve(msg`Untrusted content`),
+            items: [],
+            detail: resolve(
+              msg`Reads ${{ sources: card.taint.sources.join(", ") }}, then publishes with ${{ sinks: card.taint.sinks.join(", ") }}.`,
+            ),
+          },
+        ]),
+    ...(card.background === true
+      ? [
+          {
+            label: resolve(msg({ context: "a script that outlives the turn" })`Background`),
+            items: [],
+            detail: resolve(msg`Runs for up to 6 hours after this turn.`),
+          },
+        ]
+      : []),
+  ];
+}
+
 /** A long script's first lines, and how many more it has, until the user expands it. */
 export function codeModeScriptPreview(script: string, expanded: boolean) {
   const lines = script.split("\n");

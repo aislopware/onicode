@@ -358,8 +358,10 @@ export type ProjectSettingsOverrideChanges = {
   readonly [K in keyof ProjectSettingsOverrides]?: ProjectSettingsOverrides[K] | null | undefined;
 };
 
-/** `apply` replaces the stored entry; `vet` holds only the changed keys, so values a policy has
- * since locked, which stay stored under the lock, do not count as this write's changes. */
+/** `apply` sets and unsets the changed keys of the stored entry, never replacing it whole: that
+ * merge keeps keys an older client omits, so a removed one would come back. `vet` holds only the
+ * set keys, so values a policy has since locked, which stay stored under the lock, do not count as
+ * this write's changes. */
 function projectOverridePatches(
   current: ServerSettings,
   projectId: ProjectId,
@@ -368,15 +370,24 @@ function projectOverridePatches(
   const stored = current.projectSettingsOverrides[projectId];
   const entry: Record<string, unknown> = { ...stored };
   const set: Record<string, unknown> = {};
+  const unset: Array<string> = [];
   for (const [key, value] of Object.entries(changes)) {
     if (value === undefined) continue;
-    if (value === null) delete entry[key];
-    else entry[key] = set[key] = value;
+    if (value === null) {
+      delete entry[key];
+      unset.push(key);
+    } else entry[key] = set[key] = value;
   }
   if (NodeUtil.isDeepStrictEqual(entry, { ...stored })) return null;
-  const next = Object.keys(entry).length === 0 ? null : (entry as ProjectSettingsOverrides);
   return {
-    apply: { projectSettingsOverrides: { [projectId]: next } },
+    apply:
+      Object.keys(entry).length === 0
+        ? { projectSettingsOverrides: { [projectId]: null } }
+        : {
+            projectSettingsOverrideKeys: {
+              [projectId]: { set: set as ProjectSettingsOverrides, unset },
+            },
+          },
     vet: { projectSettingsOverrides: { [projectId]: set as ProjectSettingsOverrides } },
   };
 }

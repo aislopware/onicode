@@ -26,12 +26,14 @@ export interface TypeCheckInput {
   readonly extraDts: ReadonlyArray<{ readonly path: string; readonly text: string }>;
   /** 3b: `code` is already wrapped; positions map back through `sourceMap`. */
   readonly wrapped?: true;
-  readonly sourceMap?: unknown;
+  /** `code` line (index + 1) → the user's line, 0 for generated text. */
+  readonly sourceMap?: ReadonlyArray<number>;
 }
 
 export interface TypeDiagnostic {
-  readonly line: number;
-  readonly column: number;
+  /** Absent for a position in generated text, such as a generated import. */
+  readonly line?: number;
+  readonly column?: number;
   readonly message: string;
 }
 
@@ -80,24 +82,30 @@ export const resolveTsrsBinary = (input: {
 /** `<file>(<line>,<col>): error TS<code>: <message>`, the `--pretty false` form. */
 const DIAGNOSTIC_LINE = /^(.+?)\((\d+),(\d+)\): error TS\d+: (.*)$/;
 
-/** The script's diagnostics, in the user's lines: the wrap adds one header line. */
+/** The script's diagnostics, in the user's lines: through `lineMap`, else past the wrap's header. */
 const parseDiagnostics = (
   output: string,
   scriptFile: string,
   headerLines: number,
+  lineMap: ReadonlyArray<number> | undefined,
 ): ReadonlyArray<TypeDiagnostic> =>
   output
     .split(/\r?\n/)
     .flatMap((line) => {
       const match = DIAGNOSTIC_LINE.exec(line);
       if (match === null || match[1]!.replace(/\\/g, "/") !== scriptFile) return [];
-      return [
-        {
-          line: Math.max(1, Number(match[2]) - headerLines),
-          column: Number(match[3]),
-          message: match[4]!,
-        },
-      ];
+      const message = match[4]!;
+      if (lineMap === undefined) {
+        return [
+          {
+            line: Math.max(1, Number(match[2]) - headerLines),
+            column: Number(match[3]),
+            message,
+          },
+        ];
+      }
+      const mapped = lineMap[Number(match[2]) - 1] ?? 0;
+      return [mapped === 0 ? { message } : { line: mapped, column: Number(match[3]), message }];
     })
     .slice(0, DIAGNOSTICS_MAX);
 
@@ -200,7 +208,7 @@ const make = Effect.gen(function* () {
       yield* fs.writeFileString(path.join(root, "tsconfig.json"), tsconfig(copy.files, listed));
       const output = yield* run(copy.dir, execDir).pipe(Effect.timeoutOption(CHECK_BUDGET));
       return Option.map(output, (text) =>
-        parseDiagnostics(text, `${execDir}/script.ts`, headerLines),
+        parseDiagnostics(text, `${execDir}/script.ts`, headerLines, input.sourceMap),
       );
     }).pipe(Effect.scoped, Effect.result);
 
@@ -218,7 +226,9 @@ const make = Effect.gen(function* () {
       "invalid_arguments",
       `The script does not type-check: ${diagnostics
         .slice(0, 3)
-        .map((entry) => `line ${entry.line}: ${entry.message}`)
+        .map((entry) =>
+          entry.line === undefined ? entry.message : `line ${entry.line}: ${entry.message}`,
+        )
         .join("; ")}`,
       { reason: "type_error", tool: "run_code", data: { diagnostics } },
     );

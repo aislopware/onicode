@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as CodeModeStateStore from "../codeMode/CodeModeStateStore.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
@@ -147,7 +148,8 @@ export const layer: Layer.Layer<
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
-    const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+    const hubExecControl = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+    const codeModeState = yield* Effect.serviceOption(CodeModeStateStore.CodeModeStateStore);
 
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
       readonly threadId: ThreadId;
@@ -219,6 +221,25 @@ export const layer: Layer.Layer<
         });
       }
 
+      // Scripts the rolled-back runs launched stop before anything is restored, and the state
+      // they saved goes with them; scripts of earlier runs keep running.
+      const rolledBackRunIds = new Set(runsToRollback.map((run) => run.id));
+      if (rolledBackRunIds.size > 0) {
+        if (Option.isSome(hubExecControl)) {
+          yield* hubExecControl.value.stopRuns(input.threadId, rolledBackRunIds, "rollback");
+        }
+        if (Option.isSome(codeModeState)) {
+          yield* codeModeState.value.rollback(input.threadId, rolledBackRunIds).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("code-mode state rollback failed", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
+        }
+      }
+
       const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
       const rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget =
         targetOrdinal === 0
@@ -283,9 +304,6 @@ export const layer: Layer.Layer<
         instanceId: context.thread.modelSelection.instanceId,
         expectedDriver,
       });
-
-      // A running script could otherwise change files while they are restored.
-      if (Option.isSome(execs)) yield* execs.value.stopThread(input.threadId, "rollback");
 
       if (taskFolder !== null && branch != null) {
         yield* ensureProviderCanOpen;

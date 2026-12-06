@@ -11,6 +11,7 @@ import type * as OxcParser from "oxc-parser";
 import type * as OxcTransform from "oxc-transform";
 
 import { canonicalJson, sha256Hex } from "./codeModeHash.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
 import {
   UI_SURFACES,
   type UiAnalyserMember,
@@ -37,6 +38,13 @@ export interface Manifest {
   readonly lineMap: ReadonlyArray<number>;
   /** One per call site of `oni.pullRequests.create`, plus one `dynamic` when a wildcard covers it. */
   readonly pushHeads: ReadonlyArray<PushHead>;
+  /** One per distinct `(op, origin)` of the script's `oni.fetch` calls; `origin` when the URL folds. */
+  readonly fetches: ReadonlyArray<ManifestFetch>;
+}
+
+export interface ManifestFetch {
+  readonly op: typeof FETCH_READ_OP | typeof FETCH_WRITE_OP;
+  readonly origin?: string;
 }
 
 /** One line, so script positions map back by a fixed offset. */
@@ -46,6 +54,8 @@ const GLOBAL_OBJECT = new Set(["globalThis", "self", "window", "global"]);
 const PROMISE_KEYS = new Set(["then", "catch", "finally"]);
 const FUNCTION_KEYS = new Set(["call", "apply", "bind"]);
 const INTERNAL_KEYS = new Set(["__proto__", "prototype"]);
+const FETCH_PATH = "oni.fetch";
+const READ_METHODS = new Set(["GET", "HEAD"]);
 const PULL_REQUEST_CREATE = "oni.pullRequests.create";
 const OMITTED_HEAD: PushHead = { kind: "omitted" };
 const DYNAMIC_HEAD: PushHead = { kind: "dynamic" };
@@ -359,6 +369,7 @@ interface Analysis {
     readonly why: string;
     readonly line: number;
   }>;
+  readonly fetches: ReadonlyArray<ManifestFetch>;
 }
 
 /** `oni.x.read.call` names the same function as `oni.x.read`. */
@@ -418,6 +429,7 @@ const analyseProgram = (
   const calls = new Set<string>();
   const wild = new Set<string>();
   const pushHeads = new Map<AstNode, PushHead>();
+  const fetches = new Map<string, ManifestFetch>();
   const dynamic: Array<{ node: AstNode | undefined; path: string; why: string; line: number }> = [];
   let changed = false;
 
@@ -1084,7 +1096,10 @@ const analyseProgram = (
     node.type === "FunctionExpression" ||
     node.type === "ArrowFunctionExpression";
   const topFunctions = new Set<AstNode>();
-  for (const statement of children(program, "body")) {
+  for (const top of children(program, "body")) {
+    // 3b runs the wrapper as a module's default export.
+    const statement =
+      top?.type === "ExportDefaultDeclaration" ? (child(top, "declaration") ?? null) : top;
     if (
       statement?.type === "FunctionDeclaration" &&
       text(child(statement, "id") ?? statement, "name") === "__oniMain"
@@ -1227,6 +1242,44 @@ const analyseProgram = (
   /** A handle builder or op, `lastDialog`-like local, or `expect`: their arguments are data to the prelude. */
   const isUiMethod = (value: Value) =>
     value === "k" || value === "x:expect" || value.startsWith("b:") || value.startsWith("m:");
+  const addFetch = (op: ManifestFetch["op"], origin: string | undefined) => {
+    const key = `${op} ${origin ?? ""}`;
+    if (!fetches.has(key)) fetches.set(key, origin === undefined ? { op } : { op, origin });
+  };
+  // A read only when `init` is absent, or a literal object whose `method` is absent or folds to
+  // GET/HEAD; a spread, a computed key that does not fold or any other `init` may write.
+  const readsOnly = (init: AstNode | null | undefined) => {
+    if (init === undefined || init === null) return true;
+    const node = unwrap(init);
+    if (node.type !== "ObjectExpression") return false;
+    let method: AstNode | undefined;
+    for (const property of children(node, "properties")) {
+      if (property === null || property.type !== "Property") return false;
+      const keyNode = child(property, "key");
+      const key =
+        property.computed === true
+          ? fold(keyNode)
+          : keyNode === undefined
+            ? undefined
+            : (text(keyNode, "name") ??
+              (typeof keyNode.value === "string" ? keyNode.value : undefined));
+      if (key === undefined) return false;
+      if (key === "method") method = child(property, "value");
+    }
+    if (method === undefined) return true;
+    const folded = fold(method);
+    return folded !== undefined && READ_METHODS.has(folded.toUpperCase());
+  };
+  const classifyFetch = (args: ReadonlyArray<AstNode | null>) => {
+    const urlNode = args[0];
+    const url =
+      urlNode === undefined || urlNode === null || urlNode.type === "SpreadElement"
+        ? undefined
+        : fold(urlNode);
+    const origin = url !== undefined && URL.canParse(url) ? new URL(url).origin : undefined;
+    const spread = args.some((arg) => arg?.type === "SpreadElement");
+    addFetch(!spread && readsOnly(args[1]) ? FETCH_READ_OP : FETCH_WRITE_OP, origin);
+  };
 
   const onCall = (node: AstNode) => {
     const { tagged, rawCallee, args } = callParts(node);
@@ -1262,6 +1315,14 @@ const analyseProgram = (
           : DYNAMIC_HEAD,
       );
     }
+    if (calleeValues.has(`r:${FETCH_PATH}`)) {
+      if (tagged) {
+        addFetch(FETCH_READ_OP, undefined);
+        addFetch(FETCH_WRITE_OP, undefined);
+      } else {
+        classifyFetch(args);
+      }
+    }
     let functionTargets = [...calleeValues].filter(isFunction);
     let known = calleeValues.size > 0 && [...calleeValues].every(isFunction);
     let argumentOffset = 0;
@@ -1271,6 +1332,10 @@ const analyseProgram = (
         for (const value of objectValues) {
           if (isRef(value) && value !== "r:$g") addOne(calls, value.slice(2));
         }
+      }
+      if (objectValues.has(`r:${FETCH_PATH}`)) {
+        addFetch(FETCH_READ_OP, undefined);
+        addFetch(FETCH_WRITE_OP, undefined);
       }
       if (functionKey === "call") {
         functionTargets = [...objectValues].filter(isFunction);
@@ -1508,17 +1573,110 @@ const analyseProgram = (
       .toSorted(([left], [right]) => left.start - right.start)
       .map(([, head]) => head),
     dynamic: dynamic.map(({ path, why, line }) => ({ path, why, line })),
+    fetches: [...fetches.values()].toSorted((a, b) =>
+      `${a.op} ${a.origin ?? ""}`.localeCompare(`${b.op} ${b.origin ?? ""}`),
+    ),
   };
 };
 
 export const manifestDigest = (calls: ReadonlyArray<string>, wild: ReadonlyArray<string>) =>
   sha256Hex(canonicalJson({ calls: [...calls].toSorted(), wild: [...wild].toSorted() }));
 
-/** Pure: analyse one script against the UI surfaces whose roots it may use. */
+/** 3b: `CodeModeStateTransform.build`'s texts, so the analyser neither wraps nor strips. */
+export interface PreparedAnalysis {
+  /** `decls(used) + code` as a JavaScript module, never run. */
+  readonly analysisText: string;
+  /** `analysisText` line (index + 1) → the user's line, 0 where none maps. */
+  readonly analysisMap: ReadonlyArray<number>;
+  /** The `analysisText` lines each saved declaration occupies, 1-based and inclusive. */
+  readonly declarations: ReadonlyArray<{
+    readonly name: string;
+    readonly execId: string;
+    readonly startLine: number;
+    readonly endLine: number;
+  }>;
+  /** What the VM runs: `Manifest.source`. */
+  readonly source: string;
+  readonly sourceMap: ReadonlyArray<number>;
+}
+
+const rejectedGlobal = (analysis: Analysis, position: (line: number) => object) => {
+  const global = analysis.dynamic.find((entry) => entry.path === "$g");
+  return oniError(
+    "invalid_arguments",
+    `The script cannot be approved: ${global?.why ?? "it reaches the global object"}.`,
+    {
+      reason: "manifest_rejected",
+      tool: "run_code",
+      data: {
+        ...position(global?.line ?? 0),
+        why: global?.why ?? "the global object escapes",
+      },
+    },
+  );
+};
+
+const manifestOf = (
+  analysis: Analysis,
+  source: string,
+  lineMap: ReadonlyArray<number>,
+): Manifest => {
+  const calls = [...new Set(analysis.calls.map(withoutFunctionKey))].toSorted();
+  const wild = [...new Set(analysis.wild.map(withoutFunctionKey))].toSorted();
+  const createIsWild = wild.some(
+    (path) => path === PULL_REQUEST_CREATE || PULL_REQUEST_CREATE.startsWith(`${path}.`),
+  );
+  return {
+    calls,
+    wild,
+    source,
+    digest: manifestDigest(calls, wild),
+    lineMap,
+    pushHeads: createIsWild ? [...analysis.pushHeads, DYNAMIC_HEAD] : analysis.pushHeads,
+    fetches: analysis.fetches,
+  };
+};
+
+/** Pure: analyse the prepared module; a position inside a saved declaration names it instead. */
+const analysePrepared = (
+  prepared: PreparedAnalysis,
+  surfaces: ReadonlyArray<UiSurfaceSpec>,
+): Manifest | OniError => {
+  const parsed = loadOxc().parseSync("script.js", prepared.analysisText, {
+    sourceType: "module",
+    preserveParens: false,
+    range: true,
+  });
+  if (parsed.errors.length > 0) return compileError(parsed.errors[0]!.message, undefined);
+  const analysis = analyseProgram(
+    parsed.program as unknown as AstNode,
+    (offset) => lineColumn(prepared.analysisText, offset).line,
+    handleRulesOf(surfaces),
+  );
+  if (analysis.wild.includes("*")) {
+    return rejectedGlobal(analysis, (line) => {
+      const declaration = prepared.declarations.find(
+        (entry) => line >= entry.startLine && line <= entry.endLine,
+      );
+      if (declaration !== undefined) {
+        return { declaration: { name: declaration.name, execId: declaration.execId } };
+      }
+      return { line: prepared.analysisMap[line - 1] ?? 0 };
+    });
+  }
+  return manifestOf(analysis, prepared.source, prepared.sourceMap);
+};
+
+/**
+ * Pure: analyse one script, or with 3b's `prepared` texts the module built around it, against the
+ * UI surfaces whose roots it may use.
+ */
 export const analyseScript = (
   code: string,
+  prepared?: PreparedAnalysis,
   surfaces: ReadonlyArray<UiSurfaceSpec> = UI_SURFACES,
 ): Manifest | OniError => {
+  if (prepared !== undefined) return analysePrepared(prepared, surfaces);
   const wrapped = wrapScript(code);
   if ("error" in wrapped) return wrapped.error;
   const { parseSync, transformSync } = loadOxc();
@@ -1547,46 +1705,27 @@ export const analyseScript = (
     },
     handleRulesOf(surfaces),
   );
-  const global = analysis.dynamic.find((entry) => entry.path === "$g");
-  if (analysis.wild.includes("*")) {
-    return oniError(
-      "invalid_arguments",
-      `The script cannot be approved: ${global?.why ?? "it reaches the global object"}.`,
-      {
-        reason: "manifest_rejected",
-        tool: "run_code",
-        data: { line: global?.line ?? 0, why: global?.why ?? "the global object escapes" },
-      },
-    );
-  }
-  const calls = [...new Set(analysis.calls.map(withoutFunctionKey))].toSorted();
-  const wild = [...new Set(analysis.wild.map(withoutFunctionKey))].toSorted();
-  const createIsWild = wild.some(
-    (path) => path === PULL_REQUEST_CREATE || PULL_REQUEST_CREATE.startsWith(`${path}.`),
-  );
-  const pushHeads = createIsWild ? [...analysis.pushHeads, DYNAMIC_HEAD] : analysis.pushHeads;
-  return {
-    calls,
-    wild,
-    source: out.code,
-    digest: manifestDigest(calls, wild),
-    lineMap,
-    pushHeads,
-  };
+  if (analysis.wild.includes("*")) return rejectedGlobal(analysis, (line) => ({ line }));
+  return manifestOf(analysis, out.code, lineMap);
 };
 
 const isOniError = Schema.is(OniError);
 
 export class CodeModeManifestAnalyser extends Context.Service<
   CodeModeManifestAnalyser,
-  { readonly analyse: (code: string) => Effect.Effect<Manifest, OniError> }
+  {
+    readonly analyse: (
+      code: string,
+      prepared?: PreparedAnalysis,
+    ) => Effect.Effect<Manifest, OniError>;
+  }
 >()("onicode/codeMode/CodeModeManifestAnalyser") {}
 
 export const layer = Layer.succeed(
   CodeModeManifestAnalyser,
   CodeModeManifestAnalyser.of({
-    analyse: Effect.fn("CodeMode.analyse")(function* (code: string) {
-      const result = analyseScript(code);
+    analyse: Effect.fn("CodeMode.analyse")(function* (code: string, prepared?: PreparedAnalysis) {
+      const result = analyseScript(code, prepared);
       if (isOniError(result)) return yield* result;
       return result;
     }),

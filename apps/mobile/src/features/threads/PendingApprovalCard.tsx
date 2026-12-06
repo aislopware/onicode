@@ -11,6 +11,7 @@ import {
   CODE_MODE_APPROVAL_QUESTION,
   CODE_MODE_MANIFEST_TRUNCATED,
   codeModeApprovalRows,
+  codeModeCardNotes,
   codeModeScriptPreview,
   approvalPushHooksRows,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -214,6 +215,17 @@ function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
           {m(CODE_MODE_MANIFEST_TRUNCATED)}
         </Text>
       ) : null}
+      {codeModeCardNotes(props.card, m).map((note) => (
+        <View key={note.label} className="gap-0.5">
+          <Text className="font-sans text-xs text-foreground-muted">{note.label}</Text>
+          <Text selectable className="font-sans text-sm leading-normal text-foreground">
+            {note.items.length > 0 ? (
+              <Text className="font-mono text-sm text-foreground">{note.items.join(", ")}</Text>
+            ) : null}
+            {note.detail ? `${note.items.length > 0 ? "  " : ""}${note.detail}` : null}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }

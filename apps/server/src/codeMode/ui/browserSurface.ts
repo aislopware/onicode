@@ -74,6 +74,8 @@ const row = (
   tool: op,
   server: "browser",
   access,
+  // Page content is third party's: every read is a taint source (canon 50 R5).
+  ...(access === "read" ? { taintSource: true } : {}),
   directOnly: false,
   directEquivalent,
   inputSchema,

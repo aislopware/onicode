@@ -22,6 +22,7 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@oxc-parser/",
   "@oxc-transform/",
   "@tsrs/",
+  "@rolldown/",
 ] as const;
 
 // Code mode: the VM reads its .wasm from disk, oxc loads native bindings, tsrs runs a binary.
@@ -32,6 +33,8 @@ const CODE_MODE_RUNTIME_DEPENDENCIES = [
   "oxc-transform",
   "@oxc-project/types",
   "tsrs",
+  // Bundles npm imports with its native binding.
+  "rolldown",
 ] as const;
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.

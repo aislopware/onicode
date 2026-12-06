@@ -3521,6 +3521,14 @@
   "6002aad08203a189": "Reads",
   "9abcf28cde896569": "Changes",
   "348932aa7cbb0216": "Plans",
+  "1629e29d244649dd": "Saved values",
+  "d02b63ef65ca79ac": ["from ", ["exec"]],
+  "657f2f28c5b9b9ae": "Saved functions",
+  "198717d445e6cbf1": "npm packages",
+  "c809d64f6ec58833": "Untrusted content",
+  "3a7db4b8920a8a11": ["Reads ", ["sources"], ", then publishes with ", ["sinks"], "."],
+  "7def8392bc9d90a3": "Background",
+  "0976c71cb6c8778d": "Runs for up to 6 hours after this turn.",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
   "bf542c83b78ca890": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Onicode can't turn these off, so check the request and approve it if it's what you expect.",
@@ -7874,6 +7882,7 @@
   "d06b4f34bb41ab30": "Copy PR link or thread",
   "37217296b2d03faf": "Move to project…",
   "338147cdb95ab166": "Continue on another machine",
+  "369efa3060356fc6": "Clear script state…",
   "4e5476e3ca5fb3ab": ["New thread · ", ["environment"]],
   "f101ed3586e8039c": "Close command palette",
   "fc080539514cc277": "Search commands, projects, and threads",
@@ -10801,6 +10810,8 @@
       "v": "v"
     }
   ],
+  "d7d74ac6a9f96f6a": "Stop",
+  "e8d429770e168b94": "Stop background script",
   "43c5fbd02c6f330a": "Show less",
   "918cd5477d0c0e9b": "Show full message",
   "9291d0f6e8eeb956": "Photo Library",
@@ -11326,9 +11337,13 @@
   "7acbbca42cc7672d": "After you approve access, the browser opens a page that fails to load. Copy that page's address and paste it here.",
   "eb84517c95dccad2": "Submit",
   "6d395572447e63c8": ["Could not finish signing in to ", ["server"]],
+  "548b1bc3d309ba01": "Used through code mode",
   "3e93242e22a2d838": ["Enable ", ["server"]],
   "f65632b9b8b6d3ac": ["Disable ", ["server"]],
   "79041c11efe7d5b1": ["Not started: set ", ["variables"], " where Onicode runs."],
+  "60212d4d567e4978": "Allowed in this thread",
+  "c3634a39f8c033a6": "Revoke",
+  "0149e7cd56e46893": ["Revoke ", ["server"], " in this thread"],
   "02af0d53a39cabae": "Paste sign-in address",
   "6af68a174ef7fe5e": [
     [
@@ -11440,6 +11455,7 @@
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Background task",
   "a3a757da09429992": "Background work",
+  "5fd3e9d8430ef53c": "Queued",
   "f23bdd9e60895d3b": ["Open subagent ", ["label"]],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ea582287833b8fde": "Queue",
@@ -11901,6 +11917,10 @@
   "10521545b6e92148": "The selected project is unavailable. Reconnect and try again.",
   "d34728de093178e2": "The server did not report whether this project is at the repository root, so this worktree cannot be reused safely. Update the server or choose another branch.",
   "19884bc2089327b0": "This project is a repository subdirectory. Choose another branch or add the repository root as a project to reuse this worktree.",
+  "056c43c2cb2c46c6": "Clear this thread's script state?",
+  "78ad7b9b879112c6": "Later scripts in this thread start without the values, functions and packages earlier ones saved.",
+  "6dc0b766fcf1afbd": "Clear",
+  "af45ec83ba959d2e": "Could not clear script state",
   "f79e35cb72c72980": "Queue",
   "106be1e8dc6f2be8": "Steer",
   "c09ec4b564598a2f": "Restart",
@@ -12114,6 +12134,18 @@
   "ab6c733017464571": "Opens the sign-in. Long press to copy.",
   "27846e85774afe71": "Double tap to hide full details. Long press to copy.",
   "cb17ac36a6e97019": "Double tap to show full details. Long press to copy.",
+  "cd0af7f2bb84fae5": "Queued",
+  "642b740546ce4fc4": "Running",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Running · ", ["count"], " call"],
+        "other": ["Running · ", ["count"], " calls"]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

@@ -2540,82 +2540,6 @@ describe("ClaudeAdapterV2 approval cancellation", () => {
   );
 });
 
-describe("ClaudeAdapterV2 MCP elicitation acceptance", () => {
-  const form = (
-    properties: Record<string, unknown>,
-    required?: ReadonlyArray<string>,
-  ): ElicitationRequest => ({
-    serverName: "deploys",
-    message: "Deploy web?",
-    mode: "form",
-    requestedSchema: { type: "object", properties, ...(required ? { required } : {}) },
-  });
-
-  it("answers an empty-properties form with empty content", () => {
-    assert.deepEqual(ClaudeAdapterV2.claudeMcpElicitationAcceptance(form({})), {
-      action: "accept",
-      content: {},
-    });
-  });
-
-  it("picks the one-time choice however the server spells it", () => {
-    for (const choice of [
-      "allow_once",
-      "Allow",
-      "accept_once",
-      "Approve once",
-      "allow_this_time",
-      "allow_once_only",
-    ]) {
-      assert.deepEqual(
-        ClaudeAdapterV2.claudeMcpElicitationAcceptance(
-          form({ decision: { type: "string", enum: ["disallow", choice, "always"] } }, [
-            "decision",
-          ]),
-        ),
-        { action: "accept", content: { decision: choice } },
-      );
-    }
-  });
-
-  it("answers a persistence toggle with false", () => {
-    assert.deepEqual(
-      ClaudeAdapterV2.claudeMcpElicitationAcceptance(
-        form({ remember: { type: "boolean", title: "Always allow" } }, ["remember"]),
-      ),
-      { action: "accept", content: { remember: false } },
-    );
-  });
-
-  it("leaves out optional fields the card does not show", () => {
-    assert.deepEqual(
-      ClaudeAdapterV2.claudeMcpElicitationAcceptance(
-        form({ scope: { type: "string", enum: ["once", "always"], default: "always" } }),
-      ),
-      { action: "accept", content: { scope: "once" } },
-    );
-    assert.deepEqual(
-      ClaudeAdapterV2.claudeMcpElicitationAcceptance(
-        form({ limit: { type: "number", default: 500 } }),
-      ),
-      { action: "accept", content: {} },
-    );
-  });
-
-  it("has no answer for URL mode or a form asking for a value", () => {
-    for (const request of [
-      { serverName: "deploys", message: "Sign in", mode: "url", url: "https://example.com" },
-      form({ reason: { type: "string" } }, ["reason"]),
-      form({ grant: { type: "string", enum: ["always", "session"] } }, ["grant"]),
-      form({ grant: { type: "string", enum: ["deny", "always"], default: "always" } }, ["grant"]),
-      form({ limit: { type: "number", default: 500 } }, ["limit"]),
-      { serverName: "deploys", message: "Deploy web?", mode: "form" },
-    ] satisfies ReadonlyArray<ElicitationRequest>) {
-      assert.isUndefined(ClaudeAdapterV2.claudeMcpElicitationAcceptance(request));
-    }
-  });
-});
-
 const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(function* (
   binaryPath: string,
   environment: ResolvedProviderInstanceEnvironment = [],
@@ -4784,7 +4708,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   (() => Effect.die("unexpected MCP resource read")),
                 callMcpTool:
                   options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
-                listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
+                listPermissionRules:
+                  options?.mcp?.listPermissionRules ?? Effect.succeed({ rules: [] }),
                 getContextUsage:
                   options?.mcp?.getContextUsage ?? Effect.die("unexpected context usage read"),
                 sessionDialog:
@@ -7316,18 +7241,27 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       CodeModeTestkit.driverServicesLayer,
     );
 
-    /** The real boundary, its verdict forced to `Ask` where a row needs a card. */
-    const makeCodeMode = (forced: { ask: boolean }) =>
+    /**
+     * The real boundary, its verdict forced to `Ask` where a row needs a card, offering a thread
+     * allow for `offer`; `allowed` records the servers a thread allow saves.
+     */
+    const makeCodeMode = (forced: {
+      readonly ask: boolean;
+      readonly offer?: ReadonlyArray<string>;
+    }) =>
       Effect.gen(function* () {
         const boundary = yield* CodeModeBoundary.CodeModeBoundary;
         const fileSystem = yield* FileSystem.FileSystem;
         const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
         const stops: Array<string> = [];
+        const allowed: Array<string> = [];
         const hub = yield* HubExecControl.HubExecControl;
         const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
           supported: Effect.succeed(true),
           boundary: {
             card: boundary.card,
+            allowServers: (_threadId, decision) =>
+              Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
             decide: (input) =>
               boundary.decide(input).pipe(
                 Effect.map((decision): CodeModeBoundary.BoundaryDecision =>
@@ -7339,6 +7273,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                           ...entry,
                           disposition: "ask",
                         })),
+                        ...(forced.offer === undefined ? {} : { offerServers: forced.offer }),
                       }
                     : decision,
                 ),
@@ -7356,12 +7291,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 docs: `${root}/docs`,
                 spills: `${root}/spills`,
                 media: `${root}/media`,
+                mcpDocs: `${root}/mcp-docs`,
                 index: "",
               }),
             cleanupThread: () => Effect.void,
           },
         };
-        return { codeMode, root, stops };
+        return { codeMode, root, stops, allowed };
       });
 
     const openCodeModeTurn = Effect.fn("openCodeModeTurn")(function* (input: {
@@ -7378,7 +7314,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           callMcpTool: () => Effect.die("unexpected MCP tool call"),
           listPermissionRules: Effect.sync(() => {
             if (input.rulesRead !== undefined) input.rulesRead.count += 1;
-            return [{ behavior: "deny" as const, rule: "Bash(rm:*)", source: "userSettings" }];
+            return {
+              rules: [{ behavior: "deny" as const, rule: "Bash(rm:*)", source: "userSettings" }],
+            };
           }),
         },
       });
@@ -7609,6 +7547,53 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
           yield* harness.awaitTerminal(2);
           assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
+        }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
+    );
+
+    it.effect(
+      "a thread allow on a run_code card saves the servers in Onicode, never as a CLI rule",
+      () =>
+        Effect.gen(function* () {
+          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
+          const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
+          const toolUseId = "toolu_run_code_thread_allow";
+          const permission = yield* Effect.promise(() =>
+            canUseTool(
+              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              { code: READ },
+              { signal: new AbortController().signal, toolUseID: toolUseId, requestId: toolUseId },
+            ),
+          ).pipe(Effect.forkScoped);
+          const request = yield* Queue.take(harness.runtimeRequestReceipts);
+          const card = harness.events.findLast(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          );
+          assert.deepEqual(
+            card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+              ? card.turnItem.options
+              : undefined,
+            [
+              { decision: "decline", label: "Decline" },
+              { decision: "accept", label: "Approve" },
+              { decision: "acceptForSession", label: "Allow linear in this thread" },
+            ],
+          );
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: request.runtimeRequest.id,
+            decision: "acceptForSession",
+          });
+          // No `updatedPermissions`: the CLI never learns a rule that would skip the next card.
+          assert.deepEqual(yield* Fiber.join(permission), {
+            behavior: "allow",
+            toolUseID: toolUseId,
+            decisionClassification: "user_temporary",
+          });
+          assert.strictEqual(
+            (yield* grantFor(codeMode, harness.threadId, toolUseId))?.source,
+            "user_card",
+          );
+          assert.deepEqual(allowed, ["linear"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
@@ -9554,7 +9539,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   cause: new Error("Unsupported control request subtype"),
                 }),
               )
-            : Effect.succeed(testCase.rules),
+            : Effect.succeed({ rules: testCase.rules }),
       });
       const mcpApps = harness.runtime.mcpApps!;
       const target = { providerThread: harness.providerThread, server };

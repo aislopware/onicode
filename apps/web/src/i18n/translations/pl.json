@@ -4352,6 +4352,14 @@
   "6002aad08203a189": "Odczytuje",
   "9abcf28cde896569": "Zmienia",
   "348932aa7cbb0216": "Planuje",
+  "1629e29d244649dd": "Zapisane wartości",
+  "d02b63ef65ca79ac": ["z ", ["exec"]],
+  "657f2f28c5b9b9ae": "Zapisane funkcje",
+  "198717d445e6cbf1": "Pakiety npm",
+  "c809d64f6ec58833": "Niezaufana treść",
+  "3a7db4b8920a8a11": ["Czyta ", ["sources"], ", a potem publikuje przez ", ["sinks"], "."],
+  "7def8392bc9d90a3": "W tle",
+  "0976c71cb6c8778d": "Działa do 6 godzin po tej turze.",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
   "bf542c83b78ca890": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. Onicode nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
@@ -9555,6 +9563,7 @@
   "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "67e4f470a455ad23": ["Filtruj według ", ["project"]],
   "be9c6f9e4e9bd781": "Przekształć w projekt",
+  "369efa3060356fc6": "Wyczyść stan skryptów…",
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
@@ -10240,6 +10249,7 @@
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "zadanie w tle",
   "87d9fff2bd603dde": "Polecenie",
+  "4dc43b20d105a2d7": "W kolejce",
   "014fa4b777e09303": "Oczekiwanie",
   "d3287679a6193a80": "Uruchomione",
   "2188eee8f81b0f51": "Otwórz subagenta",
@@ -10371,6 +10381,8 @@
     }
   ],
   "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
+  "e8d429770e168b94": "Zatrzymaj skrypt w tle",
+  "0be6b2546df12f66": "Zatrzymaj",
   "9f7112bc45024f69": "Pyta",
   "d01a61c25f20ed3f": "Pokaż cały skrypt",
   "410ca2b79a82f31f": [
@@ -11121,9 +11133,11 @@
   "9f51faa3dba214e3": "Pokaż agentów",
   "3f307590332875aa": ["Nie udało się zaktualizować ", ["server"]],
   "6d395572447e63c8": ["Nie udało się dokończyć logowania do ", ["server"]],
+  "548b1bc3d309ba01": "Używany przez tryb kodu",
   "3e93242e22a2d838": ["Włącz ", ["server"]],
   "f65632b9b8b6d3ac": ["Wyłącz ", ["server"]],
   "79041c11efe7d5b1": ["Nie uruchomiono: ustaw ", ["variables"], " tam, gdzie działa Onicode."],
+  "0149e7cd56e46893": ["Odwołaj ", ["server"], " w tym wątku"],
   "25c81742ca5d0b57": ["Adres logowania do ", ["server"]],
   "731705cab354061f": "Wczytywane przy użyciu",
   "82db242f36c41f16": "Okno kontekstu",
@@ -11132,6 +11146,8 @@
   "1f5fd4f9dcf5161f": "Serwery wczytane przez agenta tego wątku. Wyłączenie serwera i wylogowanie są zapisywane w ustawieniach Claude Code, więc działają też poza Onicode.",
   "157e8180182ccbf1": "Nie skonfigurowano żadnych serwerów MCP.",
   "78a1a02732fc74e8": "Wyloguj się",
+  "475b0e26e6a166e0": "Dozwolony w tym wątku",
+  "224e9839195b63b2": "Cofnij",
   "9a423665060e4bf5": "Dokończ logowanie w przeglądarce. Jeśli skończy się na stronie, która się nie wczytuje, wklej tutaj adres tej strony.",
   "72e7894896456738": "Prześlij",
   "3c51037d13118ac9": [
@@ -11735,6 +11751,12 @@
   "81b1680c7d256484": ["Dodawanie worktree repozytorium ", ["name"], "…"],
   "e89974d6fdbe5552": "Usuń z tego wątku",
   "562eeedc0de805fe": "Brak innych repozytoriów",
+  "d553ec2f1eab7fcc": ["Stan skryptów · ", ["size"]],
+  "21a1c280094144b5": "Wyczyść stan skryptów",
+  "5d951bbad16901a1": "Przypięty",
+  "e264ef2bf2dde949": ["npm: ", ["packages"]],
+  "53950256708d4712": "Wyczyść stan skryptów",
+  "d28e35bba0d23a5f": "deklaracja",
   "261dc1d79b08bab9": ["Nie udało się przekierować portu ", ["port"]],
   "b59db11faa0ed7ac": "Nie można otworzyć podglądu",
   "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
@@ -11839,6 +11861,20 @@
   "1879b8ed43369156": "Osiągnięto limit użycia.",
   "f6d3932712b66fe8": [["label"], ", wywołanie narzędzia nie powiodło się"],
   "e294915783acc627": "Wywołanie narzędzia nie powiodło się",
+  "cd0af7f2bb84fae5": "W kolejce",
+  "642b740546ce4fc4": "Działa",
+  "396657edc7e3ef5a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Działa · ", ["count"], " wywołania"],
+        "many": ["Działa · ", ["count"], " wywołań"],
+        "one": ["Działa · ", ["count"], " wywołanie"],
+        "other": ["Działa · ", ["count"], " wywołania"]
+      }
+    ]
+  ],
   "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "bbe34284050132a0": "Otwórz utworzony wątek",
   "8fb2556815ae2a75": "Otwórz wątek subagenta",
@@ -12159,6 +12195,10 @@
   "908cb49cd4195300": "Mogła zostać usunięta. Zaznaczony tekst jest nadal zapisany w Twoim cytacie.",
   "93df0db4a795b0c2": "Cytat nie odnosi się do odpowiedzi asystenta",
   "8b12cec191057d09": "Zaznaczony tekst jest nadal zapisany w Twoim cytacie.",
+  "056c43c2cb2c46c6": "Wyczyścić stan skryptów tego wątku?",
+  "78ad7b9b879112c6": "Kolejne skrypty w tym wątku zaczną bez wartości, funkcji i pakietów zapisanych przez wcześniejsze.",
+  "80d607b7d1551dbf": "Wyczyszczono stan skryptów",
+  "af45ec83ba959d2e": "Nie udało się wyczyścić stanu skryptów",
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "6aa6204471bcf63b": "Kontekst kompaktuje się automatycznie, gdy trzeba.",
   "599230b637e5b1a8": "Oczekiwanie na serwer, zanim będzie można wysłać załączniki plików",
@@ -12227,6 +12267,7 @@
   "4a5b2fa42b4f00e5": "Gałąź i pull request",
   "aa3c0b142e86e0b7": "Zmiany",
   "89b47ad6c14843e3": "Serwery",
+  "9491b58daea8d982": "Stan skryptów",
   "bc3eb65b3b8e1dd9": "Pochodzenie",
   "ae019410a77801db": "Zadania agenta",
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
@@ -12884,7 +12925,6 @@
   "b25636e34aa41729": "Ustaw",
   "f21eb735087bb231": "Wyczyść",
   "d1d5cdab2a13c3de": "Przyznaj",
-  "224e9839195b63b2": "Cofnij",
   "8bea51fa3b1f895e": "Resetuj",
   "9ee41ab9bd4f0d86": "Dziennik zdarzeń",
   "ea2c2eef08b6ce84": "Brak zdarzeń.",
@@ -18691,7 +18731,6 @@
   "4da9ab93c5161448": "Wstrzymaj nagrywanie",
   "69ec1271f1d3fabd": "Odtwórz nagranie",
   "ff2669e4562b9ec4": "Pozycja odtwarzania nagrania",
-  "0be6b2546df12f66": "Zatrzymaj",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
   "2dcba0f5e6947c5a": [
@@ -20996,6 +21035,38 @@
   "643ce90b70e3e880": "Worktree",
   "6b24800eb19dce6d": "Rotowane logi",
   "d2ec244eb75fd586": "Artefakty przeglądarki",
+  "170a9d1934e4d285": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          ["environment"],
+          ": to, co skrypty zapisały w ",
+          ["count"],
+          " wątkach. Stan zarchiwizowanego wątku znika po 7 dniach."
+        ],
+        "many": [
+          ["environment"],
+          ": to, co skrypty zapisały w ",
+          ["count"],
+          " wątkach. Stan zarchiwizowanego wątku znika po 7 dniach."
+        ],
+        "one": [
+          ["environment"],
+          ": to, co skrypty zapisały w ",
+          ["count"],
+          " wątku. Stan zarchiwizowanego wątku znika po 7 dniach."
+        ],
+        "other": [
+          ["environment"],
+          ": to, co skrypty zapisały w ",
+          ["count"],
+          " wątku. Stan zarchiwizowanego wątku znika po 7 dniach."
+        ]
+      }
+    ]
+  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -21581,16 +21652,19 @@
   "cdbde8a55afbeccc": "Dodaj tutaj albo spośród serwerów Twoich agentów poniżej.",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
   "9ec433045537acfc": "Check again",
+  "b8257bc9f5c14ec7": "Używany przez tryb kodu: skrypty wywołują go przez Onicode.",
   "37059d149bb3450b": "Agenci przestają go dostawać od Onicode, a Onicode się z niego wylogowuje.",
   "8c5c52778b03ca0e": "Agenci przestają go dostawać od Onicode.",
   "93f4645eb48bd182": "Wyłączony w ustawieniach. Onicode nadal przechowuje logowanie.",
   "3c68f10b11e4853c": "Wyłączony w ustawieniach.",
   "17362e8085667426": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "259290ed61a804d3": "Nieszyfrowane HTTP do innego komputera; Onicode nie wyśle tam logowania.",
-  "473f599abfbde3ca": "Zalogowano. Włącz Labs → Brama MCP, aby agenci mogli z niego korzystać.",
-  "541922f7002fad01": "Włącz Labs → Brama MCP, aby zalogować się tutaj.",
+  "53a663e74e5b06db": "Zalogowano. Włącz Labs → Brama MCP lub Tryb kodu, aby agenci mogli z niego korzystać.",
+  "991d8599f518ded8": "Włącz Labs → Brama MCP lub Tryb kodu, aby zalogować się tutaj.",
   "5a2660440cf95f2f": "Zalogowano. Każdy agent łączy się z nim przez Onicode.",
+  "5a9d1b9636951ad3": "Zalogowano.",
   "b693502ec1a40dde": "Loguje się przez OAuth. Zaloguj się raz, a każdy agent będzie mógł z niego korzystać.",
+  "9501bbc3e1ac5d8a": "Loguje się przez OAuth.",
   "42c76af5160f47ba": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "eda816c2b93ad4bc": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
   "881e38e7ede78c94": "Nie wymaga logowania. Każdy agent go dostaje.",
@@ -22418,7 +22492,6 @@
       }
     ]
   ],
-  "5d951bbad16901a1": "Przypięty",
   "3c63a2b469ed60dc": [
     [
       "count",

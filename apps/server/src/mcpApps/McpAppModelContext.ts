@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
+import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
@@ -107,15 +108,31 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   const browser = yield* codeModeBrowserEntry(threadId);
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
   const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
-  if (journal === undefined) return [...notes, ...browser];
+  const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
+  const changed = Option.isSome(typings) ? yield* typings.value.takeChanges(threadId) : [];
+  if (journal === undefined && changed.length === 0) return [...notes, ...browser];
+  const updatedAt = DateTime.formatIso(yield* DateTime.now);
   return [
     ...notes,
     ...browser,
-    {
-      key: "code_mode_journal",
-      text: `Your last run_code script was stopped before its result reached you. Its calls, as "seq op outcome time":\n${journal.text}`,
-      updatedAt: DateTime.formatIso(yield* DateTime.now),
-    },
+    ...(journal === undefined
+      ? []
+      : [
+          {
+            key: "code_mode_journal",
+            text: `Your last run_code script was stopped before its result reached you. Its calls, as "seq op outcome time":\n${journal.text}`,
+            updatedAt,
+          },
+        ]),
+    ...(changed.length === 0 || Option.isNone(typings)
+      ? []
+      : [
+          {
+            key: "code_mode_mcp_typings",
+            text: `The typings of these MCP servers changed since your last turn: ${changed.join(", ")}. Read their files in ${typings.value.dir(threadId)} before calling them.`,
+            updatedAt,
+          },
+        ]),
   ];
 });
 

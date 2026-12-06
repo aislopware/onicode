@@ -16,7 +16,6 @@ import {
   type BoundaryDecision,
   CODE_MODE_WRITES_ENABLED,
   type CodeModeBoundary,
-  expandManifest,
 } from "../../codeMode/CodeModeBoundary.ts";
 import type { CodeModeDirs, CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import { claudeHookMayDefer } from "../../codeMode/directCallDisposition.ts";
@@ -31,7 +30,7 @@ export const CLAUDE_RUN_CODE_TOOL = `mcp__onicode__${RUN_CODE_TOOL_NAME}`;
 export interface ClaudeCodeMode {
   /** The CLI honours `onFailure: "block"`, so the PreToolUse hook can guard `run_code`. */
   readonly supported: Effect.Effect<boolean>;
-  readonly boundary: CodeModeBoundary["Service"];
+  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly grants: CodeModeGrants["Service"];
   readonly hub: HubExecControl["Service"];
   readonly rules: ClaudeRuleCache["Service"];
@@ -101,6 +100,7 @@ const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: 
     policy: call.policy,
     liveMode: call.liveMode,
     rules,
+    managedOnly: codeMode.rules.managedOnly(call.threadId),
     writesEnabled: CODE_MODE_WRITES_ENABLED,
     fullAccess: call.policy.runtimeMode === "full-access",
   });
@@ -156,13 +156,7 @@ export const claudeRunCodePreToolUse = Effect.fn("ClaudeCodeMode.preToolUse")(fu
       });
       return { _tag: "Allow" } satisfies ClaudeRunCodeVerdict;
     case "Ask": {
-      const ops =
-        decision.manifest === undefined
-          ? []
-          : yield* expandManifest(decision.manifest, call.threadId).pipe(
-              Effect.orElseSucceed(() => []),
-            );
-      if (claudeHookMayDefer({ liveMode: call.liveMode, rules, ops })) {
+      if (claudeHookMayDefer({ liveMode: call.liveMode, rules, ops: decision.ops ?? [] })) {
         yield* codeMode.grants.put({
           ...grantOf(call, decision),
           stage: "provisional",
@@ -214,12 +208,16 @@ export const claudeRunCodeCanUseTool = Effect.fn("ClaudeCodeMode.canUseTool")(fu
   }
 });
 
-/** The card's answer: approval replaces a provisional grant; anything else leaves none. */
+/**
+ * The card's answer: approval replaces a provisional grant; anything else leaves none. A thread
+ * allow joins Onicode's own list and never reaches the CLI as a rule (canon 50 R6).
+ */
 export const claudeRunCodeAnswer = Effect.fn("ClaudeCodeMode.answer")(function* (
   codeMode: ClaudeCodeMode,
   call: ClaudeRunCodeCall,
   decision: BoundaryDecision,
   approved: boolean,
+  forThread = false,
 ) {
   if (approved) {
     yield* codeMode.grants.upsert({
@@ -227,6 +225,7 @@ export const claudeRunCodeAnswer = Effect.fn("ClaudeCodeMode.answer")(function* 
       stage: "approved",
       source: "user_card",
     });
+    if (forThread) yield* codeMode.boundary.allowServers(call.threadId, decision);
   } else {
     yield* codeMode.grants.remove({ threadId: call.threadId, toolUseId: call.toolUseId });
   }
@@ -259,15 +258,25 @@ const absoluteRulePath = (path: string) => {
   return `/${posix.replace(/\/+$/, "")}`;
 };
 
+type ClaudeCodeModeDirs = Pick<CodeModeThreadDirs, "docs" | "spills" | "media" | "mcpDocs">;
+
+/** The thread's code-mode directories Claude's own tools read: `additionalDirectories`. */
+export const claudeCodeModeDirectories = (dirs: ClaudeCodeModeDirs) => [
+  dirs.docs,
+  dirs.spills,
+  dirs.media,
+  dirs.mcpDocs,
+];
+
 /**
  * The thread's code-mode directories: readable by Claude's own tools, never written by them, on
  * both the logical and the real path, so a symlinked state dir cannot route around the rule.
  */
 export const claudeCodeModeDirectoryRules = (
-  dirs: Pick<CodeModeThreadDirs, "docs" | "spills" | "media">,
+  dirs: ClaudeCodeModeDirs,
   realPaths: ReadonlyArray<string>,
 ) => {
-  const directories = [dirs.docs, dirs.spills, dirs.media];
+  const directories = claudeCodeModeDirectories(dirs);
   const paths = [...new Set([...directories, ...realPaths].map(absoluteRulePath))];
   return {
     directories,
@@ -279,12 +288,12 @@ export const claudeCodeModeDirectoryRules = (
   };
 };
 
-const restatedPaths = (dirs: Pick<CodeModeThreadDirs, "docs" | "spills" | "media">) =>
-  `Code mode keeps its typings in ${dirs.docs}, spilled results in ${dirs.spills} and images in ${dirs.media}. Read them with oni.fs.read in a script or with the Read tool.`;
+const restatedPaths = (dirs: ClaudeCodeModeDirs) =>
+  `Code mode keeps its typings in ${dirs.docs}, the typings of the user's MCP servers (mcp.*) in ${dirs.mcpDocs}, spilled results in ${dirs.spills} and images in ${dirs.media}. Read them with oni.fs.read in a script or with the Read tool.`;
 
 /** Restated after a compaction, since the summary may drop the paths the model was told. */
 export const claudeCodeModeCompactionHooks = (
-  dirs: Pick<CodeModeThreadDirs, "docs" | "spills" | "media">,
+  dirs: ClaudeCodeModeDirs,
 ): Readonly<Record<"PreCompact" | "SessionStart", ReadonlyArray<HookCallbackMatcher>>> => ({
   PreCompact: [{ hooks: [async () => ({ systemMessage: restatedPaths(dirs) })] }],
   SessionStart: [

@@ -21,7 +21,7 @@ import type { CodeModeWithdrawals } from "../../codeMode/CodeModeWithdrawals.ts"
 import { antigravityOniMcpCall } from "../../provider/acp/AntigravityAcpSupport.ts";
 
 export interface AntigravityCodeMode {
-  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card">;
+  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly grants: CodeModeGrants.CodeModeGrants["Service"];
   /** agy's mode as the session last reported it; `runtimeMode` may name one agy does not offer. */
   readonly liveSessionMode: (threadId: ThreadId) => Effect.Effect<string | undefined>;
@@ -88,11 +88,17 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
       return {
         _tag: "Ask",
         card: codeMode.boundary.card(decision),
-        onDecision: (accepted: boolean) =>
+        // The thread allow is Onicode's own list; agy is answered `allow_once` either way.
+        onDecision: (accepted: boolean, forThread = false) =>
           accepted
             ? codeMode.grants
                 .put({ ...approvedGrant(threadId, decision, true), source: "user_card" })
-                .pipe(Effect.asVoid)
+                .pipe(
+                  Effect.andThen(
+                    forThread ? codeMode.boundary.allowServers(threadId, decision) : Effect.void,
+                  ),
+                  Effect.asVoid,
+                )
             : Effect.void,
       } satisfies OnicodePermissionDecision;
   }

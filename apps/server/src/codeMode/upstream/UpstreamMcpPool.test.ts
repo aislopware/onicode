@@ -1,0 +1,528 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { type McpHttpTransport, type ResolvedMcpServer, ThreadId } from "@onicode/contracts";
+import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import type * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Spawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerConfig from "../../config.ts";
+import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import * as SafeHttpFetch from "../SafeHttpFetch.ts";
+import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
+import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
+
+const Echo = Tool.make("echo", {
+  description: "Echoes the text.",
+  parameters: Schema.Struct({ text: Schema.String }),
+  success: Schema.Struct({ text: Schema.String }),
+});
+const Wait = Tool.make("wait", { success: Schema.String });
+const UpstreamToolkit = Toolkit.make(Echo, Wait);
+
+type AnyProtocol = McpProtocol.ProtocolAdapter;
+
+/** What one upstream server registers: two tools and one resource. */
+const registrations = (gate: Deferred.Deferred<void>, entered: Deferred.Deferred<void>) =>
+  Layer.mergeAll(
+    // oxlint-disable-next-line onicode/no-raw-mcp-registration -- a user's own MCP server, not Onicode's /mcp
+    McpServer.toolkit(UpstreamToolkit),
+    // oxlint-disable-next-line onicode/no-raw-mcp-registration -- a user's own MCP server, not Onicode's /mcp
+    McpServer.resource({ uri: "demo://guide", name: "guide", content: Effect.succeed("Guide") }),
+  ).pipe(
+    Layer.provideMerge(
+      UpstreamToolkit.toLayer({
+        echo: ({ text }) => Effect.succeed({ text }),
+        wait: () =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.as("done"),
+          ),
+      }),
+    ),
+  );
+
+interface Hit {
+  readonly host: string;
+  readonly method: string | undefined;
+  readonly version: string | null;
+  readonly authorization: string | null;
+}
+
+/**
+ * HTTP upstreams by host, each an in-memory `McpServer` speaking the given versions. `status`
+ * answers a request before the server sees it, as an auth proxy or an outage would.
+ */
+const makeHttpUpstreams = Effect.fnUntraced(function* (
+  servers: Record<string, ReadonlyArray<AnyProtocol>>,
+  gate: Deferred.Deferred<void>,
+  entered: Deferred.Deferred<void>,
+) {
+  const handlers = new Map<string, (request: Request) => Promise<Response>>();
+  for (const [host, protocols] of Object.entries(servers)) {
+    const web = HttpRouter.toWebHandler(
+      registrations(gate, entered).pipe(
+        Layer.provideMerge(
+          McpServer.layerHttp({
+            name: host,
+            version: "1.0.0",
+            path: "/mcp",
+            protocols: protocols as [AnyProtocol, ...Array<AnyProtocol>],
+          }),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(() => web.dispose()));
+    handlers.set(host, web.handler);
+  }
+  const hits: Array<Hit> = [];
+  const state = {
+    status: undefined as ((request: Request) => number | undefined) | undefined,
+    /** Requests never get an answer, as from a server that stopped responding. */
+    hang: false,
+  };
+  let markReached = () => {};
+  const reached = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const body = request.method === "POST" ? await request.clone().text() : "";
+    const message = body === "" ? undefined : (JSON.parse(body) as { method?: string });
+    hits.push({
+      host: url.host,
+      method: message?.method,
+      version: request.headers.get("mcp-protocol-version"),
+      authorization: request.headers.get("authorization"),
+    });
+    if (state.hang) {
+      markReached();
+      return new Promise<Response>(() => {});
+    }
+    const refused = state.status?.(request);
+    if (refused !== undefined) return new Response(null, { status: refused });
+    const handler = handlers.get(url.host);
+    return handler === undefined ? new Response(null, { status: 502 }) : handler(request);
+  };
+  return { hits, state, reached, fetch: Object.assign(fetch, { preconnect() {} }) };
+});
+
+/** Spawns each stdio server as an in-memory `McpServer` that ends with its connection's scope. */
+const makeStdioSpawner = (
+  gate: Deferred.Deferred<void>,
+  entered: Deferred.Deferred<void>,
+  protocols: ReadonlyArray<AnyProtocol>,
+) => {
+  const spawned: Array<{ readonly command: string; readonly cwd: string | undefined }> = [];
+  const killed: Array<string> = [];
+  const spawner = Spawner.make((command) =>
+    Effect.gen(function* () {
+      const standard = command as {
+        readonly command: string;
+        readonly options: { readonly cwd?: string };
+      };
+      spawned.push({ command: standard.command, cwd: standard.options.cwd });
+      const toServer = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const toClient = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const exit = yield* Deferred.make<Spawner.ExitCode>();
+      const encoder = new TextEncoder();
+      yield* Layer.launch(
+        McpServer.layerStdio({
+          name: standard.command,
+          version: "1.0.0",
+          protocols: protocols as [AnyProtocol, ...Array<AnyProtocol>],
+          registrations: registrations(gate, entered),
+        }).pipe(
+          Layer.provide(
+            Stdio.layerTest({
+              stdin: Stream.fromQueue(toServer),
+              stdout: () =>
+                Sink.forEach((chunk: string | Uint8Array) =>
+                  Queue.offer(toClient, typeof chunk === "string" ? encoder.encode(chunk) : chunk),
+                ),
+            }),
+          ),
+        ),
+      ).pipe(Effect.forkScoped);
+      yield* Effect.addFinalizer(() => Effect.sync(() => killed.push(standard.command)));
+      return Spawner.makeHandle({
+        pid: Spawner.ProcessId(spawned.length),
+        // Closing stdin ends the process, as a real server does when its input closes.
+        stdin: Sink.forEach((bytes: Uint8Array) => Queue.offer(toServer, bytes)).pipe(
+          Sink.ensuring(Deferred.succeed(exit, Spawner.ExitCode(0))),
+        ),
+        stdout: Stream.fromQueue(toClient),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        exitCode: Deferred.await(exit),
+        exitStatus: Effect.map(Deferred.await(exit), (code) => ({ _tag: "Exited" as const, code })),
+        isRunning: Effect.succeed(true),
+        kill: () => Deferred.succeed(exit, Spawner.ExitCode(0)).pipe(Effect.asVoid),
+        unref: Effect.succeed(Effect.void),
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+  return { spawner, spawned, killed };
+};
+
+/** Onicode's sign-in as a scripted token sequence; `refused` is the token the server turned away. */
+const tokenOAuth = (next: (refused: string | undefined) => string | undefined) =>
+  Layer.mock(McpClientOAuth.McpClientOAuth)({
+    accessToken: (_server, refused) => Effect.succeed(next(refused)),
+  });
+
+const setup = Effect.fnUntraced(function* (options: {
+  readonly http?: Record<string, ReadonlyArray<AnyProtocol>>;
+  readonly stdioProtocols?: ReadonlyArray<AnyProtocol>;
+  readonly oauth?: (refused: string | undefined) => string | undefined;
+}) {
+  const gate = yield* Deferred.make<void>();
+  const entered = yield* Deferred.make<void>();
+  const upstreams = yield* makeHttpUpstreams(options.http ?? {}, gate, entered);
+  const stdio = makeStdioSpawner(
+    gate,
+    entered,
+    options.stdioProtocols ?? [McpProtocol.v2025_11_25],
+  );
+  const context = yield* Layer.build(
+    UpstreamMcpPool.layer.pipe(
+      Layer.provideMerge(UpstreamMcpTypings.layer),
+      Layer.provide(tokenOAuth(options.oauth ?? (() => undefined))),
+      // The fake upstreams answer in place of the network; SafeHttpFetch's own rules have their tests.
+      Layer.provide(
+        Layer.effect(
+          SafeHttpFetch.SafeHttpFetch,
+          Effect.map(HttpClient.HttpClient, (client) =>
+            SafeHttpFetch.SafeHttpFetch.of({
+              fetch: () => Effect.die("unused"),
+              httpClient: () => client,
+            }),
+          ),
+        ).pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
+        ),
+      ),
+      Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, stdio.spawner)),
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), { prefix: "oni-upstream-pool-test-" }),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+    ),
+  );
+  return {
+    pool: Context.get(context, UpstreamMcpPool.UpstreamMcpPool),
+    typings: Context.get(context, UpstreamMcpTypings.UpstreamMcpTypings),
+    fs: Context.get(context, FileSystem.FileSystem),
+    path: Context.get(context, Path.Path),
+    gate,
+    entered,
+    ...upstreams,
+    ...stdio,
+  };
+});
+
+const thread = ThreadId.make("thread:pool");
+const other = ThreadId.make("thread:pool-other");
+
+const http = (
+  name: string,
+  host: string,
+  headers: McpHttpTransport["headers"] = [],
+): ResolvedMcpServer => ({
+  name: name as ResolvedMcpServer["name"],
+  transport: { type: "http", url: `http://${host}/mcp`, headers },
+});
+const stdioServer = (name: string): ResolvedMcpServer => ({
+  name: name as ResolvedMcpServer["name"],
+  transport: { type: "stdio", command: name, args: [], env: [] },
+});
+
+const initializations = (hits: ReadonlyArray<Hit>, host: string) =>
+  hits.filter(
+    (hit) => hit.host === host && (hit.method === "initialize" || hit.method === "server/discover"),
+  ).length;
+
+it.effect("lists, calls and reads through the newest version a server speaks", () =>
+  Effect.gen(function* () {
+    const { pool, typings, hits, fs, path } = yield* setup({
+      http: { "linear.localhost": [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] },
+    });
+    yield* pool.prime(thread, [http("linear", "linear.localhost")], "/work");
+    assert.deepEqual(yield* pool.serversForThread(thread), ["linear"]);
+
+    const tools = yield* pool.tools(thread, "linear");
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ["echo", "wait"],
+    );
+    assert.isTrue(hits.every((hit) => hit.version === "2026-07-28"));
+    assert.isTrue(pool.listed(thread).get("linear")?.resources);
+
+    const result = yield* pool.call({
+      threadId: thread,
+      server: "linear",
+      tool: "echo",
+      args: { text: "hi" },
+    });
+    assert.deepEqual(result.structuredContent, { text: "hi" });
+    const resources = yield* pool.listResources(thread, "linear");
+    assert.deepEqual(
+      resources.map((resource) => resource.uri),
+      ["demo://guide"],
+    );
+    const read = yield* pool.readResource(thread, "linear", "demo://guide");
+    assert.deepEqual(
+      read.contents.map((content) => ("text" in content ? content.text : undefined)),
+      ["Guide"],
+    );
+    // One connection served every request.
+    assert.equal(initializations(hits, "linear.localhost"), 1);
+
+    const [status] = yield* pool.statusForThread(thread);
+    assert.deepEqual(status, {
+      name: "linear",
+      status: "connected",
+      transport: "http",
+      tools: [{ name: "echo", description: "Echoes the text." }, { name: "wait" }],
+      usedThroughCodeMode: true,
+    });
+    const file = path.join(typings.dir(thread), "mcp-linear.d.ts");
+    assert.include(
+      yield* fs.readFileString(file),
+      "echo(args: {\n      readonly text: string;\n    })",
+    );
+    yield* pool.forgetThread(thread);
+    assert.isFalse(yield* fs.exists(typings.dir(thread)));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("falls back to an older version and remembers it for the next connection", () =>
+  Effect.gen(function* () {
+    const { pool, hits } = yield* setup({ http: { "old.localhost": [McpProtocol.v2025_06_18] } });
+    yield* pool.prime(thread, [http("old", "old.localhost")], "/work");
+    yield* pool.tools(thread, "old");
+    assert.deepEqual(
+      [...new Set(hits.map((hit) => hit.version))],
+      ["2026-07-28", "2025-11-25", "2025-06-18"],
+    );
+    hits.length = 0;
+    yield* pool.serverChanged("old");
+    yield* pool.tools(thread, "old");
+    assert.isTrue(hits.length > 0);
+    assert.isTrue(hits.every((hit) => hit.version === "2025-06-18"));
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "sends Onicode's token, refreshes it once on a 401, and reports a final 401 as sign-in",
+  () =>
+    Effect.gen(function* () {
+      const { pool, hits, state } = yield* setup({
+        http: { "auth.localhost": [McpProtocol.v2025_11_25] },
+        oauth: (refused) =>
+          refused === undefined ? "stale" : refused === "stale" ? "fresh" : undefined,
+      });
+      state.status = (request) =>
+        request.headers.get("authorization") === "Bearer fresh" ? undefined : 401;
+      yield* pool.prime(
+        thread,
+        [
+          http("auth", "auth.localhost", [
+            { name: "Authorization", value: "Bearer configured", sensitive: true },
+          ]),
+        ],
+        "/work",
+      );
+      yield* pool.tools(thread, "auth");
+      assert.deepEqual(
+        [...new Set(hits.map((hit) => hit.authorization))],
+        ["Bearer stale", "Bearer fresh"],
+      );
+
+      state.status = () => 401;
+      const failure = yield* pool.tools(thread, "auth", { refresh: true }).pipe(Effect.flip);
+      assert.equal(failure.reason._tag, "HttpError");
+      const [status] = yield* pool.statusForThread(thread);
+      assert.equal(status?.status, "needs-auth");
+      // The list from before keeps serving op lookups.
+      assert.deepEqual(
+        pool
+          .listed(thread)
+          .get("auth")
+          ?.tools.map((tool) => tool.name),
+        ["echo", "wait"],
+      );
+      yield* pool.forgetThread(thread);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("keeps a stale list usable, re-lists after the TTL and closes idle connections", () =>
+  Effect.gen(function* () {
+    const { pool, hits, state } = yield* setup({
+      http: { "idle.localhost": [McpProtocol.v2025_11_25] },
+    });
+    yield* pool.prime(thread, [http("idle", "idle.localhost")], "/work");
+    yield* pool.tools(thread, "idle");
+    yield* pool.tools(thread, "idle");
+    assert.equal(hits.filter((hit) => hit.method === "tools/list").length, 1);
+    hits.length = 0;
+
+    yield* TestClock.adjust(UpstreamMcpPool.IDLE_CLOSE);
+    state.status = () => 503;
+    const failure = yield* pool.tools(thread, "idle").pipe(Effect.flip);
+    assert.equal(failure.reason._tag, "HttpError");
+    assert.deepEqual(
+      pool
+        .listed(thread)
+        .get("idle")
+        ?.tools.map((tool) => tool.name),
+      ["echo", "wait"],
+    );
+
+    state.status = undefined;
+    yield* pool.tools(thread, "idle");
+    // The connection closed when idle: the refused attempt and the re-list each opened one, on
+    // the remembered version.
+    assert.equal(initializations(hits, "idle.localhost"), 2);
+    assert.isTrue(hits.every((hit) => hit.version === "2025-11-25"));
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a new prime or a policy change closes only connections whose config moved", () =>
+  Effect.gen(function* () {
+    const { pool, hits } = yield* setup({
+      http: {
+        "a.localhost": [McpProtocol.v2026_07_28],
+        "b.localhost": [McpProtocol.v2026_07_28],
+        "c.localhost": [McpProtocol.v2026_07_28],
+      },
+    });
+    let current: ReadonlyArray<ResolvedMcpServer> = [
+      http("a", "a.localhost"),
+      http("b", "b.localhost"),
+    ];
+    yield* pool.prime(
+      thread,
+      current,
+      "/work",
+      Effect.sync(() => current),
+    );
+    yield* pool.tools(thread, "a");
+    yield* pool.tools(thread, "b");
+    assert.equal(initializations(hits, "a.localhost"), 1);
+
+    // A settings change that moves nothing keeps every connection.
+    yield* pool.policyChanged;
+    yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
+    assert.equal(initializations(hits, "a.localhost"), 1);
+
+    // `b` moves to another address; `a` stays.
+    current = [http("a", "a.localhost"), http("b", "c.localhost")];
+    yield* pool.policyChanged;
+    yield* pool.call({ threadId: thread, server: "b", tool: "echo", args: { text: "x" } });
+    yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
+    assert.equal(initializations(hits, "a.localhost"), 1);
+    assert.equal(initializations(hits, "c.localhost"), 1);
+
+    // A prime without `a` drops it from the thread.
+    yield* pool.prime(thread, [http("b", "c.localhost")], "/work");
+    assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
+    const refused = yield* pool.tools(thread, "a").pipe(Effect.flip);
+    assert.equal(refused.reason._tag, "TransportError");
+    assert.isUndefined(yield* pool.signInTarget(thread, "a"));
+    assert.equal((yield* pool.signInTarget(thread, "b"))?.name, "b");
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("starts stdio servers in the thread's worktree and keeps at most 16 running", () =>
+  Effect.gen(function* () {
+    const { pool, spawned, killed } = yield* setup({});
+    const servers = Array.from({ length: UpstreamMcpPool.MAX_STDIO_PROCESSES + 1 }, (_, index) =>
+      stdioServer(`s${index}`),
+    );
+    yield* pool.prime(thread, servers, "/work/tree");
+    for (const server of servers) yield* pool.tools(thread, server.name);
+    assert.isTrue(spawned.every((spawn) => spawn.cwd === "/work/tree"));
+    assert.equal(spawned.length, UpstreamMcpPool.MAX_STDIO_PROCESSES + 1);
+    // The least recently used one made room for the 17th.
+    assert.deepEqual(killed, ["s0"]);
+
+    // The same server in another worktree is another process.
+    yield* pool.prime(other, [stdioServer("s1")], "/work/other");
+    yield* pool.tools(other, "s1");
+    assert.deepEqual(spawned.at(-1), { command: "s1", cwd: "/work/other" });
+    yield* pool.forgetThread(thread);
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("falls back across stdio versions starting from 2025-11-25", () =>
+  Effect.gen(function* () {
+    const { pool, spawned } = yield* setup({ stdioProtocols: [McpProtocol.v2026_07_28] });
+    yield* pool.prime(thread, [stdioServer("modern")], "/work");
+    yield* pool.tools(thread, "modern");
+    // 2025-11-25, 2025-06-18 and 2025-03-26 were refused before 2026-07-28 answered.
+    assert.equal(spawned.length, 4);
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a call that is in flight keeps its connection until it finishes", () =>
+  Effect.gen(function* () {
+    const { pool, gate, entered, killed } = yield* setup({});
+    yield* pool.prime(thread, [stdioServer("slow")], "/work");
+    yield* pool.tools(thread, "slow");
+    const call = yield* pool
+      .call({ threadId: thread, server: "slow", tool: "wait", args: {} })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(entered);
+    yield* pool.serverChanged("slow");
+    assert.deepEqual(killed, []);
+    yield* Deferred.succeed(gate, undefined);
+    const result = yield* Fiber.join(call);
+    assert.deepEqual(result.content, [{ type: "text", text: "done" }]);
+    assert.deepEqual(killed, ["slow"]);
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("shuts down while a listing still waits for its server to connect", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { pool, state, reached } = yield* setup({
+      http: { "hang.localhost": [McpProtocol.v2025_11_25] },
+    }).pipe(Scope.provide(scope));
+    state.hang = true;
+    yield* pool.prime(thread, [http("hang", "hang.localhost")], "/work");
+    const listing = yield* pool.tools(thread, "hang").pipe(Effect.forkChild);
+    yield* Effect.promise(() => reached);
+    yield* Scope.close(scope, Exit.void);
+    const exit = yield* Fiber.await(listing);
+    assert.isTrue(Exit.isFailure(exit));
+  }),
+);

@@ -1,3 +1,4 @@
+import * as CodeExecRecorder from "../codeMode/CodeExecRecorder.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -57,6 +58,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
+import * as HubApprovalRegistry from "../codeMode/HubApprovalRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -218,9 +220,6 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
     ),
   ),
 );
-const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
-);
 const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -310,6 +309,23 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
       layerThreadWorktreeRestoreProvided,
+    ),
+  ),
+);
+// Background code-mode scripts record their `exec:` items through it; the code-mode graph reads it.
+const layerCodeExecRecorderProvided = CodeExecRecorder.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
+// Code-mode input cards dispatch through thread management and answer through the request service.
+const layerHubApprovalRegistryProvided = HubApprovalRegistry.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
+const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+      layerHubApprovalRegistryProvided,
     ),
   ),
 );
@@ -449,11 +465,13 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
+  layerHubApprovalRegistryProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerProviderSessionRequestsProvided,
   layerMcpSignInProvided,
   layerThreadManagementProvided,
+  layerCodeExecRecorderProvided,
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,
   layerProviderAuthServiceProvided,

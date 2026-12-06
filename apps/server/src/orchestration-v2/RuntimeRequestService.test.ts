@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
+import { HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
+import { hubExecSessionId } from "../codeMode/hubExecSession.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
@@ -95,6 +97,48 @@ it.effect.each(["expired", "resolved"] as const)(
       assert.isUndefined(error.cause);
       assert.equal(getSession.mock.calls.length, 0);
       assert.equal(respondToRuntimeRequest.mock.calls.length, 0);
+    }).pipe(Effect.provide(layerTest));
+  },
+);
+
+it.effect.each([true, false])(
+  "a script's input card answers through the hub, never a provider session (delivered: %s)",
+  (delivered) => {
+    const threadId = ThreadId.make("thread-runtime-request-hub");
+    const providerSessionId = hubExecSessionId("exec-hub");
+    const requestId = RuntimeRequestId.make("runtime-request:hub-exec:exec-hub:1");
+    const respond = vi.fn(() => Effect.succeed(delivered));
+    const getSession = vi.fn(() => Effect.die("no provider session holds a hub-exec card"));
+    const layerTest = RuntimeRequestService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRuntimeRequest: () =>
+              Effect.succeed({
+                id: requestId,
+                nodeId: NodeId.make("node-runtime-request-hub"),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "permission",
+                status: "resolved",
+                responseCapability: { type: "live", providerSessionId },
+                createdAt: DateTime.makeUnsafe("2026-07-29T00:00:00.000Z"),
+                resolvedAt: DateTime.makeUnsafe("2026-07-29T00:00:01.000Z"),
+              } as unknown as OrchestrationV2ThreadProjection["runtimeRequests"][number]),
+          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ get: getSession }),
+          Layer.mock(HubApprovalRegistry)({ respond }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const service = yield* RuntimeRequestService.RuntimeRequestServiceV2;
+      const response = service.respond({ threadId, providerSessionId, requestId });
+      if (delivered) yield* response;
+      else assert.equal((yield* response.pipe(Effect.flip)).reason, "provider-session-not-active");
+      // No answer is a cancel: the upstream is told the user did not answer.
+      assert.deepEqual(respond.mock.calls, [[{ requestId, decision: "cancel" }]]);
+      assert.equal(getSession.mock.calls.length, 0);
     }).pipe(Effect.provide(layerTest));
   },
 );

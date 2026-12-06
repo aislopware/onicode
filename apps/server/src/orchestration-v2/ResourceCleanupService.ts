@@ -5,12 +5,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as CodeModeDirs from "../codeMode/CodeModeDirs.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
+import { cleanupThreadState } from "../codeMode/CodeModeStateStore.ts";
 import * as CuaSessions from "../codeMode/ui/CuaSessions.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -29,6 +32,7 @@ export class ResourceCleanupError extends Schema.TaggedError<ResourceCleanupErro
       "attachment",
       "scheduled-tasks",
       "code-mode",
+      "code-mode-state",
     ]),
     threadId: Schema.optional(Schema.String),
     attachmentId: Schema.optional(Schema.String),
@@ -49,6 +53,8 @@ export class ResourceCleanupService extends Context.Reference<{
   ) => Effect.Effect<void, ResourceCleanupError>;
   /** Ends the thread's scripts and drops their spills, media, grants and journal. */
   readonly cleanupCodeMode: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
+  /** Deletes the thread's script state rows, then the blobs no other thread references. */
+  readonly cleanupCodeModeState: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
 }>("onicode/orchestration-v2/ResourceCleanupService", {
   defaultValue: () => ({
     cleanupScheduledTasks: () => Effect.void,
@@ -58,6 +64,7 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupComputerSessions: () => Effect.void,
     cleanupAttachments: () => Effect.void,
     cleanupCodeMode: () => Effect.void,
+    cleanupCodeModeState: () => Effect.void,
   }),
 }) {}
 
@@ -75,7 +82,20 @@ export const layer = Layer.effect(
     const codeModeDirs = yield* Effect.serviceOption(CodeModeDirs.CodeModeDirs);
     const codeModeGrants = yield* Effect.serviceOption(CodeModeGrants.CodeModeGrants);
     const cuaSessions = yield* Effect.serviceOption(CuaSessions.CuaSessions);
+    const stateContext = yield* Effect.context<
+      SqlClient.SqlClient | FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
+    >();
     return {
+      cleanupCodeModeState: Effect.fn("ResourceCleanupService.cleanupCodeModeState")(function (
+        threadId: ThreadId,
+      ) {
+        return cleanupThreadState(threadId).pipe(
+          Effect.provide(stateContext),
+          Effect.mapError(
+            (cause) => new ResourceCleanupError({ operation: "code-mode-state", threadId, cause }),
+          ),
+        );
+      }),
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
       ) {

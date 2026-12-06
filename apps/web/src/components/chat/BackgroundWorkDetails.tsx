@@ -9,6 +9,7 @@ import type {
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import type { ThreadStructure } from "@onicode/client-runtime/state/shell";
 import {
+  activeCodeExecOfTurnItem,
   backgroundWorkHoldsCompletion,
   backgroundWorkTextPreview,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
@@ -30,6 +31,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { backgroundTaskLaunch } from "./BackgroundWorkDetails.logic";
+import { CodeExecStopAction } from "./CodeExecStopAction";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 
@@ -101,14 +103,17 @@ export function BackgroundWorkDetails(props: {
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
+    const activeExec = item === undefined ? undefined : activeCodeExecOfTurnItem(item);
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
       !!childThreadId ||
-      !!remoteChild;
+      !!remoteChild ||
+      !!activeExec;
     return {
       task,
       item,
+      activeExec,
       command,
       title,
       outputItemId,
@@ -160,14 +165,32 @@ export function BackgroundWorkDetails(props: {
         <DialogPanel>
           <div className="space-y-5">
             {sections.map(
-              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
+              ({
+                task,
+                item,
+                activeExec,
+                command,
+                title,
+                outputItemId,
+                childThreadId,
+                remoteChild,
+              }) => (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-medium">{title}</h3>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {backgroundWorkHoldsCompletion([task])
-                        ? gt({ context: "status of background work" })`Waiting`
-                        : gt({ context: "status of background work" })`Running`}
+                    <span className="flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground">
+                      {activeExec?.queued
+                        ? gt({ context: "status of background work" })`Queued`
+                        : backgroundWorkHoldsCompletion([task])
+                          ? gt({ context: "status of background work" })`Waiting`
+                          : gt({ context: "status of background work" })`Running`}
+                      {activeExec && item ? (
+                        <CodeExecStopAction
+                          environmentId={props.environmentId}
+                          threadId={item.threadId}
+                          execId={activeExec.execId}
+                        />
+                      ) : null}
                     </span>
                   </div>
                   {command ? (

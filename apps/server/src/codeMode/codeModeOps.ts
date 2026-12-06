@@ -306,6 +306,38 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.messages.sendToUser", "send_to_user", { directOnly: true }),
 ];
 
+/**
+ * Tools whose result is content someone other than the user wrote: a success sets the exec's
+ * taint latch. Device, desktop and preview reads show the user's own apps, so they are not here.
+ */
+export const CODE_MODE_TAINT_SOURCE_TOOLS: ReadonlySet<string> = new Set([
+  "read_issue",
+  "list_issues",
+  "pull_request_read",
+  "pull_request_list",
+  "ci_logs",
+  "oni_thread_read",
+  "oni_thread_search",
+]);
+
+/** Tools that publish where someone other than the user reads, or start an agent with a prompt. */
+export const CODE_MODE_PUBLISH_SINK_TOOLS: ReadonlySet<string> = new Set([
+  "comment_on_issue",
+  "create_issue",
+  "pull_request_create",
+  "pull_request_update",
+  "pull_request_respond",
+  "pull_request_review",
+  "pull_request_merge",
+  "set_issue_state",
+  "oni_thread_send",
+  "oni_thread_send_attachments",
+  "oni_thread_launch",
+  "create_threads",
+  "delegate_task",
+  "schedule_task",
+]);
+
 /** The JSON side of a docs schema: what the script passes and what the built-in handle accepts. */
 const opInputSchema = (docsSchema: Schema.Top): Schema.Top =>
   Schema.toEncoded(Schema.toCodecJson(docsSchema));
@@ -345,6 +377,8 @@ export const CODE_MODE_OP_ROW_METAS: ReadonlyArray<OpMeta> = CODE_MODE_OP_ROWS.m
   access: row.access,
   directOnly: row.directOnly,
   ...(row.directEquivalent === undefined ? {} : { directEquivalent: row.directEquivalent }),
+  ...(CODE_MODE_TAINT_SOURCE_TOOLS.has(row.tool) ? { taintSource: true } : {}),
+  ...(CODE_MODE_PUBLISH_SINK_TOOLS.has(row.tool) ? { publishSink: true } : {}),
   inputSchema: opInputSchema(row.docsSchema),
 }));
 

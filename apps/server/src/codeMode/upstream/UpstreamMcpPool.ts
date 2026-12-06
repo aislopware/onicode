@@ -1,0 +1,850 @@
+// @effect-diagnostics nodeBuiltinImport:off - a synchronous digest names each connection's config.
+// The environment's connections to users' MCP servers for code-mode scripts. One service, never
+// part of a provider session: provider restarts and credential rotation leave its connections, and
+// the background execs using them, alone (canon 7).
+import * as NodeCrypto from "node:crypto";
+
+import {
+  mcpServerVariableRecord,
+  type McpHttpTransport,
+  type ProviderMcpServer,
+  type ResolvedMcpServer,
+  type ThreadId,
+} from "@onicode/contracts";
+import { resolveSpawnCommand } from "@onicode/shared/shell";
+import * as McpClient from "effect/ai/McpClient";
+import * as McpClientError from "effect/ai/McpClientError";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import type * as McpSchema from "effect/ai/McpSchema";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
+import * as ChildProcess from "effect/process/ChildProcess";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+
+import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
+import { SafeHttpFetch } from "../SafeHttpFetch.ts";
+import { parseCredentialDestination } from "../../mcp/mcpUpstreamDestination.ts";
+import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
+
+export const IDLE_CLOSE = Duration.minutes(10);
+const LIST_TTL_MS = 10 * 60_000;
+export const MAX_STDIO_PROCESSES = 16;
+const LANE_PERMITS = 12;
+
+type Protocol = McpProtocol.ProtocolAdapter<McpClient.ProtocolVersion>;
+
+// `McpClient` does not negotiate, so the pool tries versions in turn and remembers what worked.
+const HTTP_PROTOCOLS: ReadonlyArray<Protocol> = [
+  McpProtocol.v2026_07_28,
+  McpProtocol.v2025_11_25,
+  McpProtocol.v2025_06_18,
+  McpProtocol.v2025_03_26,
+];
+const STDIO_PROTOCOLS: ReadonlyArray<Protocol> = [
+  McpProtocol.v2025_11_25,
+  McpProtocol.v2025_06_18,
+  McpProtocol.v2025_03_26,
+  McpProtocol.v2026_07_28,
+];
+
+/** HTTP statuses a server that predates the attempted version answers with. */
+const VERSION_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 404, 405, 406, 415, 422]);
+
+/** Whether a failed `initialize` means "not this version" rather than "not now". */
+const fallsBackToOlderVersion = (error: McpClientError.McpClientError): boolean => {
+  const reason = error.reason;
+  return (
+    reason._tag === "UnsupportedError" ||
+    reason._tag === "ProtocolError" ||
+    (reason._tag === "HttpError" && VERSION_REFUSAL_STATUSES.has(reason.status))
+  );
+};
+
+/** A failure after which the connection is not worth reusing; the next call opens a new one. */
+const endsConnection = (error: McpClientError.McpClientError) =>
+  error.reason._tag === "TransportError" ||
+  error.reason._tag === "ClosedError" ||
+  (error.reason._tag === "HttpError" && error.reason.status === 404);
+
+const poolError = (description: string) =>
+  new McpClientError.McpClientError({
+    reason: new McpClientError.TransportError({ description }),
+  });
+
+/**
+ * Names one server config as a thread runs it: the transport with its materialized values, and the
+ * worktree for a command, since a stdio server starts there. Hashed, so no secret sits in a key.
+ */
+const serverFingerprint = (server: ResolvedMcpServer, cwd: string): string =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([
+        server.name,
+        server.transport,
+        server.transport.type === "stdio" ? cwd : null,
+      ]),
+    )
+    .digest("hex");
+
+type UpstreamStatus = "pending" | "connected" | "needs-auth" | "failed";
+
+interface ServerEntry {
+  readonly server: ResolvedMcpServer;
+  readonly fingerprint: string;
+}
+
+interface ThreadEntry {
+  readonly cwd: string;
+  readonly servers: ReadonlyMap<string, ServerEntry>;
+  /** Reads the thread's hub servers again, for `policyChanged`; the pool reads no settings itself. */
+  readonly current: Effect.Effect<ReadonlyArray<ResolvedMcpServer>> | undefined;
+}
+
+interface Connection {
+  readonly key: string;
+  readonly threadId: ThreadId;
+  readonly server: string;
+  readonly fingerprint: string;
+  readonly stdio: boolean;
+  readonly client: McpClient.McpClient;
+  readonly scope: Scope.Closeable;
+  inFlight: number;
+  lastUsedAt: number;
+  /** Closes once its in-flight calls finish; never handed out again. */
+  retired: boolean;
+  idle: Fiber.Fiber<void> | undefined;
+}
+
+interface Listing {
+  readonly tools: ReadonlyArray<McpSchema.Tool>;
+  readonly resources: boolean;
+  readonly fetchedAt: number;
+  readonly ttlMs: number;
+}
+
+interface ResourceListing {
+  readonly resources: ReadonlyArray<McpSchema.Resource>;
+  readonly fetchedAt: number;
+}
+
+export interface UpstreamCallInput {
+  readonly threadId: ThreadId;
+  readonly server: string;
+  readonly tool: string;
+  readonly args: unknown;
+  /** An MRTR retry, passed to `McpClient.callTool` as is. */
+  readonly inputResponses?: Readonly<Record<string, McpSchema.McpInputResponse>>;
+  readonly requestState?: string;
+}
+
+export class UpstreamMcpPool extends Context.Service<
+  UpstreamMcpPool,
+  {
+    /**
+     * Replaces the thread's hub-routed servers and starts listing them without waiting. Servers
+     * left out lose their connections and typings. `current` re-reads the set on `policyChanged`.
+     */
+    readonly prime: (
+      threadId: ThreadId,
+      servers: ReadonlyArray<ResolvedMcpServer>,
+      cwd: string,
+      current?: Effect.Effect<ReadonlyArray<ResolvedMcpServer>>,
+    ) => Effect.Effect<void>;
+    /** Joins an in-flight listing; lists when cold, expired or `refresh`; else the cached list. */
+    readonly tools: (
+      threadId: ThreadId,
+      server: string,
+      options?: { readonly refresh?: true },
+    ) => Effect.Effect<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>;
+    /** The hub-routed names of the thread's last prime. */
+    readonly serversForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    /**
+     * The last listing of each of the thread's servers, stale ones included, synchronously: an op
+     * lookup in a long background exec keeps resolving after a list expires.
+     */
+    readonly listed: (
+      threadId: ThreadId,
+    ) => ReadonlyMap<string, UpstreamMcpTypings.UpstreamListing>;
+    /** Raw: the caller maps errors and drives input requests. */
+    readonly call: (
+      input: UpstreamCallInput,
+    ) => Effect.Effect<McpSchema.CallToolResult, McpClientError.McpClientError>;
+    readonly listResources: (
+      threadId: ThreadId,
+      server: string,
+    ) => Effect.Effect<ReadonlyArray<McpSchema.Resource>, McpClientError.McpClientError>;
+    readonly readResource: (
+      threadId: ThreadId,
+      server: string,
+      uri: string,
+    ) => Effect.Effect<McpSchema.ReadResourceResult, McpClientError.McpClientError>;
+    readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
+    /** After a sign-in, sign-out or save: reconnects the server and re-lists it where it is used. */
+    readonly serverChanged: (name: string) => Effect.Effect<void>;
+    /** Settings changed: re-reads each thread's servers and closes connections whose config moved. */
+    readonly policyChanged: Effect.Effect<void>;
+    /** The hub-routed HTTP server this thread uses under that name, for Onicode's own sign-in. */
+    readonly signInTarget: (
+      threadId: ThreadId,
+      server: string,
+    ) => Effect.Effect<ResolvedMcpServer | undefined>;
+    /** For the thread's MCP dialog; opens no connection. */
+    readonly statusForThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<ProviderMcpServer>>;
+  }
+>()("onicode/codeMode/upstream/UpstreamMcpPool") {}
+
+const make = Effect.gen(function* () {
+  const oauth = yield* McpClientOAuth.McpClientOAuth;
+  const typings = yield* UpstreamMcpTypings.UpstreamMcpTypings;
+  // Pinned DNS, no redirects, and a credential only where Onicode may send one.
+  const baseHttp = (yield* SafeHttpFetch).httpClient("mcp");
+  const spawner = yield* ChildProcessSpawner;
+  const poolScope = yield* Effect.scope;
+
+  const threads = new Map<ThreadId, ThreadEntry>();
+  const connections = new Map<string, Connection>();
+  /** Connections being opened, each in its own fiber; callers join it and may give up alone. */
+  const connecting = new Map<
+    string,
+    {
+      readonly stdio: boolean;
+      readonly fiber: Fiber.Fiber<Connection, McpClientError.McpClientError>;
+    }
+  >();
+  const listings = new Map<string, Listing>();
+  const resourceListings = new Map<string, ResourceListing>();
+  const listingInFlight = new Map<
+    string,
+    Fiber.Fiber<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>
+  >();
+  const statuses = new Map<string, { readonly status: UpstreamStatus; readonly error?: string }>();
+  const lanes = new Map<string, Semaphore.Semaphore>();
+  const versions = new Map<string, Protocol>();
+
+  const threadServerKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
+  const connectionKey = (threadId: ThreadId, entry: ServerEntry) =>
+    `${threadId}\u0000${entry.server.name}\u0000${entry.fingerprint}`;
+
+  const entryOf = (threadId: ThreadId, server: string) => {
+    const entry = threads.get(threadId)?.servers.get(server);
+    return entry === undefined
+      ? Effect.fail(poolError(`${server} is not one of this thread's MCP servers.`))
+      : Effect.succeed(entry);
+  };
+
+  const laneOf = (threadId: ThreadId, server: string) =>
+    Effect.suspend(() => {
+      const key = threadServerKey(threadId, server);
+      const known = lanes.get(key);
+      if (known !== undefined) return Effect.succeed(known);
+      return Semaphore.make(LANE_PERMITS).pipe(
+        Effect.map((made) => {
+          const raced = lanes.get(key);
+          if (raced !== undefined) return raced;
+          lanes.set(key, made);
+          return made;
+        }),
+      );
+    });
+
+  const setStatus = (threadId: ThreadId, server: string, status: UpstreamStatus, error?: string) =>
+    Effect.sync(() => {
+      statuses.set(
+        threadServerKey(threadId, server),
+        error === undefined ? { status } : { status, error },
+      );
+    });
+
+  const statusOfError = (error: McpClientError.McpClientError): UpstreamStatus =>
+    error.reason._tag === "HttpError" && error.reason.status === 401 ? "needs-auth" : "failed";
+
+  // ── Auth ────────────────────────────────────────────────────────────
+
+  /** Every request with Onicode's current token, refreshed once on a 401 (canon: `McpClientOAuth`). */
+  const httpClientFor = (server: ResolvedMcpServer & { readonly transport: McpHttpTransport }) => {
+    const signsIn = parseCredentialDestination(server.transport.url) !== undefined;
+    const send = (request: HttpClientRequest.HttpClientRequest) =>
+      baseHttp.execute(request).pipe(
+        // The address and the token are the user's; neither goes into traces.
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      );
+    return HttpClient.transform(baseHttp, (_response, request) =>
+      Effect.gen(function* () {
+        if (!signsIn) return yield* send(request);
+        const token = yield* oauth.accessToken(server);
+        if (token === undefined) return yield* send(request);
+        const first = yield* send(HttpClientRequest.bearerToken(request, token));
+        if (first.status !== 401) return first;
+        const next = yield* oauth.accessToken(server, token);
+        if (next === undefined || next === token) return first;
+        yield* discard(first);
+        return yield* send(HttpClientRequest.bearerToken(request, next));
+      }),
+    );
+  };
+
+  const discard = (response: HttpClientResponse.HttpClientResponse) =>
+    response.text.pipe(Effect.ignore);
+
+  // ── Connections ─────────────────────────────────────────────────────
+
+  const attempt = Effect.fn("UpstreamMcpPool.attempt")(function* (
+    entry: ServerEntry,
+    cwd: string,
+    protocol: Protocol,
+  ) {
+    const { server } = entry;
+    const transport =
+      server.transport.type === "http"
+        ? yield* McpClient.http({
+            url: server.transport.url,
+            protocol,
+            headers: mcpServerVariableRecord(server.transport.headers),
+          }).pipe(
+            Effect.provideService(
+              HttpClient.HttpClient,
+              httpClientFor(server as ResolvedMcpServer & { readonly transport: McpHttpTransport }),
+            ),
+          )
+        : yield* stdioTransport(server.transport, cwd, protocol);
+    return yield* McpClient.make({
+      name: "onicode",
+      version: "1.0.0",
+      // Earlier versions cannot declare any and decline every server request themselves.
+      ...(protocol.protocolVersion === "2026-07-28"
+        ? { capabilities: { elicitation: { form: {}, url: {} } } }
+        : {}),
+    }).pipe(Effect.provideService(McpClient.Transport, transport));
+  });
+
+  const stdioTransport = Effect.fn("UpstreamMcpPool.stdioTransport")(
+    function* (
+      transport: Extract<ResolvedMcpServer["transport"], { readonly type: "stdio" }>,
+      cwd: string,
+      protocol: Protocol,
+    ) {
+      const env = mcpServerVariableRecord(transport.env);
+      const spawn = yield* resolveSpawnCommand(transport.command, transport.args, {
+        env,
+        extendEnv: true,
+      });
+      return yield* McpClient.stdio({
+        command: ChildProcess.make(spawn.command, spawn.args, {
+          cwd,
+          env,
+          extendEnv: true,
+          shell: spawn.shell,
+          forceKillAfter: "2 seconds",
+        }),
+        protocol,
+      });
+    },
+    Effect.provideService(ChildProcessSpawner, spawner),
+  );
+
+  /** `initialize` with each version in turn, the remembered one first. */
+  const establish = Effect.fn("UpstreamMcpPool.establish")(function* (
+    threadId: ThreadId,
+    entry: ServerEntry,
+    cwd: string,
+  ) {
+    const defaults = entry.server.transport.type === "http" ? HTTP_PROTOCOLS : STDIO_PROTOCOLS;
+    const remembered = versions.get(entry.fingerprint);
+    const order =
+      remembered === undefined
+        ? defaults
+        : [remembered, ...defaults.filter((protocol) => protocol !== remembered)];
+    let failure: McpClientError.McpClientError | undefined;
+    for (const protocol of order) {
+      const scope = yield* Scope.make();
+      const exit = yield* attempt(entry, cwd, protocol).pipe(Scope.provide(scope), Effect.exit);
+      if (Exit.isSuccess(exit)) {
+        versions.set(entry.fingerprint, protocol);
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          key: connectionKey(threadId, entry),
+          threadId,
+          server: entry.server.name,
+          fingerprint: entry.fingerprint,
+          stdio: entry.server.transport.type === "stdio",
+          client: exit.value,
+          scope,
+          inFlight: 0,
+          lastUsedAt: now,
+          retired: false,
+          idle: undefined,
+        } satisfies Connection;
+      }
+      yield* Scope.close(scope, exit);
+      const error = Exit.findErrorOption(exit);
+      if (error._tag === "None") return yield* Effect.failCause(exit.cause);
+      failure = error.value;
+      if (!fallsBackToOlderVersion(failure)) break;
+    }
+    return yield* failure ?? poolError(`${entry.server.name} could not be reached.`);
+  });
+
+  const close = Effect.fn("UpstreamMcpPool.close")(function* (connection: Connection) {
+    connection.retired = true;
+    if (connections.get(connection.key) === connection) connections.delete(connection.key);
+    if (connection.idle !== undefined) {
+      const idle = connection.idle;
+      connection.idle = undefined;
+      yield* Fiber.interrupt(idle);
+    }
+    yield* Scope.close(connection.scope, Exit.void);
+  }, Effect.uninterruptible);
+
+  /** Retires a connection: closed now when idle, else when its last call finishes. */
+  const retire = (connection: Connection) =>
+    Effect.suspend(() => {
+      connection.retired = true;
+      if (connections.get(connection.key) === connection) connections.delete(connection.key);
+      return connection.inFlight === 0 ? close(connection) : Effect.void;
+    });
+
+  /** Room for one more stdio process: the least recently used idle one closes at the cap. */
+  const makeStdioRoom = Effect.suspend(() => {
+    const running = [...connections.values()].filter((connection) => connection.stdio);
+    const starting = [...connecting.values()].filter((pending) => pending.stdio).length;
+    if (running.length + starting < MAX_STDIO_PROCESSES) return Effect.void;
+    const idle = running
+      .filter((connection) => connection.inFlight === 0)
+      .toSorted((left, right) => left.lastUsedAt - right.lastUsedAt)[0];
+    return idle === undefined
+      ? Effect.fail(
+          poolError(
+            `${MAX_STDIO_PROCESSES} MCP servers are already running for scripts; try again when one finishes.`,
+          ),
+        )
+      : close(idle);
+  });
+
+  const acquire = Effect.fn("UpstreamMcpPool.acquire")(function* (
+    threadId: ThreadId,
+    server: string,
+  ) {
+    const entry = yield* entryOf(threadId, server);
+    const cwd = threads.get(threadId)!.cwd;
+    const key = connectionKey(threadId, entry);
+    const open = connections.get(key);
+    if (open !== undefined && !open.retired) return open;
+    const pending = connecting.get(key);
+    if (pending !== undefined) return yield* Fiber.join(pending.fiber);
+    const stdio = entry.server.transport.type === "stdio";
+    if (stdio) yield* makeStdioRoom;
+    const fiber = yield* establish(threadId, entry, cwd).pipe(
+      Effect.tap((connection) =>
+        Effect.suspend(() => {
+          // The thread may have moved on while this connected.
+          const still =
+            threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
+          if (!still) return close(connection);
+          connections.set(key, connection);
+          return Effect.void;
+        }),
+      ),
+      Effect.onExit(() =>
+        Effect.sync(() => {
+          if (connecting.get(key)?.fiber === fiber) connecting.delete(key);
+        }),
+      ),
+      Effect.forkIn(poolScope),
+    );
+    connecting.set(key, { stdio, fiber });
+    const connection = yield* Fiber.join(fiber);
+    if (connection.retired) {
+      return yield* poolError(`${server} left this thread while it connected.`);
+    }
+    return connection;
+  });
+
+  const scheduleIdleClose = (connection: Connection) =>
+    Effect.sleep(IDLE_CLOSE).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          connection.idle = undefined;
+          return connection.inFlight === 0 ? close(connection) : Effect.void;
+        }),
+      ),
+      Effect.forkIn(poolScope),
+      Effect.tap((fiber) =>
+        Effect.sync(() => {
+          connection.idle = fiber;
+        }),
+      ),
+    );
+
+  /** Counts a call on an open connection; one that closed in between is opened again once. */
+  const claim = Effect.fn("UpstreamMcpPool.claim")(function* (threadId: ThreadId, server: string) {
+    for (let attempt = 0; ; attempt += 1) {
+      const connection = yield* Effect.interruptible(acquire(threadId, server));
+      if (connection.retired) {
+        if (attempt === 0) continue;
+        return yield* poolError(`The connection to ${server} closed; try again.`);
+      }
+      connection.inFlight += 1;
+      if (connection.idle !== undefined) {
+        const idle = connection.idle;
+        connection.idle = undefined;
+        yield* Fiber.interrupt(idle);
+      }
+      return connection;
+    }
+  });
+
+  /** Runs `use` on the thread's connection to the server, inside its lane. */
+  const withConnection = Effect.fn("UpstreamMcpPool.withConnection")(function* <A>(
+    threadId: ThreadId,
+    server: string,
+    use: (connection: Connection) => Effect.Effect<A, McpClientError.McpClientError>,
+  ) {
+    const lane = yield* laneOf(threadId, server);
+    return yield* lane.withPermits(1)(
+      Effect.acquireUseRelease(
+        // Opening a connection stays interruptible; only the claim is part of the acquire.
+        claim(threadId, server),
+        (connection) =>
+          use(connection).pipe(
+            Effect.tapError((error) => (endsConnection(error) ? retire(connection) : Effect.void)),
+          ),
+        (connection) =>
+          Effect.gen(function* () {
+            connection.inFlight -= 1;
+            connection.lastUsedAt = yield* Clock.currentTimeMillis;
+            if (connection.inFlight > 0) return;
+            if (connection.retired) yield* close(connection);
+            else yield* scheduleIdleClose(connection);
+          }),
+      ),
+    );
+  });
+
+  // ── Discovery ───────────────────────────────────────────────────────
+
+  /** Every thread that runs this exact config gets the listing's typings. */
+  const publishListing = (fingerprint: string, listing: Listing) =>
+    Effect.forEach(
+      [...threads].flatMap(([threadId, thread]) =>
+        [...thread.servers.values()]
+          .filter((entry) => entry.fingerprint === fingerprint)
+          .map((entry) => [threadId, entry.server.name] as const),
+      ),
+      ([threadId, server]) =>
+        typings
+          .listed(threadId, server, { tools: listing.tools, resources: listing.resources })
+          .pipe(Effect.andThen(setStatus(threadId, server, "connected"))),
+      { discard: true },
+    );
+
+  const list = (threadId: ThreadId, server: string, entry: ServerEntry) =>
+    withConnection(threadId, server, (connection) =>
+      connection.client.listToolsWithCacheHint().pipe(
+        Effect.map(({ tools, cacheHint }) => ({
+          tools,
+          resources: connection.client.capabilities.resources !== undefined,
+          ttlMs: cacheHint?.ttlMs ?? LIST_TTL_MS,
+        })),
+      ),
+    ).pipe(
+      Effect.flatMap((listed) =>
+        Effect.gen(function* () {
+          const listing: Listing = { ...listed, fetchedAt: yield* Clock.currentTimeMillis };
+          listings.set(entry.fingerprint, listing);
+          yield* publishListing(entry.fingerprint, listing);
+          return listing.tools;
+        }),
+      ),
+      Effect.tapError((error) =>
+        setStatus(threadId, server, statusOfError(error), error.message).pipe(
+          Effect.andThen(typings.failed(threadId, server, error.reason._tag)),
+        ),
+      ),
+    );
+
+  const tools = Effect.fn("UpstreamMcpPool.tools")(function* (
+    threadId: ThreadId,
+    server: string,
+    options?: { readonly refresh?: true },
+  ) {
+    const entry = yield* entryOf(threadId, server);
+    const cached = listings.get(entry.fingerprint);
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      cached !== undefined &&
+      options?.refresh !== true &&
+      now - cached.fetchedAt < cached.ttlMs
+    ) {
+      return cached.tools;
+    }
+    const key = threadServerKey(threadId, server);
+    const inFlight = listingInFlight.get(key);
+    if (inFlight !== undefined) return yield* Fiber.join(inFlight);
+    // Its own fiber, so a caller that gives up never strands the others joining it.
+    const fiber = yield* list(threadId, server, entry).pipe(
+      Effect.onExit(() =>
+        Effect.sync(() => {
+          if (listingInFlight.get(key) === fiber) listingInFlight.delete(key);
+        }),
+      ),
+      Effect.forkIn(poolScope),
+    );
+    listingInFlight.set(key, fiber);
+    return yield* Fiber.join(fiber);
+  });
+
+  const listed = (threadId: ThreadId) => {
+    const result = new Map<string, UpstreamMcpTypings.UpstreamListing>();
+    for (const [name, entry] of threads.get(threadId)?.servers ?? []) {
+      const listing = listings.get(entry.fingerprint);
+      if (listing !== undefined) {
+        result.set(name, { tools: listing.tools, resources: listing.resources });
+      }
+    }
+    return result;
+  };
+
+  /** Starts listing each server without waiting; a boundary that arrives first joins it. */
+  const warm = (threadId: ThreadId, servers: Iterable<string>) =>
+    Effect.forEach(
+      servers,
+      (server) => tools(threadId, server).pipe(Effect.ignore, Effect.forkIn(poolScope)),
+      {
+        discard: true,
+      },
+    );
+
+  /** Applies a thread's server set: moved or dropped servers lose their connections. */
+  const applyServers = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    servers: ReadonlyArray<ResolvedMcpServer>,
+    cwd: string,
+    current: Effect.Effect<ReadonlyArray<ResolvedMcpServer>> | undefined,
+  ) {
+    const entries = new Map<string, ServerEntry>(
+      servers.map((server) => [
+        server.name,
+        { server, fingerprint: serverFingerprint(server, cwd) },
+      ]),
+    );
+    const previous = threads.get(threadId);
+    threads.set(threadId, { cwd, servers: entries, current });
+    for (const connection of connections.values()) {
+      if (connection.threadId !== threadId) continue;
+      if (entries.get(connection.server)?.fingerprint === connection.fingerprint) continue;
+      yield* retire(connection);
+    }
+    const moved: Array<string> = [];
+    for (const [name, entry] of entries) {
+      const before = previous?.servers.get(name);
+      if (before?.fingerprint === entry.fingerprint) continue;
+      moved.push(name);
+      statuses.set(threadServerKey(threadId, name), { status: "pending" });
+      listingInFlight.delete(threadServerKey(threadId, name));
+    }
+    for (const name of previous?.servers.keys() ?? []) {
+      if (entries.has(name)) continue;
+      statuses.delete(threadServerKey(threadId, name));
+      lanes.delete(threadServerKey(threadId, name));
+      listingInFlight.delete(threadServerKey(threadId, name));
+    }
+    yield* typings.setServers(threadId, [...entries.keys()]);
+    for (const name of moved) {
+      const listing = listings.get(entries.get(name)!.fingerprint);
+      if (listing !== undefined) {
+        yield* typings.listed(threadId, name, {
+          tools: listing.tools,
+          resources: listing.resources,
+        });
+      }
+    }
+    return moved;
+  });
+
+  const prime = Effect.fn("UpstreamMcpPool.prime")(function* (
+    threadId: ThreadId,
+    servers: ReadonlyArray<ResolvedMcpServer>,
+    cwd: string,
+    current?: Effect.Effect<ReadonlyArray<ResolvedMcpServer>>,
+  ) {
+    yield* applyServers(threadId, servers, cwd, current);
+    yield* warm(threadId, threads.get(threadId)!.servers.keys());
+  });
+
+  const serversForThread = (threadId: ThreadId) =>
+    Effect.sync(() => [...(threads.get(threadId)?.servers.keys() ?? [])]);
+
+  const call = Effect.fn("UpstreamMcpPool.call")(function* (input: UpstreamCallInput) {
+    const listedTools = yield* tools(input.threadId, input.server);
+    const tool =
+      listedTools.find((candidate) => candidate.name === input.tool) ??
+      (yield* tools(input.threadId, input.server, { refresh: true })).find(
+        (candidate) => candidate.name === input.tool,
+      );
+    if (tool === undefined) {
+      return yield* poolError(`${input.server} no longer lists the tool ${input.tool}.`);
+    }
+    return yield* withConnection(input.threadId, input.server, (connection) =>
+      connection.client.callTool({
+        tool,
+        arguments: input.args as (typeof McpSchema.CallTool.payloadSchema.Type)["arguments"],
+        ...(input.inputResponses === undefined ? {} : { inputResponses: input.inputResponses }),
+        ...(input.requestState === undefined ? {} : { requestState: input.requestState }),
+      }),
+    ).pipe(
+      Effect.tap(() => setStatus(input.threadId, input.server, "connected")),
+      Effect.tapError((error) =>
+        statusOfError(error) === "needs-auth"
+          ? setStatus(input.threadId, input.server, "needs-auth", error.message)
+          : Effect.void,
+      ),
+    );
+  });
+
+  const listResources = Effect.fn("UpstreamMcpPool.listResources")(function* (
+    threadId: ThreadId,
+    server: string,
+  ) {
+    const entry = yield* entryOf(threadId, server);
+    const cached = resourceListings.get(entry.fingerprint);
+    const now = yield* Clock.currentTimeMillis;
+    if (cached !== undefined && now - cached.fetchedAt < LIST_TTL_MS) return cached.resources;
+    const resources = yield* withConnection(threadId, server, (connection) =>
+      connection.client.listResources(),
+    );
+    resourceListings.set(entry.fingerprint, {
+      resources,
+      fetchedAt: yield* Clock.currentTimeMillis,
+    });
+    return resources;
+  });
+
+  const readResource = Effect.fn("UpstreamMcpPool.readResource")(function* (
+    threadId: ThreadId,
+    server: string,
+    uri: string,
+  ) {
+    return yield* withConnection(threadId, server, (connection) =>
+      connection.client.readResource({ uri }),
+    );
+  });
+
+  const forgetThread = Effect.fn("UpstreamMcpPool.forgetThread")(function* (threadId: ThreadId) {
+    const thread = threads.get(threadId);
+    threads.delete(threadId);
+    for (const connection of connections.values()) {
+      if (connection.threadId === threadId) yield* retire(connection);
+    }
+    for (const name of thread?.servers.keys() ?? []) {
+      const key = threadServerKey(threadId, name);
+      statuses.delete(key);
+      lanes.delete(key);
+      listingInFlight.delete(key);
+    }
+    yield* typings.forgetThread(threadId);
+  });
+
+  const serverChanged = Effect.fn("UpstreamMcpPool.serverChanged")(function* (name: string) {
+    for (const connection of connections.values()) {
+      if (connection.server === name) yield* retire(connection);
+    }
+    const users: Array<ThreadId> = [];
+    for (const [threadId, thread] of threads) {
+      const entry = thread.servers.get(name);
+      if (entry === undefined) continue;
+      users.push(threadId);
+      resourceListings.delete(entry.fingerprint);
+      listingInFlight.delete(threadServerKey(threadId, name));
+      statuses.set(threadServerKey(threadId, name), { status: "pending" });
+    }
+    // The old list keeps serving op lookups until a re-list replaces it.
+    yield* Effect.forEach(
+      users,
+      (threadId) =>
+        tools(threadId, name, { refresh: true }).pipe(Effect.ignore, Effect.forkIn(poolScope)),
+      { discard: true },
+    );
+  });
+
+  const policyChanged = Effect.gen(function* () {
+    for (const [threadId, thread] of threads) {
+      if (thread.current === undefined) continue;
+      const servers = yield* thread.current.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not re-read a thread's code-mode MCP servers.", {
+            threadId,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      // The thread may have been primed again or forgotten while its servers were read.
+      if (servers === undefined || threads.get(threadId) !== thread) continue;
+      const moved = yield* applyServers(threadId, servers, thread.cwd, thread.current);
+      yield* warm(threadId, moved);
+    }
+  }).pipe(Effect.withSpan("UpstreamMcpPool.policyChanged"));
+
+  const signInTarget = (threadId: ThreadId, server: string) =>
+    Effect.sync(() => {
+      const entry = threads.get(threadId)?.servers.get(server);
+      return entry?.server.transport.type === "http" ? entry.server : undefined;
+    });
+
+  const statusForThread = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+      if (thread === undefined) return [];
+      return [...thread.servers].map(([name, entry]): ProviderMcpServer => {
+        const status = statuses.get(threadServerKey(threadId, name)) ?? { status: "pending" };
+        const listing = listings.get(entry.fingerprint);
+        return {
+          name,
+          status: status.status,
+          transport: entry.server.transport.type,
+          ...(status.error === undefined || status.status === "connected"
+            ? {}
+            : { error: status.error }),
+          tools: (listing?.tools ?? []).map((tool) =>
+            tool.description === undefined
+              ? { name: tool.name }
+              : { name: tool.name, description: tool.description },
+          ),
+          usedThroughCodeMode: true,
+        };
+      });
+    });
+
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(connections.values(), close, { discard: true, concurrency: "unbounded" }),
+  );
+
+  return UpstreamMcpPool.of({
+    prime,
+    tools,
+    serversForThread,
+    listed,
+    call,
+    listResources,
+    readResource,
+    forgetThread,
+    serverChanged,
+    policyChanged,
+    signInTarget,
+    statusForThread,
+  });
+});
+
+export const layer = Layer.effect(UpstreamMcpPool, make);

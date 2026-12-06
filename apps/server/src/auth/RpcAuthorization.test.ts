@@ -54,6 +54,15 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets thread readers see saved script state and takes operate to clear it", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.threadScriptStateRead)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.threadScriptStateClear)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,

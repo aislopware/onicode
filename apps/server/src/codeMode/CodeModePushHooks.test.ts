@@ -18,7 +18,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import * as CodeModePushHooks from "./CodeModePushHooks.ts";
-import { testThreadId } from "./codeModeTestkit.ts";
+import { testStateLayer, testThreadId } from "./codeModeTestkit.ts";
 import type { CodeModeDirs } from "./CodeModeDirs.ts";
 import type { HubExecControl } from "./HubExecControl.ts";
 
@@ -54,7 +54,7 @@ const layerFor = (options: {
   return {
     resolved,
     layer: Layer.mergeAll(
-      CodeModeBoundary.layer.pipe(Layer.provideMerge(hooks)),
+      CodeModeBoundary.layer.pipe(Layer.provideMerge(hooks), Layer.provide(testStateLayer)),
       CodeModeGrants.layer,
     ),
   };
@@ -105,7 +105,7 @@ const claudeCodeMode = Effect.gen(function* () {
     boundary,
     grants,
     hub: {} as HubExecControl["Service"],
-    rules: { get: () => [] } as unknown as ClaudeRuleCache["Service"],
+    rules: { get: () => [], managedOnly: () => false } as unknown as ClaudeRuleCache["Service"],
     dirs: {} as CodeModeDirs["Service"],
   } satisfies ClaudeCodeMode;
 });

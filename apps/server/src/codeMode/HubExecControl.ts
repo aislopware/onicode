@@ -1,11 +1,15 @@
 import {
   type ExecId,
   type ExecJournal,
+  type ExecStatus,
   oniError,
   type OniError,
+  type RunCodeEnvelope,
+  type RunCodeWaitingOn,
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -17,6 +21,10 @@ import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import type { McpCapability } from "../mcp/McpInvocationContext.ts";
+import type { ExecCells } from "./CodeModeContext.ts";
+import { CODE_MODE_VM_LIMITS } from "./codeModeVmLimits.ts";
+
 export type ExecStopCause =
   | "interrupted"
   | "steer_now"
@@ -25,7 +33,10 @@ export type ExecStopCause =
   | "delete"
   | "rollback"
   | "shutdown"
-  | "deadline";
+  | "deadline"
+  | "scheduled"
+  | "exec_stop"
+  | "code_mode_off";
 
 export type HubExecEvent =
   | {
@@ -40,18 +51,57 @@ export type HubExecEvent =
       readonly cause: "stop" | "archive" | "delete" | "shutdown";
     };
 
+const BACKGROUND_EXECS_PER_THREAD = 4;
+const BACKGROUND_EXECS_PER_ENVIRONMENT = 32;
+/** MiB permits each exec holds from the memory pool: its heap cap. */
+const EXEC_PERMITS = CODE_MODE_VM_LIMITS.heapBytes / (1024 * 1024);
+/** Background execs together hold at most half the 1 GiB pool. */
+const BACKGROUND_PERMITS_MAX = 512;
+const ENDED_KEPT_PER_THREAD = 64;
+
 export interface LaunchInput {
   readonly execId: ExecId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  readonly cells: ExecCells;
   /** What the exec called, kept when its result never reaches the model. */
   readonly journal?: (() => ExecJournal) | undefined;
+  /** Calls charged so far, for status. */
+  readonly callCount?: (() => number) | undefined;
+  /** Set for a background exec a scheduled run launched; one live exec per task. */
+  readonly scheduledTaskId?: string | undefined;
+  /** Runs in the exec's fiber when a queued background exec is admitted. */
+  readonly onAdmitted?: Effect.Effect<void> | undefined;
 }
+
+export type ExecPhase = "queued" | "running";
 
 interface ExecEntry {
   readonly input: LaunchInput;
   cause: ExecStopCause | undefined;
+  phase: ExecPhase;
+  /** Counts toward the background caps and holds `backgroundPermits` of the background half. */
+  liveBackground: boolean;
+  backgroundPermits: number;
+  detaching: boolean;
+  readonly startedAt: number;
+  readonly admitted: Deferred.Deferred<void>;
+  readonly detachRequested: Deferred.Deferred<RunCodeWaitingOn | undefined>;
+  readonly detached: Deferred.Deferred<void>;
   readonly ended: Deferred.Deferred<void>;
+  /** Completes once the exec's outcome is known: its recorded result, or its stop. */
+  readonly settled: Deferred.Deferred<void>;
+}
+
+interface EndedExec {
+  readonly execId: ExecId;
+  readonly threadId: ThreadId;
+  status: "completed" | "failed" | "cancelled";
+  readonly callCount: number;
+  readonly startedAt: number;
+  readonly endedAt: number;
+  readonly settled: Deferred.Deferred<void>;
+  result?: RunCodeEnvelope | undefined;
 }
 
 const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
@@ -61,18 +111,68 @@ const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
   "shutdown",
 ]);
 
+const execNotFound = (execId: string) =>
+  oniError("not_found", `No script ${execId} in this thread.`, {
+    reason: "exec_not_found",
+    data: { execId },
+  });
+
 export class HubExecControl extends Context.Service<
   HubExecControl,
   {
-    /** Forks the exec, owned by this service's scope; returns its join. */
+    /**
+     * Forks the exec, owned by this service's scope, and returns its join. A background exec
+     * (`cells.background`) waits for admission inside the fork: `phase` reads `queued` until then.
+     */
     readonly launch: <A>(
       input: LaunchInput,
       exec: Effect.Effect<A, OniError, Scope.Scope>,
-    ) => Effect.Effect<Effect.Effect<A, OniError>>;
+    ) => Effect.Effect<Effect.Effect<A, OniError>, OniError>;
+    readonly phase: (execId: ExecId) => Effect.Effect<ExecPhase | undefined>;
     /** Returns once the exec has ended. */
     readonly stop: (execId: ExecId, cause: ExecStopCause) => Effect.Effect<void>;
     readonly stopForeground: (threadId: ThreadId, cause: ExecStopCause) => Effect.Effect<void>;
     readonly stopThread: (threadId: ThreadId, cause: ExecStopCause) => Effect.Effect<void>;
+    /** Stops the execs, foreground or background, that a run in `runIds` launched. */
+    readonly stopRuns: (
+      threadId: ThreadId,
+      runIds: ReadonlySet<RunId>,
+      cause: ExecStopCause,
+    ) => Effect.Effect<void>;
+    readonly stopScheduled: (taskId: string) => Effect.Effect<void>;
+    /**
+     * Moves a live foreground exec to the background in place. A launched-background or ended
+     * exec returns at once; otherwise this resumes only after the detach completed.
+     */
+    readonly detach: (
+      execId: ExecId,
+      cause: "deadline" | "input_request",
+      waitingOn?: RunCodeWaitingOn,
+    ) => Effect.Effect<void, OniError>;
+    /**
+     * Completes when `detach` asked for this exec, with the call it waits on; never for one
+     * launched in the background.
+     */
+    readonly detachRequested: (execId: ExecId) => Effect.Effect<RunCodeWaitingOn | undefined>;
+    /** The run_code entry's side of a detach: the `exec:` item exists and its watcher runs. */
+    readonly completeDetach: (execId: ExecId) => Effect.Effect<void>;
+    /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
+    readonly recordResult: (execId: ExecId, result: RunCodeEnvelope) => Effect.Effect<void>;
+    readonly status: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecStatus, OniError>;
+    /** The status once the exec has settled or `timeoutMs` passed, whichever is first. */
+    readonly wait: (
+      threadId: ThreadId,
+      execId: ExecId,
+      timeoutMs: number,
+    ) => Effect.Effect<ExecStatus, OniError>;
+    /**
+     * A credential issued for the thread: its execs keep only the capabilities it carries, and
+     * one without `code-mode` (Labs off, or a provider without code mode) stops them.
+     */
+    readonly narrow: (
+      threadId: ThreadId,
+      capabilities: ReadonlySet<McpCapability>,
+    ) => Effect.Effect<void>;
     readonly hasForegroundExec: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly hasActiveExec: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** The last exec's journal when its result never reached the model; cleared on read. */
@@ -82,11 +182,66 @@ export class HubExecControl extends Context.Service<
   }
 >()("onicode/codeMode/HubExecControl") {}
 
+const intersect = (
+  current: ReadonlySet<McpCapability>,
+  next: ReadonlySet<McpCapability>,
+): ReadonlySet<McpCapability> => new Set([...current].filter((capability) => next.has(capability)));
+
 const make = Effect.gen(function* () {
   const fibers = yield* FiberMap.make<ExecId>();
   const events = yield* PubSub.unbounded<HubExecEvent>();
   const entries = new Map<ExecId, ExecEntry>();
+  const ended = new Map<ThreadId, Array<EndedExec>>();
   const journals = new Map<ThreadId, ExecJournal>();
+  const queue: Array<ExecEntry> = [];
+  let backgroundPermits = 0;
+
+  const liveBackground = (threadId?: ThreadId) => {
+    let count = 0;
+    for (const entry of entries.values()) {
+      if (entry.liveBackground && (threadId === undefined || entry.input.threadId === threadId)) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+
+  /** Admits queued background execs in launch order while caps and the background half allow. */
+  const admitQueued = () => {
+    // A copy: admitting splices `queue`.
+    for (const entry of queue.slice()) {
+      if (backgroundPermits + EXEC_PERMITS > BACKGROUND_PERMITS_MAX) return;
+      if (liveBackground() >= BACKGROUND_EXECS_PER_ENVIRONMENT) return;
+      if (liveBackground(entry.input.threadId) >= BACKGROUND_EXECS_PER_THREAD) continue;
+      queue.splice(queue.indexOf(entry), 1);
+      entry.liveBackground = true;
+      entry.backgroundPermits = EXEC_PERMITS;
+      backgroundPermits += EXEC_PERMITS;
+      entry.phase = "running";
+      Deferred.doneUnsafe(entry.admitted, Exit.void);
+    }
+  };
+
+  const release = (entry: ExecEntry) => {
+    const queued = queue.indexOf(entry);
+    if (queued !== -1) queue.splice(queued, 1);
+    if (entry.liveBackground) {
+      backgroundPermits -= entry.backgroundPermits;
+      entry.liveBackground = false;
+      entry.backgroundPermits = 0;
+    }
+    admitQueued();
+  };
+
+  const remember = (record: EndedExec) => {
+    const list = ended.get(record.threadId) ?? [];
+    list.push(record);
+    if (list.length > ENDED_KEPT_PER_THREAD) list.shift();
+    ended.set(record.threadId, list);
+  };
+
+  const endedOf = (threadId: ThreadId, execId: ExecId) =>
+    ended.get(threadId)?.find((record) => record.execId === execId);
 
   const stop = Effect.fn("HubExecControl.stop")(function* (execId: ExecId, cause: ExecStopCause) {
     const entry = entries.get(execId);
@@ -99,14 +254,17 @@ const make = Effect.gen(function* () {
   const execsOf = (threadId: ThreadId) =>
     [...entries.values()].filter((entry) => entry.input.threadId === threadId);
 
+  const stopAll = (list: ReadonlyArray<ExecEntry>, cause: ExecStopCause) =>
+    Effect.forEach(list, (entry) => stop(entry.input.execId, cause), {
+      concurrency: "unbounded",
+      discard: true,
+    });
+
   const stopThread = Effect.fn("HubExecControl.stopThread")(function* (
     threadId: ThreadId,
     cause: ExecStopCause,
   ) {
-    yield* Effect.forEach(execsOf(threadId), (entry) => stop(entry.input.execId, cause), {
-      concurrency: "unbounded",
-      discard: true,
-    });
+    yield* stopAll(execsOf(threadId), cause);
     if (THREAD_END_CAUSES.has(cause)) {
       yield* PubSub.publish(events, {
         _tag: "ThreadEnded",
@@ -120,15 +278,78 @@ const make = Effect.gen(function* () {
     input: LaunchInput,
     exec: Effect.Effect<A, OniError, Scope.Scope>,
   ) {
-    const entry: ExecEntry = { input, cause: undefined, ended: yield* Deferred.make<void>() };
+    const background = input.cells.background.value;
+    if (background && input.scheduledTaskId !== undefined) {
+      const running = [...entries.values()].find(
+        (entry) =>
+          entry.input.scheduledTaskId === input.scheduledTaskId &&
+          entry.input.cells.background.value,
+      );
+      if (running !== undefined) {
+        return yield* oniError(
+          "conflict",
+          "A background script from this scheduled task is still running.",
+          {
+            reason: "scheduled_exec_running",
+            tool: "run_code",
+            data: { execId: running.input.execId },
+          },
+        );
+      }
+    }
+    const entry: ExecEntry = {
+      input,
+      cause: undefined,
+      phase: background ? "queued" : "running",
+      liveBackground: false,
+      backgroundPermits: 0,
+      detaching: false,
+      startedAt: yield* Clock.currentTimeMillis,
+      admitted: yield* Deferred.make<void>(),
+      detachRequested: yield* Deferred.make<RunCodeWaitingOn | undefined>(),
+      detached: yield* Deferred.make<void>(),
+      ended: yield* Deferred.make<void>(),
+      settled: yield* Deferred.make<void>(),
+    };
     entries.set(input.execId, entry);
+    if (background) {
+      queue.push(entry);
+      admitQueued();
+    } else {
+      Deferred.doneUnsafe(entry.admitted, Exit.void);
+    }
+    // The exec starts inside `FiberMap.run`; until the map holds its fiber, a stop its first
+    // step wakes would find nothing to interrupt and wait on `ended` forever.
+    const registered = yield* Deferred.make<void>();
     const fiber = yield* FiberMap.run(
       fibers,
       input.execId,
-      Effect.scoped(exec).pipe(
-        Effect.onExit(() =>
+      Deferred.await(registered).pipe(
+        Effect.andThen(
+          entry.phase === "queued"
+            ? Deferred.await(entry.admitted).pipe(Effect.andThen(input.onAdmitted ?? Effect.void))
+            : Effect.void,
+        ),
+        Effect.andThen(Effect.scoped(exec)),
+        Effect.onExit((exit) =>
           Effect.gen(function* () {
             entries.delete(input.execId);
+            release(entry);
+            const endedAt = yield* Clock.currentTimeMillis;
+            remember({
+              execId: input.execId,
+              threadId: input.threadId,
+              status:
+                entry.cause !== undefined
+                  ? "cancelled"
+                  : Exit.isSuccess(exit)
+                    ? "completed"
+                    : "failed",
+              callCount: input.callCount?.() ?? 0,
+              startedAt: entry.startedAt,
+              endedAt,
+              settled: entry.settled,
+            });
             if (entry.cause === "interrupted" && input.journal !== undefined) {
               journals.set(input.threadId, input.journal());
             }
@@ -138,11 +359,14 @@ const make = Effect.gen(function* () {
               execId: input.execId,
               cause: entry.cause ?? "completed",
             });
+            Deferred.doneUnsafe(entry.detached, Exit.void);
+            if (entry.cause !== undefined) Deferred.doneUnsafe(entry.settled, Exit.void);
             yield* Deferred.succeed(entry.ended, undefined);
           }),
         ),
       ),
     );
+    Deferred.doneUnsafe(registered, Exit.void);
     return Fiber.await(fiber).pipe(
       Effect.flatMap((exit) => {
         if (Exit.isSuccess(exit)) return Effect.succeed(exit.value);
@@ -160,22 +384,151 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const detach = Effect.fn("HubExecControl.detach")(function* (
+    execId: ExecId,
+    cause: "deadline" | "input_request",
+    waitingOn?: RunCodeWaitingOn,
+  ) {
+    const entry = entries.get(execId);
+    if (entry === undefined) return;
+    if (entry.detaching) return yield* Deferred.await(entry.detached);
+    if (entry.input.cells.background.value) return;
+    if (cause === "input_request" && backgroundPermits + EXEC_PERMITS > BACKGROUND_PERMITS_MAX) {
+      return yield* oniError(
+        "unavailable",
+        "Too many background scripts hold memory; this call cannot wait for an answer now.",
+        { reason: "background_full", data: { execId } },
+      );
+    }
+    // A deadline detach keeps the permits it already holds, even past the background half.
+    entry.detaching = true;
+    entry.input.cells.background.value = true;
+    entry.liveBackground = true;
+    entry.backgroundPermits = EXEC_PERMITS;
+    backgroundPermits += EXEC_PERMITS;
+    Deferred.doneUnsafe(entry.detachRequested, Exit.succeed(waitingOn));
+    yield* Deferred.await(entry.detached);
+  });
+
+  const statusOf = (threadId: ThreadId, execId: ExecId): ExecStatus | undefined => {
+    const entry = entries.get(execId);
+    if (entry !== undefined && entry.input.threadId === threadId) {
+      return {
+        execId,
+        status: entry.phase,
+        callCount: entry.input.callCount?.() ?? 0,
+        startedAt: entry.startedAt,
+      };
+    }
+    const record = endedOf(threadId, execId);
+    if (record === undefined) return undefined;
+    return {
+      execId,
+      status: record.status,
+      callCount: record.callCount,
+      startedAt: record.startedAt,
+      endedAt: record.endedAt,
+      ...(record.result === undefined ? {} : { result: record.result }),
+    };
+  };
+
+  const status = Effect.fn("HubExecControl.status")(function* (threadId: ThreadId, execId: ExecId) {
+    const found = statusOf(threadId, execId);
+    if (found === undefined) return yield* execNotFound(execId);
+    return found;
+  });
+
+  const wait = Effect.fn("HubExecControl.wait")(function* (
+    threadId: ThreadId,
+    execId: ExecId,
+    timeoutMs: number,
+  ) {
+    const entry = entries.get(execId);
+    const settled =
+      entry !== undefined && entry.input.threadId === threadId
+        ? entry.settled
+        : endedOf(threadId, execId)?.settled;
+    if (settled !== undefined) {
+      yield* Deferred.await(settled).pipe(Effect.timeoutOption(timeoutMs));
+    }
+    return yield* status(threadId, execId);
+  });
+
+  const narrow = Effect.fn("HubExecControl.narrow")(function* (
+    threadId: ThreadId,
+    capabilities: ReadonlySet<McpCapability>,
+  ) {
+    yield* Effect.forEach(
+      execsOf(threadId),
+      (entry) => {
+        const next = intersect(entry.input.cells.capabilities.value, capabilities);
+        entry.input.cells.capabilities.value = next;
+        return next.has("code-mode") ? Effect.void : stop(entry.input.execId, "code_mode_off");
+      },
+      { concurrency: "unbounded", discard: true },
+    );
+  });
+
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       for (const entry of entries.values()) entry.cause ??= "shutdown";
     }),
   );
 
-  const hasActiveExec = (threadId: ThreadId) => Effect.sync(() => execsOf(threadId).length > 0);
+  const foregroundOf = (threadId: ThreadId) =>
+    execsOf(threadId).filter((entry) => !entry.input.cells.background.value);
 
   return HubExecControl.of({
     launch,
+    phase: Effect.fn("HubExecControl.phase")(function* (execId) {
+      return entries.get(execId)?.phase;
+    }),
     stop,
-    // Every 3.0 exec is foreground.
-    stopForeground: stopThread,
+    stopForeground: Effect.fn("HubExecControl.stopForeground")(function* (threadId, cause) {
+      yield* stopAll(foregroundOf(threadId), cause);
+    }),
     stopThread,
-    hasForegroundExec: hasActiveExec,
-    hasActiveExec,
+    stopRuns: Effect.fn("HubExecControl.stopRuns")(function* (threadId, runIds, cause) {
+      yield* stopAll(
+        execsOf(threadId).filter((entry) => runIds.has(entry.input.runId)),
+        cause,
+      );
+    }),
+    stopScheduled: Effect.fn("HubExecControl.stopScheduled")(function* (taskId) {
+      yield* stopAll(
+        [...entries.values()].filter((entry) => entry.input.scheduledTaskId === taskId),
+        "scheduled",
+      );
+    }),
+    detach,
+    detachRequested: Effect.fn("HubExecControl.detachRequested")(function* (execId) {
+      const entry = entries.get(execId);
+      if (entry === undefined) return yield* Effect.never;
+      return yield* Deferred.await(entry.detachRequested);
+    }),
+    completeDetach: Effect.fn("HubExecControl.completeDetach")(function* (execId) {
+      const entry = entries.get(execId);
+      if (entry !== undefined) Deferred.doneUnsafe(entry.detached, Exit.void);
+    }),
+    recordResult: Effect.fn("HubExecControl.recordResult")(function* (execId, result) {
+      const entry = entries.get(execId);
+      const record = [...ended.values()].flat().find((candidate) => candidate.execId === execId);
+      if (record !== undefined && record.status !== "cancelled") {
+        record.result = result;
+        record.status = result.ok ? "completed" : "failed";
+      }
+      const settled = entry?.settled ?? record?.settled;
+      if (settled !== undefined) Deferred.doneUnsafe(settled, Exit.void);
+    }),
+    status,
+    wait,
+    narrow,
+    hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")(function* (threadId) {
+      return foregroundOf(threadId).length > 0;
+    }),
+    hasActiveExec: Effect.fn("HubExecControl.hasActiveExec")(function* (threadId) {
+      return execsOf(threadId).length > 0;
+    }),
     journal: Effect.fn("HubExecControl.journal")(function* (threadId: ThreadId) {
       const journal = journals.get(threadId);
       journals.delete(threadId);

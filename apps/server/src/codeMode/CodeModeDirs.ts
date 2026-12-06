@@ -13,6 +13,8 @@ export interface CodeModeThreadDirs {
   readonly docs: string;
   readonly spills: string;
   readonly media: string;
+  /** The typings of the user's MCP servers the thread's scripts call. */
+  readonly mcpDocs: string;
   readonly index: string;
 }
 
@@ -37,7 +39,7 @@ const make = Effect.gen(function* () {
     forThread: Effect.fn("CodeMode.ensureThreadDirs")(function* (threadId: ThreadId) {
       const { dir, index } = yield* docs.ensure();
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
-      yield* Effect.forEach([dirs.spills, dirs.media], (path) =>
+      yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
         fs.makeDirectory(path, { recursive: true }),
       ).pipe(
         Effect.mapError((error) =>
@@ -47,11 +49,11 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-      return { docs: dir, spills: dirs.spills, media: dirs.media, index };
+      return { docs: dir, ...dirs, index };
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
-      yield* Effect.forEach([dirs.spills, dirs.media], (path) =>
+      yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
         fs.remove(path, { recursive: true, force: true }),
       );
     }),
