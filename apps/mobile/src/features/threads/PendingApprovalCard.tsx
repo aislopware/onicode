@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import type {
   CodeModeCard,
+  InstructionsProposalCard,
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
@@ -26,6 +27,11 @@ import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "../../lib/threadActivity";
+import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
+import {
+  instructionsPatchPreview,
+  type InstructionsPatchLine,
+} from "../settings/instructions.logic";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -54,12 +60,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
-  const { codeMode } = props.approval;
+  const { codeMode, instructionsProposal } = props.approval;
   const hasPushHooks = (props.approval.pushHooks ?? props.approval.pushHooksByCwd) !== undefined;
   // A script's pushes asked about apart from its card read as a push hooks question.
   const pushHooks = !codeMode && hasPushHooks;
   const detail =
-    !pushHooks && !codeMode && props.approval.detail
+    !pushHooks && !codeMode && !instructionsProposal && props.approval.detail
       ? approvalTextParts(props.approval.detail)
       : null;
   return (
@@ -72,10 +78,18 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
           : codeMode
             ? m(CODE_MODE_APPROVAL_QUESTION)
-            : (props.approval.appName ?? props.approval.requestKind)}
+            : instructionsProposal
+              ? instructionsProposal.scope === "environment"
+                ? gt`Change your instructions for every project`
+                : instructionsProposal.projectTitle === undefined
+                  ? gt`Change your instructions for this project`
+                  : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }}`
+              : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
       {pushHooks ? (
         <PushHooksRows approval={props.approval} />
+      ) : instructionsProposal ? (
+        <InstructionsProposalDetails card={instructionsProposal} />
       ) : codeMode ? (
         <>
           <CodeModeApprovalDetails card={codeMode} />
@@ -235,6 +249,52 @@ function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
     </View>
   );
 }
+
+/** An agent's proposed instructions: why, how much, and the change as colored diff lines. */
+function InstructionsProposalDetails(props: { readonly card: InstructionsProposalCard }) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = instructionsPatchPreview(props.card.patch, expanded);
+  return (
+    <View className="gap-1.5">
+      {props.card.reason ? (
+        <Text selectable className="font-sans text-sm leading-normal text-foreground-secondary">
+          {props.card.reason}
+        </Text>
+      ) : null}
+      <PullRequestDiffStats additions={props.card.addedLines} deletions={props.card.removedLines} />
+      <ScrollView nestedScrollEnabled className="max-h-72 rounded-xl bg-card px-3 py-2">
+        {/* One text node for every line keeps a long patch cheap to lay out. */}
+        <Text selectable className="font-mono text-xs leading-normal text-foreground">
+          {preview.lines.map((line, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- lines never reorder and two may read alike
+            <Text key={index} className={PATCH_LINE_CLASS_NAMES[line.kind]}>
+              {index > 0 ? `\n${line.text}` : line.text}
+            </Text>
+          ))}
+        </Text>
+      </ScrollView>
+      {preview.hiddenLines > 0 ? (
+        <Pressable accessibilityRole="button" onPress={() => setExpanded(true)}>
+          <Text className="font-oni-bold text-xs text-foreground-secondary underline">
+            <T>Show the whole change</T>
+          </Text>
+        </Pressable>
+      ) : null}
+      {props.card.patchTruncated && (expanded || preview.hiddenLines === 0) ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          <T>The change is too long to show in full.</T>
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const PATCH_LINE_CLASS_NAMES: Record<InstructionsPatchLine["kind"], string> = {
+  hunk: "text-foreground-muted",
+  add: "text-adaptive-emerald-700-300",
+  remove: "text-adaptive-rose-700-300",
+  context: "text-foreground-secondary",
+};
 
 /**
  * One end of text too long to show in full, in a box that scrolls on its own, so the note, the

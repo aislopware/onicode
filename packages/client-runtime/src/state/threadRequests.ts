@@ -1,6 +1,7 @@
 import type {
   CodeModeCard,
   EnvironmentId,
+  InstructionsProposalCard,
   ScopedThreadRef,
   ThreadId,
   OrchestrationV2ThreadProjection,
@@ -65,6 +66,8 @@ export interface ThreadPendingApproval {
   readonly pushHooks?: ProviderApprovalPushHooks;
   /** Set when an agent's script asks to run; `detail` holds its summary and script as plain text. */
   readonly codeMode?: CodeModeCard;
+  /** Set when an agent proposes new instructions; `detail` holds the same diff as plain text. */
+  readonly instructionsProposal?: InstructionsProposalCard;
   /** The push hooks a script's pushes would run, by checkout. */
   readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>>;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
@@ -731,6 +734,9 @@ export function derivePendingThreadRequests(
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.pushHooks ? { pushHooks: item.pushHooks } : {}),
       ...(item?.type === "approval_request" && item.codeMode ? { codeMode: item.codeMode } : {}),
+      ...(item?.type === "approval_request" && item.instructionsProposal
+        ? { instructionsProposal: item.instructionsProposal }
+        : {}),
       ...(item?.type === "approval_request" && item.pushHooksByCwd
         ? { pushHooksByCwd: item.pushHooksByCwd }
         : {}),

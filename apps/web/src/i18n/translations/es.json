@@ -1629,6 +1629,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leyó tus instrucciones ", ["count"], " vez"],
+        "other": ["Leyó tus instrucciones ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó leer tus instrucciones ", ["count"], " vez"],
+        "other": ["Intentó leer tus instrucciones ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Propuso ", ["count"], " cambio en las instrucciones"],
+        "other": ["Propuso ", ["count"], " cambios en las instrucciones"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó proponer ", ["count"], " cambio en las instrucciones"],
+        "other": ["Intentó proponer ", ["count"], " cambios en las instrucciones"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -7367,6 +7407,34 @@
     },
     " no se encuentra después de instalarlo, añade la carpeta bin global de npm a tu PATH."
   ],
+  "9df697d5f989cd8f": "Este proyecto",
+  "78500714446f375d": "Solo los hilos de este proyecto las reciben, después de las instrucciones para todos los proyectos.",
+  "b80b9f86f2172c46": "Todos los proyectos",
+  "207af5d8c4904224": "Todos los agentes de este entorno las reciben.",
+  "d4b3fe97dd0501a8": "Instrucciones",
+  "39c570115eb5207a": "Todos los agentes las leen al inicio de cada conversación. Las instrucciones de un proyecto solo se aplican a sus hilos.",
+  "39e696dc33641184": "Abrir en Ajustes",
+  "65ab45fb2398cc8e": "Por ejemplo: Responde en español. Ejecuta las pruebas antes de dar un cambio por terminado.",
+  "25d403274b6e8ce8": [
+    "Superan los ",
+    ["limit"],
+    ". Cada conversación empieza con ellas, así que unas instrucciones largas dejan menos espacio a los agentes. Aun así se guardan."
+  ],
+  "47bd511e04659938": "Este proyecto ya no existe en este entorno.",
+  "e16ab9bcf037d0a9": "No se pudieron guardar las instrucciones.",
+  "f9a95ee71ea88664": ["No se pudieron guardar las instrucciones: ", ["reason"]],
+  "6244ed3fc910c112": "Guardar el texto vacío elimina estas instrucciones.",
+  "b45cc45ac8e82bfa": [["size"], " de ", ["limit"]],
+  "544a010097ad5c2e": "Conéctate a este entorno para ver sus instrucciones.",
+  "41a4266bb89b19d4": "El servidor de este entorno no guarda instrucciones. Actualiza Onicode en él para usarlas.",
+  "b216bd06475d1aab": "Esta conexión no tiene permiso para gestionar proveedores en este entorno, que es lo que requieren las instrucciones.",
+  "5a0125dd9241cdec": "Cargando…",
+  "160021de94ea8b62": "Cambiadas en otro lugar",
+  "7e3060b27cf30b35": "Estas instrucciones se guardaron desde otra ventana o por un agente después de que las abrieras.",
+  "fb4c6375ea9bde2a": "Cargar la versión guardada",
+  "96bc365df6a3a917": "Conservar la mía",
+  "6db9d84e612c31c1": "Revertir",
+  "9eb2dbf6073def42": "Guardar",
   "ba27e7c4e7a7e907": "No se puede abrir el archivo de atajos de teclado",
   "36c667ef3056f8c7": "Error desconocido al abrir el archivo.",
   "72a2da9567734e5e": [
@@ -7791,7 +7859,6 @@
   "a7e2554c47b04d38": "Eliminar vista",
   "5b0640ce2505c260": "Guarda tu búsqueda, filtros y orden en este dispositivo.",
   "4231c1d78f9753b8": "Nombre de la vista",
-  "9eb2dbf6073def42": "Guardar",
   "bff2cac3aec08574": "Descargando…",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " no actualizado"],
@@ -7850,7 +7917,6 @@
   "feb74aaaa671c005": "Esa hora para posponer ya pasó. Elige otra.",
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
   "c09ae2eda0c0bdb5": "Esta conexión no puede cambiar uno o más de los hilos seleccionados.",
-  "b80b9f86f2172c46": "Todos los proyectos",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
@@ -9701,6 +9767,7 @@
   "39aaa5d9fd739713": "Borrar",
   "ad422c0ee1a91555": "Color del trazo",
   "e1f48e1e3fde408a": "No se pudo guardar el dibujo. Inténtalo de nuevo o cancela.",
+  "9725875d7621b5d0": "El cambio es demasiado largo para mostrarlo completo. Al aprobarlo se guarda entero.",
   "a6acbdd310cb0a6e": "Vincular una máquina a este entorno",
   "3b9e74970ae903b3": ["Vincular ", ["target"], " a este entorno"],
   "6f9afd26b0a99540": "Elegir máquina…",
@@ -9963,7 +10030,6 @@
   "c2c58c0234355f79": "Subagente",
   "d567966a45ff32be": "Trabajo del subagente",
   "4740c38b2edd194d": "Solo lectura. Estos subagentes no pueden recibir mensajes.",
-  "5a0125dd9241cdec": "Cargando…",
   "292cccd1075abd6e": "El proveedor no tiene registro de qué subagentes inició esta llamada.",
   "893bb44a7b9c9094": "Actualizar",
   "9c1ae7fa9c9b2d0d": "No se muestran los pasos anteriores.",
@@ -11179,6 +11245,10 @@
   "65f3b974446a77d7": "Copiar enlace",
   "46f3ce2313cc1fbf": "Vincular al hilo",
   "3891abbe6d922b98": "Desvincular del hilo",
+  "01f7169b86ed1667": "Aprobación de cambio de instrucciones",
+  "ea6a64217f2fb0bd": "¿Cambiar tus instrucciones para todos los proyectos?",
+  "c9f15a6f9487ea85": "¿Cambiar tus instrucciones para este proyecto?",
+  "96ad8d373d792abd": ["¿Cambiar tus instrucciones para ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Reintenta o quita las subidas fallidas antes de guardar.",
   "bd992b8d589981a8": "Supervisado",
   "112aa42155af0019": "Pregunta antes de comandos y cambios en archivos.",
@@ -11303,6 +11373,7 @@
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
+  "83227f5c789f79cd": "Editar las instrucciones que recibe cada agente",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "cdba0f49a3696806": "Iniciar una sesión nueva; los mensajes anteriores siguen visibles",
@@ -16705,6 +16776,11 @@
     },
     ". Los hilos que ya están en Onicode no se importan de nuevo."
   ],
+  "1ddbcfc3e59c2adf": "Todos los agentes las leen al inicio de cada conversación. Las instrucciones de un proyecto solo se aplican a sus hilos.",
+  "f9198308ef879e9b": "Todos los agentes de este entorno las reciben. Para añadir algunas a un solo proyecto, elígelo arriba.",
+  "ec5c1debfef9ea43": "Conecta un entorno para editar sus instrucciones.",
+  "37ff7903cc84529a": "Las instrucciones para todos los proyectos de este entorno también se aplican aquí.",
+  "15a8e8d183758970": "Editar instrucciones para todos los proyectos",
   "552e844450a93349": "No hay datos del perfil del navegador que borrar.",
   "80015361e96c9fa9": "Sistema",
   "a5e20701f9d2dcdd": "Claro",
@@ -20616,6 +20692,7 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
+  "8a01d5665b359dab": "reglas preferencias instrucciones personalizadas pautas cada agente proyecto conversación",
   "b5d75a73f2c6d897": "automatizaciones programación intervalo una vez webhook url entregas firma filtros",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",

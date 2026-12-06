@@ -16,6 +16,11 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { InstructionsProposalDetails } from "./InstructionsProposalDetails";
+import {
+  INSTRUCTIONS_PROPOSAL_LABEL,
+  instructionsProposalQuestion,
+} from "./instructionsProposalCopy";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -57,19 +62,23 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
-  const { codeMode } = approval;
+  const { codeMode, instructionsProposal } = approval;
   // A script's pushes asked about apart from its card read as a push hooks question.
   const asksPushHooks = !codeMode && (approval.pushHooks ?? approval.pushHooksByCwd) !== undefined;
-  const question = asksPushHooks
-    ? PUSH_HOOKS_APPROVAL_QUESTION
-    : codeMode
-      ? CODE_MODE_APPROVAL_QUESTION
-      : undefined;
-  const label = asksPushHooks
-    ? PUSH_HOOKS_APPROVAL_LABEL
-    : codeMode
-      ? CODE_MODE_APPROVAL_LABEL
-      : presentation.label;
+  const question = instructionsProposal
+    ? instructionsProposalQuestion(instructionsProposal)
+    : asksPushHooks
+      ? PUSH_HOOKS_APPROVAL_QUESTION
+      : codeMode
+        ? CODE_MODE_APPROVAL_QUESTION
+        : undefined;
+  const label = instructionsProposal
+    ? INSTRUCTIONS_PROPOSAL_LABEL
+    : asksPushHooks
+      ? PUSH_HOOKS_APPROVAL_LABEL
+      : codeMode
+        ? CODE_MODE_APPROVAL_LABEL
+        : presentation.label;
   const canRespond = approval.responseCapability === "live";
   return (
     <WorkLogRow
@@ -80,7 +89,15 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       icon={
         <ToolActivityIconView
           icon={undefined}
-          fallbackName={asksPushHooks ? "terminal" : codeMode ? "code" : presentation.icon}
+          fallbackName={
+            instructionsProposal
+              ? "square-pen"
+              : asksPushHooks
+                ? "terminal"
+                : codeMode
+                  ? "code"
+                  : presentation.icon
+          }
           className="block size-4 shrink-0 stroke-2 text-icon-muted"
           muted
         />
@@ -100,6 +117,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
     >
       <div className="ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs">
         {codeMode ? <CodeModeApprovalDetails card={codeMode} /> : null}
+        {instructionsProposal ? <InstructionsProposalDetails card={instructionsProposal} /> : null}
         {approval.pushHooks || approval.pushHooksByCwd ? (
           <PushHooksApprovalDetails approval={approval} />
         ) : null}

@@ -41,6 +41,7 @@ import {
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
+import { instructionsAvailabilityAtom } from "~/state/instructions";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
   pullRequestEnvironment,
@@ -154,6 +155,8 @@ export function useComposerMenuItems({
   const environmentIdentities = useEnvironmentIdentities();
   const environmentMachines = useEnvironmentMachines();
   const offersMachines = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
+  const editsInstructions =
+    useAtomValue(instructionsAvailabilityAtom(environmentId)) === "available";
   const mentionableEnvironments = environmentIdentities.map((identity) => ({
     ...identity,
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
@@ -308,6 +311,17 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt`Switch response model for this thread`,
         },
+        ...(editsInstructions
+          ? ([
+              {
+                id: "slash:instructions",
+                type: "slash-command",
+                command: "instructions",
+                label: "/instructions",
+                description: gt`Edit the instructions every agent gets`,
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
               {

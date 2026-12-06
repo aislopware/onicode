@@ -1965,6 +1965,54 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odczytano Twoje instrukcje ", ["count"], " raz"],
+        "few": ["Odczytano Twoje instrukcje ", ["count"], " razy"],
+        "many": ["Odczytano Twoje instrukcje ", ["count"], " razy"],
+        "other": ["Odczytano Twoje instrukcje ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano odczytać Twoje instrukcje ", ["count"], " raz"],
+        "few": ["Próbowano odczytać Twoje instrukcje ", ["count"], " razy"],
+        "many": ["Próbowano odczytać Twoje instrukcje ", ["count"], " razy"],
+        "other": ["Próbowano odczytać Twoje instrukcje ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaproponowano ", ["count"], " zmianę instrukcji"],
+        "few": ["Zaproponowano ", ["count"], " zmiany instrukcji"],
+        "many": ["Zaproponowano ", ["count"], " zmian instrukcji"],
+        "other": ["Zaproponowano ", ["count"], " zmiany instrukcji"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaproponować ", ["count"], " zmianę instrukcji"],
+        "few": ["Próbowano zaproponować ", ["count"], " zmiany instrukcji"],
+        "many": ["Próbowano zaproponować ", ["count"], " zmian instrukcji"],
+        "other": ["Próbowano zaproponować ", ["count"], " zmiany instrukcji"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -6798,6 +6846,7 @@
   "643ce90b70e3e880": "Worktree'y",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Dostawcy",
+  "0e41d5b23fff4d46": "Instrukcje",
   "bc8eac5a8919c85d": "Konserwacja",
   "09c824c2dfe2fb8c": "Powiadomienia",
   "b9048fe222bb7936": "O aplikacji",
@@ -11083,6 +11132,30 @@
     },
     " podczas wysyłania."
   ],
+  "70a988e9bec70b85": ["Każdy projekt w ", ["environment"]],
+  "9df697d5f989cd8f": "Ten projekt",
+  "d7fce5b9621fc978": [["project"], " w ", ["environment"]],
+  "1019f7f4e0084b01": "Odrzucić zmiany?",
+  "93ba9bd4e6aea7c1": "Twoje niezapisane zmiany zostaną utracone.",
+  "30276660969a337e": "Kontynuuj edycję",
+  "a96c8598ac960564": "Odrzuć zmiany",
+  "cf657da872245260": "Połącz się z tym środowiskiem, aby edytować jego instrukcje.",
+  "3df28e6504fad0c4": "Użyj filtru powyżej, aby wybrać połączone środowisko.",
+  "12737a56f0a88470": "Zaktualizuj Onicode w tym środowisku, aby zapisywać instrukcje.",
+  "1a4a8e845b1c3a17": "Wybierz projekt z checkoutem na połączonym środowisku.",
+  "1ef3260ec65cdb2a": "To połączenie nie może zmieniać instrukcji w tym środowisku.",
+  "2b81b746b5fc7a6b": "Nie udało się zapisać instrukcji",
+  "e7387aa504b8b9bb": "Brak instrukcji",
+  "144fddc5fe0818fa": "Cofnij zmiany",
+  "3d08b7fe94691c69": [
+    "Instrukcje dłuższe niż ",
+    ["limit"],
+    " zajmują kontekst agenta. Mimo to zostaną zapisane."
+  ],
+  "0f93db0c5f2c1e27": "Wczytaj ponownie",
+  "a37b2009443dec49": "Agenci otrzymują te instrukcje na początku rozmowy. Instrukcje projektu uzupełniają instrukcje dla wszystkich projektów.",
+  "dfed3855773ac92f": "Zapisanie pustego tekstu usuwa te instrukcje.",
+  "2620b7ebf2aed41a": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć; Twoje zmiany tutaj zostaną odrzucone.",
   "6ed1f6ebea9e3f63": "Wyślij wiadomość",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -11300,10 +11373,6 @@
   "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
   "a4a6198c6841fb28": "Zapisywanie zadania",
   "2b79cc41a1d0bc6a": "Poczekaj, aż zadanie zakończy zapisywanie, przed wyjściem.",
-  "1019f7f4e0084b01": "Odrzucić zmiany?",
-  "93ba9bd4e6aea7c1": "Twoje niezapisane zmiany zostaną utracone.",
-  "30276660969a337e": "Kontynuuj edycję",
-  "a96c8598ac960564": "Odrzuć zmiany",
   "ca125bcb6f054c11": "Połącz środowisko, aby utworzyć zaplanowane zadanie.",
   "6736b8861264ef69": "Żadne środowiska nie pasują do bieżących filtrów. Zmień filtry, aby utworzyć zadanie.",
   "823ef8049b83077e": "Webhooki nie są tutaj dostępne",
@@ -11461,8 +11530,6 @@
   "edb858c509e59378": "Dokończone akapity",
   "4049cded13bd35e9": "Pokazuj każdy akapit lub blok kodu, gdy zostaje dokończony.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "1a4a8e845b1c3a17": "Wybierz projekt z checkoutem na połączonym środowisku.",
-  "3df28e6504fad0c4": "Użyj filtru powyżej, aby wybrać połączone środowisko.",
   "8a0d63098b57730b": "Domyślny obszar roboczy",
   "87116d3aa4641da2": "Domyślne uprawnienia",
   "6e01051c277edcf0": "Strumieniowanie odpowiedzi",
@@ -11946,6 +12013,12 @@
   "d29aa6295b2ed960": "zaloguj się",
   "d84e696bb1658803": "logowanie",
   "7575ab5ac39016f6": "uwierzytelnianie",
+  "19a2e237d7cffa73": "własne instrukcje",
+  "4abbde60e08e8901": "prompt systemowy",
+  "bce46c5d2f9cb531": "reguły",
+  "9e09d40ef2078af9": "pamięć",
+  "c1332aef599fdc59": "wytyczne",
+  "dd9c2f6d86913b7e": "instrukcje projektu",
   "4dea9f4f2a3499b3": "pull requesty",
   "71f9ecae9e2b676f": "współautorzy",
   "0be5e0749250664d": "informacje o autorstwie agentów",
@@ -12510,6 +12583,9 @@
   "47e42d183b693f86": "Zezwól raz",
   "24f078c46b1fd531": "Zezwól na czas sesji",
   "92c2bd8b839ab9ac": "Odrzuć",
+  "f1af5b87387f910b": "Zmień swoje instrukcje dla wszystkich projektów",
+  "d5a4d5d896778dd5": "Zmień swoje instrukcje dla tego projektu",
+  "e22cfbd396abe8ce": ["Zmień swoje instrukcje dla ", ["project"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -12528,6 +12604,8 @@
   "a5060e6a344b5097": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
   "d01a61c25f20ed3f": "Pokaż cały skrypt",
+  "e98acfc466549a7d": "Pokaż całą zmianę",
+  "2905aa74f09351bf": "Zmiana jest zbyt długa, aby pokazać ją w całości.",
   "87b0fa38f9b4a6f9": "Zatrzymaj",
   "6f4adb92c63e4dd7": [
     [
@@ -13564,6 +13642,7 @@
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "1569c234ac53787a": "Rozpocznij nową sesję",
+  "2f7ea894caa78255": "Edytuj instrukcje, które otrzymują agenci",
   "1dababaacd5f2de7": "Pull requesty są niedostępne dla tego projektu.",
   "3717efdd489cbb21": "Zapisywać i udostępniać można tylko pliki, nie foldery.",
   "4c363d865e9f082e": "Wybierz projekt",

@@ -1629,6 +1629,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leu suas instruções ", ["count"], " vez"],
+        "other": ["Leu suas instruções ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou ler suas instruções ", ["count"], " vez"],
+        "other": ["Tentou ler suas instruções ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Propôs ", ["count"], " alteração nas instruções"],
+        "other": ["Propôs ", ["count"], " alterações nas instruções"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou propor ", ["count"], " alteração nas instruções"],
+        "other": ["Tentou propor ", ["count"], " alterações nas instruções"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -7368,6 +7408,34 @@
     },
     " não for encontrado após a instalação, adicione a pasta bin global do npm ao seu PATH."
   ],
+  "9df697d5f989cd8f": "Este projeto",
+  "78500714446f375d": "Só as threads deste projeto as recebem, depois das instruções para todos os projetos.",
+  "b80b9f86f2172c46": "Todos os projetos",
+  "207af5d8c4904224": "Todo agente deste ambiente as recebe.",
+  "d4b3fe97dd0501a8": "Instruções",
+  "39c570115eb5207a": "Todo agente as lê no início de cada conversa. As instruções de um projeto valem só para as threads dele.",
+  "39e696dc33641184": "Abrir nas Configurações",
+  "65ab45fb2398cc8e": "Por exemplo: Responda em português. Rode os testes antes de dizer que uma alteração está pronta.",
+  "25d403274b6e8ce8": [
+    "Elas passam de ",
+    ["limit"],
+    ". Toda conversa começa com elas, então instruções longas deixam menos espaço para os agentes. Mesmo assim, são salvas."
+  ],
+  "47bd511e04659938": "Este projeto não existe mais neste ambiente.",
+  "e16ab9bcf037d0a9": "Não foi possível salvar as instruções.",
+  "f9a95ee71ea88664": ["Não foi possível salvar as instruções: ", ["reason"]],
+  "6244ed3fc910c112": "Salvar o texto vazio remove estas instruções.",
+  "b45cc45ac8e82bfa": [["size"], " de ", ["limit"]],
+  "544a010097ad5c2e": "Conecte-se a este ambiente para ver as instruções dele.",
+  "41a4266bb89b19d4": "O servidor deste ambiente não guarda instruções. Atualize o Onicode nele para usá-las.",
+  "b216bd06475d1aab": "Esta conexão não tem permissão para gerenciar provedores neste ambiente, o que as instruções exigem.",
+  "5a0125dd9241cdec": "Carregando…",
+  "160021de94ea8b62": "Alteradas em outro lugar",
+  "7e3060b27cf30b35": "Estas instruções foram salvas em outra janela ou por um agente depois que você as abriu.",
+  "fb4c6375ea9bde2a": "Carregar a versão salva",
+  "96bc365df6a3a917": "Manter a minha",
+  "6db9d84e612c31c1": "Reverter",
+  "9eb2dbf6073def42": "Salvar",
   "ba27e7c4e7a7e907": "Não foi possível abrir o arquivo de atalhos de teclado",
   "36c667ef3056f8c7": "Erro desconhecido ao abrir o arquivo.",
   "72a2da9567734e5e": [
@@ -7792,7 +7860,6 @@
   "a7e2554c47b04d38": "Excluir visualização",
   "5b0640ce2505c260": "Salve sua pesquisa, seus filtros e a ordenação neste dispositivo.",
   "4231c1d78f9753b8": "Nome da visualização",
-  "9eb2dbf6073def42": "Salvar",
   "bff2cac3aec08574": "Baixando…",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " não atualizado"],
@@ -7851,7 +7918,6 @@
   "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "c09ae2eda0c0bdb5": "Esta conexão não pode alterar uma ou mais das threads selecionadas.",
-  "b80b9f86f2172c46": "Todos os projetos",
   "7f1ecb85ce32596b": "Falha ao copiar o branch",
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
@@ -9742,6 +9808,7 @@
   "39aaa5d9fd739713": "Apagar",
   "ad422c0ee1a91555": "Cor do traço",
   "e1f48e1e3fde408a": "Não foi possível salvar o desenho. Tente novamente ou cancele.",
+  "9725875d7621b5d0": "A alteração é longa demais para ser mostrada inteira. Aprovar salva tudo.",
   "a6acbdd310cb0a6e": "Vincular uma máquina a este ambiente",
   "3b9e74970ae903b3": ["Vincular ", ["target"], " a este ambiente"],
   "6f9afd26b0a99540": "Escolher máquina…",
@@ -10005,7 +10072,6 @@
   "c2c58c0234355f79": "Subagente",
   "d567966a45ff32be": "Trabalho de subagentes",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
-  "5a0125dd9241cdec": "Carregando…",
   "292cccd1075abd6e": "O provedor não tem registro de quais subagentes esta chamada iniciou.",
   "893bb44a7b9c9094": "Atualizar",
   "9c1ae7fa9c9b2d0d": "As etapas anteriores não são mostradas.",
@@ -11207,6 +11273,10 @@
   "65f3b974446a77d7": "Copiar link",
   "46f3ce2313cc1fbf": "Vincular à thread",
   "3891abbe6d922b98": "Desvincular da thread",
+  "01f7169b86ed1667": "Aprovação de alteração das instruções",
+  "ea6a64217f2fb0bd": "Alterar suas instruções para todos os projetos?",
+  "c9f15a6f9487ea85": "Alterar suas instruções para este projeto?",
+  "96ad8d373d792abd": ["Alterar suas instruções para ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Tente novamente ou remova os uploads com falha antes de salvar.",
   "bd992b8d589981a8": "Supervisionado",
   "112aa42155af0019": "Pergunta antes de comandos e alterações de arquivos.",
@@ -11327,6 +11397,7 @@
   "0eb20c05c6f7254f": "O limite de anexos foi atingido.",
   "ee0fa654072fd5eb": "O rascunho rejeitou este anexo (duplicado ou limite de anexos atingido).",
   "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
+  "83227f5c789f79cd": "Editar as instruções que todo agente recebe",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
   "cdba0f49a3696806": "Iniciar uma nova sessão; as mensagens anteriores continuam visíveis",
@@ -16728,6 +16799,11 @@
     },
     ". As threads que já estão no Onicode não são importadas de novo."
   ],
+  "1ddbcfc3e59c2adf": "Todo agente as lê no início de cada conversa. As instruções de um projeto valem só para as threads dele.",
+  "f9198308ef879e9b": "Todo agente deste ambiente as recebe. Para adicionar algumas a um só projeto, escolha-o acima.",
+  "ec5c1debfef9ea43": "Conecte um ambiente para editar as instruções dele.",
+  "37ff7903cc84529a": "As instruções para todos os projetos deste ambiente também valem aqui.",
+  "15a8e8d183758970": "Editar instruções para todos os projetos",
   "552e844450a93349": "Os dados do perfil do navegador não estão disponíveis para limpeza.",
   "80015361e96c9fa9": "Sistema",
   "a5e20701f9d2dcdd": "Claro",
@@ -20637,6 +20713,7 @@
   "4789486105d5b4aa": "modelo api chave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de threads mensagens de commit",
   "ba742ef27be1950e": "Intervalo de verificação de saúde",
   "17705d2a5c2f4986": "atualizar disponibilidade versões estado de autenticação modelos verificações em segundo plano segundos desativado",
+  "8a01d5665b359dab": "regras preferências instruções personalizadas diretrizes todo agente projeto conversa",
   "b5d75a73f2c6d897": "automações agendamento intervalo uma vez webhook url entregas assinatura filtros",
   "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",

@@ -1609,6 +1609,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read your instructions ", ["count"], " time"],
+        "other": ["Read your instructions ", ["count"], " times"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read your instructions ", ["count"], " time"],
+        "other": ["Tried to read your instructions ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Proposed ", ["count"], " instructions change"],
+        "other": ["Proposed ", ["count"], " instructions changes"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to propose ", ["count"], " instructions change"],
+        "other": ["Tried to propose ", ["count"], " instructions changes"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -7253,6 +7293,34 @@
     },
     " is not found after installing, add npm's global bin folder to your PATH."
   ],
+  "9df697d5f989cd8f": "This project",
+  "78500714446f375d": "Only this project's threads get these, after the instructions for all projects.",
+  "b80b9f86f2172c46": "All projects",
+  "207af5d8c4904224": "Every agent on this environment gets these.",
+  "d4b3fe97dd0501a8": "Instructions",
+  "39c570115eb5207a": "Every agent reads these at the start of each conversation. A project's instructions apply to its threads only.",
+  "39e696dc33641184": "Open in Settings",
+  "65ab45fb2398cc8e": "For example: Reply in British English. Run the tests before calling a change done.",
+  "25d403274b6e8ce8": [
+    "These are over ",
+    ["limit"],
+    ". Every conversation starts with them, so long instructions leave agents less room. They still save."
+  ],
+  "47bd511e04659938": "This project no longer exists on this environment.",
+  "e16ab9bcf037d0a9": "Could not save the instructions.",
+  "f9a95ee71ea88664": ["Could not save the instructions: ", ["reason"]],
+  "6244ed3fc910c112": "Saving empty text removes these instructions.",
+  "b45cc45ac8e82bfa": [["size"], " of ", ["limit"]],
+  "544a010097ad5c2e": "Connect to this environment to see its instructions.",
+  "41a4266bb89b19d4": "This environment's server does not keep instructions. Update Onicode on it to use them.",
+  "b216bd06475d1aab": "This connection lacks permission to manage providers on this environment, which instructions need.",
+  "5a0125dd9241cdec": "Loading…",
+  "160021de94ea8b62": "Changed somewhere else",
+  "7e3060b27cf30b35": "These instructions were saved from another window or by an agent after you opened them.",
+  "fb4c6375ea9bde2a": "Load saved version",
+  "96bc365df6a3a917": "Keep mine",
+  "6db9d84e612c31c1": "Revert",
+  "9eb2dbf6073def42": "Save",
   "ba27e7c4e7a7e907": "Unable to open keybindings file",
   "36c667ef3056f8c7": "Unknown error opening file.",
   "72a2da9567734e5e": [
@@ -7672,7 +7740,6 @@
   "a7e2554c47b04d38": "Delete view",
   "5b0640ce2505c260": "Save your search, filters, and sort order on this device.",
   "4231c1d78f9753b8": "View name",
-  "9eb2dbf6073def42": "Save",
   "bff2cac3aec08574": "Downloading…",
   "e0f68c2e11d6a0a1": "Restarting…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " not updated"],
@@ -7731,7 +7798,6 @@
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
-  "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
   "98fc8937fe327596": "Thread title cannot be empty",
@@ -9566,6 +9632,7 @@
   "39aaa5d9fd739713": "Erase",
   "ad422c0ee1a91555": "Stroke color",
   "e1f48e1e3fde408a": "The drawing could not be saved. Try again or cancel.",
+  "9725875d7621b5d0": "The change is too long to show in full. Approving saves all of it.",
   "a6acbdd310cb0a6e": "Link a machine to this environment",
   "3b9e74970ae903b3": ["Link ", ["target"], " to this environment"],
   "6f9afd26b0a99540": "Choose machine…",
@@ -9830,7 +9897,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Subagent work",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
-  "5a0125dd9241cdec": "Loading…",
   "292cccd1075abd6e": "The provider has no record of which subagents this call started.",
   "893bb44a7b9c9094": "Refresh",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
@@ -11025,6 +11091,10 @@
   "65f3b974446a77d7": "Copy Link",
   "46f3ce2313cc1fbf": "Link to thread",
   "3891abbe6d922b98": "Unlink from thread",
+  "01f7169b86ed1667": "Instructions change approval",
+  "ea6a64217f2fb0bd": "Change your instructions for every project?",
+  "c9f15a6f9487ea85": "Change your instructions for this project?",
+  "96ad8d373d792abd": ["Change your instructions for ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Retry or remove failed uploads before saving.",
   "bd992b8d589981a8": "Supervised",
   "112aa42155af0019": "Ask before commands and file changes.",
@@ -11140,6 +11210,7 @@
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
   "9b9e4718603d7ee4": "Switch response model for this thread",
+  "83227f5c789f79cd": "Edit the instructions every agent gets",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "cdba0f49a3696806": "Start a fresh session; earlier messages stay visible",
@@ -16516,6 +16587,11 @@
     },
     " history. Threads already in Onicode are not imported again."
   ],
+  "1ddbcfc3e59c2adf": "Every agent reads these at the start of each conversation. A project's instructions apply to its threads only.",
+  "f9198308ef879e9b": "Every agent on this environment gets these. To add some for one project, choose it above.",
+  "ec5c1debfef9ea43": "Connect an environment to edit its instructions.",
+  "37ff7903cc84529a": "Instructions for all projects on this environment apply here too.",
+  "15a8e8d183758970": "Edit instructions for all projects",
   "552e844450a93349": "Browser profile data is not available to clear.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Light",
@@ -20383,6 +20459,7 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "8a01d5665b359dab": "rules preferences custom instructions guidelines every agent project conversation",
   "b5d75a73f2c6d897": "automations schedule interval once webhook url deliveries signature filters",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",

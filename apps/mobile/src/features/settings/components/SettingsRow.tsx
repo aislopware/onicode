@@ -36,6 +36,8 @@ export function SettingsRow(props: {
   const onPress = () => {
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
+      // The only target that takes params; the rest navigate as one union.
+      else if (props.target === "SettingsInstructions") navigation.navigate(props.target);
       else navigation.navigate(props.target);
     } else {
       props.onPress?.();

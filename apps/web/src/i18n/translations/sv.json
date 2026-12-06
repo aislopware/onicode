@@ -1627,6 +1627,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste dina instruktioner ", ["count"], " gång"],
+        "other": ["Läste dina instruktioner ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa dina instruktioner ", ["count"], " gång"],
+        "other": ["Försökte läsa dina instruktioner ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Föreslog ", ["count"], " ändring av instruktionerna"],
+        "other": ["Föreslog ", ["count"], " ändringar av instruktionerna"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte föreslå ", ["count"], " ändring av instruktionerna"],
+        "other": ["Försökte föreslå ", ["count"], " ändringar av instruktionerna"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -7316,6 +7356,34 @@
     },
     " inte hittas efter installationen lägger du till npm:s globala bin-mapp i din PATH."
   ],
+  "9df697d5f989cd8f": "Det här projektet",
+  "78500714446f375d": "Bara det här projektets trådar får dessa, efter instruktionerna för alla projekt.",
+  "b80b9f86f2172c46": "Alla projekt",
+  "207af5d8c4904224": "Varje agent i den här miljön får dessa.",
+  "d4b3fe97dd0501a8": "Instruktioner",
+  "39c570115eb5207a": "Varje agent läser dessa i början av varje konversation. Ett projekts instruktioner gäller bara dess trådar.",
+  "39e696dc33641184": "Öppna i Inställningar",
+  "65ab45fb2398cc8e": "Till exempel: Svara på svenska. Kör testerna innan du kallar en ändring klar.",
+  "25d403274b6e8ce8": [
+    "De är större än ",
+    ["limit"],
+    ". Varje konversation börjar med dem, så långa instruktioner lämnar mindre utrymme åt agenterna. De sparas ändå."
+  ],
+  "47bd511e04659938": "Det här projektet finns inte längre i den här miljön.",
+  "e16ab9bcf037d0a9": "Det gick inte att spara instruktionerna.",
+  "f9a95ee71ea88664": ["Det gick inte att spara instruktionerna: ", ["reason"]],
+  "6244ed3fc910c112": "Att spara tom text tar bort de här instruktionerna.",
+  "b45cc45ac8e82bfa": [["size"], " av ", ["limit"]],
+  "544a010097ad5c2e": "Anslut till den här miljön för att se dess instruktioner.",
+  "41a4266bb89b19d4": "Den här miljöns server sparar inga instruktioner. Uppdatera Onicode där för att använda dem.",
+  "b216bd06475d1aab": "Den här anslutningen saknar behörighet att hantera leverantörer i den här miljön, vilket instruktioner kräver.",
+  "5a0125dd9241cdec": "Läser in…",
+  "160021de94ea8b62": "Ändrade någon annanstans",
+  "7e3060b27cf30b35": "De här instruktionerna sparades från ett annat fönster eller av en agent efter att du öppnade dem.",
+  "fb4c6375ea9bde2a": "Läs in sparad version",
+  "96bc365df6a3a917": "Behåll min",
+  "6db9d84e612c31c1": "Återställ",
+  "9eb2dbf6073def42": "Spara",
   "ba27e7c4e7a7e907": "Det gick inte att öppna filen med kortkommandon",
   "36c667ef3056f8c7": "Okänt fel när filen öppnades.",
   "72a2da9567734e5e": [
@@ -7739,7 +7807,6 @@
   "a7e2554c47b04d38": "Ta bort vy",
   "5b0640ce2505c260": "Spara din sökning, dina filter och din sorteringsordning på den här enheten.",
   "4231c1d78f9753b8": "Vyns namn",
-  "9eb2dbf6073def42": "Spara",
   "bff2cac3aec08574": "Laddar ned…",
   "e0f68c2e11d6a0a1": "Startar om…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " uppdaterades inte"],
@@ -7798,7 +7865,6 @@
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
-  "b80b9f86f2172c46": "Alla projekt",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
@@ -9667,6 +9733,7 @@
   "39aaa5d9fd739713": "Sudda",
   "ad422c0ee1a91555": "Streckfärg",
   "e1f48e1e3fde408a": "Teckningen kunde inte sparas. Försök igen eller avbryt.",
+  "9725875d7621b5d0": "Ändringen är för lång för att visas i sin helhet. Godkänner du den sparas allt.",
   "a6acbdd310cb0a6e": "Länka en dator till den här miljön",
   "3b9e74970ae903b3": ["Länka ", ["target"], " till den här miljön"],
   "6f9afd26b0a99540": "Välj dator…",
@@ -9934,7 +10001,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Subagentarbete",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
-  "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
@@ -11141,6 +11207,10 @@
   "65f3b974446a77d7": "Kopiera länk",
   "46f3ce2313cc1fbf": "Länka till tråd",
   "3891abbe6d922b98": "Ta bort länk från tråd",
+  "01f7169b86ed1667": "Godkännande av ändrade instruktioner",
+  "ea6a64217f2fb0bd": "Ändra dina instruktioner för alla projekt?",
+  "c9f15a6f9487ea85": "Ändra dina instruktioner för det här projektet?",
+  "96ad8d373d792abd": ["Ändra dina instruktioner för ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Försök igen eller ta bort misslyckade uppladdningar innan du sparar.",
   "bd992b8d589981a8": "Övervakat",
   "112aa42155af0019": "Fråga före kommandon och filändringar.",
@@ -11261,6 +11331,7 @@
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
   "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
+  "83227f5c789f79cd": "Redigera instruktionerna som varje agent får",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
   "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",
@@ -16622,6 +16693,11 @@
     },
     "-historik. Trådar som redan finns i Onicode importeras inte igen."
   ],
+  "1ddbcfc3e59c2adf": "Varje agent läser dessa i början av varje konversation. Ett projekts instruktioner gäller bara dess trådar.",
+  "f9198308ef879e9b": "Varje agent i den här miljön får dessa. Välj ett projekt ovan för att lägga till instruktioner bara för det.",
+  "ec5c1debfef9ea43": "Anslut en miljö för att redigera dess instruktioner.",
+  "37ff7903cc84529a": "Instruktionerna för alla projekt i den här miljön gäller också här.",
+  "15a8e8d183758970": "Redigera instruktioner för alla projekt",
   "552e844450a93349": "Det finns inga webbläsarprofildata att rensa.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Ljust",
@@ -20519,6 +20595,7 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
+  "8a01d5665b359dab": "regler preferenser anpassade instruktioner riktlinjer varje agent projekt konversation",
   "b5d75a73f2c6d897": "automatiseringar schema intervall en gång webhook url leveranser signatur filter",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",

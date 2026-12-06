@@ -118,3 +118,11 @@ Traps that have broken multiple adapters:
   available) rather than generic failures.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
+- **User instructions ride the prompt, not the system prompt.** The user's saved instructions go
+  in front of the user's text through the same inline-context path as handoffs, because only a user
+  message survives compaction, `/clear`, rollback and provider switches the same way on every
+  adapter. Whether a conversation still holds them is decided when the next turn starts, from the
+  projection (`agent_instruction_deliveries` joined to runs and compaction items), not tracked by
+  each adapter. An adapter that echoes the prompt back as a user message shows the block unless
+  `ProviderEventIngestor` strips it; one with native subagents that never see the prompt needs
+  `userInstructions` from the turn input, as Claude's `SubagentStart` hook does.
