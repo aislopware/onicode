@@ -463,6 +463,24 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ],
       );
       assert.deepEqual(yield* search.recall({ query: "x", projectIds: [project], limit: 10 }), []);
+
+      const sql = yield* SqlClient.SqlClient;
+      const recalled = () =>
+        search
+          .recall({ query: "release cadence", projectIds: [project], limit: 10 })
+          .pipe(Effect.map((found) => found.some((hit) => hit.threadId === subagent)));
+      const addNewer = (from: number, to: number) => sql`
+        WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to})
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT 'recall-subagent-newer-' || i, ${subagent}, 'assistant', 0,
+          ${DateTime.formatIso(at(9))}, ${DateTime.formatIso(at(9))}, json_object('text', 'unrelated')
+        FROM n
+      `;
+      yield* addNewer(1, 49);
+      assert.isTrue(yield* recalled());
+      yield* addNewer(50, 50);
+      assert.isFalse(yield* recalled());
     }),
   );
 
