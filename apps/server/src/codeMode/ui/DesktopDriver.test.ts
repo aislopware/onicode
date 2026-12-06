@@ -674,15 +674,22 @@ describe("DesktopDriver", () => {
   });
 
   it.effect(
-    "checks with a readback of the same row, failing NotToggled when it did not flip",
+    "checks with a readback of the same row once the tree settles, failing NotToggled when it did not flip",
     () => {
       let flips = true;
       let checked = false;
+      // Reads after a click that still show the old state, as a slow AX update does.
+      let lag = 0;
+      let stale = 0;
       const fake = makeFake((self) => (call) => {
-        if (call.tool === "click" && flips) checked = !checked;
-        return call.tool === "get_window_state"
-          ? windowState(nextSid(self), calculatorRows({ checked }))
-          : undefined;
+        if (call.tool === "click" && flips) {
+          checked = !checked;
+          stale = lag;
+        }
+        if (call.tool !== "get_window_state") return undefined;
+        const shown = stale > 0 ? !checked : checked;
+        stale = Math.max(0, stale - 1);
+        return windowState(nextSid(self), calculatorRows({ checked: shown }));
       });
       const unchecked = expr(APP, {
         k: "role",
@@ -698,11 +705,21 @@ describe("DesktopDriver", () => {
         const second = yield* observeFull(box);
         yield* second.driver.perform(box, second.h, "check", undefined);
         expect(writes(fake)).toHaveLength(1);
-        flips = false;
-        const failure = yield* second.driver
+        lag = 2;
+        const lagging = yield* second.driver
           .perform(box, second.h, "uncheck", undefined)
-          .pipe(Effect.flip);
-        expect(failure).toMatchObject({ _tag: "NotToggled", dispatched: "yes" });
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust(100);
+        expect(yield* Fiber.join(lagging)).toEqual({});
+        expect(checked).toBe(false);
+        flips = false;
+        const third = yield* observeFull(box);
+        const failing = yield* third.driver
+          .perform(box, third.h, "check", undefined)
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* TestClock.adjust(DesktopDriver.CHECK_SETTLE_MS);
+        expect(yield* Fiber.join(failing)).toMatchObject({ _tag: "NotToggled", dispatched: "yes" });
+        expect(writes(fake)).toHaveLength(3);
       }).pipe(Effect.provide(layer(fake)));
     },
   );

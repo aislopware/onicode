@@ -57,6 +57,8 @@ const MAX_ELEMENTS_TRUNCATED = 5000;
 /** Waits between polls after the first read; then every second (§4.6). */
 const POLL_PACING_MS = [100, 250, 500];
 const POLL_INTERVAL_MS = 1000;
+/** How long a check waits for the tree to show the toggle: macOS acts with no post-action wait. */
+export const CHECK_SETTLE_MS = 2000;
 const SCROLL_PASSES = 20;
 const SCROLL_AMOUNT = 3;
 const MODAL_LAYER = 8;
@@ -739,6 +741,30 @@ const make = Effect.gen(function* () {
       return undefined;
     };
 
+    /** The clicked row's state once the tree shows `wanted`, or as it reads once it settles. */
+    const checkedAfterClick = Effect.fn("DesktopDriver.checkedAfterClick")(function* (
+      expr: LocatorExpr,
+      h: string,
+      windowId: number | undefined,
+      wanted: boolean,
+    ) {
+      const deadline = (yield* Clock.currentTimeMillis) + CHECK_SETTLE_MS;
+      let found = yield* observeNow(expr);
+      for (;;) {
+        // The same row of the re-read, since a state filter in the locator may drop it.
+        const sid = windowId === undefined ? undefined : latestSid.get(windowId);
+        const row =
+          sid === undefined ? undefined : nodeOf(`${sid}:${h.slice(h.lastIndexOf(":") + 1)}`);
+        const checked =
+          row === undefined ? found.nodes[0]?.checked : row.view.nodes[row.index]?.checked;
+        const left = deadline - (yield* Clock.currentTimeMillis);
+        if (checked === wanted || left <= 0) return checked;
+        const next = yield* observeLoop(expr, { sinceRev: found.rev, waitMs: left });
+        if (isUnchanged(next)) return checked;
+        found = next;
+      }
+    });
+
     const optionValue = (args: unknown): string | TextMatch | undefined => {
       const first = Array.isArray(args) ? args[0] : args;
       if (typeof first === "string") return first;
@@ -798,14 +824,8 @@ const make = Effect.gen(function* () {
             if (known !== undefined && known.view.nodes[known.index]?.checked === wanted) return {};
             const windowId = bySnapshot.get(sidOf(h))?.window.windowId;
             yield* act(expr, "click", h, {});
-            const found = yield* observeNow(expr);
-            // The same row of the re-read, since a state filter in the locator may drop it.
-            const sid = windowId === undefined ? undefined : latestSid.get(windowId);
-            const row =
-              sid === undefined ? undefined : nodeOf(`${sid}:${h.slice(h.lastIndexOf(":") + 1)}`);
-            const checked =
-              row === undefined ? found.nodes[0]?.checked : row.view.nodes[row.index]?.checked;
-            if (checked !== wanted) return yield* new NotToggled({ dispatched: "yes" });
+            if ((yield* checkedAfterClick(expr, h, windowId, wanted)) !== wanted)
+              return yield* new NotToggled({ dispatched: "yes" });
             return {};
           }
           case "selectOption": {
