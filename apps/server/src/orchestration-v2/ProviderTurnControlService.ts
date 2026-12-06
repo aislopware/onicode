@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import { delegatedTaskQuestionRequestId } from "./NotificationMailbox.ts";
@@ -149,6 +150,10 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    // A provider may wait for its open `run_code` call before it confirms the interrupt.
+    const hub = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+    const stopForeground = (threadId: ThreadId, cause: HubExecControl.ExecStopCause) =>
+      Option.isSome(hub) ? hub.value.stopForeground(threadId, cause) : Effect.void;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -354,6 +359,7 @@ export const layer: Layer.Layer<
                 : { requestedAt: input.subagent.requestedAt }),
             });
           }
+          yield* stopForeground(input.threadId, "stop");
           // Settled turns still reach adapters, which alone know whether background work remains.
           yield* session.value
             .interruptTurn({
@@ -417,6 +423,7 @@ export const layer: Layer.Layer<
             return;
           }
 
+          yield* stopForeground(input.threadId, "interrupted");
           yield* loaded.session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,

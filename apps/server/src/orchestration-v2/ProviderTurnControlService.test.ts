@@ -26,6 +26,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as MemoryService from "../memory/MemoryService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -280,6 +281,7 @@ it.effect(
         makeProjection({ now, threadId, providerThread, providerTurnId, attemptId }),
       );
       const interruptedThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
+      const calls = yield* Ref.make<ReadonlyArray<string>>([]);
       const providerSession = {
         id: oldSessionId,
         driver,
@@ -306,6 +308,7 @@ it.effect(
           Effect.all(
             [
               Ref.set(interruptedThread, target),
+              Ref.update(calls, (current) => [...current, "interruptTurn"]),
               Ref.update(projection, (current) => ({
                 ...current,
                 providerTurns: current.providerTurns.map((turn) =>
@@ -343,6 +346,10 @@ it.effect(
             layerSessionManager,
             Layer.mock(EventSink.EventSinkV2)({}),
             McpAppModelContext.layerEmpty,
+            Layer.mock(HubExecControl.HubExecControl)({
+              stopForeground: (thread, cause) =>
+                Ref.update(calls, (current) => [...current, `stopForeground ${thread} ${cause}`]),
+            }),
           ),
         ),
       );
@@ -391,6 +398,11 @@ it.effect(
       assert.equal(interrupted?.providerSessionId, oldSessionId);
       assert.equal(interrupted?.id, providerThreadId);
       assert.equal(interrupted?.nativeThreadRef?.nativeId, "native-thread:restart-session");
+      // The script a provider may be waiting on ends first, so the interrupt never waits on it.
+      assert.deepEqual(yield* Ref.get(calls), [
+        `stopForeground ${threadId} interrupted`,
+        "interruptTurn",
+      ]);
     }),
 );
 
