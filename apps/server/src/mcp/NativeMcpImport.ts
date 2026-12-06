@@ -3,7 +3,9 @@
 import {
   type McpServerConfig,
   McpServerName,
+  type McpServerProjectOverride,
   type McpServerTransport,
+  type McpServerVariable,
   type ProjectId,
   suggestMcpServerName,
 } from "@onicode/contracts";
@@ -14,11 +16,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { canonicalJson } from "../codeMode/codeModeHash.ts";
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { configFiles } from "./AgentMcpServers.ts";
 
@@ -37,8 +43,24 @@ type ImportOutcome = NonNullable<
   FeatureMetrics.FeatureAttributes<typeof FeatureMetrics.nativeMcpImports.attributes>["outcome"]
 >;
 
-/** What Onicode would run, whatever the name; a server already saved under another name is kept. */
-const transportKey = (transport: McpServerTransport) => canonicalJson(transport);
+/**
+ * What Onicode would run, whatever the name; a server already saved under another name is kept.
+ * Saved settings come back with their secrets filled in and marked, so only names and values count.
+ */
+const transportKey = (transport: McpServerTransport) => {
+  const values = (variables: ReadonlyArray<McpServerVariable>) =>
+    variables.map(({ name, value }) => ({ name, value }));
+  return canonicalJson(
+    transport.type === "stdio"
+      ? {
+          type: "stdio",
+          command: transport.command,
+          args: transport.args,
+          env: values(transport.env),
+        }
+      : { type: "http", url: transport.url, headers: values(transport.headers) },
+  );
+};
 
 export class NativeMcpImport extends Context.Service<
   NativeMcpImport,
@@ -59,6 +81,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const files = yield* configFiles;
   const ledgerPath = path.join(config.stateDir, LEDGER_FILE);
+  // Startup and each new project start a run; one at a time, so the ledger is read after it's written.
+  const oneRun = yield* Semaphore.make(1);
 
   const run = Effect.gen(function* () {
     const ledgerText = yield* fs.readFileString(ledgerPath).pipe(Effect.option);
@@ -68,10 +92,15 @@ const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const environment: Record<string, McpServerConfig> = {};
     const taken = new Set(Object.keys(settings.mcpServers));
-    const saved = new Set(
-      Object.values(settings.mcpServers).map((server) => transportKey(server.transport)),
+    const saved = new Map(
+      Object.entries(settings.mcpServers).map(([name, server]) => [
+        transportKey(server.transport),
+        name,
+      ]),
     );
-    const projectServers = new Map<ProjectId, Map<string, McpServerConfig>>();
+    const projectServers = new Map<ProjectId, Map<string, McpServerProjectOverride>>();
+    const projectOf = (folder: string) =>
+      projects.getByWorkspaceRoot(folder).pipe(Effect.orElseSucceed(() => Option.none()));
     let ledgerChanged = false;
     const tally = new Map<string, number>();
     const counted = (driver: string, outcome: ImportOutcome) =>
@@ -91,29 +120,47 @@ const make = Effect.gen(function* () {
       );
       for (const server of servers) {
         const key = [file.path, server.project ?? "", server.name].join("\n");
-        if (ledger.has(key)) continue;
         if (server.transport === undefined) {
-          counted(file.driver, "unsupported");
+          if (!ledger.has(key)) counted(file.driver, "unsupported");
           continue;
         }
         const entry = { enabled: !server.disabled, transport: server.transport };
         if (server.project === undefined) {
-          ledger.add(key);
-          ledgerChanged = true;
-          if (saved.has(transportKey(server.transport))) {
-            counted(file.driver, "already_saved");
-            continue;
+          if (!ledger.has(key)) {
+            ledger.add(key);
+            ledgerChanged = true;
+            if (saved.has(transportKey(server.transport))) {
+              counted(file.driver, "already_saved");
+            } else {
+              counted(file.driver, "imported");
+              const name = suggestMcpServerName(server.name, taken);
+              saved.set(transportKey(server.transport), name);
+              taken.add(name);
+              environment[name] = entry;
+            }
           }
-          counted(file.driver, "imported");
-          saved.add(transportKey(server.transport));
-          const name = suggestMcpServerName(server.name, taken);
-          taken.add(name);
-          environment[name] = entry;
+          // Switched off in some projects only: those projects get it off, each once.
+          const name = saved.get(transportKey(server.transport));
+          if (name === undefined) continue;
+          for (const folder of server.disabledIn ?? []) {
+            const offKey = [file.path, folder, server.name, "off"].join("\n");
+            if (ledger.has(offKey)) continue;
+            const project = yield* projectOf(folder);
+            if (Option.isNone(project)) continue;
+            ledger.add(offKey);
+            ledgerChanged = true;
+            const projectId = project.value.id;
+            const own = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
+            if (Object.hasOwn(own, name)) continue;
+            const pending =
+              projectServers.get(projectId) ?? new Map<string, McpServerProjectOverride>();
+            pending.set(name, { enabled: false });
+            projectServers.set(projectId, pending);
+          }
           continue;
         }
-        const project = yield* projects
-          .getByWorkspaceRoot(server.project)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (ledger.has(key)) continue;
+        const project = yield* projectOf(server.project);
         if (Option.isNone(project)) {
           counted(file.driver, "no_project");
           continue;
@@ -122,7 +169,8 @@ const make = Effect.gen(function* () {
         ledgerChanged = true;
         const projectId = project.value.id;
         const own = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
-        const pending = projectServers.get(projectId) ?? new Map<string, McpServerConfig>();
+        const pending =
+          projectServers.get(projectId) ?? new Map<string, McpServerProjectOverride>();
         const keys = new Set(
           [...Object.values(own), ...pending.values()].flatMap((other) =>
             other.transport === undefined ? [] : [transportKey(other.transport)],
@@ -187,6 +235,7 @@ const make = Effect.gen(function* () {
       ),
     ),
     Effect.withSpan("NativeMcpImport.run"),
+    oneRun.withPermits(1),
   );
 
   return NativeMcpImport.of({ run });
@@ -194,11 +243,15 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(NativeMcpImport, make);
 
-/** Copies once the server starts, without holding startup up. */
+/**
+ * Copies once the server is up, after startup has made its projects, and again for each new
+ * project, whose own servers waited for it.
+ */
 export const layerStartup = Layer.effectDiscard(
   Effect.gen(function* () {
     const importer = yield* NativeMcpImport;
-    yield* importer.run.pipe(
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const run = importer.run.pipe(
       Effect.tap(({ environment, projects }) =>
         environment.length + projects.length === 0
           ? Effect.void
@@ -207,7 +260,16 @@ export const layerStartup = Layer.effectDiscard(
               projects: projects.length,
             }),
       ),
-      Effect.forkScoped,
+    );
+    yield* forkParked(run);
+    yield* forkParked(
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        event.type === "project.created" ? run : Effect.void,
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Stopped copying MCP servers for new projects.", { cause }),
+        ),
+      ),
     );
   }),
 );
