@@ -42,7 +42,6 @@ import {
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
-  mcpServerVariableRecord,
   OrchestrationV2ProviderGoal,
   parseGoalCommand,
   ProviderDriverKind,
@@ -96,7 +95,6 @@ import type {
   ProviderThreadId,
   ProviderTurnId,
   ProviderInstanceId,
-  ResolvedMcpServer,
   RuntimeMode,
 } from "@onicode/contracts";
 import * as CodexClient from "effect-codex-app-server/client";
@@ -996,9 +994,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasOniMcp?: boolean;
-    readonly browserToolsAvailable?: boolean;
-    readonly deviceToolsAvailable?: boolean;
-    readonly codeMode?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1057,12 +1052,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       input.hasOniMcp === true
         ? buildCodexAdditionalContext(
             { model: input.modelSelection.model, reasoningEffort: effort ?? undefined },
-            {
-              browser: input.browserToolsAvailable ?? true,
-              device: input.deviceToolsAvailable ?? false,
-              nativeSubagents: input.subscriptionSharing !== true,
-              codeMode: input.codeMode === true,
-            },
+            { nativeSubagents: input.subscriptionSharing !== true },
           )
         : undefined;
     // Its own entry, so the folder list reaches the model without Onicode's MCP tools too.
@@ -1139,7 +1129,7 @@ const codexMcpStartupNeedsSignIn = (payload: {
   readonly error?: string | null;
 }) =>
   // Onicode's own servers answer 401 when their credential expires; Onicode renews it.
-  !isCodexOniMcpServer(payload.name) &&
+  payload.name !== CODEX_ONI_MCP_SERVER &&
   (payload.failureReason === "reauthenticationRequired" ||
     (payload.error ?? "").includes("mcp login"));
 
@@ -1859,15 +1849,7 @@ export const CODEX_THREAD_CONFIG = {
 
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_ONI_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
-// Holds Onicode tools Codex must call directly, never from Code Mode. Calls arrive as
-// `onicode-direct.<tool>`; oniMcpToolPresentation.ts must keep resolving that form.
-const CODEX_ONI_DIRECT_MCP_SERVER = "onicode-direct";
-const CODEX_DIRECT_ONLY_ONI_TOOLS = ["oni_thread_wait", "delegate_task"];
 const CODEX_ONI_MCP_SERVER = "onicode";
-
-function isCodexOniMcpServer(name: string) {
-  return name === CODEX_ONI_MCP_SERVER || name === CODEX_ONI_DIRECT_MCP_SERVER;
-}
 
 /** The MCP servers of a `config/read` config, Codex's own and the workspace's. */
 interface CodexNativeMcpServers {
@@ -1900,13 +1882,9 @@ function codexNativeMcpServersOff(
   native: CodexNativeMcpServers | undefined,
   mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
 ): ReadonlyArray<string> {
-  const tools = mcpSession?.tools;
   if (native === undefined || mcpSession === undefined) return [];
-  const own = new Set([
-    ...(tools?.servers ?? []).map((server) => server.name),
-    ...McpProviderSession.ownMcpServerNames(mcpSession),
-  ]);
-  return native.names.filter((name) => !isCodexOniMcpServer(name) && !own.has(name)).toSorted();
+  const own = new Set([CODEX_ONI_MCP_SERVER, ...McpProviderSession.ownMcpServerNames(mcpSession)]);
+  return native.names.filter((name) => !own.has(name)).toSorted();
 }
 
 /** The `mcp_servers.<name>.enabled = false` keys of a thread config, in one comparable string. */
@@ -1943,9 +1921,6 @@ function codexThreadRuntimeParams(input: {
           http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
-  const userServerNames = new Set(
-    oniServer === undefined ? [] : tools.servers.map((server) => server.name),
-  );
   const nativeOff = new Set(codexNativeMcpServersOff(input.nativeMcpServers, mcpSession));
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -1961,10 +1936,9 @@ function codexThreadRuntimeParams(input: {
         : {
             [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
-            // A server from settings replaces the config.toml one and carries the id itself.
             ...Object.fromEntries(
               (input.nativeMcpServers?.stdio ?? [])
-                .filter((name) => !userServerNames.has(name) && !nativeOff.has(name))
+                .filter((name) => !nativeOff.has(name))
                 .map((name) => [
                   `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
                   input.threadId,
@@ -1974,31 +1948,11 @@ function codexThreadRuntimeParams(input: {
       ...(oniServer === undefined
         ? {}
         : {
-            // Override only Onicode's servers so launch-argument MCP servers survive;
-            // the user's servers go in the same way, one key each.
-            ...codexUserMcpServers(tools.servers, input.threadId),
-            // Onicode's code mode withholds both direct-only tools behind run_code.
-            ...(mcpSession?.capabilities?.has("code-mode") === true
-              ? {
-                  // Onicode's own card decides each script; Codex asking first would double it.
-                  [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
-                    ...oniServer,
-                    tools: { run_code: { approval_mode: "approve" } },
-                  },
-                }
-              : {
-                  [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
-                    ...oniServer,
-                    disabled_tools: CODEX_DIRECT_ONLY_ONI_TOOLS,
-                  },
-                  // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
-                  // keeps polling it. A second, direct-only registration makes it a plain tool call.
-                  [`mcp_servers.${CODEX_ONI_DIRECT_MCP_SERVER}`]: {
-                    ...oniServer,
-                    enabled_tools: CODEX_DIRECT_ONLY_ONI_TOOLS,
-                    omit_tools_from: ["code_mode", "deferred"],
-                  },
-                }),
+            // Onicode's own card decides each script; Codex asking first would double it.
+            [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
+              ...oniServer,
+              tools: { run_code: { approval_mode: "approve" } },
+            },
           }),
       ...Object.fromEntries(
         McpProviderSession.stdioMcpServers(mcpSession).map(([name, server]) => [
@@ -2028,41 +1982,6 @@ function codexThreadRuntimeParams(input: {
         : codexSessionPluginConfig(tools, input.pluginPlatform)),
     },
   };
-}
-
-/** The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. */
-function codexUserMcpServers(
-  servers: ReadonlyArray<ResolvedMcpServer>,
-  threadId: string | null,
-): Record<string, Schema.Json> {
-  return Object.fromEntries(
-    servers.map((server) => [
-      `mcp_servers.${server.name}`,
-      server.transport.type === "stdio"
-        ? {
-            command: server.transport.command,
-            args: [...server.transport.args],
-            env: {
-              ...mcpServerVariableRecord(server.transport.env),
-              ...(threadId === null ? {} : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
-            },
-          }
-        : {
-            url: server.transport.url,
-            http_headers: mcpServerVariableRecord(server.transport.headers),
-            ...(server.transport.oauth === undefined
-              ? {}
-              : {
-                  oauth: {
-                    client_id: server.transport.oauth.clientId,
-                    ...(server.transport.oauth.clientSecret?.value
-                      ? { client_secret: server.transport.oauth.clientSecret.value }
-                      : {}),
-                  },
-                }),
-          },
-    ]),
-  );
 }
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
@@ -7425,9 +7344,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             // Onicode's own tools leave what they ask with the thread's MCP session while they
             // wait. A request is Onicode's when it is one of those, whatever a server calls itself.
-            const ownRequest = isCodexOniMcpServer(payload.serverName)
-              ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
-              : undefined;
+            const ownRequest =
+              payload.serverName === CODEX_ONI_MCP_SERVER
+                ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
+                : undefined;
             // Onicode asks only when a person has to answer, so its own request is never
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
@@ -9055,9 +8975,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasOniMcp: mcpSession !== undefined,
-              browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
-              deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
-              codeMode: mcpSession?.capabilities?.has("code-mode") === true,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
@@ -10533,7 +10450,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }),
             start: Effect.fn("CodexAdapterV2.mcpSignIn.start")(
               function* ({ providerThread, server }) {
-                if (isCodexOniMcpServer(server)) {
+                if (server === CODEX_ONI_MCP_SERVER) {
                   return yield* new ProviderMcpSignInError({
                     server,
                     detail: "Onicode's own MCP server is managed by Onicode.",
