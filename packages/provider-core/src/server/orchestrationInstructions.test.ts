@@ -16,7 +16,7 @@ describe("Onicode harness instructions", () => {
     const text = onicodeOrchestrationInstructions(true).trim();
     assert.match(
       text,
-      /^## Onicode\n\nThe user's current message and the project's instruction files override/,
+      /^## Onicode\n\nThe user's current message and project instruction files override/,
     );
     for (const section of onicodeOrchestrationSections(true, true)) {
       assert.isBelow(new TextEncoder().encode(section).length, 4_000);

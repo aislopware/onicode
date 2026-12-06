@@ -2882,7 +2882,7 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
 }
 
 // Claude Code's background shells and Monitor end with the turn unless Onicode keeps it working.
-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `### Claude Code in Onicode
+const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `### Claude Code
 
 - Before ending your turn on a background command or Monitor whose result you need, pass its id to \`oni_background_wait\` (\`taskIds\`) so the thread stays working.`;
 

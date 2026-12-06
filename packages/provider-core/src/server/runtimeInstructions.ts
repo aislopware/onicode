@@ -2,7 +2,7 @@ import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-Link each PR you create, take over or push to with \`oni.pullRequests.link\` as your next call, and issues you take on or file with \`oni.issues.link\`. To monitor a PR or wait on its checks: \`oni.pullRequests.watch\`, then end your turn. Use \`oni.pullRequests.*\` and \`oni.ci.*\` for PRs and checks unless the user asks for a CLI.
+Link each PR you create, take over or push to with \`oni.pullRequests.link\` as your next call, and issues you take on or file with \`oni.issues.link\`. To monitor a PR or wait on its checks: \`oni.pullRequests.watch\`, then end your turn. Use \`oni.pullRequests.*\` and \`oni.ci.*\` for PRs and checks, so Onicode shows them; a forge CLI only when the user asks.
 </pull_request_linking>`;
 
 /** Omit model and effort when the harness manages them dynamically. */

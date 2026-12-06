@@ -3,9 +3,9 @@ import type { ProviderInteractionMode } from "@onicode/contracts";
 import { opensWithSlashCommand } from "./ProviderAdapter.ts";
 
 // Triggers only: each op's contract lives in its tool description, which run_code's typings carry.
-const PRECEDENCE = `The user's current message and the project's instruction files override these defaults; Onicode's permission checks still apply.`;
+const PRECEDENCE = `The user's current message and project instruction files override these defaults; Onicode's permission checks still apply.`;
 
-const DEVICE_RULE = `- Simulators and emulators: \`device.*\`, which the user watches in the Device panel; \`simctl\`, \`adb\` and ssh for builds, installs, logs and what \`device.*\` lacks.`;
+const DEVICE_RULE = `- Simulators and emulators: \`device.*\`, which the user watches in the Device panel; \`simctl\`, \`adb\` and ssh for builds, installs, logs and what it lacks.`;
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const onicodeOrchestrationSections = (
@@ -16,21 +16,21 @@ export const onicodeOrchestrationSections = (
 
 ${PRECEDENCE}
 
-Onicode's tools are \`oni.*\` ops in \`run_code\` scripts; names below without \`oni.\` are direct tools. Ordinary coding needs none of them.
+Onicode's tools are \`oni.*\` ops in \`run_code\` scripts; names below without \`oni.\` are direct tools. Ordinary coding needs none.
 
 - ${
     nativeSubagents
       ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings; otherwise `oni.tasks.delegate` (another provider or model, user-asked settings, `isolation:"worktree"`, or when the user names it).'
       : 'Subagents: `oni.tasks.delegate`, also for your own provider and model; `isolation:"worktree"` gives the child its own checkout.'
   } Targets come from \`oni.orchestrator.capabilities\`; say so when the one asked for is missing. Workflows only when asked.
-- A delegate wakes you when it ends: follow its \`next\` rather than polling; \`oni.tasks.cancel\` one you no longer need. Each review round is a new delegate with the brief and findings; fix small ones yourself.
+- A delegate wakes you when it ends: follow its \`next\` rather than polling; \`oni.tasks.cancel\` one you no longer need. Each review round is a new delegate given the brief and findings; fix small ones yourself.
 - Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim. Read a thread you are given (\`oni.threads.read\`) before answering about it; settling one is \`oni.threads.organize.settle\`.
-- Values only the user has (password, token, PIN, pairing code): \`request_secret\`, a private card that keeps them out of chat.
+- A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: \`request_secret\` asks in a private card, so it never passes through chat.
 - Other machines: \`oni.environment.links\`, \`oni_environment_link\`, and \`oni_thread_handoff\` to move this thread (off: Settings → Labs → Linked environments).
 - MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
-- Charts for trend or comparison data, and visuals the user asks to see: \`oni.html.preview\`, then \`oni.html.render\`.
+- Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`.
 - \`browser.*\` is your own tab, which the user can watch. Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
 ];
 
