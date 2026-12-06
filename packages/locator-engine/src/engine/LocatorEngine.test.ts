@@ -521,6 +521,36 @@ describe("LocatorEngine.read", () => {
     }),
   );
 
+  it.effect("reads a display-only node from the observation, and never acts on it", () =>
+    Effect.gen(function* () {
+      const { h: _h, ...shown } = node({ role: "", name: "Total: 42", text: "Total: 42" });
+      const label = fakeDriver({
+        observations: [seen([shown])],
+        reads: [{ value: "Save" }],
+      });
+      const desktop = exprOn("desktop");
+      expect(yield* engine.read(label.driver, desktop, "textContent")).toBe("Total: 42");
+      expect(yield* engine.read(label.driver, desktop, "innerText")).toBe("Total: 42");
+      expect(yield* engine.read(label.driver, desktop, "boundingBox")).toEqual({
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+      });
+      expect(label.state.readCalls).toEqual([]);
+      const mixed = fakeDriver({
+        observations: [seen([node({ h: "e:1" }), shown])],
+        reads: [{ value: "Save" }],
+      });
+      expect(yield* engine.read(mixed.driver, desktop, "allTextContents")).toEqual([
+        "Save",
+        "Total: 42",
+      ]);
+      const error = yield* errorOf(engine.act(label.driver, desktop, "click", undefined));
+      expect(error.data).toMatchObject({ why: "not_addressable" });
+    }),
+  );
+
   it.effect("answers isVisible false on zero matches and counts without strictness", () =>
     Effect.gen(function* () {
       const empty = fakeDriver({ observations: [seen([])] });

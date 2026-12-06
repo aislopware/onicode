@@ -441,27 +441,30 @@ export const make = LocatorEngine.of({
       case "allTextContents": {
         const values: Array<unknown> = [];
         for (let index = 0; index < observation.total; index++) {
-          const handle =
+          const node =
             index < MAX_OBSERVED_NODES
-              ? observation.nodes[index]?.h
-              : yield* singleHandle(driver, {
+              ? observation.nodes[index]
+              : yield* singleNode(driver, {
                   ...expr,
                   steps: [...expr.steps, { k: "nth", n: index }],
                 });
-          if (handle === undefined) continue;
-          values.push(yield* readOnce(driver, expr, handle, "textContent"));
+          if (node === undefined) continue;
+          values.push(
+            node.h === undefined ? node.text : yield* readOnce(driver, expr, node.h, "textContent"),
+          );
         }
         return values;
       }
       default: {
         const what: ReadWhat = kind === "isChecked" ? "checked" : kind;
-        const first = yield* handleOf(driver, expr, observation);
-        return yield* driver.read(first, what).pipe(
+        const first = yield* matchedNode(driver, expr, observation);
+        if (first.h === undefined) return readObserved(first, what);
+        return yield* driver.read(first.h, what).pipe(
           Effect.catchTags({
             Refusal: Effect.fn("LocatorEngine.readAgain")(function* () {
-              const again = yield* observeNow;
-              const handle = yield* handleOf(driver, expr, again);
-              return yield* readOnce(driver, expr, handle, what);
+              const again = yield* matchedNode(driver, expr, yield* observeNow);
+              if (again.h === undefined) return readObserved(again, what);
+              return yield* readOnce(driver, expr, again.h, what);
             }),
           }),
         );
@@ -531,7 +534,8 @@ export const make = LocatorEngine.of({
   }),
 });
 
-const handleOf = Effect.fnUntraced(function* (
+/** The one node a strict use matched. */
+const matchedNode = Effect.fnUntraced(function* (
   driver: UiDriver,
   expr: LocatorExpr,
   observation: FullObservation,
@@ -540,12 +544,43 @@ const handleOf = Effect.fnUntraced(function* (
   if (violation !== undefined) return yield* violation;
   const node = observation.nodes[0];
   if (node === undefined) return yield* notFound(driver, expr);
+  return node;
+});
+
+/** A display-only node (a desktop observation) has no handle to read through: answer what was seen. */
+const readObserved = (node: UiNode, what: ReadWhat): unknown => {
+  switch (what) {
+    case "textContent":
+    case "innerText":
+      return node.text;
+    case "inputValue":
+      return node.value ?? "";
+    case "checked":
+      return node.checked ?? false;
+    case "boundingBox": {
+      const box = node.box;
+      return box === undefined ? null : { x: box[0], y: box[1], width: box[2], height: box[3] };
+    }
+  }
+};
+
+const handleOf = Effect.fnUntraced(function* (
+  driver: UiDriver,
+  expr: LocatorExpr,
+  observation: FullObservation,
+) {
+  const node = yield* matchedNode(driver, expr, observation);
   if (node.h === undefined)
     return yield* oniError("conflict", `${describeExpr(expr)} cannot be addressed.`, {
       reason: "NOT_ACTIONABLE",
       data: { why: "not_addressable", candidates: candidatesOf(observation.nodes) },
     });
   return node.h;
+});
+
+const singleNode = Effect.fnUntraced(function* (driver: UiDriver, expr: LocatorExpr) {
+  const observation = yield* driver.observe(expr, { waitMs: 0 });
+  return isUnchanged(observation) ? undefined : observation.nodes[0];
 });
 
 const singleHandle = Effect.fnUntraced(function* (driver: UiDriver, expr: LocatorExpr) {
