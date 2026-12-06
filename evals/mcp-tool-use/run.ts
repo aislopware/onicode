@@ -609,7 +609,14 @@ const enabledWhen = (predicate: () => boolean) =>
   );
 // McpHttpServer registers run_code apart from the toolkits, with the index as its description.
 const codeModeDocs = buildDocFiles();
-const CODE_MODE_DOCS_DIR = `/home/user/.onicode/userdata/code-mode-docs/${codeModeDocs.buildHash}`;
+const CODE_MODE_DOCS_ROOT = "/home/user/.onicode/userdata/code-mode-docs";
+const CODE_MODE_DOCS_DIR = `${CODE_MODE_DOCS_ROOT}/${codeModeDocs.buildHash}`;
+const TYPINGS_BY_PATH = Object.fromEntries(
+  Object.entries(codeModeDocs.files).map(([name, text]) => [
+    `${codeModeDocs.buildHash}/${name}`,
+    text,
+  ]),
+);
 const runCodeTool: ApiTool = {
   name: `${ONICODE_PREFIX}${Contracts.RUN_CODE_TOOL_NAME}`,
   description: buildIndex(
@@ -2385,7 +2392,7 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
   const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
   let output = typeof command === "string" ? cannedOutput(sample, command) : undefined;
   if (output === undefined && typeof command === "string" && sample.testCase.setup.codeMode) {
-    const read = typingsRead(command, CODE_MODE_DOCS_DIR, codeModeDocs.files);
+    const read = typingsRead(command, CODE_MODE_DOCS_ROOT, TYPINGS_BY_PATH);
     if (read !== undefined)
       output = read.exitCode === 0 ? read.output : `Exit code ${read.exitCode}\n${read.output}`;
   }

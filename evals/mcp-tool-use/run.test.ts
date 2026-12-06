@@ -528,6 +528,8 @@ it("answers shell reads of the typings from the real files and nothing else", ()
     [`cd ${root} && grep -n -A2 "interface" oni.threads.d.ts | head -c 200`, true],
     [`sed -n 2,3p ${root}/oni.threads.d.ts`, true],
     [`ls ${root}`, true],
+    [`cat ${root}/x.d.ts 2>/dev/null || ls ${root}`, true],
+    [`cat ${root}/x.d.ts 2>/tmp/err`, false],
     [`cat ${root}/oni.threads.d.ts > /tmp/x`, false],
     [`cat ${root}/../../settings.json`, false],
     [`cat ${root}/oni.threads.d.ts /home/user/app/src/a.ts`, false],

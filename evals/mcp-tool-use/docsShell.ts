@@ -25,8 +25,10 @@ const inside = (path: string, root: string) => {
  * leading `cd` into it.
  */
 export const isTypingsRead = (command: string, root: string) => {
-  if (!command.includes(root) || /[`<>$\\]/.test(command)) return false;
-  const segments = command.split(/&&|\|\||;|\||\n/);
+  // Silencing or merging stderr writes nothing.
+  const checked = command.replace(/\s2>(?:\/dev\/null|&1)(?=\s|$|[;&|])/g, "");
+  if (!checked.includes(root) || /[`<>$\\]/.test(checked)) return false;
+  const segments = checked.split(/&&|\|\||;|\||\n/);
   // A quoted `|` or `;` splits a word in two; the halves then fail the checks below.
   let relativeOk = false;
   return segments.every((segment, index) => {
