@@ -1,13 +1,17 @@
 // "Allow <server> in this thread": the upstream MCP servers whose tools code-mode scripts in one
-// thread may call without a card. Onicode's own list, the only truth on both providers: agy's
-// decision gets it as its rules, Claude's upstream row reads it, and no provider stores a copy.
+// thread may call without a card. Onicode's own list, the only truth on both providers: the
+// upstream row reads it, and no provider stores a copy. An allow is for the config it was given
+// under: once the thread runs that name with another command, URL or values, the row is dropped.
 import type { ThreadId } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 
 export class CodeModeServerAllowsError extends Schema.TaggedError<CodeModeServerAllowsError>()(
   "CodeModeServerAllowsError",
@@ -27,7 +31,10 @@ export class CodeModeServerAllowsError extends Schema.TaggedError<CodeModeServer
 export class CodeModeServerAllows extends Context.Service<
   CodeModeServerAllows,
   {
-    /** Sorted names. A failed read is an empty list, so scripts ask rather than run unasked. */
+    /**
+     * Sorted names. A failed read is an empty list, so scripts ask rather than run unasked. A row
+     * whose config the thread no longer runs is deleted and left out.
+     */
     readonly list: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
     readonly add: (
       threadId: ThreadId,
@@ -42,15 +49,32 @@ export class CodeModeServerAllows extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const pool = Option.getOrUndefined(yield* Effect.serviceOption(UpstreamMcpPool));
+  const digestOf = (threadId: ThreadId, server: string) =>
+    pool === undefined ? Effect.undefined : pool.fingerprint(threadId, server);
 
   const list = Effect.fn("CodeModeServerAllows.list")(
     function* (threadId: ThreadId) {
-      const rows = yield* sql<{ readonly server: string }>`
-        SELECT server FROM code_mode_server_allows
+      const rows = yield* sql<{ readonly server: string; readonly config_digest: string | null }>`
+        SELECT server, config_digest FROM code_mode_server_allows
         WHERE thread_id = ${threadId}
         ORDER BY server ASC
       `;
-      return rows.map((row) => row.server);
+      // Before the thread's first prime its config is unknown, and none of its tools can run yet.
+      const moved = yield* Effect.filter(rows, (row) =>
+        digestOf(threadId, row.server).pipe(
+          Effect.map((current) => current !== undefined && current !== row.config_digest),
+        ),
+      );
+      yield* Effect.forEach(
+        moved,
+        (row) => sql`
+          DELETE FROM code_mode_server_allows
+          WHERE thread_id = ${threadId} AND server = ${row.server}
+        `,
+        { discard: true },
+      );
+      return rows.filter((row) => !moved.includes(row)).map((row) => row.server);
     },
     (effect, threadId) =>
       effect.pipe(
@@ -67,13 +91,16 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId, servers: ReadonlyArray<string>) {
       if (servers.length === 0) return;
       const createdAt = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* Effect.forEach([...new Set(servers)], (server) =>
+        digestOf(threadId, server).pipe(Effect.map((digest) => ({ server, digest }))),
+      );
       yield* sql.withTransaction(
         Effect.forEach(
-          [...new Set(servers)],
-          (server) => sql`
-            INSERT INTO code_mode_server_allows (thread_id, server, created_at)
-            VALUES (${threadId}, ${server}, ${createdAt})
-            ON CONFLICT (thread_id, server) DO NOTHING
+          rows,
+          ({ server, digest }) => sql`
+            INSERT INTO code_mode_server_allows (thread_id, server, created_at, config_digest)
+            VALUES (${threadId}, ${server}, ${createdAt}, ${digest ?? null})
+            ON CONFLICT (thread_id, server) DO UPDATE SET config_digest = excluded.config_digest
           `,
           { discard: true },
         ),

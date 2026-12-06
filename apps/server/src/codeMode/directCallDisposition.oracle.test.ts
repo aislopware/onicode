@@ -239,8 +239,10 @@ interface History {
   readonly writesEnabled: boolean;
   readonly unreadable: boolean;
   readonly rules: ReadonlyArray<DrawnRule>;
-  /** agy: the thread allowed `linear`, so its `rules` hold `allow mcp__linear__*`. */
+  /** The thread allowed `linear` (canon 45). */
   readonly serverAllow: boolean;
+  /** Claude: only managed rules hold, so the thread's allows do not. */
+  readonly managedOnly: boolean;
   /** `oni.fetch.*` only: an index into `ORIGINS`. */
   readonly origin: number;
 }
@@ -291,6 +293,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
     { maxLength: 3 },
   ),
   serverAllow: fc.boolean(),
+  managedOnly: fc.boolean(),
 });
 
 const permissionRequest = (tool: string): EffectAcpSchema.RequestPermissionRequest => ({
@@ -315,9 +318,7 @@ const resolve = (drawn: History): Plan => {
   const request = permissionRequest(op.tool);
   const agy = history.provider === "antigravity";
   const rules: DirectCallDispositionInput["rules"] = agy
-    ? history.serverAllow
-      ? [{ behavior: "allow", rule: "mcp__linear__*" }]
-      : "none"
+    ? "none"
     : history.claudeRules === "unreadable"
       ? "unreadable"
       : history.claudeRules.map((rule) => ({
@@ -341,6 +342,8 @@ const resolve = (drawn: History): Plan => {
       },
       liveMode: agy ? history.runtimeMode : history.claudeMode,
       rules,
+      serverAllows: history.serverAllow ? ["linear"] : [],
+      managedOnly: !agy && history.managedOnly,
       writesEnabled: history.writesEnabled,
       op,
       ...(isFetch(history.op) && ORIGINS[history.origin] !== undefined
@@ -392,13 +395,15 @@ const reference = (plan: Plan): Expected => {
       if (write && readOnly) return at("upstream-read-only-write", askOrDeny);
       if (history.claudeMode === "bypassPermissions") return at("upstream-claude-bypass", "allow");
       const live = history.claudeRules === "unreadable" ? [] : history.claudeRules;
-      const allowed = live.some(
-        (rule) =>
-          rule.behavior === "allow" &&
-          !rule.notInEffect &&
-          !rule.session &&
-          (RULE_POOL[rule.name]!.allow ?? []).includes(history.op),
-      );
+      const allowed =
+        (history.serverAllow && !history.managedOnly) ||
+        live.some(
+          (rule) =>
+            rule.behavior === "allow" &&
+            !rule.notInEffect &&
+            !rule.session &&
+            (RULE_POOL[rule.name]!.allow ?? []).includes(history.op),
+        );
       if (allowed) return at("upstream-claude-allow", "allow");
       if (history.claudeMode === "dontAsk" || never) return at("upstream-claude-deny", "deny");
       return at("upstream-claude-ask", "ask");
@@ -500,6 +505,7 @@ const constructed = (
     rules: [],
     unreadable: false,
     serverAllow: false,
+    managedOnly: false,
     interactionMode: "default",
     approvalPolicy: undefined,
     sandbox: 0,
@@ -674,6 +680,13 @@ oracleProperty({
         writesEnabled: true,
         claudeMode: "default",
         rules: [{ behavior: "allow", name: "mcp__linear__*", notInEffect: false, session: false }],
+      }),
+      constructed("upstream read under the thread's allow", ["upstream-claude-allow"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamRead",
+        claudeMode: "default",
+        serverAllow: true,
       }),
       constructed("upstream read under dontAsk", ["upstream-claude-deny"], {
         provider: "claude",
@@ -1056,6 +1069,25 @@ describe("directCallDisposition canon rows", () => {
     expect(
       direct({ runtimeMode: "approval-required", cwd: "/workspace", approvalPolicy: "on-request" }),
     ).toBe("ask");
+  });
+
+  it("canon 45: a thread allow covers its server by exact name, and only that server", () => {
+    const upstream = (server: string, serverAllows: ReadonlyArray<string>) =>
+      directCallDisposition({
+        caller: "code",
+        provider: "claude",
+        policy: { runtimeMode: "approval-required", interactionMode: "default" },
+        liveMode: "default",
+        rules: "none",
+        serverAllows,
+        writesEnabled: true,
+        op: { ...OPS.upstreamWrite, op: `mcp.${server}.delete_issue` },
+      });
+    expect(upstream("a", ["a"])).toBe("allow");
+    // Claude names both `mcp__a__b__delete_issue`; the allow for `a` is not one for `a__b`.
+    expect(upstream("a__b", ["a"])).toBe("ask");
+    // Both normalise to the prefix `mcp__my_srv__`.
+    expect(upstream("my srv", ["my_srv"])).toBe("ask");
   });
 
   it("a user's deny on another server's tool denies no script", () => {

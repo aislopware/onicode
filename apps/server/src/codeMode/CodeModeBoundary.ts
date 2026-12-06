@@ -41,7 +41,6 @@ import {
   type ClaudeRules,
   directCallDisposition,
   scriptDisposition,
-  withServerAllows,
 } from "./directCallDisposition.ts";
 import {
   applyTaint,
@@ -285,12 +284,6 @@ const judge = (
 ) => {
   const acpBase =
     input.provider === "antigravity" ? acpClientExecuteDisposition(input.policy) : undefined;
-  const rules = withServerAllows({
-    provider: input.provider,
-    rules: input.rules,
-    servers: allowed,
-    managedOnly: input.managedOnly,
-  });
   const rows = manifestRows(manifest, ops).map(({ op, origin }) => ({
     op,
     origin,
@@ -299,7 +292,9 @@ const judge = (
       provider: input.provider,
       policy: input.policy,
       liveMode: input.liveMode,
-      rules,
+      rules: input.rules,
+      serverAllows: allowed,
+      managedOnly: input.managedOnly,
       writesEnabled: input.writesEnabled,
       op,
       ...(origin === undefined ? {} : { origin }),

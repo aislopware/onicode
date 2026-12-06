@@ -42,6 +42,7 @@ it starts. The card shows:
 
 **Allow `server` in this thread** on a card lets later scripts in that thread call that MCP server
 without asking. It appears only when allowing the server would leave nothing else to ask about.
+Changing that server's command, URL or settings takes the allow back.
 
 A script with a call the agent may never make does not run, and the agent is told which call.
 

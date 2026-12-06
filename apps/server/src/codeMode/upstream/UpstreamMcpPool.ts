@@ -169,6 +169,8 @@ export class UpstreamMcpPool extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>;
     /** The hub-routed names of the thread's last prime. */
     readonly serversForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    /** The digest of the config the thread runs under that name; none before its prime. */
+    readonly fingerprint: (threadId: ThreadId, server: string) => Effect.Effect<string | undefined>;
     /**
      * The last listing of each of the thread's servers, stale ones included, synchronously: an op
      * lookup in a long background exec keeps resolving after a list expires.
@@ -720,6 +722,9 @@ const make = Effect.gen(function* () {
   const serversForThread = (threadId: ThreadId) =>
     Effect.sync(() => [...(threads.get(threadId)?.servers.keys() ?? [])]);
 
+  const fingerprint = (threadId: ThreadId, server: string) =>
+    Effect.sync(() => threads.get(threadId)?.servers.get(server)?.fingerprint);
+
   const call = Effect.fn("UpstreamMcpPool.call")(function* (input: UpstreamCallInput) {
     const listedTools = yield* tools(input.threadId, input.server);
     const tool =
@@ -869,6 +874,7 @@ const make = Effect.gen(function* () {
     prime,
     tools,
     serversForThread,
+    fingerprint,
     listed,
     call,
     listResources,

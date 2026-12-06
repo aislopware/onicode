@@ -27,7 +27,6 @@ import {
   claudePathRuleMatches,
   directCallDisposition,
   isReadOnlySandbox,
-  withServerAllows,
 } from "./directCallDisposition.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP, liveTaint, taintUnrestricted } from "./taint.ts";
 import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
@@ -448,12 +447,9 @@ const make = Effect.gen(function* () {
       provider: ctx.provider,
       policy,
       liveMode,
-      rules: withServerAllows({
-        provider: ctx.provider,
-        rules: claude === undefined ? "none" : claude.get(ctx.threadId),
-        servers: allowed,
-        managedOnly: claude?.managedOnly(ctx.threadId),
-      }),
+      rules: claude === undefined ? "none" : claude.get(ctx.threadId),
+      serverAllows: allowed,
+      managedOnly: claude?.managedOnly(ctx.threadId),
       writesEnabled: true,
       op,
       origin,

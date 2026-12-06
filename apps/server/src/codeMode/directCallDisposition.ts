@@ -1,10 +1,10 @@
 import type { CodeModeDisposition } from "@onicode/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
-import { claudeMcpToolPrefix } from "@onicode/shared/mcpApp";
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import type { OpSpec } from "./CodeModeRegistry.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP, isLoopbackLiteralUrl } from "./taint.ts";
+import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
 export interface ClaudeRule {
   readonly behavior: "allow" | "deny" | "ask";
@@ -34,6 +34,12 @@ export interface DirectCallDispositionInput {
   /** Claude `permission_mode`, agy session mode. */
   readonly liveMode: string;
   readonly rules: ClaudeRules | "unreadable" | "none";
+  /**
+   * Canon 45: the servers the thread allowed, matched by exact name. Claude honours them beside its
+   * own rules, except under `managedOnly`, where only managed rules hold.
+   */
+  readonly serverAllows?: ReadonlyArray<string> | undefined;
+  readonly managedOnly?: boolean | undefined;
   readonly writesEnabled: boolean;
   readonly op: DispositionOp;
   readonly origin?: string | undefined;
@@ -122,19 +128,26 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
   // Row 7 (step 4): a tool of the user's own MCP server gets what its direct call would get.
   if (code && op.server === "upstream") {
     const readOnly = isReadOnlySandbox(policy.sandboxPolicy) || policy.interactionMode === "plan";
-    const allowed = rules.some(
-      (rule) =>
-        rule.behavior === "allow" &&
-        // A session rule is lost on a CLI restart and revocable only inside another answer.
-        rule.source !== "session" &&
-        claudeRuleMatches(rule, ruleNameOf(op)),
-    );
+    const server = parseUpstreamOp(op.op)?.server;
+    const threadAllowed =
+      server !== undefined &&
+      (input.serverAllows ?? []).includes(server) &&
+      !(provider === "claude" && input.managedOnly === true);
+    const allowed =
+      threadAllowed ||
+      rules.some(
+        (rule) =>
+          rule.behavior === "allow" &&
+          // A session rule is lost on a CLI restart and revocable only inside another answer.
+          rule.source !== "session" &&
+          claudeRuleMatches(rule, ruleNameOf(op)),
+      );
     if (provider === "claude") {
       if (op.access === "write" && readOnly) return askOrDeny;
       if (input.liveMode === "bypassPermissions" || allowed) return "allow";
       return input.liveMode === "dontAsk" || never ? "deny" : "ask";
     }
-    // agy: plan and a read-only sandbox ask even for reads (canon 26); `rules` is the server allows.
+    // agy: plan and a read-only sandbox ask even for reads (canon 26).
     if (readOnly) return askOrDeny;
     const base = input.acpBase ?? "ask";
     if (base === "deny") return "deny";
@@ -223,28 +236,6 @@ export const claudeHookMayDefer = (input: {
     (rule) => rule.behavior === "allow" && claudeRuleMatches(rule, RUN_CODE_RULE_NAME),
   );
   return !innerAsk && !allowsRunCode;
-};
-
-/**
- * Canon 45: the thread's server allows as the user's own `mcp__<s>__*` allow rules. On agy they are
- * the whole list; on Claude they join the CLI's rules, except under `managedOnly`, where only
- * managed rules hold, and except when the rules could not be read.
- */
-export const withServerAllows = (input: {
-  readonly provider: CodeModeProvider;
-  readonly rules: ClaudeRules | "unreadable" | "none";
-  readonly servers: ReadonlyArray<string>;
-  readonly managedOnly?: boolean | undefined;
-}): ClaudeRules | "unreadable" | "none" => {
-  const allows = input.servers.map((server): ClaudeRule => ({
-    behavior: "allow",
-    rule: `${claudeMcpToolPrefix(server)}*`,
-  }));
-  if (input.provider === "antigravity") return allows.length === 0 ? "none" : allows;
-  if (input.rules === "unreadable" || input.managedOnly === true || allows.length === 0) {
-    return input.rules;
-  }
-  return [...(input.rules === "none" ? [] : input.rules), ...allows];
 };
 
 export const scriptDisposition = (

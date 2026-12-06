@@ -155,6 +155,7 @@ import Migration0141 from "./Migrations/141_PendingSettleScripts.ts";
 import Migration0142 from "./Migrations/142_CleanMessageSearchIndex.ts";
 import Migration0143 from "./Migrations/143_CodeModeState.ts";
 import Migration0144 from "./Migrations/144_CodeModeServerAllows.ts";
+import Migration0145 from "./Migrations/145_CodeModeServerAllowDigest.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -302,6 +303,7 @@ const migrationEntries = [
   [142, "CleanMessageSearchIndex", Migration0142],
   [143, "CodeModeState", Migration0143],
   [144, "CodeModeServerAllows", Migration0144],
+  [145, "CodeModeServerAllowDigest", Migration0145],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
