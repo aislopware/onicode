@@ -774,10 +774,14 @@ const kitSummary: PluginSummary = {
 };
 
 it.effect(
-  "oni_plugin_install shows what the plugin runs on a card and installs only on approval",
+  "oni_plugin_install shows what the plugin runs on a card, installs only on approval, and looks again for a provider install it has not seen",
   () =>
     Effect.gen(function* () {
-      const answers = yield* Ref.make<ReadonlyArray<"decline" | "accept">>(["decline", "accept"]);
+      const answers = yield* Ref.make<ReadonlyArray<"decline" | "accept">>([
+        "decline",
+        "accept",
+        "accept",
+      ]);
       const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
       const calls = yield* Ref.make<ReadonlyArray<string>>([]);
       const log = (entry: string) => Ref.update(calls, (all) => [...all, entry]);
@@ -799,7 +803,24 @@ it.effect(
             }),
             Layer.mock(PluginService.PluginService)({
               list: Effect.succeed({ plugins: [], native: [] }),
-              inspect: () => Effect.succeed(kitInspection),
+              rescanNative: log("rescan").pipe(
+                Effect.as({
+                  plugins: [],
+                  native: [
+                    {
+                      provider: "claude" as const,
+                      nativeId: "kit@market",
+                      name: "kit",
+                      path: "/native/kit",
+                      state: "duplicate" as const,
+                    },
+                  ],
+                }),
+              ),
+              inspect: (source) =>
+                (source.type === "native" ? log(`inspect ${source.nativeId}`) : Effect.void).pipe(
+                  Effect.as(kitInspection),
+                ),
               install: ({ stagingId }) => log(`install ${stagingId}`).pipe(Effect.as(kitSummary)),
               discardStaging: (stagingId) => log(`discard ${stagingId}`),
             }),
@@ -826,8 +847,18 @@ it.effect(
           status: "installed",
           plugin: kitSummary,
         });
+        const native = yield* toolkit
+          .handle("oni_plugin_install", { source: { nativeId: "kit@market" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(native.at(-1)?.result).toEqual({ status: "installed", plugin: kitSummary });
       }).pipe(Effect.provide(layer));
-      expect(yield* Ref.get(calls)).toEqual(["discard staging:kit", "install staging:kit"]);
+      expect(yield* Ref.get(calls)).toEqual([
+        "discard staging:kit",
+        "install staging:kit",
+        "rescan",
+        "inspect kit@market",
+        "install staging:kit",
+      ]);
       expect((yield* Ref.get(prompts))[0]).toContain("- hook Stop: notify.sh");
     }),
 );

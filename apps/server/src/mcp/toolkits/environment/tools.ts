@@ -222,18 +222,17 @@ const PluginConfigWrite = Schema.Record(
 const PluginsReadTool = Tool.make("oni_plugins_read", {
   ...pluginShared,
   description:
-    "List the plugins installed here (skills, commands, agents, hooks, MCP servers and rules Onicode gives every agent), or one by `id`. `native`: plugins Claude Code, Codex, Antigravity or Cursor installed themselves, and whether Onicode imported them.",
+    "List the plugins installed here (skills, commands, agents, hooks, MCP servers and rules Onicode gives every agent), or one by `id`. `native`: plugins Claude Code, Codex, Antigravity or Cursor installed themselves, and whether Onicode imported them. `rescan: true` first looks again for those, importing new ones as Onicode does at start; it needs a live full-access caller outside plan mode.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     id: Schema.optional(PluginId),
+    rescan: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     plugins: Schema.Array(PluginSummary),
     native: Schema.Array(PluginNativeEntry),
   }),
-})
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+}).annotate(Tool.Destructive, false);
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:

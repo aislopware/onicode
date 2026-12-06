@@ -64,7 +64,8 @@ plugins still work when you use those agents outside Onicode.
 
 **Installed by your agents** lists the ones Onicode did not take over: a plugin you uninstalled in
 Onicode (choose **Import** to bring it back), one whose name another plugin already uses, or one
-Onicode could not read. **Look again** checks the agents for new plugins.
+Onicode could not read. **Look again** checks the agents for new plugins; an agent with full access
+can look again too.
 
 ## Settings
 

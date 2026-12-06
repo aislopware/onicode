@@ -3,6 +3,8 @@ import {
   type InstructionsError,
   type McpServerConfig,
   type PluginError,
+  type PluginId,
+  type PluginList,
   type PluginSource,
   type PluginUserConfigInput,
   type McpServerProjectOverride,
@@ -512,10 +514,33 @@ const pluginConfigValues = Effect.fn("EnvironmentToolkit.pluginConfigValues")(fu
   return result;
 });
 
+const listsOf = (list: PluginList) => ({ plugins: list.plugins, native: list.native ?? [] });
+
 const pluginLists = Effect.gen(function* () {
-  const list = yield* (yield* PluginService.PluginService).list;
-  return { plugins: list.plugins, native: list.native ?? [] };
+  return listsOf(yield* (yield* PluginService.PluginService).list);
 });
+
+/** Provider installs found since the last look are imported, as the user's Look again does. */
+const rescannedPluginLists = Effect.gen(function* () {
+  const list = yield* (yield* PluginService.PluginService).rescanNative.pipe(
+    Effect.mapError(pluginFailure),
+  );
+  return listsOf(list);
+});
+
+const pluginsView = (lists: ReturnType<typeof listsOf>, id: PluginId | undefined) => {
+  if (id === undefined) return Effect.succeed(lists);
+  const plugin = lists.plugins.find((entry) => entry.id === id);
+  if (plugin === undefined) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({ code: "not_found", message: `No plugin ${id} is installed.` }),
+    );
+  }
+  return Effect.succeed({
+    plugins: [plugin],
+    native: lists.native.filter((entry) => entry.pluginId === id),
+  });
+};
 
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   oni_environment_read: McpToolAccess.reads(() =>
@@ -682,20 +707,21 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           : executor.withLock(scope.thread.threadId, update);
       }),
   ),
-  oni_plugins_read: McpToolAccess.reads(({ id }) =>
-    Effect.gen(function* () {
-      yield* access;
-      const lists = yield* pluginLists;
-      if (id === undefined) return lists;
-      const plugin = lists.plugins.find((entry) => entry.id === id);
-      if (plugin === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "not_found",
-          message: `No plugin ${id} is installed.`,
-        });
-      }
-      return { plugins: [plugin], native: lists.native.filter((entry) => entry.pluginId === id) };
-    }),
+  oni_plugins_read: McpToolAccess.either(
+    (input) => input.rescan !== true,
+    McpToolAccess.reads(({ id }) =>
+      Effect.gen(function* () {
+        yield* access;
+        return yield* pluginsView(yield* pluginLists, id);
+      }),
+    ),
+    McpToolAccess.writesEnvironment(({ id }, check) =>
+      Effect.gen(function* () {
+        yield* check;
+        yield* access;
+        return yield* pluginsView(yield* rescannedPluginLists, id);
+      }),
+    ),
   ),
   oni_plugin_install: McpToolAccess.writesEnvironment(({ source, userConfig }, check) =>
     Effect.gen(function* () {
@@ -704,17 +730,29 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const plugins = yield* PluginService.PluginService;
       let resolved: PluginSource;
       if ("nativeId" in source) {
-        const native = (yield* pluginLists).native.find(
-          (entry) =>
-            entry.nativeId === source.nativeId &&
-            (source.provider === undefined || entry.provider === source.provider) &&
-            entry.state !== "imported",
-        );
+        const named = (lists: ReturnType<typeof listsOf>) =>
+          lists.native.filter(
+            (entry) =>
+              entry.nativeId === source.nativeId &&
+              (source.provider === undefined || entry.provider === source.provider),
+          );
+        const known = named(yield* pluginLists);
+        // One installed after the last look: look again, which imports it if nothing blocks it.
+        const candidates = known.length > 0 ? known : named(yield* rescannedPluginLists);
+        const native = candidates.find((entry) => entry.state !== "imported");
         if (native === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "not_found",
-            message: `No provider install ${source.nativeId} is waiting to be imported. See oni_plugins_read.`,
-          });
+          const imported = candidates.find((entry) => entry.pluginId !== undefined);
+          return yield* new OrchestratorMcpFailure(
+            imported === undefined
+              ? {
+                  code: "not_found",
+                  message: `No provider install ${source.nativeId} is waiting to be imported. See oni_plugins_read.`,
+                }
+              : {
+                  code: "conflict",
+                  message: `${source.nativeId} is already imported as ${imported.pluginId}.`,
+                },
+          );
         }
         resolved = {
           type: "native",

@@ -54,6 +54,7 @@ const FIXED_ROW_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
   "oni.mcpServers.remove": { name: "server-1" },
   "oni.preview.snapshot": {},
   "oni.preview.saveSnapshot": {},
+  "oni.plugins.rescan": {},
 };
 
 describe("code mode op rows", () => {
@@ -86,6 +87,8 @@ describe("code mode op rows", () => {
     ["oni.threads.send", "write"],
     ["oni.html.preview", "read"],
     ["oni.html.render", "write"],
+    ["oni.plugins.list", "read"],
+    ["oni.plugins.rescan", "write"],
   ])("%s is a %s", (op, access) => {
     expect(CODE_MODE_OP_ROWS.find((row) => row.op === op)?.access).toBe(access);
   });
@@ -160,6 +163,7 @@ describe("code mode op rows", () => {
       "oni.pendingRequests.list",
       "oni.pendingRequests.read",
       "oni.plugins.list",
+      "oni.plugins.rescan",
       "oni.pullRequests.list",
       "oni.pullRequests.listLinked",
       "oni.pullRequests.read",
