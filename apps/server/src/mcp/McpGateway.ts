@@ -43,7 +43,6 @@ interface ThreadBinding {
 }
 
 export interface McpGatewayRouteInput {
-  readonly enabled: boolean;
   readonly providerInstanceId: ProviderInstanceId;
   readonly threadId: ThreadId;
   readonly credentialId: string;
@@ -152,10 +151,6 @@ const make = Effect.gen(function* () {
     );
 
   const route = Effect.fn("McpGateway.route")(function* (input: McpGatewayRouteInput) {
-    if (!input.enabled) {
-      yield* removeWhere((threadId) => threadId === input.threadId);
-      return input.tools;
-    }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];

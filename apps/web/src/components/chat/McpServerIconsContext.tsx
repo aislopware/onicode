@@ -1,5 +1,4 @@
 import type { EnvironmentId, ToolActivityIcon } from "@onicode/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { createContext, type ReactNode, use } from "react";
 
@@ -19,11 +18,8 @@ export function McpServerIconsProvider({
   readonly environmentId: EnvironmentId;
   readonly children: ReactNode;
 }) {
-  // A Labs feature: without the gateway, no client asks for icons at all.
-  const gatewayOn =
-    useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpGatewayEnabled === true;
   const icons = useEnvironmentQuery(
-    gatewayOn ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
+    serverEnvironment.mcpServerIcons({ environmentId, input: {} }),
     useMessages(),
   ).data?.icons;
   const byName = new Map(
