@@ -136,7 +136,9 @@ export type Step<Expr> =
       readonly visible?: boolean;
     }
   | { readonly k: "nth"; readonly n: number }
-  | { readonly k: "or" | "and"; readonly other: Expr };
+  | { readonly k: "or" | "and"; readonly other: Expr }
+  /** `contentFrame()`: the steps after it search the content document of the frame matched so far. */
+  | { readonly k: "frame" };
 
 /** The steps of an expression, whatever its root: what the matcher evaluates. */
 export interface StepsExpr {
@@ -174,6 +176,7 @@ const makeStep = <Expr>(expr: Schema.Codec<Expr>): Schema.Codec<Step<Expr>> =>
     }),
     Schema.Struct({ k: Schema.Literal("nth"), n: Schema.Int }),
     Schema.Struct({ k: Schema.Literals(["or", "and"]), other: expr }),
+    Schema.Struct({ k: Schema.Literal("frame") }),
   ]);
 
 /** What a script sends; built synchronously by the prelude, resolved lazily at the first op. */
@@ -328,6 +331,13 @@ export interface NearestNode {
   readonly name: string;
 }
 
+/** A `contentFrame()` step that resolved to several frames: strict uses refuse it. */
+export interface AmbiguousFrame {
+  /** The frame step's index in the expression. */
+  readonly step: number;
+  readonly total: number;
+}
+
 export type Observation =
   | {
       readonly rev: string;
@@ -338,6 +348,8 @@ export type Observation =
       readonly truncated?: true;
       /** The driver's tree is not trustworthy, with its code. */
       readonly degraded?: string;
+      /** Matches are from the first frame; a locator for one element refuses this. */
+      readonly ambiguousFrame?: AmbiguousFrame;
     }
   | { readonly rev: string; readonly unchanged: true };
 
@@ -352,6 +364,7 @@ export const Observation: Schema.Codec<Observation> = Schema.Union([
     ),
     truncated: Schema.optionalKey(Schema.Literal(true)),
     degraded: Schema.optionalKey(Schema.String),
+    ambiguousFrame: Schema.optionalKey(Schema.Struct({ step: Schema.Int, total: Schema.Int })),
   }),
 ]);
 

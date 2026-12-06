@@ -192,7 +192,8 @@ export function elementSafeTagName(element: Element) {
   }
   // Named inputs, e.g. <input name=tagName>, will be exposed as fields on the parent <form>
   // and override its properties.
-  if (element instanceof HTMLFormElement)
+  // Onicode: realm-independent, since a same-origin frame's elements come from the frame's realm.
+  if (Object.prototype.toString.call(element) === '[object HTMLFormElement]')
     return 'FORM';
   // Elements from the svg namespace do not have uppercase tagName right away.
   return element.tagName.toUpperCase();

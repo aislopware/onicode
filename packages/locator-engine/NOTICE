@@ -8,7 +8,8 @@ The files in src/dom/vendor/playwright/ are copied from Playwright with their li
 roleUtils.ts, domUtils.ts and selectorUtils.ts from packages/injected/src; sortInDOMOrder.ts from
 packages/injected/src/selectorEvaluator.ts; cssTokenizer.ts, stringUtils.ts and the AriaRole type
 in ariaRole.ts from packages/isomorphic. Changes: relative import paths, the AttributeSelectorPart
-type inlined into selectorUtils.ts, and type-check suppression comments. cssTokenizer.ts derives
+type inlined into selectorUtils.ts, type-check suppression comments, and two element checks in
+selectorUtils.ts and domUtils.ts made independent of the element's realm (marked "Onicode:"). cssTokenizer.ts derives
 from Tab Atkins' parse-css, which is CC0.
 
 @e2e-dev/mobile v0.13.1 (https://github.com/e2e-inc/e2e/tree/main/packages/mobile)

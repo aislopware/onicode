@@ -1,6 +1,7 @@
 import type { FullObservation, Observation, StepsExpr } from "../expression.ts";
 import {
   evaluate,
+  type EvaluateNote,
   makeObservation,
   MAX_OBSERVED_NODES,
   nearestNodes,
@@ -39,7 +40,8 @@ const locate = (
   if (invalid !== undefined) return { error: { code: "BAD_LOCATOR", detail: invalid } };
   try {
     return withDomView(document, (view) => {
-      const matches = evaluate(view, expr);
+      const note: EvaluateNote = {};
+      const matches = evaluate(view, expr, null, note);
       const nodes = matches
         .slice(0, MAX_OBSERVED_NODES)
         .map((element) => view.toUiNode(element, registry.handleOf(element)));
@@ -47,10 +49,12 @@ const locate = (
         total: matches.length,
         nodes,
         ...(nearest && matches.length === 0 ? { nearest: nearestNodes(view, expr) } : {}),
+        ...(note.ambiguousFrame === undefined ? {} : { ambiguousFrame: note.ambiguousFrame }),
       });
     });
   } catch (error) {
-    // A CSS selector the browser cannot parse throws a SyntaxError from querySelectorAll.
+    // A CSS selector the browser cannot parse throws a SyntaxError from querySelectorAll, and
+    // `contentFrame()` over an element that is no frame throws too.
     return {
       error: {
         code: "BAD_LOCATOR",
@@ -60,20 +64,27 @@ const locate = (
   }
 };
 
-/** Every open shadow root reachable from `root`, the root first, bounded. */
+/**
+ * Every open shadow root and same-origin frame document reachable from `root`, the root first,
+ * bounded.
+ */
 const watchedRoots = (root: Node, out: Array<Node>) => {
   if (out.length >= MAX_WATCHED_ROOTS) return;
   out.push(root);
-  const walker = (root.ownerDocument ?? (root as Document)).createTreeWalker(
-    root,
-    NodeFilter.SHOW_ELEMENT,
-  );
+  const walker = (root.ownerDocument ?? (root as Document)).createTreeWalker(root, 1);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const shadow = (node as Element).shadowRoot;
     if (shadow) watchedRoots(shadow, out);
+    const frame = frameDocument(node);
+    if (frame !== null) watchedRoots(frame, out);
     if (out.length >= MAX_WATCHED_ROOTS) return;
   }
 };
+
+const frameDocument = (node: Node): Document | null =>
+  node.nodeName === "IFRAME" || node.nodeName === "FRAME"
+    ? (node as HTMLIFrameElement).contentDocument
+    : null;
 
 export interface Observer {
   readonly observe: (request: ObserveRequest) => Promise<ObserveResult>;
@@ -107,10 +118,12 @@ export const makeObserver = (window: PageWindow, registry: HandleRegistry): Obse
       let frame: number | undefined;
       let delayed: number | undefined;
       const roots: Array<Node> = [];
+      const listened: Array<Document> = [];
       const finish = (result: ObserveResult) => {
         if (done) return;
         done = true;
         mutations.disconnect();
+        for (const listening of listened) listening.removeEventListener("load", onFrameLoad, true);
         window.clearInterval(backstop);
         window.clearTimeout(deadline);
         if (delayed !== undefined) window.clearTimeout(delayed);
@@ -144,22 +157,36 @@ export const makeObserver = (window: PageWindow, registry: HandleRegistry): Obse
       const mutations = new window.MutationObserver((records) => {
         for (const record of records) {
           for (const added of record.addedNodes) {
-            if (added.nodeType === 1 && roots.length < MAX_WATCHED_ROOTS) {
-              const found: Array<Node> = [];
-              watchedRoots(added, found);
-              for (const root of found) {
-                if (root === added) continue;
-                roots.push(root);
-                mutations.observe(root, MUTATION_OPTIONS);
-              }
-            }
+            if (added.nodeType === 1) watch(added, true);
           }
         }
         dirty = true;
         schedule();
       });
-      watchedRoots(document, roots);
-      for (const root of roots) mutations.observe(root, MUTATION_OPTIONS);
+      // `from` itself is skipped when an observed subtree already covers it.
+      const watch = (from: Node, skipFrom: boolean) => {
+        const found: Array<Node> = [];
+        watchedRoots(from, found);
+        for (const root of found) {
+          if (roots.length >= MAX_WATCHED_ROOTS) return;
+          if (skipFrom && root === from) continue;
+          roots.push(root);
+          mutations.observe(root, MUTATION_OPTIONS);
+          if (root.nodeType === 9) {
+            root.addEventListener("load", onFrameLoad, true);
+            listened.push(root as Document);
+          }
+        }
+      };
+      // A frame added later, or one that navigates, shows its new document at its `load`.
+      const onFrameLoad = (event: Event) => {
+        const frame = frameDocument(event.target as Node);
+        if (frame === null) return;
+        watch(frame, false);
+        dirty = true;
+        schedule();
+      };
+      watch(document, false);
       const backstop = window.setInterval(() => {
         if (dirty) schedule();
         else relocate();

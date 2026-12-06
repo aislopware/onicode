@@ -1,7 +1,7 @@
 /**
  * Element handles `<epoch>:<n>` over `WeakRef`s. The bundle is evaluated once per document, so
  * each document gets a fresh registry and epoch; a handle from another epoch, a collected
- * element, or a disconnected one is stale.
+ * element, or one that is no longer `live` (disconnected, or in a frame that navigated) is stale.
  */
 export interface HandleRegistry {
   readonly epoch: string;
@@ -12,7 +12,10 @@ export interface HandleRegistry {
 
 const SWEEP_EVERY = 512;
 
-export const makeRegistry = (epoch: string): HandleRegistry => {
+export const makeRegistry = (
+  epoch: string,
+  live: (element: Element) => boolean = (element) => element.isConnected,
+): HandleRegistry => {
   let next = 0;
   const elements = new Map<number, WeakRef<Element>>();
   const handles = new WeakMap<Element, string>();
@@ -38,7 +41,7 @@ export const makeRegistry = (epoch: string): HandleRegistry => {
       if (separator < 0 || handle.slice(0, separator) !== epoch) return undefined;
       const n = Number(handle.slice(separator + 1));
       const element = elements.get(n)?.deref();
-      if (element === undefined || !element.isConnected) return undefined;
+      if (element === undefined || !live(element)) return undefined;
       return element;
     },
   };

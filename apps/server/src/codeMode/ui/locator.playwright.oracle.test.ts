@@ -4,7 +4,14 @@ import type { StepsExpr } from "@onicode/locator-engine/expression";
 import { locatorBundle } from "@onicode/locator-engine/bundle";
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
 import fc from "fast-check";
-import { chromium, type Browser, type CDPSession, type Locator, type Page } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type CDPSession,
+  type FrameLocator,
+  type Locator,
+  type Page,
+} from "playwright-core";
 import { afterAll } from "vite-plus/test";
 
 import SEEDS from "./locator.seed.json" with { type: "json" };
@@ -185,6 +192,7 @@ const CSS_SELECTORS = [
   "*",
   "[title]",
   "button:not([disabled])",
+  "iframe",
 ] as const;
 
 type RoleState =
@@ -220,17 +228,20 @@ interface Filter<Nested> {
   readonly visible: boolean | null;
 }
 type NthStep = { readonly k: "nth"; readonly n: 0 | 1 | 2 | -1 };
+/** `contentFrame()` and the query after it, which Playwright's `FrameLocator` requires. */
+type FrameStep = { readonly k: "frame"; readonly query: QueryStep };
 
 /** A nested locator (`has`, `hasNot`, `or`, `and`): no further nesting. */
 interface Inner {
   readonly first: QueryStep;
-  readonly rest: ReadonlyArray<QueryStep | NthStep | Filter<never>>;
+  readonly rest: ReadonlyArray<QueryStep | NthStep | Filter<never> | FrameStep>;
 }
 type OuterStep =
   | QueryStep
   | NthStep
   | Filter<Inner>
-  | { readonly k: "or" | "and"; readonly other: Inner };
+  | { readonly k: "or" | "and"; readonly other: Inner }
+  | FrameStep;
 interface Expr {
   readonly first: QueryStep;
   readonly rest: ReadonlyArray<OuterStep>;
@@ -250,9 +261,14 @@ const weighted = <T extends string | boolean | null>(
 const rarely = <T>(arbitrary: fc.Arbitrary<T>, oneIn = 4): fc.Arbitrary<T | null> =>
   fc.oneof({ weight: oneIn - 1, arbitrary: fc.constant(null) }, { weight: 1, arbitrary });
 
-const elArb = (children: fc.Arbitrary<ReadonlyArray<El>>): fc.Arbitrary<El> =>
+const elArb = (
+  children: fc.Arbitrary<ReadonlyArray<El>>,
+  tag: fc.Arbitrary<Tag> = weighted<Tag>(
+    ...TAGS.map((name) => [name, COMMON_TAGS[name] ?? 1] as const),
+  ),
+): fc.Arbitrary<El> =>
   fc.record({
-    tag: weighted<Tag>(...TAGS.map((tag) => [tag, COMMON_TAGS[tag] ?? 1] as const)),
+    tag,
     text: fc.option(fc.constantFrom(...TEXTS), { nil: null, freq: 3 }),
     role: rarely(fc.constantFrom(...ROLE_OVERRIDES), 5),
     aria: rarely(fc.constantFrom(...ARIA_STATES), 5),
@@ -382,9 +398,26 @@ const innerFilterArb: fc.Arbitrary<Filter<never>> = fc.record({
   hasNot: fc.constant(null),
   visible: rarely(fc.boolean(), 2),
 });
+const iframeArb: fc.Arbitrary<QueryStep> = fc.record({
+  k: fc.constant("css" as const),
+  selector: fc.constant("iframe"),
+});
+// Into a frame, then mostly a query there, sometimes the next frame down.
+const frameStepArb: fc.Arbitrary<FrameStep> = fc.record({
+  k: fc.constant("frame" as const),
+  query: fc.oneof({ weight: 3, arbitrary: queryArb }, { weight: 1, arbitrary: iframeArb }),
+});
 const innerArb: fc.Arbitrary<Inner> = fc.record({
   first: queryArb,
-  rest: fc.array(fc.oneof(queryArb, nthArb, innerFilterArb), { maxLength: 2 }),
+  rest: fc.array(
+    fc.oneof(
+      { weight: 3, arbitrary: queryArb },
+      { weight: 3, arbitrary: nthArb },
+      { weight: 3, arbitrary: innerFilterArb },
+      { weight: 1, arbitrary: frameStepArb },
+    ),
+    { maxLength: 2 },
+  ),
 });
 const outerFilterArb: fc.Arbitrary<Filter<Inner>> = fc.record({
   k: fc.constant("filter" as const),
@@ -400,19 +433,52 @@ const exprArb: fc.Arbitrary<Expr> = fc.record({
   rest: fc.array(
     fc.oneof(
       // A chained query searches inside each match and mostly finds nothing; filters keep matches.
-      { weight: 1, arbitrary: queryArb },
-      { weight: 2, arbitrary: nthArb },
-      { weight: 4, arbitrary: outerFilterArb },
-      { weight: 2, arbitrary: orAndArb },
+      { weight: 2, arbitrary: queryArb },
+      { weight: 4, arbitrary: nthArb },
+      { weight: 8, arbitrary: outerFilterArb },
+      { weight: 4, arbitrary: orAndArb },
+      { weight: 1, arbitrary: frameStepArb },
     ),
     { maxLength: 3 },
   ),
 });
-
-const historyArb: fc.Arbitrary<LocatorHistory> = fc.record({
-  dom: fc.array(fc.oneof(leafArb, midArb, topArb), { minLength: 1, maxLength: 12 }),
-  expr: exprArb,
+// From `locator("iframe")`, so the frame steps usually enter a frame.
+const frameExprArb: fc.Arbitrary<Expr> = fc.record({
+  first: iframeArb,
+  rest: fc.array(
+    fc.oneof(
+      { weight: 4, arbitrary: frameStepArb },
+      { weight: 2, arbitrary: nthArb },
+      { weight: 2, arbitrary: outerFilterArb },
+      { weight: 1, arbitrary: orAndArb },
+    ),
+    { minLength: 1, maxLength: 3 },
+  ),
 });
+// Frames hold the elements under them, so iframes weigh more here than in `TAGS` alone.
+const frameDomArb: fc.Arbitrary<ReadonlyArray<El>> = fc.array(
+  fc.oneof(
+    leafArb,
+    midArb,
+    topArb,
+    elArb(
+      fc.array(fc.oneof(leafArb, midArb), { minLength: 1, maxLength: 4 }),
+      fc.constant("iframe" as const),
+    ),
+  ),
+  { minLength: 1, maxLength: 8 },
+);
+
+const historyArb: fc.Arbitrary<LocatorHistory> = fc.oneof(
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      dom: fc.array(fc.oneof(leafArb, midArb, topArb), { minLength: 1, maxLength: 12 }),
+      expr: exprArb,
+    }),
+  },
+  { weight: 1, arbitrary: fc.record({ dom: frameDomArb, expr: frameExprArb }) },
+);
 
 // Rendering: every element gets a `data-oid`; templates become open shadow roots after load.
 
@@ -421,6 +487,9 @@ interface Rendered {
   readonly shadowOids: ReadonlySet<string>;
   /** Oids rendered invisible: under `hidden`, `display:none` or `visibility:hidden`. */
   readonly hiddenOids: ReadonlySet<string>;
+  /** Oids inside a frame's document, and inside a frame within a frame. */
+  readonly frameOids: ReadonlySet<string>;
+  readonly nestedFrameOids: ReadonlySet<string>;
 }
 
 const escapeHtml = (value: string) =>
@@ -434,10 +503,16 @@ const render = (dom: ReadonlyArray<El>): Rendered => {
   let next = 0;
   const shadowOids = new Set<string>();
   const hiddenOids = new Set<string>();
+  const frameOids = new Set<string>();
+  const nestedFrameOids = new Set<string>();
+  // Set while rendering inside a frame's document.
+  let depth = 0;
   const oid = (inShadow: boolean, hidden: boolean) => {
     const id = `o${++next}`;
     if (inShadow) shadowOids.add(id);
     if (hidden) hiddenOids.add(id);
+    if (depth > 0) frameOids.add(id);
+    if (depth > 1) nestedFrameOids.add(id);
     return id;
   };
   const attributes = (el: El, id: string) => {
@@ -485,9 +560,12 @@ const render = (dom: ReadonlyArray<El>): Rendered => {
         return `<span id="l${id}" ${attrs}>${text}</span><input type="text" aria-labelledby="l${id}" data-oid="${input}">`;
       }
       case "iframe": {
-        // Neither side reaches into frames: their content must never match.
-        const srcdoc = escapeHtml(`<button>${text || "Save"}</button><p>Save draft</p>`);
-        return `<iframe title="${text || "Frame"}" srcdoc="${srcdoc}" ${attrs}></iframe>`;
+        // A same-origin document of its own (srcdoc), holding the children; nested frames nest.
+        depth++;
+        const inner = el.children.map((child) => renderEl(child, false, hidden)).join(" ");
+        depth--;
+        const doc = `<!doctype html><html data-oid="${id}-html"><head></head><body data-oid="${id}-body">${inner}</body></html>`;
+        return `<iframe title="${text || "Frame"}" srcdoc="${escapeHtml(doc)}" ${attrs}></iframe>`;
       }
       default: {
         const tag = el.tag === "a" ? "a" : el.tag;
@@ -507,6 +585,8 @@ const render = (dom: ReadonlyArray<El>): Rendered => {
     html: `<!doctype html><html data-oid="html"><head data-oid="head"></head><body data-oid="body">${body}</body></html>`,
     shadowOids,
     hiddenOids,
+    frameOids,
+    nestedFrameOids,
   };
 };
 
@@ -518,9 +598,10 @@ type AnyStep =
   | NthStep
   | Filter<Inner>
   | Filter<never>
-  | { readonly k: "or" | "and"; readonly other: Inner };
+  | { readonly k: "or" | "and"; readonly other: Inner }
+  | FrameStep;
 
-const toStep = (step: AnyStep): StepsExpr["steps"][number] => {
+const toStep = (step: Exclude<AnyStep, FrameStep>): StepsExpr["steps"][number] => {
   switch (step.k) {
     case "role":
       return {
@@ -556,10 +637,12 @@ const toStep = (step: AnyStep): StepsExpr["steps"][number] => {
 
 /** Ours: the steps-only form obu hands the page (nested roots dropped). */
 const toSteps = (expr: Inner | Expr): StepsExpr => ({
-  steps: [expr.first, ...expr.rest].map((step) => toStep(step)),
+  steps: [expr.first, ...expr.rest].flatMap((step) =>
+    step.k === "frame" ? [{ k: "frame" as const }, toStep(step.query)] : [toStep(step)],
+  ),
 });
 
-const queryPlaywright = (scope: Page | Locator, step: QueryStep): Locator => {
+const queryPlaywright = (scope: Page | Locator | FrameLocator, step: QueryStep): Locator => {
   switch (step.k) {
     case "role":
       return scope.getByRole(step.role as Parameters<Page["getByRole"]>[0], {
@@ -608,6 +691,9 @@ const toPlaywright = (page: Page, expr: Inner | Expr): Locator => {
       case "and":
         locator = locator.and(toPlaywright(page, step.other));
         break;
+      case "frame":
+        locator = queryPlaywright(locator.contentFrame(), step.query);
+        break;
       default:
         locator = queryPlaywright(locator, step);
     }
@@ -646,17 +732,28 @@ afterAll(async () => {
   if (session !== undefined) await (await session).browser.close();
 });
 
-// Page source, not a function: the server compiles without the DOM lib.
-const ATTACH_SHADOW_ROOTS = `(() => {
+// Page source, not a function: the server compiles without the DOM lib. Templates become open
+// shadow roots in every frame; a frame moved into a shadow root loads again, so wait for it.
+const ATTACH_SHADOW_ROOTS = `(async () => {
+  const loads = [];
   const attach = (root) => {
     for (const template of [...root.querySelectorAll("template[data-shadowroot]")]) {
-      const shadow = template.parentElement.attachShadow({ mode: "open" });
-      shadow.append(template.content.cloneNode(true));
+      const content = template.content.cloneNode(true);
+      for (const frame of content.querySelectorAll("iframe"))
+        loads.push(new Promise((resolve) => frame.addEventListener("load", resolve, { once: true })));
+      template.parentElement.attachShadow({ mode: "open" }).append(content);
       template.remove();
-      attach(shadow);
+    }
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) attach(element.shadowRoot);
+      if (element.localName === "iframe" && element.contentDocument) attach(element.contentDocument);
     }
   };
   attach(document);
+  while (loads.length > 0) {
+    await Promise.all(loads.splice(0));
+    attach(document);
+  }
 })()`;
 
 // The probe the oracle runs in the isolated world: observe, then each handle's `data-oid`.
@@ -744,6 +841,7 @@ const allSteps = (expr: Expr): ReadonlyArray<AnyStep> => {
   const walk = (e: Inner | Expr) => {
     for (const step of [e.first, ...e.rest] as ReadonlyArray<AnyStep>) {
       out.push(step);
+      if (step.k === "frame") out.push(step.query);
       if (step.k === "filter") {
         if (step.has !== null) walk(step.has);
         if (step.hasNot !== null) walk(step.hasNot);
@@ -766,15 +864,16 @@ const reachedStates = (
   const states = new Set<string>();
   if (hasIframe(history.dom)) states.add("iframe-present");
   if (ours === undefined || theirs === undefined) return states;
+  const steps = allSteps(history.expr);
   if (ours.kind === "refused" && theirs.kind === "refused") {
     states.add("both-refused");
+    if (steps.some((step) => step.k === "frame")) states.add("frame-refused");
     return states;
   }
   if (ours.kind === "refused" && theirs.kind === "ok" && theirs.stepRefused !== undefined)
     states.add("stricter-refusal");
   if (ours.kind !== "ok") return states;
   const rendered = render(history.dom);
-  const steps = allSteps(history.expr);
   const matched = ours.oids.filter((oid): oid is string => oid !== null);
   if (ours.total === 0) states.add("no-match");
   if (ours.total >= 2) states.add("several");
@@ -787,7 +886,19 @@ const reachedStates = (
     matched.some((oid) => rendered.hiddenOids.has(oid))
   )
     states.add("hidden-text-match");
+  if (matched.some((oid) => rendered.frameOids.has(oid))) states.add("frame-match");
+  if (matched.some((oid) => rendered.nestedFrameOids.has(oid))) states.add("nested-frame-match");
   if (ours.total === 0) return states;
+  if (
+    steps.some(
+      (step) =>
+        step.k === "filter" &&
+        [step.has, step.hasNot].some((inner) =>
+          inner?.rest.some((innerStep) => innerStep.k === "frame"),
+        ),
+    )
+  )
+    states.add("frame-shared-prefix");
   if (steps.some((step) => step.k === "or") && ours.total >= 2) states.add("or-several");
   if (steps.some((step) => step.k === "and")) states.add("and-match");
   if (steps.some((step) => step.k === "nth" && step.n === -1)) states.add("nth-last");
@@ -855,13 +966,16 @@ const EDITOR: ReadonlyArray<El> = [
   }),
 ];
 
+const IFRAME: QueryStep = { k: "css", selector: "iframe" };
+const into = (query: QueryStep): FrameStep => ({ k: "frame", query });
+
 const seeds = SEEDS as ReadonlyArray<{ readonly name: string; readonly history: LocatorHistory }>;
 
 oracleProperty({
   id: "locator-engine.page-matcher-vs-playwright",
   law: {
     statement:
-      "For every generated DOM (buttons, links, input buttons, labelled inputs by <label for>, wrapping label, aria-label and aria-labelledby, placeholder, title, alt and data-testid, role overrides and ARIA states, hidden, aria-hidden, visibility:hidden, display:none and disabled, odd whitespace, nested matching text, open shadow roots and same-origin iframes) and every locator built from role, text, label, placeholder, alt text, title, test id and standard CSS steps, filter (hasText, hasNotText, has, hasNot, visible), nth (including -1), or and and: the @onicode/locator-engine page matcher evaluated in an isolated world returns exactly the elements playwright-core 1.65.2's locator returns, in the same order, and refuses exactly the locators Playwright refuses, plus those with a step Playwright refuses when that step runs on its own (Playwright checks a step only when its engine runs).",
+      "For every generated DOM (buttons, links, input buttons, labelled inputs by <label for>, wrapping label, aria-label and aria-labelledby, placeholder, title, alt and data-testid, role overrides and ARIA states, hidden, aria-hidden, visibility:hidden, display:none and disabled, odd whitespace, nested matching text, open shadow roots, and same-origin srcdoc iframes holding their own elements, nested ones included) and every locator built from role, text, label, placeholder, alt text, title, test id and standard CSS steps, filter (hasText, hasNotText, has, hasNot, visible), nth (including -1), or, and, and contentFrame() followed by a query: the @onicode/locator-engine page matcher evaluated in an isolated world returns exactly the elements playwright-core 1.65.2's locator returns, in the same order, and refuses exactly the locators Playwright refuses, plus those with a step Playwright refuses when that step runs on its own (Playwright checks a step only when its engine runs).",
     authority:
       "spec-ui §1.4 (Playwright v1.65.2 is the reference; decision 22: text matches regardless of visibility) and §5 (the differential oracle)",
     limits:
@@ -888,6 +1002,10 @@ oracleProperty({
       "label-match",
       "role-state-match",
       "iframe-present",
+      "frame-match",
+      "nested-frame-match",
+      "frame-refused",
+      "frame-shared-prefix",
     ],
     constructed: [
       {
@@ -991,8 +1109,93 @@ oracleProperty({
         name: "frame-content-never-matches",
         enters: ["iframe-present", "no-match"],
         build: (): LocatorHistory => ({
-          dom: [el("iframe", { text: "Save" })],
+          dom: [el("iframe", { children: [el("button", { text: "Save" })] })],
           expr: { first: role("button"), rest: [] },
+        }),
+      },
+      {
+        // The first frame is entered; the second one's button is not reached.
+        name: "content-frame-finds-its-buttons",
+        enters: ["iframe-present", "frame-match", "several"],
+        build: (): LocatorHistory => ({
+          dom: [
+            el("button", { text: "Save" }),
+            el("iframe", {
+              children: [el("button", { text: "Save" }), el("button", { text: "OK" })],
+            }),
+            el("iframe", { children: [el("button", { text: "Cancel" })] }),
+          ],
+          expr: { first: IFRAME, rest: [into(role("button"))] },
+        }),
+      },
+      {
+        name: "nested-frames",
+        enters: ["frame-match", "nested-frame-match"],
+        build: (): LocatorHistory => ({
+          dom: [
+            el("iframe", {
+              children: [
+                el("button", { text: "Save" }),
+                el("iframe", { children: [el("button", { text: "OK" })] }),
+              ],
+            }),
+          ],
+          expr: { first: IFRAME, rest: [into(IFRAME), into(role("button"))] },
+        }),
+      },
+      {
+        name: "or-inside-a-frame",
+        enters: ["frame-match", "or-several"],
+        build: (): LocatorHistory => ({
+          dom: [
+            el("a", { text: "Cancel" }),
+            el("iframe", { children: [el("button", { text: "Save" }), el("a", { text: "OK" })] }),
+          ],
+          expr: {
+            first: IFRAME,
+            rest: [into(role("button")), { k: "or", other: { first: role("link"), rest: [] } }],
+          },
+        }),
+      },
+      {
+        // Playwright drops a nested locator's frame prefix when the outer locator starts with it.
+        name: "frame-shared-prefix-in-has",
+        enters: ["frame-match", "filter-has", "frame-shared-prefix"],
+        build: (): LocatorHistory => ({
+          dom: [
+            el("iframe", {
+              children: [
+                el("li", { children: [el("button", { text: "OK" })] }),
+                el("li", { text: "Cancel" }),
+              ],
+            }),
+          ],
+          expr: {
+            first: IFRAME,
+            rest: [
+              into(role("listitem")),
+              filter({ has: { first: IFRAME, rest: [into(role("button"))] } }),
+            ],
+          },
+        }),
+      },
+      {
+        name: "content-frame-on-buttons-is-refused",
+        enters: ["both-refused", "frame-refused"],
+        build: (): LocatorHistory => ({
+          dom: EDITOR,
+          expr: { first: role("button"), rest: [into(role("button"))] },
+        }),
+      },
+      {
+        name: "frame-inside-has-is-refused",
+        enters: ["both-refused", "frame-refused"],
+        build: (): LocatorHistory => ({
+          dom: [el("iframe", { children: [el("button", { text: "Save" })] })],
+          expr: {
+            first: IFRAME,
+            rest: [filter({ has: { first: IFRAME, rest: [into(role("button"))] } })],
+          },
         }),
       },
     ],

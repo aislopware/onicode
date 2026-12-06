@@ -9,7 +9,7 @@ import {
   targetElement,
 } from "./probe.ts";
 import { documentEpoch, makeRegistry } from "./registry.ts";
-import type { PageWindow } from "./view.ts";
+import { isLive, type PageWindow } from "./view.ts";
 
 /**
  * Installed by obu in the tab's isolated (reader) world, once per document. The page's own
@@ -21,7 +21,8 @@ const install = (window: PageWindow) => {
   const existing = (window as unknown as Record<symbol, unknown>)[key];
   if (existing !== undefined) return;
   // @effect-diagnostics-next-line globalRandom:off -- page code, outside any Effect runtime.
-  const registry = makeRegistry(documentEpoch(window.performance.timeOrigin, Math.random()));
+  const epoch = documentEpoch(window.performance.timeOrigin, Math.random());
+  const registry = makeRegistry(epoch, (element) => isLive(element, window.document));
   const observer = makeObserver(window, registry);
   const api = Object.freeze({
     epoch: registry.epoch,
@@ -30,9 +31,9 @@ const install = (window: PageWindow) => {
     probe: (request: { readonly h: string; readonly action: ProbeAction }) =>
       probe(window, registry, request.h, request.action),
     read: (request: { readonly h: string; readonly what: ReadWhat }) =>
-      read(registry, request.h, request.what),
+      read(window, registry, request.h, request.what),
     selectOption: (request: { readonly h: string; readonly values: ReadonlyArray<TextMatch> }) =>
-      selectOption(window, registry, request.h, request.values),
+      selectOption(registry, request.h, request.values),
     target: (request: { readonly h: string; readonly purpose: "focus" | "files" }) =>
       targetElement(registry, request.h, request.purpose),
   });

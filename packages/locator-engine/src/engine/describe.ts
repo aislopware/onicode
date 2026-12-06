@@ -50,6 +50,8 @@ const describeStep = (step: Step<StepsExpr>): string => {
     case "or":
     case "and":
       return `${step.k}(${describeExpr(step.other)})`;
+    case "frame":
+      return "contentFrame()";
     default:
       return `${BUILDER[step.k]}(${text(step.m)}${options([["exact", step.exact]])})`;
   }

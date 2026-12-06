@@ -6,6 +6,7 @@ import {
   kAriaSelectedRoles,
 } from "./dom/vendor/playwright/roleUtils.ts";
 import type {
+  AmbiguousFrame,
   FullObservation,
   NearestNode,
   Step,
@@ -31,16 +32,24 @@ export const MAX_NODE_TEXT = 4 * 1024;
 
 export type AttributeName = "placeholder" | "alt" | "title" | "data-testid";
 
+/** What `contentFrame()` finds behind one matched node. */
+export type FrameEntry<S> =
+  | { readonly kind: "document"; readonly document: S }
+  /** A frame the matcher cannot enter, or one with no browsing context. */
+  | { readonly kind: "cross-origin" | "detached" }
+  | { readonly kind: "not-a-frame"; readonly tag: string };
+
 /**
  * What the matcher reads from a surface's tree. The DOM view answers from the page, the tree
- * view from normalised device and desktop nodes. `scope === null` is the whole document.
+ * view from normalised device and desktop nodes. `scope === null` is the whole document; `S` is
+ * a frame's content document, which only the DOM view has.
  */
-export interface NodeView<N> {
+export interface NodeView<N, S extends object = never> {
   /**
    * Every element under `scope`, `scope` excluded, in Playwright's query order: the light tree
    * in document order, then each open shadow root (the scope's own first) in host order.
    */
-  readonly elements: (scope: N | null) => Iterable<N>;
+  readonly elements: (scope: N | S | null) => Iterable<N>;
   /** Light-tree containment, not shadow-aware, as Playwright's lax-text shortcut uses it. */
   readonly contains: (ancestor: N, node: N) => boolean;
   readonly sortInDocumentOrder: (nodes: Iterable<N>) => Array<N>;
@@ -62,8 +71,14 @@ export interface NodeView<N> {
   readonly labels: (node: N) => ReadonlyArray<ElementText>;
   readonly attribute: (node: N, name: AttributeName) => string | null;
   /** Throws for a selector the surface cannot parse. */
-  readonly css: (scope: N | null, selector: string) => Iterable<N>;
+  readonly css: (scope: N | S | null, selector: string) => Iterable<N>;
   readonly visible: (node: N) => boolean;
+  readonly contentFrame?: (node: N) => FrameEntry<S>;
+}
+
+/** What one evaluation notes beside its matches. */
+export interface EvaluateNote {
+  ambiguousFrame?: AmbiguousFrame;
 }
 
 const QUERY_KINDS = new Set<Step<StepsExpr>["k"]>([
@@ -77,7 +92,7 @@ const QUERY_KINDS = new Set<Step<StepsExpr>["k"]>([
   "css",
 ]);
 
-const BROWSER_ONLY_KINDS = new Set<Step<StepsExpr>["k"]>(["css", "altText", "title"]);
+const BROWSER_ONLY_KINDS = new Set<Step<StepsExpr>["k"]>(["css", "altText", "title", "frame"]);
 
 const ROLE_STATE_ROLES = {
   checked: kAriaCheckedRoles,
@@ -97,17 +112,52 @@ const checkRegex = (m: TextMatch | undefined): string | undefined => {
   }
 };
 
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  return keysA.every((key) =>
+    sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  );
+};
+
+/**
+ * A nested locator as Playwright evaluates it: when its steps up to its last `contentFrame()` are
+ * the outer locator's first steps, they are dropped, so `frame.getByRole("row").filter({ has:
+ * frame.getByText("x") })` searches inside the frame.
+ */
+const nestedIn = (
+  outer: ReadonlyArray<Step<StepsExpr>>,
+  at: number,
+  nested: StepsExpr,
+): StepsExpr => {
+  let last = -1;
+  for (const [index, step] of nested.steps.entries()) if (step.k === "frame") last = index;
+  if (last < 0 || last >= at) return nested;
+  for (let index = 0; index <= last; index++)
+    if (!sameValue(nested.steps[index], outer[index])) return nested;
+  return { steps: nested.steps.slice(last + 1) };
+};
+
 /**
  * Why an expression cannot be evaluated on `surface`, or `undefined` when it can. Mirrors the
  * checks Playwright makes when it parses the selector, so every failure is `bad_locator`.
+ * `nested`: the expression is a `has`, `hasNot`, `or` or `and` argument.
  */
-export const validateExpr = (expr: StepsExpr, surface: Surface): string | undefined => {
+export const validateExpr = (
+  expr: StepsExpr,
+  surface: Surface,
+  nested = false,
+): string | undefined => {
   const first = expr.steps[0];
   if (first === undefined) return "a locator needs at least one step";
   if (!QUERY_KINDS.has(first.k)) return `a locator cannot start with "${first.k}"`;
-  for (const step of expr.steps) {
+  for (const [index, step] of expr.steps.entries()) {
     if (surface !== "browser" && BROWSER_ONLY_KINDS.has(step.k))
-      return `"${step.k}" locators work in the browser only`;
+      return step.k === "frame"
+        ? "contentFrame() works in the browser only"
+        : `"${step.k}" locators work in the browser only`;
     switch (step.k) {
       case "role": {
         for (const [state, roles] of Object.entries(ROLE_STATE_ROLES)) {
@@ -129,9 +179,9 @@ export const validateExpr = (expr: StepsExpr, surface: Surface): string | undefi
       case "filter": {
         const bad = checkRegex(step.hasText) ?? checkRegex(step.hasNotText);
         if (bad !== undefined) return bad;
-        for (const nested of [step.has, step.hasNot]) {
-          if (nested === undefined) continue;
-          const nestedBad = validateExpr(nested, surface);
+        for (const inner of [step.has, step.hasNot]) {
+          if (inner === undefined) continue;
+          const nestedBad = validateExpr(nestedIn(expr.steps, index, inner), surface, true);
           if (nestedBad !== undefined) return nestedBad;
         }
         break;
@@ -141,8 +191,16 @@ export const validateExpr = (expr: StepsExpr, surface: Surface): string | undefi
         break;
       case "or":
       case "and": {
-        const nestedBad = validateExpr(step.other, surface);
+        const nestedBad = validateExpr(nestedIn(expr.steps, index, step.other), surface, true);
         if (nestedBad !== undefined) return nestedBad;
+        break;
+      }
+      case "frame": {
+        // Playwright: "Frame locators are not allowed inside composite locators".
+        if (nested) return "a frame locator is not allowed inside has, hasNot, or and and";
+        const next = expr.steps[index + 1];
+        if (next === undefined || !QUERY_KINDS.has(next.k))
+          return "contentFrame() must be followed by a query such as getByRole or locator";
         break;
       }
       default: {
@@ -156,8 +214,8 @@ export const validateExpr = (expr: StepsExpr, surface: Surface): string | undefi
 
 const isEmptyString = (m: TextMatch) => "s" in m && m.s === "";
 
-const elementMatchesText = <N>(
-  view: NodeView<N>,
+const elementMatchesText = <N, S extends object>(
+  view: NodeView<N, S>,
   node: N,
   matcher: TextMatcher,
 ): "none" | "self" | "selfAndChildren" => {
@@ -176,10 +234,12 @@ const ATTRIBUTE_OF = {
   testId: "data-testid",
 } as const;
 
-const queryStep = <N>(
-  view: NodeView<N>,
-  step: Exclude<Step<StepsExpr>, { readonly k: "filter" | "nth" | "or" | "and" }>,
-  root: N | null,
+/** One query step under `scope`; `self` is the scope element itself, which text may match. */
+const queryStep = <N, S extends object>(
+  view: NodeView<N, S>,
+  step: Exclude<Step<StepsExpr>, { readonly k: "filter" | "nth" | "or" | "and" | "frame" }>,
+  scope: N | S | null,
+  self: N | undefined,
 ): Array<N> => {
   switch (step.k) {
     case "role": {
@@ -187,7 +247,7 @@ const queryStep = <N>(
       const nameMatches =
         step.name === undefined ? undefined : createNameMatcher(step.name, step.exact === true);
       const result: Array<N> = [];
-      for (const node of view.elements(root)) {
+      for (const node of view.elements(scope)) {
         if (view.role(node) !== step.role) continue;
         if (step.selected !== undefined && view.selected(node) !== step.selected) continue;
         if (step.checked !== undefined && view.checked(node) !== step.checked) continue;
@@ -220,27 +280,27 @@ const queryStep = <N>(
         if (matches === "none") lastDidNotMatchSelf = node;
         if (matches === "self") result.push(node);
       };
-      if (root !== null) append(root);
-      for (const node of view.elements(root)) append(node);
+      if (self !== undefined) append(self);
+      for (const node of view.elements(scope)) append(node);
       return result;
     }
     case "label": {
       const matcher = createTextMatcher(step.m, step.exact === true);
       const result: Array<N> = [];
-      for (const node of view.elements(root)) {
+      for (const node of view.elements(scope)) {
         if (view.labels(node).some((label) => matcher.matches(label))) result.push(node);
       }
       return result;
     }
     case "css":
-      return [...view.css(root, step.selector)];
+      return [...view.css(scope, step.selector)];
     default: {
       const attribute = ATTRIBUTE_OF[step.k];
       // Playwright's getByTestId is always exact; the others are lax unless asked.
       const exact = step.exact ?? step.k === "testId";
       const matches = createAttributeMatcher(step.m, exact);
       const result: Array<N> = [];
-      for (const node of view.elements(root)) {
+      for (const node of view.elements(scope)) {
         const value = view.attribute(node, attribute);
         if (value !== null && matches(value)) result.push(node);
       }
@@ -249,12 +309,48 @@ const queryStep = <N>(
   }
 };
 
-const queryAll = <N>(view: NodeView<N>, expr: StepsExpr, scope: N | null): Array<N> => {
-  // `null` stands for the document root, which no filter keeps (Playwright's engines return []
-  // for a non-element root) and no result contains.
-  let roots: Array<N | null> = [scope];
-  const elementsOf = (list: ReadonlyArray<N | null>) => list.filter((node) => node !== null);
-  for (const step of expr.steps) {
+interface Base<N, S> {
+  readonly scope: N | S | null;
+  readonly self: N | undefined;
+}
+
+/**
+ * Playwright's frame resolution: every match must be a frame, and the first with a browsing
+ * context is entered, so one the matcher cannot enter (cross-origin) yields no matches.
+ */
+const enterFrame = <N, S extends object>(
+  view: NodeView<N, S>,
+  matches: ReadonlyArray<N>,
+  step: number,
+  note: EvaluateNote,
+): S | undefined => {
+  const contentFrame = view.contentFrame;
+  if (contentFrame === undefined) throw new Error("contentFrame() works in the browser only");
+  let entered: FrameEntry<S> | undefined;
+  for (const node of matches) {
+    const entry = contentFrame(node);
+    if (entry.kind === "not-a-frame")
+      throw new Error(
+        `contentFrame() needs <iframe> or <frame> elements; the locator before it matched <${entry.tag}>`,
+      );
+    if (entered === undefined && entry.kind !== "detached") entered = entry;
+  }
+  if (matches.length > 1) note.ambiguousFrame ??= { step, total: matches.length };
+  return entered?.kind === "document" ? entered.document : undefined;
+};
+
+const queryAll = <N, S extends object>(
+  view: NodeView<N, S>,
+  expr: StepsExpr,
+  start: Base<N, S>,
+  note: EvaluateNote,
+): Array<N> => {
+  // Where `or` and `and` evaluate: the start, or the frame entered last (as Playwright does).
+  let base = start;
+  // What the next query step searches under, when not the matches so far.
+  let scopes: ReadonlyArray<Base<N, S>> | undefined = [start];
+  let roots: Array<N> = [];
+  for (const [index, step] of expr.steps.entries()) {
     switch (step.k) {
       case "nth": {
         const n = step.n === -1 ? roots.length - 1 : step.n;
@@ -263,16 +359,17 @@ const queryAll = <N>(view: NodeView<N>, expr: StepsExpr, scope: N | null): Array
       }
       case "and": {
         const current = new Set(roots);
-        roots = queryAll(view, step.other, scope).filter((node) => current.has(node));
+        const other = nestedIn(expr.steps, index, step.other);
+        roots = queryAll(view, other, base, note).filter((node) => current.has(node));
         break;
       }
       case "or": {
-        const other = queryAll(view, step.other, scope);
-        roots = view.sortInDocumentOrder(new Set([...elementsOf(roots), ...other]));
+        const other = queryAll(view, nestedIn(expr.steps, index, step.other), base, note);
+        roots = view.sortInDocumentOrder(new Set([...roots, ...other]));
         break;
       }
       case "filter": {
-        let kept = elementsOf(roots);
+        let kept = roots;
         // Playwright's client `filter()` drops a falsy `hasText`/`hasNotText`, so "" filters nothing.
         if (step.hasText !== undefined && !isEmptyString(step.hasText)) {
           const matcher = createTextMatcher(step.hasText, false);
@@ -282,37 +379,54 @@ const queryAll = <N>(view: NodeView<N>, expr: StepsExpr, scope: N | null): Array
           const matcher = createTextMatcher(step.hasNotText, false);
           kept = kept.filter((node) => !matcher.matches(view.text(node)));
         }
-        const has = step.has;
-        if (has !== undefined) kept = kept.filter((node) => queryAll(view, has, node).length > 0);
-        const hasNot = step.hasNot;
+        const has = step.has && nestedIn(expr.steps, index, step.has);
+        if (has !== undefined)
+          kept = kept.filter(
+            (node) => queryAll(view, has, { scope: node, self: node }, note).length > 0,
+          );
+        const hasNot = step.hasNot && nestedIn(expr.steps, index, step.hasNot);
         if (hasNot !== undefined)
-          kept = kept.filter((node) => queryAll(view, hasNot, node).length === 0);
+          kept = kept.filter(
+            (node) => queryAll(view, hasNot, { scope: node, self: node }, note).length === 0,
+          );
         const visible = step.visible;
         if (visible !== undefined) kept = kept.filter((node) => view.visible(node) === visible);
         roots = kept;
         break;
       }
+      case "frame": {
+        const document = enterFrame(view, roots, index, note);
+        if (document === undefined) return [];
+        base = { scope: document, self: undefined };
+        scopes = [base];
+        roots = [];
+        break;
+      }
       default: {
         const next = new Set<N>();
-        for (const root of roots) {
-          for (const node of queryStep(view, step, root)) next.add(node);
+        for (const { scope, self } of scopes ??
+          roots.map((node) => ({ scope: node, self: node }))) {
+          for (const node of queryStep(view, step, scope, self)) next.add(node);
         }
         roots = [...next];
+        scopes = undefined;
       }
     }
   }
-  return elementsOf(roots);
+  return roots;
 };
 
 /**
  * The nodes `expr` matches under `scope` (the whole tree when omitted), in Playwright's result
- * order. Call `validateExpr` first: an invalid expression may throw here.
+ * order. Call `validateExpr` first: an invalid expression may throw here, and so does a
+ * `contentFrame()` over an element that is no frame.
  */
-export const evaluate = <N>(
-  view: NodeView<N>,
+export const evaluate = <N, S extends object = never>(
+  view: NodeView<N, S>,
   expr: StepsExpr,
   scope: N | null = null,
-): ReadonlyArray<N> => queryAll(view, expr, scope);
+  note: EvaluateNote = {},
+): ReadonlyArray<N> => queryAll(view, expr, { scope, self: scope ?? undefined }, note);
 
 const NEAREST_SCAN_LIMIT = 2_000;
 const NEAREST_NAME_LIMIT = 200;
@@ -335,8 +449,8 @@ const targetOf = (expr: StepsExpr): { role?: string; name: string } => {
  * Up to `limit` candidates for a locator that matched nothing: role-equal nodes first, then by
  * name similarity (normalised Levenshtein), then document order.
  */
-export const nearestNodes = <N>(
-  view: NodeView<N>,
+export const nearestNodes = <N, S extends object>(
+  view: NodeView<N, S>,
   expr: StepsExpr,
   limit = 5,
 ): ReadonlyArray<NearestNode> => {
@@ -396,12 +510,14 @@ const observationRev = (input: {
   readonly nodes: ReadonlyArray<UiNode>;
   readonly truncated?: true;
   readonly degraded?: string;
+  readonly ambiguousFrame?: AmbiguousFrame;
 }): string =>
   digestString(
     JSON.stringify([
       input.total,
       input.truncated === true,
       input.degraded ?? null,
+      input.ambiguousFrame?.total ?? null,
       input.nodes.map(({ h: _h, box: _box, ...rest }) => [
         rest.role,
         rest.name,
@@ -433,6 +549,7 @@ export const makeObservation = (input: {
   readonly nearest?: ReadonlyArray<NearestNode>;
   readonly truncated?: true;
   readonly degraded?: string;
+  readonly ambiguousFrame?: AmbiguousFrame;
 }): FullObservation => ({
   rev: observationRev(input),
   total: input.total,
@@ -440,4 +557,5 @@ export const makeObservation = (input: {
   ...(input.nearest === undefined ? {} : { nearest: input.nearest }),
   ...(input.truncated === undefined ? {} : { truncated: input.truncated }),
   ...(input.degraded === undefined ? {} : { degraded: input.degraded }),
+  ...(input.ambiguousFrame === undefined ? {} : { ambiguousFrame: input.ambiguousFrame }),
 });

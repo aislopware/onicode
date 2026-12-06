@@ -349,18 +349,67 @@ describe("LocatorEngine.act", () => {
     }),
   );
 
-  it.effect("rejects a css step off the browser as bad_locator", () =>
+  const framed = (steps: LocatorExpr["steps"]): LocatorExpr => ({ ...exprOn("browser"), steps });
+  const IFRAME_BUTTON: LocatorExpr["steps"] = [
+    { k: "css", selector: "iframe" },
+    { k: "frame" },
+    { k: "role", role: "button" },
+  ];
+  it.effect.each([
+    [
+      "a css step off the browser",
+      { ...exprOn("device"), steps: [{ k: "css", selector: "button" }] },
+      '"css" locators work in the browser only',
+    ],
+    [
+      "contentFrame() off the browser",
+      { ...exprOn("desktop"), steps: [{ k: "role", role: "button" }, { k: "frame" }] },
+      "contentFrame() works in the browser only",
+    ],
+    [
+      "contentFrame() with no query after it",
+      framed([{ k: "css", selector: "iframe" }, { k: "frame" }, { k: "nth", n: 0 }]),
+      "contentFrame() must be followed by a query",
+    ],
+    [
+      "contentFrame() inside has",
+      framed([
+        { k: "role", role: "listitem" },
+        { k: "filter", has: framed(IFRAME_BUTTON) },
+      ]),
+      "a frame locator is not allowed inside has, hasNot, or and and",
+    ],
+    [
+      "contentFrame() inside or",
+      framed([
+        { k: "role", role: "link" },
+        { k: "or", other: framed(IFRAME_BUTTON) },
+      ]),
+      "a frame locator is not allowed inside has, hasNot, or and and",
+    ],
+  ] as const)("rejects %s as bad_locator", ([, expr, why]) =>
     Effect.gen(function* () {
-      const { driver } = fakeDriver({ observations: [seen([node()])] });
-      const error = yield* errorOf(
-        engine.act(
-          driver,
-          { ...exprOn("device"), steps: [{ k: "css", selector: "button" }] },
-          "click",
-          undefined,
-        ),
-      );
+      const { driver, state } = fakeDriver({ observations: [seen([node()])] });
+      const error = yield* errorOf(engine.act(driver, expr, "click", undefined));
       expect(error).toMatchObject({ code: "invalid_arguments", reason: "bad_locator" });
+      expect(error.message).toContain(why);
+      expect(state.observeCalls).toHaveLength(0);
+    }),
+  );
+
+  it.effect("refuses a contentFrame() over several frames for one element, and still counts", () =>
+    Effect.gen(function* () {
+      const expr = framed(IFRAME_BUTTON);
+      const { driver, state } = fakeDriver({
+        observations: [
+          makeObservation({ total: 1, nodes: [node()], ambiguousFrame: { step: 1, total: 2 } }),
+        ],
+      });
+      const error = yield* errorOf(engine.act(driver, expr, "click", undefined));
+      expect(error).toMatchObject({ code: "conflict", reason: "LOCATOR_AMBIGUOUS" });
+      expect(error.message).toContain('locator("iframe") resolved to 2 elements');
+      expect(state.performCalls).toHaveLength(0);
+      expect(yield* engine.read(driver, expr, "count")).toBe(1);
     }),
   );
 });

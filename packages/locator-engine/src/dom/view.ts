@@ -35,6 +35,81 @@ type QueryRoot = Document | Element | ShadowRoot;
 /** The isolated world's global, with its DOM constructors. */
 export type PageWindow = Window & typeof globalThis;
 
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+// A same-origin frame's elements come from the frame's realm, where `instanceof` misses them.
+export const isHtml = <K extends keyof HTMLElementTagNameMap>(
+  element: Element,
+  tag: K,
+): element is HTMLElementTagNameMap[K] =>
+  element.localName === tag && element.namespaceURI === HTML_NS;
+
+export const isHtmlElement = (element: Element): element is HTMLElement =>
+  element.namespaceURI === HTML_NS;
+
+const isFrame = (element: Element): element is HTMLIFrameElement | HTMLFrameElement =>
+  element.nodeName === "IFRAME" || element.nodeName === "FRAME";
+
+/** The frame element showing `document`, below `top`; `null` for `top` and any document above. */
+export const frameOf = (document: Document, top: Document): Element | null =>
+  document === top ? null : (document.defaultView?.frameElement ?? null);
+
+/** Where a frame's content (its viewport's origin) sits in its own document's viewport. */
+export const contentOrigin = (frame: Element): readonly [number, number] => {
+  const rect = frame.getBoundingClientRect();
+  const style = frame.ownerDocument.defaultView?.getComputedStyle(frame);
+  return [
+    rect.left + frame.clientLeft + (Number.parseFloat(style?.paddingLeft ?? "") || 0),
+    rect.top + frame.clientTop + (Number.parseFloat(style?.paddingTop ?? "") || 0),
+  ];
+};
+
+/** How far `element`'s document's viewport sits from the top document's, through its frames. */
+export const frameOffset = (element: Element, top: Document): readonly [number, number] => {
+  let x = 0;
+  let y = 0;
+  for (let frame = frameOf(element.ownerDocument, top); frame !== null;) {
+    const [fx, fy] = contentOrigin(frame);
+    x += fx;
+    y += fy;
+    frame = frameOf(frame.ownerDocument, top);
+  }
+  return [x, y];
+};
+
+/** The element's box in the top document's viewport. */
+export const topBox = (
+  element: Element,
+  top: Document,
+): readonly [number, number, number, number] => {
+  const rect = element.getBoundingClientRect();
+  const [dx, dy] = frameOffset(element, top);
+  return [rect.x + dx, rect.y + dy, rect.width, rect.height];
+};
+
+/** Playwright's `frameVisible`: every frame element above `element` is visible. */
+const framesVisible = (element: Element, top: Document): boolean => {
+  for (let frame = frameOf(element.ownerDocument, top); frame !== null;) {
+    if (!isElementVisible(frame)) return false;
+    frame = frameOf(frame.ownerDocument, top);
+  }
+  return true;
+};
+
+/**
+ * Connected, in a document every frame above still shows: one a frame navigated away from, or
+ * whose frame was removed, has no `defaultView`.
+ */
+export const isLive = (element: Element, top: Document): boolean => {
+  if (!element.isConnected) return false;
+  for (let document = element.ownerDocument; document !== top;) {
+    const frame = document.defaultView?.frameElement;
+    if (frame === null || frame === undefined) return false;
+    document = frame.ownerDocument;
+  }
+  return true;
+};
+
 const elementsUnder = (root: QueryRoot): Array<Element> => {
   const out: Array<Element> = [];
   const light: Array<Element> = [];
@@ -76,16 +151,12 @@ export const isDisabled = (element: Element): boolean => getAriaDisabled(followL
 
 const valueOf = (element: Element): string | undefined => {
   const target = followLabel(element);
-  if (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  )
+  if (isHtml(target, "input") || isHtml(target, "textarea") || isHtml(target, "select"))
     return target.value;
   return undefined;
 };
 
-export interface DomView extends NodeView<Element> {
+export interface DomView extends NodeView<Element, Document> {
   readonly toUiNode: (element: Element, handle: string | undefined) => UiNode;
 }
 
@@ -121,15 +192,20 @@ export const withDomView = <A>(document: Document, f: (view: DomView) => A): A =
     attribute: (node, name) => node.getAttribute(name),
     css: (scope, selector) => queryCss(scope ?? document, selector),
     visible: (node) => isElementVisible(node),
+    contentFrame: (node) => {
+      if (!isFrame(node)) return { kind: "not-a-frame", tag: node.localName };
+      if (node.contentWindow === null) return { kind: "detached" };
+      const content = node.contentDocument;
+      return content === null ? { kind: "cross-origin" } : { kind: "document", document: content };
+    },
     toUiNode: (element, handle) => {
       const role = getAriaRole(element) ?? "";
       const target = followLabel(element);
       const disabled = getAriaDisabled(target);
-      const rect = element.getBoundingClientRect();
+      const [x, y, width, height] = topBox(element, document);
       const value = valueOf(element);
       const checked =
-        (kAriaCheckedRoles as ReadonlyArray<string>).includes(role) ||
-        target instanceof HTMLInputElement
+        (kAriaCheckedRoles as ReadonlyArray<string>).includes(role) || isHtml(target, "input")
           ? checkedOf(target, role)
           : undefined;
       const node: UiNode = {
@@ -153,14 +229,9 @@ export const withDomView = <A>(document: Document, f: (view: DomView) => A): A =
           ? { level: getAriaLevel(element) }
           : {}),
         disabled,
-        visible: isElementVisible(element),
+        visible: isElementVisible(element) && framesVisible(element, document),
         editable: !disabled && getReadonly(target) === false,
-        box: [
-          Math.round(rect.x),
-          Math.round(rect.y),
-          Math.round(rect.width),
-          Math.round(rect.height),
-        ],
+        box: [Math.round(x), Math.round(y), Math.round(width), Math.round(height)],
       };
       return node;
     },
@@ -175,7 +246,7 @@ export const withDomView = <A>(document: Document, f: (view: DomView) => A): A =
 
 const checkedOf = (target: Element, role: string): boolean | "mixed" | undefined => {
   if ((kAriaCheckedRoles as ReadonlyArray<string>).includes(role)) return getAriaChecked(target);
-  if (target instanceof HTMLInputElement && (target.type === "checkbox" || target.type === "radio"))
+  if (isHtml(target, "input") && (target.type === "checkbox" || target.type === "radio"))
     return target.indeterminate ? "mixed" : target.checked;
   return undefined;
 };

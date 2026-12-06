@@ -173,6 +173,18 @@ const ambiguous = (expr: LocatorExpr, observation: FullObservation): OniError =>
     { reason: "LOCATOR_AMBIGUOUS", data: { candidates: candidatesOf(observation.nodes) } },
   );
 
+/** Why a use that needs one element refuses `observation`, if it does. */
+const strictViolation = (expr: LocatorExpr, observation: FullObservation): OniError | undefined => {
+  if (observation.total > 1) return ambiguous(expr, observation);
+  const frame = observation.ambiguousFrame;
+  if (frame === undefined) return undefined;
+  return oniError(
+    "conflict",
+    `${describeExpr({ steps: expr.steps.slice(0, frame.step) })} resolved to ${frame.total} elements; contentFrame() needs exactly one. Narrow it, or add .first() before .contentFrame().`,
+    { reason: "LOCATOR_AMBIGUOUS", data: { candidates: [] } },
+  );
+};
+
 const badLocator = (expr: LocatorExpr, why: string): OniError =>
   oniError("invalid_arguments", `${describeExpr(expr)}: ${why}`, { reason: "bad_locator" });
 
@@ -347,7 +359,8 @@ export const make = LocatorEngine.of({
           waitMs: Math.min(remaining, MAX_OBSERVE_WAIT_MS),
         });
         if (isUnchanged(observation)) continue;
-        if (observation.total > 1) return yield* ambiguous(expr, observation);
+        const violation = strictViolation(expr, observation);
+        if (violation !== undefined) return yield* violation;
         const node = observation.nodes[0];
         const searchesItself =
           expr.surface === "device" && action === "scrollUntilVisible" && node === undefined;
@@ -417,7 +430,8 @@ export const make = LocatorEngine.of({
         return { count: observation.total };
       case "isVisible":
       case "isEnabled": {
-        if (observation.total > 1) return yield* ambiguous(expr, observation);
+        const violation = strictViolation(expr, observation);
+        if (violation !== undefined) return yield* violation;
         const node = observation.nodes[0];
         if (node === undefined) return false;
         return kind === "isVisible" ? node.visible : !node.disabled;
@@ -470,8 +484,10 @@ export const make = LocatorEngine.of({
           waitMs: Math.min(remaining, MAX_OBSERVE_WAIT_MS),
         });
         if (isUnchanged(observation)) continue;
-        if (STRICT_PREDICATES.has(predicate.kind) && observation.total > 1)
-          return yield* ambiguous(expr, observation);
+        const violation = STRICT_PREDICATES.has(predicate.kind)
+          ? strictViolation(expr, observation)
+          : undefined;
+        if (violation !== undefined) return yield* violation;
         last = observation;
         const { holds, actual } = evaluatePredicate(predicate, observation);
         lastActual = actual;
@@ -518,7 +534,8 @@ const handleOf = Effect.fnUntraced(function* (
   expr: LocatorExpr,
   observation: FullObservation,
 ) {
-  if (observation.total > 1) return yield* ambiguous(expr, observation);
+  const violation = strictViolation(expr, observation);
+  if (violation !== undefined) return yield* violation;
   const node = observation.nodes[0];
   if (node === undefined) return yield* notFound(driver, expr);
   if (node.h === undefined)
