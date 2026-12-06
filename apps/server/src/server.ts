@@ -129,6 +129,7 @@ import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.t
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
@@ -1413,6 +1414,7 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(AgentMcpServers.layer),
+      Layer.provideMerge(RepositoryMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(

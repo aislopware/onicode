@@ -26,6 +26,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
+  // Trusting a repository's server saves a command for every agent in the project to run.
+  [WS_METHODS.toolsRepositoryMcpServerTrust]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.

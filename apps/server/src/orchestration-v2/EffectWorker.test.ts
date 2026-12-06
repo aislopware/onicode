@@ -133,6 +133,7 @@ function layerExecutorFor(input: {
         detach: () => record("detach"),
         retireThread: () => Effect.die("unused retireThread"),
         forgetLoadedProviderThread: () => Effect.void,
+        refreshThreadMcpServers: () => Effect.succeed(false),
         subscribePromptSuggestion: () => Stream.empty,
       }),
     ),

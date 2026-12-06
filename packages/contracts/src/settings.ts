@@ -72,6 +72,7 @@ import {
   McpServerProjectOverride,
   McpServerProjectOverrides,
   McpServers,
+  NativeMcpPolicy,
 } from "./agentTools.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
@@ -1741,6 +1742,10 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Per provider instance: drop the MCP servers its agent loads from its own config. Absent: keep. */
+  nativeMcpPolicy: Schema.Record(ProviderInstanceId, NativeMcpPolicy).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2164,6 +2169,10 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  // Merge per instance; null removes an entry, which means keep.
+  nativeMcpPolicy: Schema.optionalKey(
+    Schema.Record(ProviderInstanceId, Schema.NullOr(NativeMcpPolicy)),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2209,7 +2218,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command Onicode runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "nativeMcpPolicy"
     ) {
       changesProviders = true;
     } else {

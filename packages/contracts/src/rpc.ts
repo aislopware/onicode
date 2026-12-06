@@ -8,6 +8,10 @@ import {
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
+  RepositoryMcpServerError,
+  RepositoryMcpServers,
+  RepositoryMcpServersInput,
+  RepositoryMcpServerTrustInput,
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
@@ -660,6 +664,8 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  toolsRepositoryMcpServers: "tools.repositoryMcpServers",
+  toolsRepositoryMcpServerTrust: "tools.repositoryMcpServerTrust",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverCancelProviderUpdate: "server.cancelProviderUpdate",
@@ -1045,6 +1051,19 @@ const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
   success: AgentMcpServers,
   error: EnvironmentAuthorizationError,
+});
+
+/** Servers the project's `.mcp.json` suggests, which Onicode starts only once trusted. */
+const WsToolsRepositoryMcpServersRpc = Rpc.make(WS_METHODS.toolsRepositoryMcpServers, {
+  payload: RepositoryMcpServersInput,
+  success: RepositoryMcpServers,
+  error: Schema.Union([RepositoryMcpServerError, EnvironmentAuthorizationError]),
+});
+
+const WsToolsRepositoryMcpServerTrustRpc = Rpc.make(WS_METHODS.toolsRepositoryMcpServerTrust, {
+  payload: RepositoryMcpServerTrustInput,
+  success: Schema.Void,
+  error: Schema.Union([RepositoryMcpServerError, EnvironmentAuthorizationError]),
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -2848,6 +2867,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsToolsRepositoryMcpServersRpc,
+  WsToolsRepositoryMcpServerTrustRpc,
   WsServerUpdateProviderRpc,
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,

@@ -196,6 +196,8 @@ export class UpstreamMcpPool extends Context.Service<
     readonly serverChanged: (name: string) => Effect.Effect<void>;
     /** Settings changed: re-reads each thread's servers and closes connections whose config moved. */
     readonly policyChanged: Effect.Effect<void>;
+    /** `policyChanged` for one thread, after its own tool switches changed; false when never primed. */
+    readonly threadChanged: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** The hub-routed HTTP server this thread uses under that name, for Onicode's own sign-in. */
     readonly signInTarget: (
       threadId: ThreadId,
@@ -818,22 +820,32 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Runs inside `policyChanged`'s or `threadChanged`'s span.
+  const reread = Effect.fnUntraced(function* (threadId: ThreadId, thread: ThreadEntry) {
+    if (thread.current === undefined) return;
+    const servers = yield* thread.current.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not re-read a thread's code-mode MCP servers.", {
+          threadId,
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
+    // The thread may have been primed again or forgotten while its servers were read.
+    if (servers === undefined || threads.get(threadId) !== thread) return;
+    const moved = yield* applyServers(threadId, servers, thread.cwd, thread.current);
+    yield* warm(threadId, moved);
+  });
+
+  const threadChanged = Effect.fn("UpstreamMcpPool.threadChanged")(function* (threadId: ThreadId) {
+    const thread = threads.get(threadId);
+    if (thread === undefined) return false;
+    yield* reread(threadId, thread);
+    return true;
+  });
+
   const policyChanged = Effect.gen(function* () {
-    for (const [threadId, thread] of threads) {
-      if (thread.current === undefined) continue;
-      const servers = yield* thread.current.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not re-read a thread's code-mode MCP servers.", {
-            threadId,
-            cause,
-          }).pipe(Effect.as(undefined)),
-        ),
-      );
-      // The thread may have been primed again or forgotten while its servers were read.
-      if (servers === undefined || threads.get(threadId) !== thread) continue;
-      const moved = yield* applyServers(threadId, servers, thread.cwd, thread.current);
-      yield* warm(threadId, moved);
-    }
+    for (const [threadId, thread] of threads) yield* reread(threadId, thread);
   }).pipe(Effect.withSpan("UpstreamMcpPool.policyChanged"));
 
   const signInTarget = (threadId: ThreadId, server: string) =>
@@ -882,6 +894,7 @@ const make = Effect.gen(function* () {
     forgetThread,
     serverChanged,
     policyChanged,
+    threadChanged,
     signInTarget,
     statusForThread,
   });

@@ -301,6 +301,45 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
 // Older clients replace the whole entry without these keys; keep them so the write doesn't wipe them.
 const KEPT_WHEN_OMITTED = ["providerInstances", "mcpServers", "disabledSkills"] as const;
 
+const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, nested: unknown) =>
+    Predicate.isObject(nested) && !Array.isArray(nested)
+      ? Object.fromEntries(Object.entries(nested).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : nested,
+  );
+
+/**
+ * Older clients strip a project server's `repository` pin when they save its entry. A save that
+ * keeps the transport keeps the pin; a changed transport is no longer the copy that was trusted.
+ */
+function keepRepositoryPins(
+  stored: ProjectSettingsOverrides["mcpServers"],
+  next: ProjectSettingsOverrides["mcpServers"],
+): ProjectSettingsOverrides["mcpServers"] {
+  if (stored === undefined || next === undefined) return next;
+  return Object.fromEntries(
+    Object.entries(next).map(([name, server]) => {
+      const previous = Object.hasOwn(stored, name) ? stored[name] : undefined;
+      return server.repository === undefined &&
+        previous?.repository !== undefined &&
+        server.transport !== undefined &&
+        canonicalJson(server.transport) === canonicalJson(previous.transport)
+        ? [name, { ...server, repository: previous.repository }]
+        : [name, server];
+    }),
+  );
+}
+
+function withRepositoryPins(
+  stored: ProjectSettingsOverrides | undefined,
+  entry: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = entry.mcpServers as ProjectSettingsOverrides["mcpServers"];
+  return next === undefined
+    ? entry
+    : { ...entry, mcpServers: keepRepositoryPins(stored?.mcpServers, next) };
+}
+
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
   patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
@@ -315,7 +354,7 @@ function mergeProjectSettingsOverridesPatch(
     next.set(projectId, {
       // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
       ...pickOverrideKeys(stored, false),
-      ...pickOverrideKeys(entry, true),
+      ...withRepositoryPins(stored, pickOverrideKeys(entry, true)),
       ...Object.fromEntries(
         KEPT_WHEN_OMITTED.flatMap((key) =>
           Object.hasOwn(entry, key) || stored?.[key] === undefined ? [] : [[key, stored[key]]],
@@ -335,7 +374,7 @@ function mergeProjectSettingsOverrideKeys(
   for (const [projectId, { set, unset }] of Object.entries(patch)) {
     const entry: Record<string, unknown> = {
       ...current[projectId],
-      ...pickOverrideKeys(set, true),
+      ...withRepositoryPins(current[projectId], pickOverrideKeys(set, true)),
     };
     for (const key of unset ?? []) delete entry[key];
     next[projectId] = entry as ProjectSettingsOverrides;
@@ -458,6 +497,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    nativeMcpPolicy: nativeMcpPolicyPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectSettingsOverrideKeys: projectSettingsOverrideKeysPatch,
@@ -704,6 +744,9 @@ export function applyServerSettingsPatch(
     // transport, or keep a variable the client removed.
     ...(mcpServersPatch !== undefined
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
+      : {}),
+    ...(nativeMcpPolicyPatch !== undefined
+      ? { nativeMcpPolicy: mergeSettingsEntries(current.nativeMcpPolicy, nativeMcpPolicyPatch) }
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined

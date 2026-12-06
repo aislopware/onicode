@@ -17,7 +17,7 @@ import * as Ref from "effect/Ref";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
-import { agentTools } from "./resolveAgentTools.ts";
+import { agentToolExtras, agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
 
@@ -200,7 +200,7 @@ const make = Effect.gen(function* () {
       };
       yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
     }
-    return agentTools(servers, input.tools.disabledSkills);
+    return agentTools(servers, input.tools.disabledSkills, [], agentToolExtras(input.tools));
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (

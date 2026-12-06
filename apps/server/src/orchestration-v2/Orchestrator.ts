@@ -90,7 +90,7 @@ import {
   USER_INPUT_NONE_SELECTED_ANSWER,
 } from "@onicode/contracts";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
-import { threadToolOverridesEqual } from "@onicode/shared/agentTools";
+import { threadSkillOverridesEqual, threadToolOverridesEqual } from "@onicode/shared/agentTools";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -5659,8 +5659,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    // Code mode's pool serves the user's MCP servers, so only a skill switch replaces the session.
+    const skillOverridesChanged =
+      toolOverridesChanged &&
+      !threadSkillOverridesEqual(command.toolOverrides, thread.toolOverrides);
     const needsProviderState =
-      toolOverridesChanged ||
+      skillOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
@@ -5724,7 +5728,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
-            : toolOverridesChanged
+            : skillOverridesChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
@@ -5775,7 +5779,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    if (toolOverridesChanged) {
+    if (skillOverridesChanged) {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
@@ -6875,6 +6879,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
+    }
+
+    if (toolOverridesChanged && !skillOverridesChanged) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:provider-session.refresh-mcp-servers`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "provider-session.refresh-mcp-servers" },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
     }
 
     if (liveSessions.length > 0) {

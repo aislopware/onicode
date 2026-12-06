@@ -22,6 +22,14 @@ function switchesEqual(
   );
 }
 
+/** Whether the skill switches match; server switches apply live through code mode's pool. */
+export function threadSkillOverridesEqual(
+  left: ThreadToolOverrides | undefined,
+  right: ThreadToolOverrides | undefined,
+): boolean {
+  return switchesEqual(left?.skills, right?.skills);
+}
+
 /** Equal overrides whatever their key order; absent and empty read alike. */
 export function threadToolOverridesEqual(
   left: ThreadToolOverrides | undefined,
