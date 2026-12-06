@@ -53,9 +53,16 @@ import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSc
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
-import { typingsRead } from "./docsShell.ts";
+import { typingsFilesRead, typingsRead } from "./docsShell.ts";
 import { typeCheckScript } from "./scriptTypeCheck.ts";
-import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
+import {
+  directOnlyDenial,
+  executeRunCode,
+  type OpOutcome,
+  type RunCodeHost,
+} from "./runCodeSim.ts";
+import { answerBrowserOp } from "./browserScript.ts";
+import { answerDeviceOp } from "./deviceScript.ts";
 import * as Contracts from "@onicode/contracts";
 import {
   EnvironmentId,
@@ -100,6 +107,7 @@ import { proxyConfig } from "../shared/proxy.ts";
 import { runAgySample } from "./agyCli.ts";
 import { claudeCliShellModel, runClaudeCliSample } from "./claudeCli.ts";
 import {
+  BROWSER_DRIVER_PREFIX,
   type BrowserDriverState,
   BrowserDriverTarget,
   browserDriverInstructions,
@@ -203,7 +211,7 @@ type Call = {
   /** Once answered: whether the agent saw an error, and the result text it saw. */
   failed?: boolean;
   output?: string;
-  /** An Onicode tool a run_code script called. */
+  /** A run_code script's call: an Onicode tool, or the obu tool a `browser.*` op stands for. */
   readonly nested?: true;
 };
 export type SampleRun = {
@@ -2582,26 +2590,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (name === Contracts.RUN_CODE_TOOL_NAME && (mock === undefined || mock === "default")) {
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
-    const ops = { count: 0 };
-    const envelope = yield* Effect.promise(() =>
-      executeRunCode(input, {
-        op: (op, args) =>
-          runPromise(answerScriptOp(sample, config, `${call.id}_op${ops.count++}`, op, args)),
-        typeCheck: async (code) => {
-          const error = await typeCheckScript(code);
-          return error === undefined
-            ? undefined
-            : {
-                code: error.code,
-                message: error.message,
-                ...(error.reason === undefined ? {} : { reason: error.reason }),
-                ...(error.tool === undefined ? {} : { tool: error.tool }),
-              };
-        },
-      }),
-    );
-    return toolResult(call.id, envelope);
+    const host = yield* runCodeHost(sample, config, call.id);
+    return toolResult(call.id, yield* Effect.promise(() => executeRunCode(input, host)));
   }
   const driver = testCase.setup.world?.browserDriver;
   if (driver !== undefined && isBrowserDriverTool(call.name)) {
@@ -2836,6 +2826,19 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
+/** A shell read of run_code's typings, graded as the Read of each file it names. */
+const typingsReadsOf = (call: Call): ReadonlyArray<Call> =>
+  call.tool === "Bash" && call.failed !== true
+    ? typingsFilesRead(
+        isRecord(call.input) && typeof call.input.command === "string" ? call.input.command : "",
+        CODE_MODE_DOCS_ROOT,
+      ).map((path) => ({
+        ...call,
+        tool: "Read",
+        input: { file_path: path },
+      }))
+    : [];
+
 /** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
@@ -2848,14 +2851,17 @@ export const gradeSample = (
   const written = scriptsBefore(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
-  const attempted = run.calls.map((call, index) => ({
-    ...call,
-    input: withPage(
-      call.tool,
-      withOptionsObject(call.input),
-      call.failed ? new Map() : written[index]!,
-    ),
-  }));
+  const attempted = run.calls.flatMap((call, index) => [
+    {
+      ...call,
+      input: withPage(
+        call.tool,
+        withOptionsObject(call.input),
+        call.failed ? new Map() : written[index]!,
+      ),
+    },
+    ...typingsReadsOf(call),
+  ]);
   const calls = attempted.filter((call) => !(call.failed && isPageTool(call.tool)));
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
@@ -3178,11 +3184,50 @@ const FILE_OPS: Readonly<Record<string, string>> = {
   "oni.fs.write": "Write",
   "oni.fs.edit": "Edit",
 };
-const SURFACE_ROOT = /^(?:browser|computer|device|mcp)\./;
+/**
+ * Whether the thread lacks the capability a UI op needs, as `isOpWithheld` decides in Onicode:
+ * `browser` with obu attached, `device` with agent device access. No eval thread gets `computer`.
+ */
+const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server: string }) => {
+  const world = sample.testCase.setup.world;
+  if (meta.server === "browser") return world?.browserDriver === undefined;
+  if (meta.server === "computer") return true;
+  return meta.op.startsWith("device.") && world?.deviceAgentAccess === false;
+};
+
+/**
+ * What answers one run_code exec's ops and type-check from the sample's world: the seam any script
+ * runtime plugs into. Each op is an op name and its decoded input, and its outcome is a value or
+ * Onicode's error.
+ */
+export const runCodeHost = Effect.fn("evaluateMcpToolUse.runCodeHost")(function* (
+  sample: Sample,
+  config: Config,
+  callId: string,
+) {
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
+  let ops = 0;
+  return {
+    op: (op, input) =>
+      runPromise(answerScriptOp(sample, config, `${callId}_op${ops++}`, op, input)),
+    typeCheck: async (code) => {
+      const error = await typeCheckScript(code);
+      return error === undefined
+        ? undefined
+        : {
+            code: error.code,
+            message: error.message,
+            ...(error.reason === undefined ? {} : { reason: error.reason }),
+            ...(error.tool === undefined ? {} : { tool: error.tool }),
+          };
+    },
+  } satisfies RunCodeHost;
+});
 
 /**
  * One op of a run_code script, answered from the world. An op that runs an Onicode tool is
- * recorded as that tool's call, so graders see what the script did.
+ * recorded as that tool's call (`device.open` as `device_open`), and a `browser.*` op as the obu
+ * call it stands in for, so graders see what the script did.
  */
 const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* (
   sample: Sample,
@@ -3192,8 +3237,58 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
   input: unknown,
 ) {
   const meta = CATALOGUED.get(op);
-  if ((meta === undefined && !SURFACE_ROOT.test(op)) || meta?.directOnly === true)
-    return { typeError: `${op} is not a function` } satisfies OpOutcome;
+  if (meta?.directOnly === true) return { error: directOnlyDenial(op) } satisfies OpOutcome;
+  if (meta === undefined && !op.startsWith("mcp."))
+    return {
+      error: { code: "internal", message: `${op} has no implementation.`, tool: op },
+    } satisfies OpOutcome;
+  if (meta !== undefined && withheldOp(sample, meta))
+    return {
+      error: {
+        code: "permission_denied",
+        reason: "hidden_in_thread",
+        message: `${op} is not available in this thread.`,
+        tool: op,
+      },
+    } satisfies OpOutcome;
+  const driver = sample.testCase.setup.world?.browserDriver;
+  if (meta?.server === "browser" && driver !== undefined) {
+    const answer = yield* answerBrowserOp(sample.browserDriver, driver, op, input, {
+      cwd: sample.base.environment.cwd,
+      pages: worldPages(sample.testCase.setup.world?.pages),
+    });
+    const use = {
+      type: "tool_use" as const,
+      id,
+      name: `${BROWSER_DRIVER_PREFIX}${answer.tool}`,
+      input: answer.input,
+    };
+    sample.scriptCalls.push({
+      ...recordedCall(-1, use),
+      nested: true,
+      failed: "error" in answer.outcome,
+      output: answer.text,
+    });
+    return answer.outcome;
+  }
+  if (op.startsWith("device.") && sample.devices !== undefined) {
+    const answer = yield* answerDeviceOp(sample.devices, op, input);
+    if (answer?.call !== undefined) {
+      const use = {
+        type: "tool_use" as const,
+        id,
+        name: `${ONICODE_PREFIX}${answer.call.tool}`,
+        input: answer.call.input,
+      };
+      sample.scriptCalls.push({
+        ...recordedCall(-1, use),
+        nested: true,
+        failed: answer.call.failed,
+        output: answer.call.text,
+      });
+    }
+    if (answer !== undefined) return answer.outcome;
+  }
   const row = OP_ROWS.get(op);
   if (row !== undefined) {
     const args = { ...(isRecord(input) ? input : {}), ...row.fixed };
@@ -3835,7 +3930,8 @@ const main = Effect.gen(function* () {
       ? { proxy: proxyConfig() }
       : {}),
     effort,
-    maxSteps: flags["max-steps"] ?? (codex ? 10 : 6),
+    // Every runner works in code mode, where a script and the typings it needs take more calls.
+    maxSteps: flags["max-steps"] ?? 10,
     shellModel: flags["shell-model"],
   };
   const previous =
@@ -3859,6 +3955,10 @@ const main = Effect.gen(function* () {
     ),
   );
   const inFlight = yield* Semaphore.make(flags.concurrency);
+  // Each sample is appended as it finishes, so a run that dies keeps the samples it paid for.
+  const resultsPath = path.join(out, "results.jsonl");
+  yield* fs.makeDirectory(out, { recursive: true });
+  yield* fs.writeFileString(resultsPath, "");
   const runOne = (testCase: McpToolUseCase) => {
     const { id, kind, pattern } = testCase;
     const identity = {
@@ -3907,6 +4007,14 @@ const main = Effect.gen(function* () {
       }),
       Effect.tap((row) =>
         Effect.log(`${row.id}: ${"error" in row ? "ERROR" : row.pass ? "pass" : "FAIL"}`),
+      ),
+      Effect.tap((row) =>
+        encodeJson(row).pipe(
+          Effect.flatMap((line) => fs.writeFileString(resultsPath, `${line}\n`, { flag: "a" })),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`Could not append ${row.id} to ${resultsPath}`, cause),
+          ),
+        ),
       ),
     );
   };
@@ -3961,9 +4069,8 @@ const main = Effect.gen(function* () {
     },
     flags.baseline === undefined ? undefined : baseline,
   );
-  yield* fs.makeDirectory(out, { recursive: true });
   const lines = yield* Effect.forEach(rows, (row) => encodeJson(row));
-  yield* fs.writeFileString(path.join(out, "results.jsonl"), `${lines.join("\n")}\n`);
+  yield* fs.writeFileString(resultsPath, `${lines.join("\n")}\n`);
   yield* fs.writeFileString(path.join(out, "summary.md"), summary);
   yield* Effect.log(`Wrote ${rows.length} samples to ${out}.\n\n${summary}`);
 });
