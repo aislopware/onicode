@@ -294,6 +294,19 @@ describe("DeviceDriver", () => {
     }).pipe(Effect.provide(layer(f)));
   });
 
+  it.effect("wakes a wait when the match moves into the viewport", () => {
+    const below = screen(1, [{ ref: "e1", type: "Button", label: "Far", y: 2000 }]);
+    const shown = screen(1, [{ ref: "e1", type: "Button", label: "Far", y: 300 }]);
+    let current = below;
+    const f = fake(() => ({ ok: true, data: current }));
+    return Effect.gen(function* () {
+      const { d, observation } = yield* observeOne(button("Far"));
+      current = shown;
+      const moved = yield* d.observe(button("Far"), { sinceRev: observation.rev, waitMs: 0 });
+      expect(moved).toMatchObject({ total: 1, nodes: [{ name: "Far" }] });
+    }).pipe(Effect.provide(layer(f)));
+  });
+
   it.effect("scrollUntilVisible stops on the first pass that shows the target", () => {
     const below = screen(1, [{ ref: "e1", type: "Button", label: "Far", y: 2000 }]);
     const shown = screen(2, [{ ref: "e1", type: "Button", label: "Far", y: 300 }]);
