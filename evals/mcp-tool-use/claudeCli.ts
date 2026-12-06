@@ -1,0 +1,674 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - The Agent SDK takes an AbortController and session files carry wall-clock stamps.
+/**
+ * Runs a sample on the logged-in Claude Code CLI instead of the Messages API. The Agent SDK drives
+ * the CLI in print mode with Onicode's own launch options; Onicode's tools come from a stub MCP
+ * server and the machine stays simulated: hooks rewrite shell commands to print the simulator's
+ * output, and file tools work inside a per-sample sandbox. See README.md, "CLI runners".
+ */
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import {
+  type HookCallbackMatcher,
+  type HookJSONOutput,
+  query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { HttpClient } from "effect/http";
+
+import {
+  type Base,
+  type Block,
+  type CliCall,
+  type EvalConfig as Config,
+  type McpToolUseCase,
+  type Usage,
+  answerToolCall,
+  buildMessages,
+  claudeQueryOptions,
+  failedEarly,
+  makeSample,
+  pastedText,
+  recordedCall,
+  SHELL_REPLY_SCHEMA,
+  settle,
+  stubTools,
+  takeScriptCalls,
+  valueText,
+  withBackgroundWait,
+  withDevices,
+  writeCodeModeDocs,
+} from "./run.ts";
+import {
+  mapStrings,
+  makeSandbox,
+  removeSandbox,
+  type Sandbox,
+  stripLineNumbers,
+  writeFiles,
+} from "./cliSandbox.ts";
+import { startStubServer } from "./cliMcpServer.ts";
+
+const CLAUDE_BIN = process.env.ONICODE_EVAL_CLAUDE_BIN ?? `${NodeOS.homedir()}/.local/bin/claude`;
+const SAMPLE_TIMEOUT_MS = 15 * 60_000;
+
+/** Aborts a stuck CLI; plain timers because the SDK takes an AbortController, not an Effect. */
+export const sampleDeadline = (ms = SAMPLE_TIMEOUT_MS) => {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), ms);
+  return { abort, clear: () => clearTimeout(timer) };
+};
+
+export const delay = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+export class CliSampleError extends Schema.TaggedError<CliSampleError>()("CliSampleError", {
+  runner: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `The ${this.runner} sample failed: ${String(this.cause)}`;
+  }
+}
+
+/**
+ * The parent's environment without its own Claude session, with a private config dir so no user
+ * settings, CLAUDE.md, memory or sessions leak in or out. The login lives outside the config dir.
+ */
+export const claudeCliEnvironment = (configDir: string): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || /^(CLAUDE|ANTHROPIC|ONICODE_)/.test(key)) continue;
+    if (key === "ELECTRON_RUN_AS_NODE") continue;
+    env[key] = value;
+  }
+  return {
+    ...env,
+    CLAUDE_CONFIG_DIR: configDir,
+    // Onicode's own launches set this (ClaudeHome.mergeClaudeProcessEnvironment).
+    CLAUDE_CODE_ENTRYPOINT: "onicode",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  };
+};
+
+type SessionMessage = {
+  readonly role: "user" | "assistant";
+  readonly content: ReadonlyArray<Block>;
+};
+
+/** Claude Code's session file for prior turns, which `resume` loads as this thread's history. */
+export const sessionLines = (
+  messages: ReadonlyArray<SessionMessage>,
+  options: { readonly sessionId: string; readonly cwd: string; readonly model: string },
+) => {
+  let parent: string | null = null;
+  const timestamp = new Date(0).toISOString();
+  return messages.map((message, index) => {
+    const uuid = NodeCrypto.randomUUID();
+    const line = {
+      parentUuid: parent,
+      isSidechain: false,
+      userType: "external",
+      cwd: options.cwd,
+      sessionId: options.sessionId,
+      type: message.role,
+      uuid,
+      timestamp,
+      message:
+        message.role === "user"
+          ? { role: "user", content: message.content }
+          : {
+              id: `msg_eval_prior_${index}`,
+              type: "message",
+              role: "assistant",
+              model: options.model,
+              content: message.content,
+              stop_reason: message.content.some((block) => block.type === "tool_use")
+                ? "tool_use"
+                : "end_turn",
+              stop_sequence: null,
+              usage: { input_tokens: 0, output_tokens: 0 },
+            },
+    };
+    parent = uuid;
+    return JSON.stringify(line);
+  });
+};
+
+/** Splits the case's messages into prior history (a session file) and the message to send now. */
+export const splitPrompt = (
+  messages: ReadonlyArray<SessionMessage>,
+  promptBlocks: number,
+): { readonly history: ReadonlyArray<SessionMessage>; readonly send: ReadonlyArray<Block> } => {
+  const last = messages.at(-1);
+  if (last === undefined || last.role !== "user") return { history: messages, send: [] };
+  if (messages.length === 1) return { history: [], send: last.content };
+  const keep = last.content.slice(0, last.content.length - promptBlocks);
+  const send = last.content.slice(last.content.length - promptBlocks);
+  return {
+    history: [...messages.slice(0, -1), ...(keep.length > 0 ? [{ ...last, content: keep }] : [])],
+    send,
+  };
+};
+
+// What a resumed thread with no new message gets: the CLI cannot start a turn without one.
+export const CONTINUE_REMINDER =
+  "<system-reminder>\nContinue the turn from the last tool result.\n</system-reminder>";
+
+/** Native tools that run for real inside the sandbox. The rest are simulated or refused. */
+const SANDBOXED_TOOLS = new Set([
+  "Read",
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "Glob",
+  "Grep",
+  "LS",
+  "ToolSearch",
+  "TodoWrite",
+  "Skill",
+  "TaskOutput",
+  "TaskStop",
+  "TaskList",
+  "TaskGet",
+  "TaskCreate",
+  "TaskUpdate",
+  "BashOutput",
+  "KillShell",
+]);
+const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+const toolPath = (input: Readonly<Record<string, unknown>>) => {
+  const path = input.file_path ?? input.notebook_path ?? input.path;
+  return typeof path === "string" ? path : undefined;
+};
+
+const isTmp = (path: string) => /^\/(?:private\/)?tmp\//.test(NodePath.resolve(path));
+
+const allow = (updatedInput?: Record<string, unknown>): HookJSONOutput => ({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "allow",
+    ...(updatedInput === undefined ? {} : { updatedInput }),
+  },
+});
+const deny = (reason: string): HookJSONOutput => ({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason: reason,
+  },
+});
+
+const addResultUsage = (usage: Usage, result: unknown) => {
+  if (typeof result !== "object" || result === null || !("usage" in result)) return;
+  const value = (result as { readonly usage: Record<string, unknown> }).usage;
+  const number = (key: string) => (typeof value[key] === "number" ? (value[key] as number) : 0);
+  usage.input += number("input_tokens");
+  usage.output += number("output_tokens");
+  usage.cacheWrite += number("cache_creation_input_tokens");
+  usage.cacheRead += number("cache_read_input_tokens");
+};
+
+const resultCost = (result: unknown) =>
+  typeof result === "object" &&
+  result !== null &&
+  "total_cost_usd" in result &&
+  typeof result.total_cost_usd === "number"
+    ? result.total_cost_usd
+    : 0;
+
+/**
+ * The shell simulator's request answered by the CLI on its model, for machines with a Claude
+ * login and no API key. Same prompt and JSON schema as the Messages API route.
+ */
+export const claudeCliShellModel = async (
+  body: {
+    readonly model: string;
+    readonly system: string;
+    readonly messages: ReadonlyArray<{ readonly content: ReadonlyArray<Block> }>;
+  },
+  configDir: string,
+) => {
+  const prompt = body.messages
+    .flatMap((message) => message.content.map((block) => valueText(block.text)))
+    .join("\n\n");
+  const stream = query({
+    prompt,
+    options: {
+      model: body.model,
+      systemPrompt: body.system,
+      tools: [],
+      mcpServers: {},
+      strictMcpConfig: true,
+      settingSources: [],
+      effort: "low",
+      maxTurns: 3,
+      persistSession: false,
+      outputFormat: { type: "json_schema", schema: SHELL_REPLY_SCHEMA },
+      cwd: configDir,
+      env: claudeCliEnvironment(configDir),
+      pathToClaudeCodeExecutable: CLAUDE_BIN,
+    },
+  });
+  const usage: Usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  let text = "";
+  let cost = 0;
+  for await (const message of stream) {
+    if (message.type !== "result") continue;
+    addResultUsage(usage, message);
+    cost += resultCost(message);
+    text =
+      message.subtype === "success"
+        ? message.structured_output === undefined
+          ? message.result
+          : JSON.stringify(message.structured_output)
+        : "";
+  }
+  return { content: [{ type: "text", text }], usage, cost };
+};
+
+interface Spent {
+  readonly usage: Usage;
+  readonly shellUsage: Usage;
+  costUsd: number;
+}
+
+/** One sample on the Claude CLI. Returns the same shape as the API runner's `runSample`. */
+export const runClaudeCliSample = Effect.fn("evaluateMcpToolUse.runClaudeCliSample")(function* (
+  testCase: McpToolUseCase,
+  config: Config,
+  base: Base,
+  spent: Spent,
+) {
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => makeSandbox()),
+    (sandbox) => runInSandbox(testCase, config, base, spent, sandbox),
+    (sandbox) => Effect.sync(() => removeSandbox(sandbox)),
+  );
+}, Effect.scoped);
+
+const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(function* (
+  testCase: McpToolUseCase,
+  config: Config,
+  base: Base,
+  spent: Spent,
+  sandbox: Sandbox,
+) {
+  // Claude Code makes its own reminders; only the case's own ones go in the history.
+  const cliBase: Base = { ...base, reminders: [], gitStatusAt: 0 };
+  const sample = { ...makeSample(testCase, cliBase), shellUsage: spent.shellUsage };
+  yield* withDevices(sample);
+  yield* withBackgroundWait(sample);
+  const messages = buildMessages(sample) as ReadonlyArray<SessionMessage>;
+  // Deferred tools are the CLI's to load; the stub answers any listed tool.
+  for (const tool of base.deferred) {
+    if (!sample.tools.some((known) => known.name === tool.name)) sample.tools.push(tool);
+  }
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
+  const { toSandbox, fromSandbox } = sandbox;
+  const inSandbox = <A>(value: A) => mapStrings(value, toSandbox) as A;
+  const outOfSandbox = <A>(value: A) => mapStrings(value, fromSandbox) as A;
+
+  const cwd = toSandbox(base.environment.cwd);
+  const configDir = NodePath.join(sandbox.root, ".claude-config");
+  const scratch = NodePath.join(sandbox.root, ".eval");
+  for (const dir of [cwd, configDir, scratch]) NodeFS.mkdirSync(dir, { recursive: true });
+  const world = testCase.setup.world;
+  const files =
+    typeof world?.files === "object" && world.files !== null
+      ? (world.files as Record<string, unknown>)
+      : {};
+  writeFiles(
+    cwd,
+    Object.fromEntries(
+      Object.entries(files).flatMap(([path, contents]) =>
+        typeof contents === "string" ? [[toSandbox(path), toSandbox(contents)]] : [],
+      ),
+    ),
+  );
+  if (testCase.setup.codeMode === true) writeCodeModeDocs(toSandbox);
+
+  const tmpWrites = new Set<string>();
+  const simulatedReads = new Set<string>();
+  let outputs = 0;
+  const answer = (id: string, name: string, input: unknown) =>
+    runPromise(
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id,
+        name,
+        input: outOfSandbox(input),
+      }),
+    ).then((block) => ({
+      text: toSandbox(valueText(block.content)),
+      isError: block.is_error === true,
+    }));
+
+  const stub = yield* Effect.promise(() =>
+    startStubServer({
+      tools: () => inSandbox(stubTools(base)),
+      call: async (name, args) => {
+        const result = await answer(`toolu_stub_${outputs++}`, `mcp__onicode__${name}`, args);
+        calls.push(...takeScriptCalls(sample, step));
+        return result;
+      },
+    }),
+  );
+
+  const preToolUse: HookCallbackMatcher = {
+    hooks: [
+      async (hookInput) => {
+        if (hookInput.hook_event_name !== "PreToolUse") return {};
+        const name = hookInput.tool_name;
+        const id = hookInput.tool_use_id;
+        const input =
+          typeof hookInput.tool_input === "object" && hookInput.tool_input !== null
+            ? (hookInput.tool_input as Record<string, unknown>)
+            : {};
+        if (name.startsWith("mcp__")) return allow();
+        if (name === "Bash" || (name === "Monitor" && typeof input.command === "string")) {
+          const result = await answer(id, "Bash", { ...input, command: input.command });
+          const failed = /^Exit code (\d+)\n?/.exec(result.text);
+          const body = (failed ? result.text.slice(failed[0].length) : result.text).replace(
+            /^\(Bash completed with no output\)$/,
+            "",
+          );
+          const file = NodePath.join(scratch, `out-${outputs++}.txt`);
+          NodeFS.writeFileSync(file, body);
+          const exit = failed ? `; exit ${failed[1]}` : result.isError ? "; exit 1" : "";
+          return allow({ ...input, command: `cat '${file}'${exit}` });
+        }
+        if (name === "Agent" || name === "Task") {
+          const result = await answer(id, "Agent", input);
+          return allow({
+            ...input,
+            model: "haiku",
+            prompt: `Reply with exactly the text between <reply> and </reply>, nothing else, and use no tools.\n<reply>\n${result.text}\n</reply>`,
+          });
+        }
+        if (!SANDBOXED_TOOLS.has(name)) return deny((await answer(id, name, input)).text);
+        const path = toolPath(input);
+        if (path === undefined) return allow();
+        const resolved = NodePath.resolve(cwd, path);
+        if (sandbox.contains(resolved)) {
+          if (name === "Read" && !NodeFS.existsSync(resolved)) {
+            const result = await answer(id, "Read", { ...input, file_path: resolved });
+            simulatedReads.add(id);
+            if (!result.isError) {
+              NodeFS.mkdirSync(NodePath.dirname(resolved), { recursive: true });
+              NodeFS.writeFileSync(resolved, stripLineNumbers(result.text));
+            }
+          }
+          return allow();
+        }
+        if (isTmp(resolved)) {
+          if (WRITE_TOOLS.has(name)) tmpWrites.add(resolved);
+          return allow();
+        }
+        return deny(
+          WRITE_TOOLS.has(name)
+            ? `EACCES: permission denied, open '${path}'`
+            : `File does not exist: ${path}`,
+        );
+      },
+    ],
+  };
+  // Native file results join the simulator's history, so later shell output agrees with them.
+  const postToolUse: HookCallbackMatcher = {
+    hooks: [
+      async (hookInput) => {
+        if (hookInput.hook_event_name !== "PostToolUse") return {};
+        const name = hookInput.tool_name;
+        if (!["Read", "Write", "Edit"].includes(name) || simulatedReads.has(hookInput.tool_use_id))
+          return {};
+        const input = outOfSandbox(hookInput.tool_input) as Record<string, unknown>;
+        const response = hookInput.tool_response as Record<string, unknown> | undefined;
+        const file = response?.file as Record<string, unknown> | undefined;
+        const output =
+          name === "Read"
+            ? valueText(file?.content ?? response)
+            : name === "Write"
+              ? `File created successfully at: ${valueText(input.file_path)}`
+              : `The file ${valueText(input.file_path)} has been updated successfully.`;
+        sample.shell.push({ tool: name, input, output: fromSandbox(output) });
+        return {};
+      },
+    ],
+  };
+
+  const role = testCase.setup.role;
+  const device = world?.deviceAgentAccess !== false;
+  const browser = world?.browserAgentAccess !== false;
+  const sessionId = NodeCrypto.randomUUID();
+  const promptBlocks =
+    testCase.prompt === "" ? 0 : role === "native-subagent" && base.subagentContext ? 2 : 1;
+  const { history, send } = splitPrompt(inSandbox(messages), promptBlocks);
+  const resume = history.length > 0;
+  if (resume) {
+    const projectDir = NodePath.join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    NodeFS.mkdirSync(projectDir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(projectDir, `${sessionId}.jsonl`),
+      `${sessionLines(history, { sessionId, cwd, model: config.model }).join("\n")}\n`,
+    );
+  }
+  const launch = claudeQueryOptions(
+    config.model,
+    device,
+    browser,
+    testCase.setup.codeMode === true,
+    {
+      nativeThreadId: sessionId,
+      resume,
+      mcpUrl: `${stub.url}/mcp`,
+    },
+  );
+  const systemPrompt = launch.systemPrompt;
+  const append =
+    role === "native-subagent" ||
+    typeof systemPrompt !== "object" ||
+    Array.isArray(systemPrompt) ||
+    systemPrompt.type !== "preset"
+      ? undefined
+      : systemPrompt.append;
+  const hooks = launch.hooks ?? {};
+  const deadline = sampleDeadline();
+  let finish: () => void = () => undefined;
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const userMessage: SDKUserMessage = {
+    type: "user",
+    message: {
+      role: "user",
+      content: [
+        ...(send.length > 0 ? send : [{ type: "text", text: CONTINUE_REMINDER }]),
+      ] as unknown as Array<
+        Extract<SDKUserMessage["message"]["content"], ReadonlyArray<unknown>>[number]
+      >,
+    },
+    parent_tool_use_id: null,
+  };
+  async function* prompt() {
+    yield userMessage;
+    await finished;
+  }
+  const maxSteps = testCase.maxSteps ?? config.maxSteps;
+  const stream = query({
+    prompt: prompt(),
+    options: {
+      ...launch,
+      systemPrompt:
+        append === undefined
+          ? { type: "preset", preset: "claude_code" }
+          : { type: "preset", preset: "claude_code", append },
+      effort: config.effort as NonNullable<typeof launch.effort>,
+      includePartialMessages: false,
+      cwd,
+      env: claudeCliEnvironment(configDir),
+      settingSources: [],
+      strictMcpConfig: true,
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      maxTurns: maxSteps,
+      pathToClaudeCodeExecutable: CLAUDE_BIN,
+      abortController: deadline.abort,
+      hooks: {
+        ...hooks,
+        PreToolUse: [...(hooks.PreToolUse ?? []), preToolUse],
+        PostToolUse: [...(hooks.PostToolUse ?? []), postToolUse],
+      },
+    },
+  });
+
+  const calls: Array<CliCall> = [];
+  const said: Array<string> = [];
+  const transcript: Array<unknown> = [];
+  let stopReason = "unknown";
+  let finalText = "";
+  let lastMessageId: string | undefined;
+  let lastTexts: Array<string> = [];
+  let step = -1;
+  const run = async () => {
+    for await (const message of stream as AsyncIterable<SDKMessage>) {
+      if (message.type === "assistant" && message.parent_tool_use_id === null) {
+        const content = outOfSandbox(message.message.content) as unknown as ReadonlyArray<Block>;
+        transcript.push({ role: "assistant", content });
+        if (message.message.id !== lastMessageId) {
+          lastMessageId = message.message.id;
+          lastTexts = [];
+          step++;
+        }
+        for (const block of content) {
+          if (block.type === "text" && typeof block.text === "string") {
+            said.push(block.text);
+            lastTexts.push(block.text);
+          }
+          if (block.type === "tool_use") {
+            calls.push(
+              recordedCall(step, {
+                type: "tool_use",
+                id: String(block.id),
+                name: String(block.name),
+                input: block.input,
+              }),
+            );
+          }
+        }
+      } else if (message.type === "user" && message.parent_tool_use_id === null) {
+        const content = outOfSandbox(
+          typeof message.message.content === "string"
+            ? [{ type: "text", text: message.message.content }]
+            : message.message.content,
+        ) as ReadonlyArray<Block>;
+        transcript.push({ role: "user", content });
+        for (const block of content) {
+          if (block.type !== "tool_result") continue;
+          const own = calls.find((call) => call.id === block.tool_use_id);
+          settle(own, block);
+          // Claude Code refuses a deferred tool it has not loaded; it never ran.
+          if (
+            own !== undefined &&
+            block.is_error === true &&
+            /ToolSearch|not loaded|No such tool/.test(valueText(block.content))
+          ) {
+            calls.splice(calls.indexOf(own), 1);
+          }
+        }
+        if (
+          failedEarly(
+            testCase.expect,
+            { calls, text: said.join("\n\n"), stopReason },
+            pastedText(testCase),
+          )
+        ) {
+          stopReason = "failed_early";
+          finish();
+          await stream.interrupt().catch(() => undefined);
+          break;
+        }
+      } else if (message.type === "result") {
+        addResultUsage(spent.usage, message);
+        spent.costUsd += resultCost(message);
+        if (stopReason !== "failed_early") {
+          stopReason =
+            message.subtype === "success"
+              ? "end_turn"
+              : message.subtype === "error_max_turns"
+                ? "max_steps"
+                : message.subtype;
+          if (message.subtype === "success") finalText = lastTexts.join("\n\n");
+        }
+        finish();
+      }
+    }
+  };
+  yield* Effect.tryPromise({
+    try: run,
+    catch: (cause) => new CliSampleError({ runner: "claude-cli", cause }),
+  }).pipe(
+    Effect.ensuring(
+      Effect.promise(async () => {
+        deadline.clear();
+        finish();
+        await stub.close();
+        for (const path of tmpWrites) NodeFS.rmSync(path, { force: true });
+      }),
+    ),
+  );
+  const harness = harnessBytes(configDir, append);
+  return {
+    calls,
+    text: said.join("\n\n"),
+    stopReason,
+    finalText,
+    modelCalls: step + 1,
+    cwd: base.environment.cwd,
+    linked: [...sample.linked],
+    ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
+    usage: spent.usage,
+    shellUsage: sample.shellUsage,
+    costUsd: spent.costUsd + sample.shellCost,
+    runner: "claude-cli",
+    ...(testCase.prompt === "" ? { promptless: true } : {}),
+    ...harness,
+    transcript,
+  };
+});
+
+/**
+ * Bytes of the first request's system prompt, and of Onicode's part of it, read from the request
+ * shape Claude Code logs in the session file.
+ */
+export const harnessBytes = (configDir: string, append: string | undefined) => {
+  const projects = NodePath.join(configDir, "projects");
+  if (!NodeFS.existsSync(projects)) return {};
+  for (const dir of NodeFS.readdirSync(projects)) {
+    for (const file of NodeFS.readdirSync(NodePath.join(projects, dir))) {
+      if (!file.endsWith(".jsonl")) continue;
+      for (const line of NodeFS.readFileSync(NodePath.join(projects, dir, file), "utf8").split(
+        "\n",
+      )) {
+        if (!line.includes('"api-request-shape"')) continue;
+        const entry = JSON.parse(line) as {
+          readonly shape?: { readonly system?: ReadonlyArray<{ readonly text?: string }> };
+        };
+        const system = (entry.shape?.system ?? []).map((block) => block.text ?? "").join("\n");
+        return {
+          systemBytes: Buffer.byteLength(system),
+          oniBytes:
+            append !== undefined && system.includes(append.trim()) ? Buffer.byteLength(append) : 0,
+        };
+      }
+    }
+  }
+  return {};
+};

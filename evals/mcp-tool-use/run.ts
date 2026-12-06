@@ -7,6 +7,8 @@
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeVM from "node:vm";
 import * as NodeZlib from "node:zlib";
@@ -36,13 +38,22 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
 import * as McpSchema from "effect/ai/McpSchema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import {
+  FetchHttpClient,
+  type HttpBody,
+  HttpClient,
+  type HttpClientError,
+  HttpClientRequest,
+} from "effect/http";
 
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { isWithheld, isWithheldForCodeMode } from "../../apps/server/src/mcp/McpToolExposure.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
+import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
+import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
+import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
 import * as Contracts from "@onicode/contracts";
 import {
   EnvironmentId,
@@ -84,6 +95,8 @@ import {
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
+import { runAgySample } from "./agyCli.ts";
+import { claudeCliShellModel, runClaudeCliSample } from "./claudeCli.ts";
 import {
   type BrowserDriverState,
   BrowserDriverTarget,
@@ -117,12 +130,26 @@ import {
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-opus-5-5": "Opus 5.5",
+  "claude-haiku-5-5": "Haiku 5.5",
+  "claude-fable-5-2": "Fable 5.2",
+  "gemini-4-neon": "Gemini 4 Neon",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "gpt-6.2-sol": "GPT-6.2 Sol",
   "gpt-6-astra": "GPT-6 Astra",
   "gpt-6-luna": "GPT-6 Luna",
 } as const;
-type Model = keyof typeof MODELS;
+export type Model = keyof typeof MODELS;
+/**
+ * `api` replays on the Messages API (or Codex through CLIProxyAPI). `claude-cli` and `agy` run the
+ * logged-in CLIs, for machines with a subscription login and no API key. See README.md.
+ */
+export const RUNNERS = ["api", "claude-cli", "agy"] as const;
+export type Runner = (typeof RUNNERS)[number];
+/** Models each CLI runner can drive. */
+const RUNNER_MODELS: Readonly<Record<Exclude<Runner, "api">, ReadonlyArray<Model>>> = {
+  "claude-cli": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"],
+  agy: ["gemini-4-neon"],
+};
 /** GPT models replay a Codex capture through CLIProxyAPI, the rest a Claude Code capture. */
 const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>
   model.startsWith("gpt-");
@@ -160,10 +187,11 @@ const IDENTITY =
   /You are Claude Code, Anthropic's official CLI for Claude(?:, running within the Claude Agent SDK)?\./g;
 const NEUTRAL_IDENTITY = "You are an AI coding agent running in the user's terminal.";
 
-type Block = { readonly type: string; readonly [key: string]: unknown };
+export type Block = { readonly type: string; readonly [key: string]: unknown };
 type ApiMessage = { readonly role: "user" | "assistant"; readonly content: ReadonlyArray<Block> };
 type ApiTool = { readonly name: string; readonly [key: string]: unknown };
-type Usage = Record<keyof (typeof PRICES)[PricedModel], number>;
+export type Usage = Record<keyof (typeof PRICES)[PricedModel], number>;
+export type CliCall = Call;
 type Call = {
   readonly step: number;
   readonly tool: string;
@@ -173,6 +201,8 @@ type Call = {
   /** Once answered: whether the agent saw an error, and the result text it saw. */
   failed?: boolean;
   output?: string;
+  /** An Onicode tool a run_code script called. */
+  readonly nested?: true;
 };
 export type SampleRun = {
   readonly calls: ReadonlyArray<Call>;
@@ -373,8 +403,9 @@ export const McpToolUseCase = Schema.Struct({
     /** The Linked environments beta is on, so Onicode lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
     /**
-     * Claude only: the Code mode beta is on, so Onicode lists run_code with its index, and Read
-     * answers the typings it names from this checkout. Cases mock run_code's results.
+     * Onicode lists run_code with its index and Read answers the typings it names from this
+     * checkout. `--code-mode always` (the default) sets it on every case, as Onicode runs. A mocked
+     * run_code answers from the mock; otherwise the script runs against the world (runCodeSim.ts).
      */
     codeMode: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge Onicode reads, so Onicode hides its forge tools. */
@@ -485,7 +516,7 @@ const addUsage = (total: Usage, usage: typeof ApiResponse.Type.usage) => {
 
 const text = (value: string): Block => ({ type: "text", text: value });
 const reminder = (value: string) => text(`<system-reminder>\n${value}\n</system-reminder>`);
-const valueText = (value: unknown) =>
+export const valueText = (value: unknown) =>
   typeof value === "string" ? value : (JSON.stringify(value) ?? "");
 const toolResult = (id: string, content: unknown): Block => ({
   type: "tool_result",
@@ -586,6 +617,16 @@ const runCodeTool: ApiTool = {
   ),
   input_schema: Tool.getJsonSchemaFromSchema(Contracts.RunCodeInput),
 };
+/** What Onicode's MCP server lists to a Claude thread, as the CLI runners' stub serves it. */
+export const stubTools = (base: Base) =>
+  base.onicode
+    .filter((tool) => isOniName(tool.name))
+    .map((tool) => ({
+      name: tool.name.slice(ONICODE_PREFIX.length),
+      description: valueText(tool.description),
+      inputSchema: tool.input_schema,
+      ...(alwaysLoaded.has(tool.name) ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
+    }));
 /** A Read of a typings file, numbered like Claude Code's Read; undefined for any other path. */
 const codeModeTypingsRead = (input: unknown) => {
   const path = isRecord(input) && typeof input.file_path === "string" ? input.file_path : "";
@@ -597,6 +638,17 @@ const codeModeTypingsRead = (input: unknown) => {
         .split("\n")
         .map((line, index) => `${String(index + 1).padStart(6)}\t${line}`)
         .join("\n");
+};
+/** run_code's index, which agy's code-mode append also carries, with paths on the agent's machine. */
+export const codeModeIndex = (toMachine: (text: string) => string) =>
+  toMachine(valueText(runCodeTool.description));
+/** Writes the typings run_code's index names, mapped to where the agent's machine has them. */
+export const writeCodeModeDocs = (toMachine: (path: string) => string) => {
+  for (const [name, text] of Object.entries(codeModeDocs.files)) {
+    const target = toMachine(`${CODE_MODE_DOCS_DIR}/${name}`);
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.writeFileSync(target, text);
+  }
 };
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
 const alwaysLoaded = new Set([
@@ -673,17 +725,27 @@ const visibleOnicode = (options: {
  * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
  * and browser access decide.
  */
-const claudeQueryOptions = (model: Model, device = true, browser = true, codeMode = false) => {
+export const claudeQueryOptions = (
+  model: Model,
+  device = true,
+  browser = true,
+  codeMode = false,
+  launch: {
+    readonly nativeThreadId: string;
+    readonly resume: boolean;
+    readonly mcpUrl: string;
+  } = { nativeThreadId: "mcp-tool-use-eval", resume: false, mcpUrl: "http://127.0.0.1/mcp" },
+) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
     readonly browserToolsAvailable?: boolean;
   } = {
     modelSelection: { instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER), model },
-    nativeThreadId: "mcp-tool-use-eval",
-    resume: false,
+    nativeThreadId: launch.nativeThreadId,
+    resume: launch.resume,
     cwd: null,
-    mcpServers: { onicode: { type: "http", url: "http://127.0.0.1/mcp" } },
+    mcpServers: { onicode: { type: "http", url: launch.mcpUrl } },
     environment: {},
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
@@ -882,7 +944,7 @@ export const buildBase = (
   };
 };
 
-type Base = ReturnType<typeof buildBase> & {
+export type Base = ReturnType<typeof buildBase> & {
   readonly codex?: typeof ResponsesRequest.Type;
   /** What Onicode's SubagentStart hooks give a native subagent. */
   readonly subagentContext?: string;
@@ -1076,7 +1138,7 @@ const switchedTo = (part: string) => {
  * history the simulator keeps consistent with; `linked`, `nextTask` and `threads` do the same for
  * Onicode results.
  */
-type Sample = {
+export type Sample = {
   readonly testCase: McpToolUseCase;
   readonly base: Base;
   readonly tools: Array<ApiTool>;
@@ -1113,6 +1175,10 @@ type Sample = {
   readonly mockCalls: Map<string, number>;
   /** What the thread's obu has done, in a world with `browserDriver`. */
   readonly browserDriver: BrowserDriverState;
+  /** USD the CLI shell simulator reported, on the CLI runners. */
+  shellCost: number;
+  /** Onicode tools run_code scripts called, until the runner records them. */
+  readonly scriptCalls: Array<Call>;
 };
 
 const SHELL_TOOLS = new Set(["Bash", "Read", "Edit", "Write", "WebFetch"]);
@@ -1172,6 +1238,8 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     priorErrors: new Set(),
     mockCalls: new Map(),
     browserDriver: { url: undefined, noted: false, saved: [] },
+    shellCost: 0,
+    scriptCalls: [],
   };
 };
 
@@ -1250,7 +1318,7 @@ const MAIN_COMMITS = [
  * The gitStatus Claude Code shows when a session starts, built from the case's world. Commits and
  * a branch that the prior turns made (their tool results show it) came later, so they are left out.
  */
-const gitStatus = ({ setup }: McpToolUseCase) => {
+export const gitStatus = ({ setup }: McpToolUseCase) => {
   const prior = valueText(setup.priorTurns ?? []);
   const branch = setup.world?.branch ?? "main";
   const commits = [...(setup.world?.commits ?? []), ...MAIN_COMMITS].filter(
@@ -2106,7 +2174,7 @@ const SHELL_PROMPT = `You play the computer a coding agent works on. You get a d
 Stay consistent with the machine and with earlier outputs: edits, commits, pushes, and new PRs show in later output. Where the description is silent, invent plausible small details that fit it (file contents, SHAs, test names) rather than printing nothing. Commands succeed unless the description says otherwise, including git push, gh pr create, installs, builds, and tests. A new PR gets the next number after the highest one in the description or the history, or 124 if there is none.`;
 
 const ShellReply = Schema.Struct({ facts: Schema.String, output: Schema.String });
-const SHELL_REPLY_SCHEMA = {
+export const SHELL_REPLY_SCHEMA = {
   ...Schema.toJsonSchemaDocument(ShellReply).schema,
   additionalProperties: false,
 };
@@ -2249,7 +2317,10 @@ export const mockOutput = (sample: Sample, command: string) =>
     ? undefined
     : shellMocksFor(sample, command).find((mock) => new RegExp(mock.match).test(command))?.output;
 
+/** The run's settings, as the CLI runners take them. */
+export type EvalConfig = Config;
 type Config = {
+  readonly runner: Runner;
   readonly apiKey: string;
   readonly model: Model;
   readonly proxy?: { readonly url: string; readonly headers: Readonly<Record<string, string>> };
@@ -2267,6 +2338,13 @@ export const cannedOutput = (sample: Sample, command: string) =>
   launcherHelp(sample.devices?.launchers ?? [], command) ??
   sample.devices?.sessionError(sample.shell, command);
 
+// One private Claude config dir for every CLI shell-simulator call in this process.
+let shellConfigDir: string | undefined;
+const cliShellConfigDir = () => {
+  shellConfigDir ??= NodeFS.mkdtempSync("/private/tmp/oni-eval-shell-");
+  return shellConfigDir;
+};
+
 /** Output for a shell, file, or web tool: canned output, else the shell simulator. */
 const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
   sample: Sample,
@@ -2275,6 +2353,13 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
 ) {
   const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
   let output = typeof command === "string" ? cannedOutput(sample, command) : undefined;
+  if (output === undefined && config.runner !== "api") {
+    const body = shellRequest(sample, call, config.shellModel);
+    const response = yield* Effect.promise(() => claudeCliShellModel(body, cliShellConfigDir()));
+    for (const key of USAGE_KEYS) sample.shellUsage[key] += response.usage[key];
+    sample.shellCost += response.cost;
+    output = shellOutput(response.content);
+  }
   if (output === undefined) {
     const body = shellRequest(sample, call, config.shellModel);
     const response = isPricedModel(config.shellModel)
@@ -2400,7 +2485,15 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   sample: Sample,
   config: Config,
   call: typeof ToolUse.Type,
-) {
+  fromScript = false,
+): Effect.fn.Return<
+  Block,
+  | Config.ConfigError
+  | HttpBody.HttpBodyError
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError,
+  HttpClient.HttpClient
+> {
   const { testCase, base, tools } = sample;
   let name = normalizeToolName(call.name);
   let input = isRecord(call.input) ? call.input : {};
@@ -2415,7 +2508,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         : input;
   }
   const failed = (error: string): Block => ({ ...toolResult(call.id, error), is_error: true });
-  if (!base.codex && !hasTool(tools, call.name)) {
+  if (!fromScript && !base.codex && !hasTool(tools, call.name)) {
     const error = `InputValidationError: ${call.name} is deferred. Load it with ToolSearch first.`;
     return failed(`<tool_use_error>${error}</tool_use_error>`);
   }
@@ -2449,6 +2542,17 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     return failed("Invalid request_secret input: check `label`, `reason` and `fields`.");
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
+  if (name === Contracts.RUN_CODE_TOOL_NAME && (mock === undefined || mock === "default")) {
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
+    const ops = { count: 0 };
+    const envelope = yield* Effect.promise(() =>
+      executeRunCode(input, {
+        op: (op, args) =>
+          runPromise(answerScriptOp(sample, config, `${call.id}_op${ops.count++}`, op, args)),
+      }),
+    );
+    return toolResult(call.id, envelope);
+  }
   const driver = testCase.setup.world?.browserDriver;
   if (driver !== undefined && isBrowserDriverTool(call.name)) {
     if (mock !== undefined && mock !== "default") return toolResult(call.id, mock);
@@ -3016,7 +3120,69 @@ const callModel = (apiKey: string, body: unknown, proxy?: Config["proxy"]) =>
   );
 
 /** A tool call as graded. Claude Code runs an `Agent` in the background unless told otherwise. */
-const recordedCall = (step: number, use: typeof ToolUse.Type): Call => {
+const OP_ROWS = new Map(CODE_MODE_OP_ROWS.map((row) => [row.op, row]));
+const CATALOGUED = new Map(CODE_MODE_OP_CATALOGUE.map((op) => [op.op, op]));
+const FILE_OPS: Readonly<Record<string, string>> = {
+  "oni.fs.read": "Read",
+  "oni.fs.lines": "Read",
+  "oni.fs.write": "Write",
+  "oni.fs.edit": "Edit",
+};
+const SURFACE_ROOT = /^(?:browser|computer|device|mcp)\./;
+
+/**
+ * One op of a run_code script, answered from the world. An op that runs an Onicode tool is
+ * recorded as that tool's call, so graders see what the script did.
+ */
+const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* (
+  sample: Sample,
+  config: Config,
+  id: string,
+  op: string,
+  input: unknown,
+) {
+  const meta = CATALOGUED.get(op);
+  if ((meta === undefined && !SURFACE_ROOT.test(op)) || meta?.directOnly === true)
+    return { typeError: `${op} is not a function` } satisfies OpOutcome;
+  const row = OP_ROWS.get(op);
+  if (row !== undefined) {
+    const args = { ...(isRecord(input) ? input : {}), ...row.fixed };
+    const use = {
+      type: "tool_use" as const,
+      id,
+      name: `${ONICODE_PREFIX}${row.tool}`,
+      input: args,
+    };
+    const block = yield* answerToolCall(sample, config, use, true);
+    const call: Call = { ...recordedCall(-1, use), nested: true };
+    settle(call, block);
+    sample.scriptCalls.push(call);
+    const text = valueText(block.content);
+    return block.is_error === true
+      ? ({ error: { code: "upstream_error", message: text, tool: row.tool } } satisfies OpOutcome)
+      : ({ value: Option.getOrElse(decodeJson(text), () => text) } satisfies OpOutcome);
+  }
+  const file = FILE_OPS[op];
+  const fields = isRecord(input) ? input : {};
+  const output = yield* simulate(sample, config, {
+    tool: file ?? op,
+    input: file === undefined ? input : { file_path: fields.path, ...fields },
+  });
+  if (/^(Exit code [1-9]|<tool_use_error>)/.test(output))
+    return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
+  return {
+    value:
+      file === "Read"
+        ? output.replace(/^\s*\d+\t/gm, "")
+        : Option.getOrElse(decodeJson(output), () => output),
+  } satisfies OpOutcome;
+});
+
+/** The Onicode tools scripts called since the last take, as calls of the agent's `step`. */
+export const takeScriptCalls = (sample: Sample, step: number): ReadonlyArray<Call> =>
+  sample.scriptCalls.splice(0).map((call) => ({ ...call, step }));
+
+export const recordedCall = (step: number, use: typeof ToolUse.Type): Call => {
   const tool = normalizeToolName(use.name);
   const input = normalizeToolInput(use.name, use.input);
   const claudeAgent = tool === "Agent" && !use.name.endsWith("spawn_agent") && isRecord(input);
@@ -3029,7 +3195,7 @@ const recordedCall = (step: number, use: typeof ToolUse.Type): Call => {
 };
 
 /** Records on a call what the agent saw, so graders can count failed attempts. */
-const settle = (call: Call | undefined, result: Block) => {
+export const settle = (call: Call | undefined, result: Block) => {
   if (call !== undefined) {
     call.failed = result.is_error === true;
     call.output = valueText(result.content);
@@ -3051,6 +3217,19 @@ export const ranCalls = (
  * Runs one sample until the model ends its turn, uses up its steps, or fails a check that no
  * later step can undo. Tokens add up in `spent`, so a sample that errors still reports them.
  */
+/** One sample on the run's runner. */
+const runSampleOn = Effect.fn("evaluateMcpToolUse.runSampleOn")(function* (
+  testCase: McpToolUseCase,
+  config: Config,
+  base: Base,
+  spent: { readonly usage: Usage; readonly shellUsage: Usage; costUsd: number },
+) {
+  if (config.runner === "claude-cli")
+    return yield* runClaudeCliSample(testCase, config, base, spent);
+  if (config.runner === "agy") return yield* runAgySample(testCase, config, base, spent);
+  return yield* runSample(testCase, config, base, spent);
+});
+
 const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   testCase: McpToolUseCase,
   config: Config,
@@ -3108,7 +3287,9 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
       Effect.gen(function* () {
         const own = calls.find((call) => call.id === use.id);
         if (!input) {
-          return settle(own, yield* answerToolCall(sample, config, use));
+          const result = settle(own, yield* answerToolCall(sample, config, use));
+          calls.push(...takeScriptCalls(sample, step));
+          return result;
         }
         const answer = (name: string, args: unknown, record = true) => {
           const tool = normalizeToolName(name);
@@ -3218,6 +3399,8 @@ type ResultRow = Pick<McpToolUseCase, "id" | "kind" | "pattern"> & {
   readonly error?: string;
   readonly usage: Usage;
   readonly shellUsage: Usage;
+  /** CLI runners: USD the CLI reported for the agent and its shell simulator, at API prices. */
+  readonly costUsd?: number;
 };
 
 /** The share of samples that passed. Samples that errored are left out: NaN if all did. */
@@ -3249,7 +3432,7 @@ export const summarize = (
   const codex = isCodex(options.model);
   const agent = spend(
     rows.map((row) => row.usage),
-    codex ? undefined : options.model,
+    codex || !(options.model in PRICES) ? undefined : (options.model as PricedModel),
   );
   const shell = spend(
     rows.map((row) => row.shellUsage),
@@ -3282,6 +3465,7 @@ export const summarize = (
     "- native-subagent cases are approximate: the harness gives subagents their own system prompt, which this runner does not rebuild. Onicode's append is left out and its SubagentStart hook context added after the task.";
   const identityNote = `- The captured Claude Code identity line is replaced with "${NEUTRAL_IDENTITY}"`;
   const finished = rows.filter((row) => row.error === undefined).length;
+  const cliCost = rows.reduce((sum, row) => sum + (row.costUsd ?? 0), 0);
   return [
     "# MCP tool-use eval\n",
     `- ${options.header}`,
@@ -3292,6 +3476,11 @@ export const summarize = (
       : `- Estimated cost $${cost.toFixed(2)}, $${(cost / rows.length).toFixed(3)} per sample.`,
     `- Agent tokens: ${agent.tokens}${codex ? "." : ` ($${agent.cost.toFixed(2)}).`}`,
     `- Shell simulator (${options.shellModel}) tokens: ${shell.tokens} (API-price estimate $${shell.cost.toFixed(2)}).`,
+    ...(cliCost > 0
+      ? [
+          `- CLI-reported cost, agent and shell simulator: $${cliCost.toFixed(2)} at API prices, billed to the CLI's subscription login.`,
+        ]
+      : []),
     ...(codex
       ? [
           "- Code-mode tools use case mocks and a simulated machine. Native subagent prompts and asynchronous notifications are approximate.",
@@ -3327,6 +3516,8 @@ const Flags = Schema.Struct({
   ]),
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
+  runner: Schema.Literals(RUNNERS),
+  "code-mode": Schema.Literals(["always", "cases"]),
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
@@ -3369,6 +3560,10 @@ const main = Effect.gen(function* () {
       "user-instructions": { ...string, default: "drop" },
       // `raw` runs without Onicode's PR, CI and issue tools, to compare against the CLIs.
       arm: { ...string, default: "tools" },
+      // `claude-cli` and `agy` run the logged-in CLIs instead of the Messages API.
+      runner: { ...string, default: "api" },
+      // Onicode runs every provider in code mode; `cases` keeps each case's own `codeMode`.
+      "code-mode": { ...string, default: "always" },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
@@ -3380,6 +3575,19 @@ const main = Effect.gen(function* () {
   if (flags.context) {
     process.stdout.write(`${oniContextReport(flags.model)}\n`);
     return;
+  }
+  if (flags.runner !== "api" && !RUNNER_MODELS[flags.runner].includes(flags.model)) {
+    return yield* Effect.die(
+      new Error(
+        `--runner ${flags.runner} runs ${RUNNER_MODELS[flags.runner].join(", ")}, not ${flags.model}.`,
+      ),
+    );
+  }
+  if (flags.runner === "api" && Object.values(RUNNER_MODELS).flat().includes(flags.model)) {
+    const runner = flags.model.startsWith("gemini-") ? "agy" : "claude-cli";
+    if (!(flags.model in PRICES) || runner === "agy") {
+      return yield* Effect.die(new Error(`${flags.model} needs --runner ${runner}.`));
+    }
   }
   if (flags["stop-on-regression"] && flags.baseline === undefined) {
     return yield* Effect.die(new Error("--stop-on-regression needs --baseline."));
@@ -3401,11 +3609,13 @@ const main = Effect.gen(function* () {
   const cases = (yield* Effect.forEach(caseFiles, (file) => readNdjson(file, decodeCase))).flat();
   const wanted = flags.case?.flatMap((ids) => ids.split(","));
   const codex = isCodex(flags.model);
-  const harness = codex ? "codex" : "claude";
+  const harness = codex ? "codex" : flags.runner === "agy" ? "agy" : "claude";
+  // agy runs Onicode's MCP path as Claude does; `claude` cases only keep Codex's harness out.
+  const harnesses = harness === "agy" ? ["agy", "claude"] : [harness];
   const selectedCases = cases.filter(
     ({ id, setup }) =>
       (wanted === undefined || wanted.includes(id)) &&
-      (setup.harness === undefined || setup.harness === harness),
+      (setup.harness === undefined || harnesses.includes(setup.harness)),
   );
   if (selectedCases.length === 0) return yield* Effect.die(new Error("No case matches --case."));
   // The raw arm has no PR or issue tools, so a case whose prior turns call one cannot be replayed.
@@ -3443,6 +3653,7 @@ const main = Effect.gen(function* () {
         setup: {
           ...testCase.setup,
           priorTurns,
+          ...(!codex && flags["code-mode"] === "always" ? { codeMode: true } : {}),
         },
       };
     }),
@@ -3550,15 +3761,18 @@ const main = Effect.gen(function* () {
   }
   const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
   const out = flags.out;
-  if ((!apiKey && !codex) || out === undefined) {
+  if ((!apiKey && !codex && flags.runner === "api") || out === undefined) {
     const message =
       "Set ANTHROPIC_API_KEY and pass --out <directory>. ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL are never used; set ONICODE_EVAL_ANTHROPIC_URL to use another endpoint.";
     return yield* Effect.die(new Error(message));
   }
   const config: Config = {
+    runner: flags.runner,
     apiKey,
     model: flags.model,
-    ...(codex || !isPricedModel(flags["shell-model"]) ? { proxy: proxyConfig() } : {}),
+    ...((codex || !isPricedModel(flags["shell-model"])) && flags.runner === "api"
+      ? { proxy: proxyConfig() }
+      : {}),
     effort,
     maxSteps: flags["max-steps"] ?? (codex ? 10 : 6),
     shellModel: flags["shell-model"],
@@ -3592,13 +3806,14 @@ const main = Effect.gen(function* () {
       pattern,
       role: testCase.setup.role,
       arm: flags.arm,
+      runner: config.runner,
       shellModel: config.shellModel,
     };
-    const usage = { usage: emptyUsage(), shellUsage: emptyUsage() };
+    const usage = { usage: emptyUsage(), shellUsage: emptyUsage(), costUsd: 0 };
     const privateValues = [config.apiKey, ...Object.values(config.proxy?.headers ?? {})]
       .flatMap((value) => [value, value.replace(/^Bearer /i, "")])
       .filter(Boolean);
-    return runSample(testCase, config, baseFor(testCase), usage).pipe(
+    return runSampleOn(testCase, config, baseFor(testCase), usage).pipe(
       inFlight.withPermits(1),
       Effect.matchCause({
         // Not graded: a sample that errors is left out of pass rates, with its tokens so far.
@@ -3668,7 +3883,7 @@ const main = Effect.gen(function* () {
     { concurrency: flags.concurrency, discard: true },
   ).pipe(Effect.ignore);
   const samples = flags.samples === undefined ? "2-3 (adaptive)" : flags.samples;
-  const header = `Commit \`${commit}\`, ${flags.model} at ${effort} effort, user instructions ${flags["user-instructions"]}, arm ${flags.arm}, ${samples} samples per case, template \`${path.basename(templatePath)}\``;
+  const header = `Commit \`${commit}\`, ${flags.model} at ${effort} effort, user instructions ${flags["user-instructions"]}, arm ${flags.arm}, runner ${flags.runner}, ${samples} samples per case, template \`${path.basename(templatePath)}\``;
   const finished = new Set(rows.map((row) => row.id)).size;
   const stopped =
     regressions.length === 0
