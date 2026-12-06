@@ -104,7 +104,7 @@ const withMemory = <A, E>(
       codexMemoryDirectory: Effect.succeed(fixture.codexDir),
     });
     const instructions = InstructionsWriter.of({
-      append: (scope, text) => Effect.sync(() => void fixture.promoted.push({ scope, text })),
+      append: (input) => Effect.sync(() => void fixture.promoted.push(input)),
     });
     const services = Layer.mergeAll(
       Layer.succeed(MemoryStore, store),
@@ -382,8 +382,8 @@ describe("MemoryService", () => {
           yield* memory.promote({ scope: GLOBAL_SCOPE, name: "terse-replies" });
           assert.deepStrictEqual(fixture.promoted, [
             {
-              scope: "env",
-              text: "- Run vp run check:changed, never repo-wide checks\n\nThe maintainers asked for focused checks only.",
+              scope: { type: "environment" },
+              text: "Run vp run check:changed, never repo-wide checks\nThe maintainers asked for focused checks only.",
             },
           ]);
           const after = yield* memory.read({ scope: GLOBAL_SCOPE, name: "terse-replies" });

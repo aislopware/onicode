@@ -765,9 +765,16 @@ export const make = Effect.gen(function* () {
     }
     const note = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
     if (note === undefined) return yield* notFound(input.name);
-    const text = `- ${note.description}${note.body.length > 0 ? `\n\n${note.body}` : ""}`;
+    // One paragraph, so appending the same note twice adds it once.
+    const body = note.body.replace(/\n\s*\n/gu, "\n").trim();
     yield* instructions.value
-      .append(input.projectId === undefined ? "env" : { projectId: input.projectId }, text)
+      .append({
+        scope:
+          input.projectId === undefined
+            ? { type: "environment" }
+            : { type: "project", projectId: input.projectId },
+        text: body.length > 0 ? `${note.description}\n${body}` : note.description,
+      })
       .pipe(Effect.mapError((error) => unavailable(error.message)));
     // Once it is an instruction, the note would only repeat it.
     const revisionId = yield* store
