@@ -1212,6 +1212,31 @@ function unwrapOniToolCallProxy(
   };
 }
 
+/**
+ * A permission request for Onicode's own `run_code`, read from the tracked call when the agent sent
+ * one: Onicode judges the script at entry and asks on its own card.
+ */
+export function isOnicodeRunCodeRequest(
+  params: EffectAcpSchema.RequestPermissionRequest,
+  tracked: AcpToolCallState | undefined,
+): boolean {
+  const toolCall =
+    tracked ??
+    makeToolCallState({
+      toolCallId: params.toolCall.toolCallId,
+      title: params.toolCall.title,
+      kind: params.toolCall.kind,
+      rawInput: params.toolCall.rawInput,
+      _meta: params.toolCall._meta,
+    });
+  const identity = toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall);
+  return (
+    identity !== undefined &&
+    ONICODE_SERVER_NAME.test(identity.server) &&
+    identity.tool === RUN_CODE_TOOL_NAME
+  );
+}
+
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
 export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,

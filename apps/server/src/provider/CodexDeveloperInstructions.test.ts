@@ -12,22 +12,23 @@ describe("buildCodexAdditionalContext", () => {
   describe.each([
     { model: "custom-model", modelName: "Custom 🦊 Model", reasoningEffort: "xhigh" },
   ])("with runtime $model", (runtime) => {
-    it.each([undefined, { browser: true, device: true }])(
-      "keeps every entry within Codex's per-entry cap with tools %j",
-      (availability) => {
-        const context = buildCodexAdditionalContext(runtime, availability);
+    it.each([
+      undefined,
+      { browser: true, device: true },
+      { browser: true, device: true, codeMode: true },
+    ])("keeps every entry within Codex's per-entry cap with tools %j", (availability) => {
+      const context = buildCodexAdditionalContext(runtime, availability);
 
-        for (const [key, entry] of Object.entries(context)) {
-          // Codex counts ceil(UTF-8 bytes / 4) tokens, excluding keys and wrappers.
-          const bytes = Buffer.byteLength(entry.value, "utf8");
-          const limit = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES;
-          NodeAssert.ok(
-            bytes <= limit,
-            `${key}: ${bytes} UTF-8 bytes exceeds Codex's ${limit}-byte per-entry cap by ${bytes - limit} bytes; split the instructions into separate entries to avoid silent truncation`,
-          );
-        }
-      },
-    );
+      for (const [key, entry] of Object.entries(context)) {
+        // Codex counts ceil(UTF-8 bytes / 4) tokens, excluding keys and wrappers.
+        const bytes = Buffer.byteLength(entry.value, "utf8");
+        const limit = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES;
+        NodeAssert.ok(
+          bytes <= limit,
+          `${key}: ${bytes} UTF-8 bytes exceeds Codex's ${limit}-byte per-entry cap by ${bytes - limit} bytes; split the instructions into separate entries to avoid silent truncation`,
+        );
+      }
+    });
   });
 });
 
@@ -76,6 +77,21 @@ describe("Codex device context", () => {
     NodeAssert.ok(tools(true).includes(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS));
     NodeAssert.ok(!tools(true).includes("ToolSearch"));
     NodeAssert.ok(!tools(false).includes("## Onicode devices"));
+  });
+
+  it("drops the direct tool texts in code mode, where run_code reaches browsers and devices", () => {
+    const context = buildCodexAdditionalContext(
+      { model: "gpt-6.1-sol" },
+      { browser: true, device: true, codeMode: true },
+    );
+    const orchestration = Object.entries(context)
+      .filter(([key]) => key.startsWith("oni_code_orchestration_"))
+      .map(([, entry]) => entry.value)
+      .join("\n");
+
+    NodeAssert.equal(context.oni_code_tools, undefined);
+    NodeAssert.ok(orchestration.includes("run_code"));
+    NodeAssert.ok(!orchestration.includes("`delegate_task`"));
   });
 });
 

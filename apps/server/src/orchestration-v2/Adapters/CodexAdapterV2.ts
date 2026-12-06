@@ -982,6 +982,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly hasOniMcp?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
+    readonly codeMode?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1033,6 +1034,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
+              codeMode: input.codeMode === true,
             },
           )
         : undefined;
@@ -1908,17 +1910,22 @@ function codexThreadRuntimeParams(input: {
             // Override only Onicode's servers so launch-argument MCP servers survive;
             // the user's servers go in the same way, one key each.
             ...codexUserMcpServers(tools.servers, input.threadId),
-            [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
-              ...oniServer,
-              disabled_tools: CODEX_DIRECT_ONLY_ONI_TOOLS,
-            },
-            // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
-            // keeps polling it. A second, direct-only registration makes it a plain tool call.
-            [`mcp_servers.${CODEX_ONI_DIRECT_MCP_SERVER}`]: {
-              ...oniServer,
-              enabled_tools: CODEX_DIRECT_ONLY_ONI_TOOLS,
-              omit_tools_from: ["code_mode", "deferred"],
-            },
+            // Onicode's code mode withholds both direct-only tools behind run_code.
+            ...(mcpSession?.capabilities?.has("code-mode") === true
+              ? { [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: oniServer }
+              : {
+                  [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
+                    ...oniServer,
+                    disabled_tools: CODEX_DIRECT_ONLY_ONI_TOOLS,
+                  },
+                  // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
+                  // keeps polling it. A second, direct-only registration makes it a plain tool call.
+                  [`mcp_servers.${CODEX_ONI_DIRECT_MCP_SERVER}`]: {
+                    ...oniServer,
+                    enabled_tools: CODEX_DIRECT_ONLY_ONI_TOOLS,
+                    omit_tools_from: ["code_mode", "deferred"],
+                  },
+                }),
             // A delegated child does its own work, so it carries no native subagent tools.
             // delegate_task covers a brief that asks for more.
             ...(input.threadId !== null && IdAllocator.isDelegatedTaskThread(input.threadId)
@@ -8892,6 +8899,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasOniMcp: mcpSession !== undefined,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              codeMode: mcpSession?.capabilities?.has("code-mode") === true,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

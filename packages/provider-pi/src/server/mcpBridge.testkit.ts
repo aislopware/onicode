@@ -48,6 +48,7 @@ export async function loadMcpBridge(
     readonly toolSearchDisabled?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
+    readonly codeMode?: boolean;
     readonly inputSchema?: Record<string, unknown>;
     readonly stdioServers?: Record<string, Record<string, unknown>>;
   } = {},
@@ -76,6 +77,7 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.codeMode === true ? [{ name: "run_code", description: "Run a script." }] : []),
   ].map((tool) => ({
     ...tool,
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },
@@ -94,6 +96,7 @@ export async function loadMcpBridge(
         ONICODE_MCP_BEARER_TOKEN: "fixture-token",
         ONICODE_PI_MCP_EXTENSION_PATH: "/fixture/pi-oni-extension.ts",
         ONICODE_PI_RUNTIME_MODE: options.runtimeMode,
+        ONICODE_PI_CODE_MODE: options.codeMode === true ? "1" : undefined,
         ONICODE_STDIO_MCP:
           options.stdioServers === undefined ? undefined : JSON.stringify(options.stdioServers),
       },

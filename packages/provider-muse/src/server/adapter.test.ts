@@ -38,6 +38,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -430,6 +431,30 @@ describe("MuseAdapterV2", () => {
           },
         });
       }
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("gives a code-mode thread its linking instructions as run_code ops", () =>
+    Effect.gen(function* () {
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer thread-scoped-test-token",
+        browserToolsAvailable: true,
+        capabilities: new Set(["code-mode"]),
+      });
+      const fake = yield* makeFakeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      const harness = yield* makeHarness(fake, INSTANCE_ID);
+      yield* startConversation(harness, fake);
+      const turnStart = fake.calls.find((call) => call.method === "turn/start");
+      assert.include(
+        JSON.stringify(turnStart?.params.input),
+        JSON.stringify(CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS).slice(1, -1),
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

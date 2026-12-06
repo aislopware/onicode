@@ -14,6 +14,8 @@ export interface OnicodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
+  /** Code mode reaches browsers and devices through run_code, so their direct-tool texts go. */
+  readonly codeMode?: boolean;
 }
 
 const normalizeAvailability = (
@@ -42,18 +44,19 @@ export function buildCodexAdditionalContext(
   toolsAvailable: boolean | OnicodeToolAvailability = true,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
-  const tools = toolInstructions(availability);
+  const codeMode = availability.codeMode === true;
+  const tools = codeMode ? "" : toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      onicodeOrchestrationSections(availability.nativeSubagents).map((section, index) => [
+      onicodeOrchestrationSections(availability.nativeSubagents, codeMode).map((section, index) => [
         `oni_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),
     ),
     oni_code_runtime: {
       kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
+      value: buildRuntimeInstructions({ harness: "Codex", ...runtime, codeMode }),
     },
     ...(tools ? { oni_code_tools: { kind: "application", value: tools } } : {}),
   };

@@ -5,7 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import {
+  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@onicode/provider-core/server/runtimeInstructions";
 
 import { PI_ONI_MCP_EXTENSION_SOURCE, PI_ONI_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
@@ -105,17 +108,27 @@ describe("Pi orchestration prompt section", () => {
     }
   });
 
-  it("sets the guidance section on Pi builds with prompt sections", async () => {
-    const bridge = await loadMcpBridge();
-    const sections: Record<string, string> = {};
-    const result = await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "base", systemPromptOptions: { sections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.isUndefined(result);
-    assert.include(sections.oni_code_orchestration, "orchestrator_capabilities");
-    assert.include(sections.oni_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
-  });
+  it.each([
+    {
+      codeMode: false,
+      names: "orchestrator_capabilities",
+      linking: PULL_REQUEST_LINKING_INSTRUCTIONS,
+    },
+    { codeMode: true, names: "run_code", linking: CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS },
+  ])(
+    "sets the guidance section on Pi builds with prompt sections (code mode $codeMode)",
+    async ({ codeMode, names, linking }) => {
+      const bridge = await loadMcpBridge({ codeMode });
+      const sections: Record<string, string> = {};
+      const result = await bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+      assert.isUndefined(result);
+      assert.include(sections.oni_code_orchestration, names);
+      assert.include(sections.oni_code_orchestration, linking);
+    },
+  );
 });
 
 describe("Pi project trust", () => {
@@ -432,6 +445,7 @@ describe("Pi tool discovery permissions", () => {
       const bridge = await loadMcpBridge({
         modern: true,
         runtimeMode,
+        codeMode: true,
         stdioServers: {
           computer: { command: "cua-driver", args: ["mcp"], env: {} },
           browser: { command: "obu", args: ["mcp"], env: {} },
@@ -453,6 +467,8 @@ describe("Pi tool discovery permissions", () => {
       assert.isUndefined(
         await hook({ toolName: "mcp__onicode__orchestrator_capabilities", input: {} }, ctx),
       );
+      // Onicode asks on its own card for a script that needs it.
+      assert.isUndefined(await hook({ toolName: "mcp__onicode__run_code", input: {} }, ctx));
       assert.isUndefined(await hook({ toolName: "mcp__computer__click", input: {} }, ctx));
       assert.isUndefined(await hook({ toolName: "mcp__browser__navigate", input: {} }, ctx));
       assert.equal(
@@ -474,7 +490,11 @@ describe("Pi tool discovery permissions", () => {
         (await hook({ toolName: "mcp__other__orchestrator_capabilities", input: {} }, ctx))?.block,
         true,
       );
-      assert.equal(confirmations.length, 4);
+      assert.equal(
+        (await hook({ toolName: "mcp__onicode__run_code", input: {} }, ctx))?.block,
+        true,
+      );
+      assert.equal(confirmations.length, 5);
     },
   );
 

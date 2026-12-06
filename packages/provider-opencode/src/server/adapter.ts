@@ -68,7 +68,10 @@ import {
   summarizeNativeProtocolPayload,
 } from "@onicode/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
-import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDirectDeviceTools,
+  oniOrchestrationSystemPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
@@ -682,8 +685,19 @@ export function openCodePermissionRules(
     pattern: name,
     action: "deny" as const,
   }));
-  return [...openCodeRuntimePermissionRules(runtimePolicy), ...skillRules];
+  return [
+    ...openCodeRuntimePermissionRules(runtimePolicy),
+    RUN_CODE_PERMISSION_RULE,
+    ...skillRules,
+  ];
 }
+
+/** Onicode decides a script at `run_code` entry and asks on its own card, so OpenCode never asks. */
+const RUN_CODE_PERMISSION_RULE = {
+  permission: "onicode_run_code",
+  pattern: "*",
+  action: "allow",
+} as const;
 
 function openCodeRuntimePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -1178,9 +1192,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasOniMcp = mcpSession !== undefined && !connection.external;
+        const codeMode = hasOniMcp && mcpSession.capabilities?.has("code-mode") === true;
         const orchestrationSystemPrompt = oniOrchestrationSystemPrompt(
           hasOniMcp,
-          mcpSession?.capabilities?.has("device") === true,
+          hasDirectDeviceTools(mcpSession?.capabilities),
+          codeMode,
         );
         if (hasOniMcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
@@ -1216,7 +1232,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // that switched them off, so it gets none, like Onicode's own. One that fails
         // to register must not stop the session. Onicode's own server wins a name clash.
         const ownNames = new Set(
-          hasOniMcp ? McpProviderSession.stdioMcpServers(mcpSession).map(([name]) => name) : [],
+          hasOniMcp ? McpProviderSession.ownedStdioServerNames(mcpSession) : [],
         );
         for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
           if (ownNames.has(server.name)) continue;
@@ -3690,6 +3706,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 harness: "OpenCode",
                 model: turn.modelSelection.model,
                 runtimePolicy: turn.runtimePolicy,
+                codeMode,
               }),
             ]
               .filter(Boolean)
