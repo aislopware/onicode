@@ -108,6 +108,9 @@ it.layer(NodeServices.layer)("readAntigravityClientTextFile", (it) => {
         assert.isTrue(
           Exit.isFailure(yield* read(spill, { readAnywhere: true, approved: [spill] })),
         );
+        // On a case-insensitive volume this names the same file; it is still another thread's.
+        const recased = path.join(root, "CODE-MODE-SPILLS", "thread-2", "spill.json");
+        assert.isTrue(Exit.isFailure(yield* read(recased, { readAnywhere: true })));
       }).pipe(Effect.scoped),
   );
 });
