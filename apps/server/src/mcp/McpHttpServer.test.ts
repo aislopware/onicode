@@ -2412,17 +2412,17 @@ it.effect(
           refused("preview_snapshot"),
         );
         // Code mode's withholding holds on the stable list: the capability is fixed per session.
-        // A covered tool leaves, alwaysLoad entry included, device_* too; preview_* stays.
+        // A covered tool leaves, alwaysLoad entry included, device_* and preview_* too.
         const codeMode = yield* session("codeMode");
         const codeModeList = yield* codeMode.listed;
         expect(namesOf(codeModeList)).toEqual([
           "forge_tool",
           "oni_background_wait",
           "plain_tool",
-          "preview_snapshot",
           "wait_tool",
           "watch_tool",
         ]);
+        expect(yield* codeMode.call("preview_snapshot")).toMatchObject(refused("preview_snapshot"));
         expect(codeModeList.match(/antigravity\/alwaysLoad/g)).toHaveLength(1);
         expect(yield* codeMode.call("oni_thread_organize")).toMatchObject(
           refused("oni_thread_organize"),

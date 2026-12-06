@@ -216,6 +216,8 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["The queued message was not found.", "not_found"],
     ["A queued message cannot be edited into a provider ", "invalid_request"],
     ["snooze requires snoozedUntil.", "invalid_request"],
+    ["This thread allows no server named ${unknown}.", "not_found"],
+    ["The agent wrote the value, so it is told what in", "invalid_request"],
   ],
   "toolkits/workflow/handlers.ts": [
     ['new OrchestratorMcpFailure({ code: "invalid_request", message });', "invalid_request"],
