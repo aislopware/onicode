@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { type OniError, ThreadId } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -284,7 +285,9 @@ describe("HubPolicy.confineWrite", () => {
     withWorkspace(({ root, policy, rules }) =>
       Effect.gen(function* () {
         const ctx = claudeCtx(root);
-        const table: ReadonlyArray<readonly [ClaudeRules[number], string, string]> = [
+        const table: ReadonlyArray<
+          readonly [ClaudeRules[number], string, string, onLinux?: string]
+        > = [
           [{ behavior: "deny", rule: "Edit(./.env)" }, ".env", "denied_by_rule"],
           [{ behavior: "deny", rule: "Edit(./.env)" }, ".env.example", "allowed"],
           [{ behavior: "deny", rule: `Write(/${root}/out/**)` }, "out/a.txt", "denied_by_rule"],
@@ -299,11 +302,44 @@ describe("HubPolicy.confineWrite", () => {
           [{ behavior: "deny", rule: "Read(.env)" }, "a/env.txt", "allowed"],
           [{ behavior: "ask", rule: "Edit(.env)" }, ".env", "allowed"],
           [{ behavior: "deny", rule: "Bash(rm:*)" }, "rm.txt", "allowed"],
+          // APFS and NTFS fold case, so there the same file under another case is denied too.
+          [{ behavior: "deny", rule: "Edit(./.env)" }, ".ENV", "denied_by_rule", "allowed"],
+          [
+            { behavior: "deny", rule: `Write(/${root}/out/**)` },
+            "OUT/a.txt",
+            "denied_by_rule",
+            "allowed",
+          ],
+          [{ behavior: "deny", rule: "Read(.env)" }, "a/.Env", "denied_by_rule", "allowed"],
         ];
-        for (const [rule, path, expected] of table) {
-          yield* rules.refresh(testThreadId, Effect.succeed({ rules: [rule] }));
-          const exit = yield* policy.confineWrite(ctx, path).pipe(Effect.exit);
-          assert.strictEqual(reasonOf(exit), expected, `${rule.rule} on ${path}`);
+        for (const platform of ["darwin", "win32", "linux"] as const) {
+          for (const [rule, path, expected, onLinux = expected] of table) {
+            yield* rules.refresh(testThreadId, Effect.succeed({ rules: [rule] }));
+            const exit = yield* policy
+              .confineWrite(ctx, path)
+              .pipe(Effect.exit, Effect.provideService(HostProcess.Platform, platform));
+            assert.strictEqual(
+              reasonOf(exit),
+              platform === "linux" ? onLinux : expected,
+              `${platform}: ${rule.rule} on ${path}`,
+            );
+          }
+        }
+        // Win32 drops trailing dots and spaces and writes `::$DATA` to the file itself.
+        yield* rules.refresh(
+          testThreadId,
+          Effect.succeed({ rules: [{ behavior: "deny", rule: "Edit(./.env)" }] }),
+        );
+        for (const path of [".env.", ".env ", ".env::$DATA"]) {
+          for (const [platform, expected] of [
+            ["win32", "denied_by_rule"],
+            ["darwin", "allowed"],
+          ] as const) {
+            const exit = yield* policy
+              .confineWrite(ctx, path, { noFollow: true })
+              .pipe(Effect.exit, Effect.provideService(HostProcess.Platform, platform));
+            assert.strictEqual(reasonOf(exit), expected, `${platform}: ${JSON.stringify(path)}`);
+          }
         }
       }),
     ),
@@ -345,6 +381,23 @@ describe("HubPolicy.confineWrite", () => {
           ["src/onicode.json", "allowed"],
           ["tools/hooks/pre-push", "protected_path"],
           ["tools/other.sh", "allowed"],
+          // APFS and NTFS fold case, and Win32 drops trailing dots, spaces and `::$DATA`.
+          [".MCP.json", "protected_path"],
+          [".Claude/Settings.json", "protected_path"],
+          [".claude/Settings.local.json", "protected_path"],
+          [".CLAUDE/HOOKS/check.sh", "protected_path"],
+          [".GIT/config", "protected_path"],
+          ["vendor/lib/.Git/config", "protected_path"],
+          [".Husky/x", "protected_path"],
+          [".GEMINI/settings.json", "protected_path"],
+          ["ONICODE.JSON", "protected_path"],
+          ["Tools/Hooks/pre-push", "protected_path"],
+          [".mcp.json.", "protected_path"],
+          [".mcp.json ", "protected_path"],
+          [".mcp.json::$DATA", "protected_path"],
+          [".git. /config", "protected_path"],
+          [".husky:stream/pre-push", "protected_path"],
+          [".Claude/Notes.md", "allowed"],
           ["etc-link/hosts", "outside_roots"],
           [path.join(own.spills, "x.json"), "read_only_root"],
           [path.join(own.mcpDocs, "index.d.ts"), "read_only_root"],

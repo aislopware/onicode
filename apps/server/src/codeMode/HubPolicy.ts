@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import { type CodeModeDisposition, oniError, type OniError } from "@onicode/contracts";
 import { acpClientExecuteDisposition } from "@onicode/provider-acp/server/clientPolicy";
 import type { RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,8 +50,25 @@ const PROTECTED_CLAUDE_DIRS: ReadonlySet<string> = new Set([
 ]);
 const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set([".mcp.json", "onicode.json"]);
 
+/** The file Win32 opens for a path: each name without trailing dots or spaces or a stream. */
+const win32Resolved = (value: string) =>
+  value
+    .split(/[\\/]/)
+    .map((segment, index) =>
+      index === 0 ? segment : (segment.split(":", 1)[0] ?? "").replace(/[. ]+$/, ""),
+    )
+    .join("/");
+
+/**
+ * A segment as APFS, NTFS or Win32 resolves it: case folded, an NTFS stream suffix and trailing
+ * dots and spaces dropped. Folded on every platform; on a case-sensitive volume it fails closed.
+ */
+const foldSegment = (segment: string) =>
+  (segment.split(":", 1)[0] ?? "").replace(/[. ]+$/, "").toLowerCase();
+
 /** Design §4's protected paths, by their segments under a workspace root; any git dir too. */
-const isProtectedRelative = (segments: ReadonlyArray<string>) => {
+const isProtectedRelative = (raw: ReadonlyArray<string>) => {
+  const segments = raw.map(foldSegment);
   const [first, second] = segments;
   if (segments.includes(".git")) return true;
   if (first === undefined) return false;
@@ -62,6 +80,7 @@ const isProtectedRelative = (segments: ReadonlyArray<string>) => {
     (second.startsWith("settings") || PROTECTED_CLAUDE_DIRS.has(second))
   );
 };
+const CASE_INSENSITIVE_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(["darwin", "win32"]);
 /** Server state a script never reads, beside what client file reads already refuse. */
 const STATE_FILES: ReadonlySet<string> = new Set(["settings.json", "environment-id"]);
 
@@ -166,6 +185,13 @@ const make = Effect.gen(function* () {
       }
     });
 
+  /** Every segment folded; a drive's colon stays. */
+  const foldPath = (value: string) =>
+    value
+      .split(path.sep)
+      .map((segment, index) => (index === 0 ? segment.toLowerCase() : foldSegment(segment)))
+      .join(path.sep);
+
   const refuse = (reason: string, message: string, data?: unknown) =>
     oniError("permission_denied", message, { reason, ...(data === undefined ? {} : { data }) });
 
@@ -219,8 +245,8 @@ const make = Effect.gen(function* () {
   const denyRules = Effect.fnUntraced(function* (
     ctx: ExecContext,
     raw: string,
-    logical: string,
-    real: string,
+    requested: string,
+    resolved: string,
     tools: ReadonlySet<string>,
     verb: "read" | "written",
   ) {
@@ -232,12 +258,21 @@ const make = Effect.gen(function* () {
         hint: "Claude's permission rules could not be read.",
       });
     }
-    const realAnchors = { cwd: yield* realPath(ctx.cwd), home: yield* realPath(home) };
+    // APFS and NTFS by default: a file under another letter case is the same file.
+    const platform = yield* HostProcess.Platform;
+    const caseInsensitive = CASE_INSENSITIVE_PLATFORMS.has(platform);
+    const logical = platform === "win32" ? win32Resolved(requested) : requested;
+    const real = platform === "win32" ? win32Resolved(resolved) : resolved;
+    const realAnchors = {
+      cwd: yield* realPath(ctx.cwd),
+      home: yield* realPath(home),
+      caseInsensitive,
+    };
     const denying = entry.find(
       (rule) =>
         rule.behavior === "deny" &&
         tools.has(rule.rule.split("(", 1)[0] ?? "") &&
-        (claudePathRuleMatches(rule, logical, { cwd: ctx.cwd, home }) ||
+        (claudePathRuleMatches(rule, logical, { cwd: ctx.cwd, home, caseInsensitive }) ||
           claudePathRuleMatches(rule, real, realAnchors)),
     );
     if (denying !== undefined) {
@@ -309,7 +344,7 @@ const make = Effect.gen(function* () {
     const hooks = yield* hooksDirectoryOf(ctx, root);
     if (
       isProtectedRelative(path.relative(root, real).split(path.sep)) ||
-      (hooks !== null && within(hooks))
+      (hooks !== null && isWithinRoot(path, foldPath(real), foldPath(hooks)))
     ) {
       return yield* refuse("protected_path", `${raw} is a protected path.`);
     }

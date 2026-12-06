@@ -61,6 +61,7 @@ const launch = Effect.fnUntraced(function* (
       cells,
       scheduledTaskId: options.scheduledTaskId,
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
+      threadClosed: Effect.undefined,
     },
     Deferred.await(release).pipe(Effect.as("done")),
   );
@@ -265,7 +266,7 @@ describe("HubExecControl", () => {
   );
 
   it.effect(
-    "status and wait: another thread's id is not found; wait returns at settle or timeout",
+    "status and wait: another thread's id is not found; wait returns at settle or timeout; archive forgets",
     () =>
       Effect.gen(function* () {
         const { hub, scope } = yield* setup;
@@ -283,6 +284,12 @@ describe("HubExecControl", () => {
         const settled = yield* Fiber.join(waiting);
         assert.strictEqual(settled.status, "completed");
         assert.deepEqual(settled.result, { ok: true, execId: exec.execId, text: "1" });
+        // An archived or deleted thread's ended execs are let go; another thread's are kept.
+        yield* hub.stopThread(threadB, "delete");
+        assert.strictEqual((yield* hub.status(threadA, exec.execId)).status, "completed");
+        yield* hub.stopThread(threadA, "archive");
+        const gone = errorOf(yield* hub.status(threadA, exec.execId).pipe(Effect.exit));
+        assert.strictEqual(gone.reason, "exec_not_found");
         yield* Scope.close(scope, Exit.void);
       }),
   );
@@ -300,6 +307,7 @@ describe("HubExecControl", () => {
             threadId: threadA,
             runId: runOne,
             cells: makeCells({ background: false, capabilities: CODE_MODE }),
+            threadClosed: Effect.undefined,
           },
           Deferred.succeed(begun, undefined).pipe(Effect.andThen(Effect.never)),
         )
@@ -307,6 +315,36 @@ describe("HubExecControl", () => {
       yield* Deferred.await(begun);
       yield* hub.stop(execId, "stop");
       assert.strictEqual((yield* hub.status(threadA, execId)).status, "cancelled");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("a thread stop waits out a launch still reading its thread, then stops it", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const execId = ExecId.make("exec-reading-thread");
+      const read = yield* Deferred.make<void>();
+      // The launch read its thread open just before the archive committed.
+      const launching = yield* hub
+        .launch(
+          {
+            execId,
+            threadId: threadA,
+            runId: runOne,
+            cells: makeCells({ background: false, capabilities: CODE_MODE }),
+            threadClosed: Deferred.await(read).pipe(Effect.as(undefined)),
+          },
+          Effect.never,
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const stopping = yield* hub
+        .stopThread(threadA, "archive")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(read, undefined);
+      const join = yield* Fiber.join(launching);
+      yield* Fiber.join(stopping);
+      assert.isUndefined(yield* hub.phase(execId));
+      assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), "archive");
       yield* Scope.close(scope, Exit.void);
     }),
   );

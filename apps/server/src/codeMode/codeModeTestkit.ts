@@ -125,6 +125,7 @@ export const noPushHooksLayer = Layer.succeed(
   CodeModePushHooks.CodeModePushHooks.of({
     resolveTargets: Effect.fn("CodeModePushHooks.resolveTargets")(() => Effect.succeed([])),
     read: Effect.fn("CodeModePushHooks.read")(() => Effect.succeed({})),
+    runUnasked: Effect.fn("CodeModePushHooks.runUnasked")(() => Effect.succeed(false)),
   }),
 );
 

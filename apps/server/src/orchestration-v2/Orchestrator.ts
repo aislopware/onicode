@@ -13473,6 +13473,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemNodeIds: [command.nodeId],
       })
       .pipe(mapDispatchError(command));
+    if (projection.thread.deletedAt !== null) return;
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     if (run === undefined) {
       return yield* new OrchestratorDispatchError({
@@ -13490,6 +13491,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (existing !== undefined && !isOrchestrationV2WorkActive(existing.status)) return;
+    // An archived thread's own items still end; one that starts after the archive is never shown.
+    if (existing === undefined && projection.thread.archivedAt !== null) return;
     const providerThreads =
       existing?.nativeItemRef != null || run.providerThreadId === null
         ? []

@@ -433,7 +433,10 @@ const reference = (plan: Plan): Expected => {
       return at("fetch-off-loopback", history.claudeMode === "dontAsk" || never ? "deny" : "ask");
     }
     if (input.acpBase === "deny") return at("fetch-off-loopback", "deny");
-    if (history.runtimeMode === "full-access") return at("fetch-off-loopback", "allow");
+    const quiet = history.approvalPolicy === undefined || never;
+    if (history.runtimeMode === "full-access" && quiet && !readOnlySandbox) {
+      return at("fetch-off-loopback", "allow");
+    }
     return at("fetch-off-loopback", askOrDeny);
   }
   if (history.provider === "claude") {
@@ -819,7 +822,7 @@ const fetchCall = (input: {
   readonly op: DispositionOp;
   readonly origin?: string;
   readonly interactionMode?: "default" | "plan";
-  readonly approvalPolicy?: "never";
+  readonly approvalPolicy?: "never" | "on-request";
   readonly readOnly?: boolean;
 }): CodeModeDisposition => {
   const agy = input.provider === "antigravity";
@@ -907,6 +910,27 @@ describe("oni.fetch rows (canon 42)", () => {
     expect(
       fetchCall({ provider: "antigravity", mode: "auto", op, origin, approvalPolicy: "never" }),
     ).toBe("deny");
+    // agy's own curl asks under an approval policy and is refused in a read-only sandbox.
+    for (const read of [OPS.fetchRead, op]) {
+      expect(
+        fetchCall({
+          provider: "antigravity",
+          mode: "full-access",
+          op: read,
+          origin,
+          approvalPolicy: "on-request",
+        }),
+      ).toBe("ask");
+      expect(
+        fetchCall({
+          provider: "antigravity",
+          mode: "full-access",
+          op: read,
+          origin,
+          readOnly: true,
+        }),
+      ).toBe("deny");
+    }
   });
 
   it("a loopback-literal read follows the Onicode read rows; a write the write rows", () => {

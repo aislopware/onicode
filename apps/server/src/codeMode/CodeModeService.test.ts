@@ -71,6 +71,10 @@ interface Setup {
   readonly read?: Effect.Effect<unknown>;
   /** The hooks a push from each cwd would run; the thread pushes from `/workspace`. */
   readonly pushHooks?: Readonly<Record<string, GitVcsDriver.PushHooks>>;
+  /** `pull_request_create`'s rule; a linked agent's thread in Full access still asks. */
+  readonly runsHooksUnasked?: boolean;
+  /** Runs while the script type-checks: what happens between the grant's peek and its use. */
+  readonly duringCheck?: { current: Effect.Effect<void> };
   /** The thread's saved state as `hydrate` returns it; tests move it between card and entry. */
   readonly hydration?: { current: Hydration };
 }
@@ -139,8 +143,9 @@ const setup = (options: Setup = {}) => {
                     Effect.succeed({
                       cwd: "/workspace",
                       branch: head ?? "main",
-                      fullAccess: false,
+                      fullAccess: options.runsHooksUnasked ?? false,
                     }),
+                  runsHooksUnasked: () => Effect.succeed(options.runsHooksUnasked ?? false),
                 }),
                 Layer.mock(GitVcsDriver.GitVcsDriver)({
                   pushHooks: (cwd) => Effect.succeed(options.pushHooks?.[cwd] ?? null),
@@ -179,11 +184,11 @@ const setup = (options: Setup = {}) => {
   const mocks = Layer.mergeAll(
     Layer.mock(ProjectionStoreV2)({
       getThreadShell: () =>
-        Effect.succeed(
-          (options.activeRun ?? true)
-            ? ({ activeRunId: RunId.make("run-1") } as never)
-            : ({ activeRunId: null } as never),
-        ),
+        Effect.succeed({
+          activeRunId: (options.activeRun ?? true) ? RunId.make("run-1") : null,
+          archivedAt: null,
+          deletedAt: null,
+        } as never),
       getThread: () => Effect.succeed({ modelSelection: {} } as never),
       getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
     }),
@@ -209,7 +214,11 @@ const setup = (options: Setup = {}) => {
       withdraw: (input) => Effect.sync(() => withdrawn.push(input)),
     }),
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
-      check: () => (options.typeError === undefined ? Effect.void : Effect.fail(options.typeError)),
+      check: () =>
+        Effect.andThen(
+          options.duringCheck?.current ?? Effect.void,
+          options.typeError === undefined ? Effect.void : Effect.fail(options.typeError),
+        ),
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
@@ -358,6 +367,38 @@ describe("CodeModeService.run", () => {
         inputDigest: runCodeInputDigest(input),
       });
       assert.isUndefined(left);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a grant spent or withdrawn while the script was prepared runs nothing", () => {
+    let reads = 0;
+    const duringCheck = { current: Effect.void };
+    const { layer } = setup({
+      duringCheck,
+      read: Effect.sync(() => {
+        reads += 1;
+        return { title: "T" };
+      }),
+    });
+    return Effect.gen(function* () {
+      const { grants, input } = yield* putGrant(READ, "toolu_spent");
+      const key = {
+        threadId: testThreadId,
+        toolUseId: "toolu_spent",
+        codeSha256: runCodeSha256(input),
+        inputDigest: runCodeInputDigest(input),
+      };
+      const meanwhile: ReadonlyArray<Effect.Effect<void>> = [
+        grants.consume(key).pipe(Effect.orDie, Effect.asVoid),
+        grants.endTurn(testThreadId),
+      ];
+      for (const effect of meanwhile) {
+        yield* putGrant(READ, "toolu_spent");
+        duringCheck.current = effect;
+        const error = errorOf(yield* run(READ, scopeWith(), "toolu_spent"));
+        assert.strictEqual(error?.reason, "approval_required");
+      }
+      assert.strictEqual(reads, 0);
     }).pipe(Effect.provide(layer));
   });
 
@@ -596,28 +637,32 @@ describe("CodeModeService.run push hooks", () => {
     return { request, provide };
   };
 
-  it.effect("a reply call finds the peeked grant and runs under the hooks it approved", () => {
-    const harness = setup({ runtimeMode: "auto", pushHooks: hooks });
-    return Effect.gen(function* () {
-      const { peek } = yield* pushGrant("toolu_push");
-      const first = asClient();
-      const asked = errorOf(yield* run(PUSH, scopeWith(), "toolu_push").pipe(first.provide));
-      assert.strictEqual(asked?.reason, "approval_required");
-      const sent = Ref.getUnsafe(first.request);
-      assert.deepStrictEqual(Object.keys(sent?.inputRequests ?? {}), ["code-mode-push-hooks"]);
-      assert.isDefined(yield* peek);
-      assert.strictEqual(harness.pushes(), 0);
+  it.effect.each(["auto", "full-access"] as const)(
+    "a reply call finds the peeked grant and runs under the hooks it approved (%s)",
+    (runtimeMode) => {
+      // In Full access the thread is a linked agent's, whose own commands still ask.
+      const harness = setup({ runtimeMode, pushHooks: hooks, runsHooksUnasked: false });
+      return Effect.gen(function* () {
+        const { peek } = yield* pushGrant("toolu_push");
+        const first = asClient();
+        const asked = errorOf(yield* run(PUSH, scopeWith(), "toolu_push").pipe(first.provide));
+        assert.strictEqual(asked?.reason, "approval_required");
+        const sent = Ref.getUnsafe(first.request);
+        assert.deepStrictEqual(Object.keys(sent?.inputRequests ?? {}), ["code-mode-push-hooks"]);
+        assert.isDefined(yield* peek);
+        assert.strictEqual(harness.pushes(), 0);
 
-      const second = asClient({ action: "accept", state: sent?.requestState ?? "" });
-      const envelope = yield* run(PUSH, scopeWith(), "toolu_push").pipe(second.provide);
-      assert.isTrue(envelope.ok);
-      assert.deepStrictEqual(JSON.parse(envelope.ok ? (envelope.text ?? "null") : "null"), {
-        _tag: "refuse",
-        approvedDigests: { "/workspace": "d1" },
-      });
-      assert.isUndefined(yield* peek);
-    }).pipe(Effect.provide(harness.layer));
-  });
+        const second = asClient({ action: "accept", state: sent?.requestState ?? "" });
+        const envelope = yield* run(PUSH, scopeWith(), "toolu_push").pipe(second.provide);
+        assert.isTrue(envelope.ok);
+        assert.deepStrictEqual(JSON.parse(envelope.ok ? (envelope.text ?? "null") : "null"), {
+          _tag: "refuse",
+          approvedDigests: { "/workspace": "d1" },
+        });
+        assert.isUndefined(yield* peek);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 
   it.effect("a declined question removes the grant and runs nothing", () => {
     const harness = setup({ runtimeMode: "auto", pushHooks: hooks });

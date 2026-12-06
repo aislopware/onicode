@@ -6,6 +6,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistryTest from "../mcp/McpSessionRegistry.testkit.ts";
+import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as CodeModeThreadReactor from "./CodeModeThreadReactor.ts";
 import * as HubExecControl from "./HubExecControl.ts";
@@ -19,6 +20,7 @@ it.effect(
     Effect.gen(function* () {
       const stops = yield* Queue.unbounded<readonly [ThreadId, HubExecControl.ExecStopCause]>();
       const forgotten = yield* Queue.unbounded<ThreadId>();
+      const rulesCleared = yield* Queue.unbounded<ThreadId>();
       const thread = (name: string) => ThreadId.make(`thread:reactor-${name}`);
       // The events it ignores come first, so a wrong stop would be among the first taken.
       const events = [
@@ -49,6 +51,11 @@ it.effect(
           forgetThread: (threadId) => Queue.offer(forgotten, threadId).pipe(Effect.asVoid),
           listed: () => new Map(),
         }),
+        Layer.mock(ClaudeRuleCache.ClaudeRuleCache)({
+          get: () => "unreadable",
+          managedOnly: () => false,
+          clear: (threadId) => Queue.offer(rulesCleared, threadId).pipe(Effect.asVoid),
+        }),
         McpSessionRegistryTest.layer,
       );
 
@@ -64,10 +71,14 @@ it.effect(
             [thread("delete"), "delete"],
           ],
         );
-        // A stopped run keeps the thread's MCP connections; archive and delete close them.
+        // A stopped run keeps the thread's MCP connections and Claude rules; archive and delete
+        // let them go.
         const forgot = yield* Effect.forEach([1, 2], () => Queue.take(forgotten));
         assert.sameMembers(forgot, [thread("archive"), thread("delete")]);
         assert.strictEqual(yield* Queue.size(forgotten), 0);
+        const cleared = yield* Effect.forEach([1, 2], () => Queue.take(rulesCleared));
+        assert.sameMembers(cleared, [thread("archive"), thread("delete")]);
+        assert.strictEqual(yield* Queue.size(rulesCleared), 0);
       }).pipe(Effect.scoped, Effect.provide(dependencies));
     }),
 );

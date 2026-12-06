@@ -14840,9 +14840,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               decisionClassification: "user_temporary",
             } satisfies PermissionResult;
           }
+          // An acceptance the call's abort overtook runs nothing and never becomes a session rule.
+          const accepted =
+            resolved.decision === "accept" || resolved.decision === "acceptForSession";
           return permissionResultFromDecision({
             toolName: input.toolName,
-            decision: resolved.decision === "accept" ? "cancel" : resolved.decision,
+            decision: accepted ? "cancel" : resolved.decision,
             ...(resolved.feedback === undefined ? {} : { feedback: resolved.feedback }),
             toolInput: input.toolInput,
             toolUseID,
@@ -15604,7 +15607,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   threadId,
                   policy:
                     (yield* Ref.get(activeTurn))?.input.runtimePolicy ?? turnInput.runtimePolicy,
-                  liveMode: hookInput.permission_mode ?? queryPolicy.permissionMode,
+                  liveMode:
+                    hookInput.permission_mode ??
+                    (yield* Ref.get(queryContext))?.permissionMode ??
+                    queryPolicy.permissionMode,
                   toolInput: hookInput.tool_input,
                   toolUseId: hookInput.tool_use_id ?? toolUseID ?? "",
                   agentId: hookInput.agent_id,

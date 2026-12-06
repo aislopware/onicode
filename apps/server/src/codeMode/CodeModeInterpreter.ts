@@ -197,11 +197,13 @@ const make = Effect.gen(function* () {
         ? undefined
         : Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
     if (enabledWhen === undefined) return Effect.succeed(true);
+    // The direct call gate's rule: a stable list's per-thread rules apply to the call itself.
     return Effect.sync(() => enabledWhen(enabledWhenClient)).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...ctx.scope,
         capabilities: ctx.capabilities(),
       }),
+      Effect.provideService(McpInvocationContext.ScopeGateStrict, true),
     );
   };
 

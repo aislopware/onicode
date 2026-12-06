@@ -29,6 +29,8 @@ const SIBLING = "/workspace/sibling";
 const layerFor = (options: {
   readonly worktrees?: Readonly<Record<string, string>>;
   readonly hooks?: Readonly<Record<string, GitVcsDriver.PushHooks>>;
+  /** `pull_request_create`'s rule for the thread: Full access, default mode, a permitted link. */
+  readonly runsHooksUnasked?: boolean;
 }) => {
   const worktrees = options.worktrees ?? { "": OWN };
   const resolved: Array<string | undefined> = [];
@@ -42,8 +44,13 @@ const layerFor = (options: {
               const cwd = worktrees[head ?? ""];
               return cwd === undefined
                 ? Effect.fail(new PullRequestForgeError({ detail: `No checkout has ${head}.` }))
-                : Effect.succeed({ cwd, branch: head ?? "main", fullAccess: false });
+                : Effect.succeed({
+                    cwd,
+                    branch: head ?? "main",
+                    fullAccess: options.runsHooksUnasked ?? false,
+                  });
             }),
+          runsHooksUnasked: () => Effect.succeed(options.runsHooksUnasked ?? false),
         }),
         Layer.mock(GitVcsDriver.GitVcsDriver)({
           pushHooks: (cwd) => Effect.succeed(options.hooks?.[cwd] ?? null),
@@ -85,7 +92,6 @@ const input = (
   liveMode: options.interactionMode === "plan" ? "plan" : "default",
   rules: [],
   writesEnabled: true,
-  fullAccess: (options.runtimeMode ?? "approval-required") === "full-access",
 });
 
 const decide = (boundaryInput: CodeModeBoundary.BoundaryInput) =>
@@ -255,21 +261,56 @@ describe("CodeModePushHooks", () => {
     },
   );
 
-  it.effect("Full access runs the hooks unasked and resolves nothing, except in plan", () => {
-    const { layer, resolved } = layerFor({ hooks: { [OWN]: huskyAt(OWN, "d") } });
+  it.effect(
+    "a Full access thread whose own commands still ask, as a linked agent's, shows the hooks",
+    () => {
+      const code = `await oni.pullRequests.create({ title: "t", body: "b" });`;
+      const { layer } = layerFor({ hooks: { [OWN]: huskyAt(OWN, "d") }, runsHooksUnasked: false });
+      return Effect.gen(function* () {
+        // Claude allows the script and its entry asks about the hooks; agy shows them on its card.
+        const claude = yield* decide(input(code, { runtimeMode: "full-access" }));
+        assert.deepStrictEqual(Object.keys(claude.pushHooksByCwd ?? {}), [OWN]);
+        const codeMode = yield* claudeCodeMode;
+        const agy = yield* antigravityRunCodePermission(
+          {
+            boundary: codeMode.boundary,
+            grants: codeMode.grants,
+            liveSessionMode: () => Effect.succeed("default"),
+          },
+          {
+            threadId: testThreadId,
+            policy: input(code, { provider: "antigravity", runtimeMode: "full-access" })
+              .policy as never,
+            request: {
+              sessionId: "session-1",
+              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+              toolCall: {
+                toolCallId: "call-run-code",
+                kind: "other",
+                title: "Run mcp_onicode_onicode_run_code?",
+                rawInput: { code },
+              },
+            },
+          },
+        );
+        assert.strictEqual(agy._tag, "Ask");
+        if (agy._tag === "Ask") {
+          assert.deepStrictEqual(Object.keys(agy.card.pushHooksByCwd ?? {}), [OWN]);
+        }
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("where the direct call runs the hooks unasked, a script resolves nothing", () => {
+    const { layer, resolved } = layerFor({
+      hooks: { [OWN]: huskyAt(OWN, "d") },
+      runsHooksUnasked: true,
+    });
     return Effect.gen(function* () {
       const full = yield* decide(input(DYNAMIC_HEAD, { runtimeMode: "full-access" }));
       assert.notStrictEqual(full._tag, "Reject");
       assert.isUndefined(full.pushHooksByCwd);
       assert.deepStrictEqual(resolved, []);
-
-      const plan = yield* decide(
-        input(`await oni.pullRequests.create({ title: "t", body: "b" });`, {
-          runtimeMode: "full-access",
-          interactionMode: "plan",
-        }),
-      );
-      assert.deepStrictEqual(Object.keys(plan.pushHooksByCwd ?? {}), [OWN]);
     }).pipe(Effect.provide(layer));
   });
 });

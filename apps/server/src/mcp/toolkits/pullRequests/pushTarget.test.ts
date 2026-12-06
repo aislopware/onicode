@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type OrchestrationProjectShell,
+  type OrchestrationV2LinkOrigin,
   ProjectId,
   ProviderInstanceId,
   type RuntimeMode,
@@ -38,6 +39,8 @@ const layerGit = GitVcsDriver.layer.pipe(
 const layerPushTarget = (input: {
   readonly workspaceRoot: string;
   readonly runtimeMode: RuntimeMode;
+  readonly interactionMode?: "default" | "plan";
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
   readonly folders?: ReadonlyArray<{ readonly name: string; readonly isGitRepository: boolean }>;
 }) => {
   const project: OrchestrationProjectShell = {
@@ -50,23 +53,26 @@ const layerPushTarget = (input: {
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
   };
-  const thread = v2PullRequestThread({
-    id: THREAD_ID,
-    projectId: PROJECT_ID,
-    title: "Thread",
-    modelSelection: { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini" },
-    runtimeMode: input.runtimeMode,
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    pullRequests: [],
-    latestUserMessageAt: null,
-    createdAt: "2026-12-01T00:00:00.000Z",
-    updatedAt: "2026-12-01T00:00:00.000Z",
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-  });
+  const thread = {
+    ...v2PullRequestThread({
+      id: THREAD_ID,
+      projectId: PROJECT_ID,
+      title: "Thread",
+      modelSelection: { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini" },
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode ?? "default",
+      branch: null,
+      worktreePath: null,
+      pullRequests: [],
+      latestUserMessageAt: null,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+    }),
+    ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+  };
   return PullRequestPushTarget.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -183,6 +189,35 @@ describe("PullRequestPushTarget.resolve", () => {
         .resolve({ threadId: ThreadId.make("thread-gone") })
         .pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
+    }),
+  );
+});
+
+describe("PullRequestPushTarget.runsHooksUnasked", () => {
+  it.effect("only where the thread's own commands run unasked, as pull_request_create rules", () =>
+    Effect.gen(function* () {
+      const linked = { sessionId: "session-linked", label: "Linked agent" };
+      const rows: ReadonlyArray<readonly [Parameters<typeof layerPushTarget>[0], boolean]> = [
+        [{ workspaceRoot: "/w", runtimeMode: "full-access" }, true],
+        [{ workspaceRoot: "/w", runtimeMode: "full-access", interactionMode: "plan" }, false],
+        [{ workspaceRoot: "/w", runtimeMode: "full-access", linkOrigin: linked }, false],
+        [
+          {
+            workspaceRoot: "/w",
+            runtimeMode: "full-access",
+            linkOrigin: { ...linked, access: "full-access" },
+          },
+          true,
+        ],
+        [{ workspaceRoot: "/w", runtimeMode: "auto-accept-edits" }, false],
+      ];
+      for (const [thread, expected] of rows) {
+        const target = yield* PullRequestPushTarget.PullRequestPushTarget.pipe(
+          Effect.provide(layerPushTarget(thread)),
+        );
+        expect(yield* target.runsHooksUnasked(THREAD_ID), JSON.stringify(thread)).toBe(expected);
+        expect(yield* target.runsHooksUnasked(ThreadId.make("thread-gone"))).toBe(false);
+      }
     }),
   );
 });

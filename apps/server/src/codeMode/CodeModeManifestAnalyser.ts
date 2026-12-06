@@ -518,13 +518,14 @@ const analyseProgram = (
     }
   };
 
-  const constants = new Map<ScopeVariable, string | undefined>();
-  const fold = (node: AstNode | undefined | null): string | undefined => {
+  // Numbers stay numbers until a string joins them, so `1 + 2 + "x"` folds to "3x" as it runs.
+  const constants = new Map<ScopeVariable, string | number | undefined>();
+  const foldValue = (node: AstNode | undefined | null): string | number | undefined => {
     if (node === undefined || node === null) return undefined;
     switch (node.type) {
       case "Literal":
         return typeof node.value === "string" || typeof node.value === "number"
-          ? String(node.value)
+          ? node.value
           : undefined;
       case "TemplateLiteral": {
         const quasis = children(node, "quasis");
@@ -538,7 +539,7 @@ const analyseProgram = (
         let result = cooked(quasis[0]);
         if (result === undefined) return undefined;
         for (const [index, expression] of expressions.entries()) {
-          const part = fold(expression);
+          const part = foldValue(expression);
           const tail = cooked(quasis[index + 1]);
           if (part === undefined || tail === undefined) return undefined;
           result += part + tail;
@@ -547,9 +548,12 @@ const analyseProgram = (
       }
       case "BinaryExpression": {
         if (node.operator !== "+") return undefined;
-        const left = fold(child(node, "left"));
-        const right = fold(child(node, "right"));
-        return left === undefined || right === undefined ? undefined : left + right;
+        const left = foldValue(child(node, "left"));
+        const right = foldValue(child(node, "right"));
+        if (left === undefined || right === undefined) return undefined;
+        return typeof left === "number" && typeof right === "number"
+          ? left + right
+          : `${left}${right}`;
       }
       case "Identifier": {
         const variable = variableOf.get(node);
@@ -567,13 +571,17 @@ const analyseProgram = (
         }
         if (constants.has(variable)) return constants.get(variable);
         constants.set(variable, undefined);
-        const result = fold(init);
+        const result = foldValue(init);
         constants.set(variable, result);
         return result;
       }
       default:
         return undefined;
     }
+  };
+  const fold = (node: AstNode | undefined | null) => {
+    const value = foldValue(node);
+    return value === undefined ? undefined : String(value);
   };
   const memberKey = (member: AstNode) => {
     const property = child(member, "property");
@@ -1247,14 +1255,17 @@ const analyseProgram = (
     if (!fetches.has(key)) fetches.set(key, origin === undefined ? { op } : { op, origin });
   };
   // A read only when `init` is absent, or a literal object whose `method` is absent or folds to
-  // GET/HEAD; a spread, a computed key that does not fold or any other `init` may write.
+  // GET/HEAD; a spread, an accessor, a computed key that does not fold, a `__proto__` (a
+  // prototype `method`) or any other `init` may write.
   const readsOnly = (init: AstNode | null | undefined) => {
     if (init === undefined || init === null) return true;
     const node = unwrap(init);
     if (node.type !== "ObjectExpression") return false;
     let method: AstNode | undefined;
     for (const property of children(node, "properties")) {
-      if (property === null || property.type !== "Property") return false;
+      if (property === null || property.type !== "Property" || property.kind !== "init") {
+        return false;
+      }
       const keyNode = child(property, "key");
       const key =
         property.computed === true
@@ -1263,7 +1274,7 @@ const analyseProgram = (
             ? undefined
             : (text(keyNode, "name") ??
               (typeof keyNode.value === "string" ? keyNode.value : undefined));
-      if (key === undefined) return false;
+      if (key === undefined || (key === "__proto__" && property.computed !== true)) return false;
       if (key === "method") method = child(property, "value");
     }
     if (method === undefined) return true;

@@ -368,7 +368,12 @@ const start = async () => {
       },
     }),
   });
-  if (done) return finish({ ok: false, error: { kind: "stopped" } });
+  // An interrupt during create already finished the session, before the VM existed.
+  if (done) {
+    vm.dispose();
+    vm = undefined;
+    return;
+  }
   const host = {
     __gate: (opH, argsH) => {
       if (Atomics.load(stopBits, 0) !== 0) {

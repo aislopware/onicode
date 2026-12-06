@@ -33,6 +33,7 @@ export interface LaunchExecInput<A, R> {
   /** A foreground exec's wall deadline: the watchdog detaches it 30 s before. */
   readonly foregroundDeadline: number;
   readonly scheduledTaskId?: string | undefined;
+  readonly threadClosed: HubExecControl.LaunchInput["threadClosed"];
   /** The VM run, admission included; the worker lives in its scope. */
   readonly exec: Effect.Effect<A, OniError, Scope.Scope>;
   /** The §5 reply for the exec's exit: a foreground call answers with it, a background end records its envelope. */
@@ -144,6 +145,7 @@ const make = Effect.gen(function* () {
     journal: () => interpreter.journal(input.ctx),
     callCount: () => interpreter.callCount(input.ctx),
     scheduledTaskId: input.scheduledTaskId,
+    threadClosed: input.threadClosed,
     onAdmitted: recorder.progress(input.ctx.execId, {
       status: "running",
       callCount: interpreter.callCount(input.ctx),

@@ -67,6 +67,7 @@ import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
+import { threadClosedFrom } from "./HubExecControl.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
@@ -277,7 +278,6 @@ const make = Effect.gen(function* () {
       rules: entry.provider === "claude" ? rules.get(threadId) : "none",
       managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
       writesEnabled: CODE_MODE_WRITES_ENABLED,
-      fullAccess: entry.policy.runtimeMode === "full-access",
     });
     const approvalRequired = (data?: Record<string, unknown>) =>
       oniError("permission_denied", "The script needs approval before it runs.", {
@@ -343,8 +343,6 @@ const make = Effect.gen(function* () {
     const hooks = yield* scriptPushHooks(pushHooks, {
       manifest,
       threadId: entry.ctx.threadId,
-      fullAccess: entry.policy.runtimeMode === "full-access",
-      policy: entry.policy,
     });
     const missing = Object.entries(hooks).filter(
       ([cwd, cwdHooks]) => grant.approvedPushDigests[cwd] !== cwdHooks.digest,
@@ -512,7 +510,17 @@ const make = Effect.gen(function* () {
           : []),
       ],
     });
-    if (grant !== undefined) yield* grants.consume(key);
+    // Prepared calls run concurrently: one approval runs one script, and a withdrawn one none.
+    if (
+      grant !== undefined &&
+      (yield* grants.consume({ ...key, grantId: grant.grantId })) === undefined
+    ) {
+      return yield* oniError(
+        "permission_denied",
+        "The script's approval was already used or withdrawn; nothing ran.",
+        { reason: "approval_required", tool: "run_code" },
+      );
+    }
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
     const cells = makeCells({ background, capabilities: scope.capabilities });
     const ctx: ExecContext = {
@@ -564,6 +572,7 @@ const make = Effect.gen(function* () {
       // The VM's own wall deadline is at least this, so the detach comes first.
       foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
       scheduledTaskId: entry.scheduledTaskId,
+      threadClosed: threadClosedFrom(projection, ctx.threadId),
       exec: workers.exec({
         ctx,
         source: expanded.manifest.source,

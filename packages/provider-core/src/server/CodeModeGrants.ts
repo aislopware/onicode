@@ -85,7 +85,13 @@ export class CodeModeGrants extends Context.Service<
     readonly upsert: (grant: RunCodeGrantInput) => Effect.Effect<string>;
     /** Fails `conflict { reason: "state_changed" }` when the found grant hashed other input. */
     readonly peek: (key: GrantKey) => Effect.Effect<RunCodeGrant | undefined, OniError>;
-    readonly consume: (key: GrantKey) => Effect.Effect<RunCodeGrant | undefined, OniError>;
+    /**
+     * With `grantId`, takes only that grant: undefined once another call spent it or the turn
+     * withdrew it.
+     */
+    readonly consume: (
+      key: GrantKey & { readonly grantId?: string | undefined },
+    ) => Effect.Effect<RunCodeGrant | undefined, OniError>;
     readonly remove: (input: {
       readonly threadId: ThreadId;
       readonly toolUseId?: string | undefined;
@@ -212,7 +218,10 @@ const make = Effect.gen(function* () {
     consume: Effect.fn("CodeModeGrants.consume")(function* (key) {
       const found = yield* Ref.modify(state, (current) => {
         const kept = current.grants.get(key.threadId) ?? [];
-        const grant = findRunCode(kept, key);
+        const grant =
+          key.grantId === undefined
+            ? findRunCode(kept, key)
+            : kept.find((entry): entry is RunCodeGrant => entry.grantId === key.grantId);
         if (grant === undefined || grant.inputDigest !== key.inputDigest) return [grant, current];
         const rest = kept.filter((entry) => entry !== grant);
         return [grant, { ...current, grants: withThread(current.grants, key.threadId, rest) }];

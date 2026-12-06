@@ -29,6 +29,7 @@ import {
   testExecContext,
   testOp,
   testRegistryLayer,
+  testScope,
   testThreadId,
 } from "./codeModeTestkit.ts";
 import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
@@ -313,6 +314,7 @@ describe("CodeModeInterpreter", () => {
           threadId: ctx.threadId,
           runId: ctx.runId,
           cells: makeCells({ background: false, capabilities: ctx.capabilities() }),
+          threadClosed: Effect.undefined,
         },
         workers.exec({ ctx, source: ctx.manifest.source, hardEndAt: HARD_END_AT }),
       );
@@ -481,6 +483,25 @@ describe("CodeModeInterpreter", () => {
         { capabilities: ["code-mode", "preview"], execId: ctx.execId },
         { capabilities: ["code-mode"], execId: ctx.execId },
       ]);
+    }).pipe(Effect.provide(layerFor(ops)));
+  });
+
+  it.effect("a hiddenFromSubagents op refuses in a delegated child on a stable list too", () => {
+    const ops = [
+      testOp("oni.pullRequests.watch", () => Effect.succeed("watching"), {
+        tool: "watch_pull_request",
+        access: "write",
+      }),
+    ];
+    const code = `return await oni.pullRequests.watch({});`;
+    const stable = { ...testScope, toolList: "stable" as const };
+    const child = { ...stable, thread: { ...testScope.thread, subagent: true } };
+    return Effect.gen(function* () {
+      for (const scope of [child, { ...child, toolList: undefined }]) {
+        const error = failureOf(yield* exec(testExecContext(code, { scope })).pipe(Effect.exit));
+        assert.strictEqual(error.reason, "hidden_in_thread", String(scope.toolList));
+      }
+      assert.strictEqual((yield* exec(testExecContext(code, { scope: stable }))).value, "watching");
     }).pipe(Effect.provide(layerFor(ops)));
   });
 

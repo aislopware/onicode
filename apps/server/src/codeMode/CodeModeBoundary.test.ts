@@ -35,7 +35,6 @@ const baseInput = (code: string): CodeModeBoundary.BoundaryInput => ({
   liveMode: "default",
   rules: "none",
   writesEnabled: false,
-  fullAccess: true,
 });
 
 const decide = (input: CodeModeBoundary.BoundaryInput) =>
@@ -296,7 +295,6 @@ describe("CodeModeBoundary", () => {
           decide({
             ...baseInput(code),
             policy: { ...policy, runtimeMode: "approval-required" },
-            fullAccess: false,
           });
         const local = yield* claudeDefault(
           "return await (await oni.fetch('http://localhost:3000/health')).text();",
@@ -350,7 +348,6 @@ describe("CodeModeBoundary", () => {
           policy: { ...policy, runtimeMode: "auto-accept-edits" },
           liveMode: "acceptEdits",
           writesEnabled: true,
-          fullAccess: false,
         });
         assert.strictEqual(accept._tag, "Ask");
         assert.deepEqual(
@@ -375,7 +372,6 @@ describe("CodeModeBoundary", () => {
           policy: { ...policy, runtimeMode: "auto" },
           liveMode: "auto",
           writesEnabled: true,
-          fullAccess: false,
         });
         assert.strictEqual(auto._tag, "Ask");
         const bypass = yield* decide({
@@ -389,7 +385,6 @@ describe("CodeModeBoundary", () => {
           ...baseInput("return await oni.issues.read({ number: 1 });"),
           policy: { ...policy, runtimeMode: "auto-accept-edits" },
           liveMode: "acceptEdits",
-          fullAccess: false,
         });
         assert.isUndefined(readOnly.taint);
       }),
@@ -493,7 +488,6 @@ const claudeDefault = (code: string, rules: ClaudeRules | "unreadable" = []) => 
   policy: { ...policy, runtimeMode: "approval-required" as const },
   rules,
   writesEnabled: true,
-  fullAccess: false,
 });
 
 const reasonOf = (decision: CodeModeBoundary.BoundaryDecision) =>
