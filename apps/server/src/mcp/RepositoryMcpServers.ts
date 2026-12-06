@@ -4,7 +4,7 @@
 import {
   McpServerName,
   type McpServerProjectOverride,
-  type McpServerTransport,
+  McpServerTransport,
   mcpServerTransportSummary,
   type ProjectId,
   type RepositoryMcpServer,
@@ -49,6 +49,14 @@ export interface RepositoryMcpEntry {
 const variables = (record: Readonly<Record<string, string>> | undefined) =>
   Object.entries(record ?? {}).map(([name, value]) => ({ name, value, sensitive: false }));
 
+const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
+/** What settings would keep: an entry they would drop on save, such as a blank env name, is invalid. */
+const checked = (transport: unknown): Pick<RepositoryMcpEntry, "transport" | "unsupported"> =>
+  Option.match(decodeTransport(transport), {
+    onNone: () => ({ unsupported: "invalid" }),
+    onSome: (decoded) => ({ transport: decoded }),
+  });
+
 /** One entry in Claude Code's `.mcp.json` format, as an Onicode transport. */
 function entryTransport(raw: unknown): Pick<RepositoryMcpEntry, "transport" | "unsupported"> {
   if (!Predicate.isObject(raw) || Array.isArray(raw)) return { unsupported: "invalid" };
@@ -66,14 +74,12 @@ function entryTransport(raw: unknown): Pick<RepositoryMcpEntry, "transport" | "u
     ) {
       return { unsupported: "invalid" };
     }
-    return {
-      transport: {
-        type: "stdio",
-        command: entry.command.trim(),
-        args: [...args],
-        env: variables(entry.env as Readonly<Record<string, string>> | undefined),
-      },
-    };
+    return checked({
+      type: "stdio",
+      command: entry.command.trim(),
+      args: [...args],
+      env: variables(entry.env as Readonly<Record<string, string>> | undefined),
+    });
   }
   if (type === "http") {
     if (
@@ -83,13 +89,11 @@ function entryTransport(raw: unknown): Pick<RepositoryMcpEntry, "transport" | "u
     ) {
       return { unsupported: "invalid" };
     }
-    return {
-      transport: {
-        type: "http",
-        url: entry.url.trim(),
-        headers: variables(entry.headers as Readonly<Record<string, string>> | undefined),
-      },
-    };
+    return checked({
+      type: "http",
+      url: entry.url.trim(),
+      headers: variables(entry.headers as Readonly<Record<string, string>> | undefined),
+    });
   }
   return { unsupported: "invalid" };
 }
@@ -225,7 +229,8 @@ const make = Effect.gen(function* () {
     if (entries === null) return { found: true, servers: [] };
     const settings = yield* readSettings;
     const projectServers = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
-    const taken = new Set<string>();
+    // A name the file uses as-is is never suggested for another entry.
+    const taken = new Set<string>(entries.map((entry) => entry.name).filter(isMcpServerName));
     const servers = yield* Effect.forEach(entries, (entry) =>
       Effect.gen(function* () {
         const hash = sha256(entry.raw);

@@ -374,13 +374,18 @@ export type AgentMcpServers = typeof AgentMcpServers.Type;
 
 /** A name Onicode accepts for a server an agent named `name`, unused among `taken`. */
 export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
+  // The pattern allows single underscores between parts only.
+  const trimEnd = (text: string) => text.replace(/[-_]+$/, "");
   const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^[^a-z]+/, "")
-      .replace(/-+$/, "")
-      .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
+    trimEnd(
+      trimEnd(
+        name
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, "-")
+          .replace(/_+/g, "_")
+          .replace(/^[^a-z]+/, ""),
+      ).slice(0, MCP_SERVER_NAME_MAX_CHARS),
+    ) || "server";
   const free = (candidate: string) =>
     !taken.has(candidate) && !RESERVED_MCP_SERVER_NAMES.has(candidate);
   if (free(base)) return base;
