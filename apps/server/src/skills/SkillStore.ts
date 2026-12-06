@@ -58,11 +58,11 @@ export interface StoredSkill {
 
 /**
  * The drivers that load a plugin's skills from Onicode's copy of the plugin, so the store
- * delivers them only to the rest.
+ * delivers them only to the rest. Antigravity's copy sits in a profile every session shares, so
+ * it gets them through the thread's skill view, where the thread's switches apply.
  */
 export const PLUGIN_SKILL_NATIVE_DRIVERS: ReadonlyArray<ProviderDriverKind> = [
   ProviderDriverKind.make("claudeAgent"),
-  ProviderDriverKind.make("antigravity"),
   ProviderDriverKind.make("codex"),
 ];
 
