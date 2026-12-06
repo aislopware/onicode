@@ -619,11 +619,7 @@ const TYPINGS_BY_PATH = Object.fromEntries(
 );
 const runCodeTool: ApiTool = {
   name: `${ONICODE_PREFIX}${Contracts.RUN_CODE_TOOL_NAME}`,
-  description: buildIndex(
-    CODE_MODE_DOCS_DIR,
-    codeModeDocs.files,
-    "/home/user/.onicode/userdata/code-mode-mcp-docs",
-  ),
+  description: buildIndex(CODE_MODE_DOCS_DIR, codeModeDocs.files),
   input_schema: Tool.getJsonSchemaFromSchema(Contracts.RunCodeInput),
 };
 /** What Onicode's MCP server lists to a Claude thread, as the CLI runners' stub serves it. */

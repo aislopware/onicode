@@ -26,6 +26,8 @@ interface WidgetSpec {
   readonly metric: AnyMetric;
   readonly groupBy: ReadonlyArray<string>;
   readonly display?: "line" | "bar" | "table";
+  /** Sentry search conditions, such as `has:errorCode`. */
+  readonly conditions?: string;
 }
 
 const widget = <M extends AnyMetric>(
@@ -33,7 +35,14 @@ const widget = <M extends AnyMetric>(
   metric: M,
   groupBy: ReadonlyArray<keyof M["attributes"] & string>,
   display?: WidgetSpec["display"],
-): WidgetSpec => ({ title, metric, groupBy, ...(display === undefined ? {} : { display }) });
+  conditions?: string,
+): WidgetSpec => ({
+  title,
+  metric,
+  groupBy,
+  ...(display === undefined ? {} : { display }),
+  ...(conditions === undefined ? {} : { conditions }),
+});
 
 export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   widget("run_code calls by outcome", FeatureMetrics.codeModeRuns, ["outcome"]),
@@ -43,7 +52,13 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["provider", "outcome"],
     "table",
   ),
-  widget("run_code failure reasons", FeatureMetrics.codeModeRuns, ["errorCode", "reason"], "table"),
+  widget(
+    "run_code failure reasons",
+    FeatureMetrics.codeModeRuns,
+    ["errorCode", "reason"],
+    "table",
+    "has:errorCode",
+  ),
   widget("run_code duration", FeatureMetrics.codeModeRunDuration, ["provider"]),
   widget("Calls per script", FeatureMetrics.codeModeRunOps, ["provider"]),
   widget(
@@ -114,7 +129,7 @@ export const dashboardBody = (projectId: number) => ({
       queries: [
         {
           name: "",
-          conditions: "",
+          conditions: spec.conditions ?? "",
           aggregates,
           columns: [...spec.groupBy],
           fields: [...spec.groupBy, ...aggregates],

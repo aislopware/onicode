@@ -182,7 +182,7 @@ describe("builtInOpRun", () => {
         assert.strictEqual(missing.message, "No such thread.");
         const found = yield* runs["oni.test.return"]!(ctx, { threadId: "t-1" });
         assert.deepEqual(found, { ok: true, threadId: "t-1" });
-        // A row's omitResult keys (the theme guide) never reach the script.
+        // A row's omitResult keys never reach the script.
         assert.deepEqual(yield* runs["oni.test.returnBare"]!(ctx, { threadId: "t-1" }), {
           ok: true,
         });

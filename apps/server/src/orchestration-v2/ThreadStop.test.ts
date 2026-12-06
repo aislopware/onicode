@@ -3,6 +3,7 @@ import {
   CommandId,
   ContextTransferId,
   EventId,
+  ExecId,
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
@@ -1985,6 +1986,39 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
         completedAt: null,
       },
     });
+    // A background script of the run, waiting on its own card, outlives the run.
+    const execId = ExecId.make("exec-force-stop");
+    const execNodeId = NodeId.make("exec-node:force-stop");
+    yield* orchestrator.dispatch({
+      type: "code_exec.record",
+      commandId: CommandId.make("force-stop:exec"),
+      threadId,
+      runId: run.id,
+      nodeId: execNodeId,
+      turnItemId: TurnItemId.make("exec-item:force-stop"),
+      execId,
+      status: "running",
+      title: "Script: poll CI",
+      input: { code: "return 1;", background: true },
+      output: { execId, status: "running", callCount: 0 },
+    });
+    const scriptCard = {
+      nodeId: NodeId.make("node:force-stop:exec-card"),
+      turnItemId: TurnItemId.make("turn-item:force-stop:exec-card"),
+      requestId: RuntimeRequestId.make("request:force-stop:exec-card"),
+    };
+    yield* orchestrator.dispatch({
+      type: "code_exec_request.record",
+      commandId: CommandId.make("force-stop:exec-card"),
+      threadId,
+      runId: run.id,
+      ...scriptCard,
+      execId,
+      status: "pending",
+      appName: "linear",
+      prompt: "Which team?",
+      options: [{ decision: "accept", label: "Approve" }],
+    });
     yield* apply({
       type: "turn-item.updated",
       runId: run.id,
@@ -2039,6 +2073,19 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
     assert.equal(
       result?.type === "run_interrupt_result" ? result.message : undefined,
       "Force stopped by user",
+    );
+    assert.equal(settled.nodes.find((node) => node.id === execNodeId)?.status, "running");
+    assert.equal(
+      settled.nodes.find((node) => node.id === scriptCard.nodeId)?.status,
+      "waiting",
+    );
+    assert.equal(
+      settled.turnItems.find((item) => item.id === scriptCard.turnItemId)?.status,
+      "waiting",
+    );
+    assert.equal(
+      settled.runtimeRequests.find((candidate) => candidate.id === scriptCard.requestId)?.status,
+      "pending",
     );
 
     // A provider confirming late changes nothing once the run has ended.

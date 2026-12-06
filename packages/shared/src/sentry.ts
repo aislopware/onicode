@@ -123,6 +123,8 @@ export interface SentryEffectInstrumentation {
   /** Call once with the tracer the process would otherwise use. */
   readonly wrapTracer: (tracer: Tracer.Tracer) => Tracer.Tracer;
   readonly logger: Logger.Logger<unknown, void>;
+  /** Runs `record` with the Sentry span of that Effect span active, so it joins the span's trace. */
+  readonly inSpan: (effectSpanId: string, record: () => void) => void;
 }
 
 /** Effect's tracer and logger hooks for a process that has started Sentry. */
@@ -136,6 +138,11 @@ export function makeSentryEffectInstrumentation(
       return bridge.tracer;
     },
     logger: makeSentryLogger({ sentrySpanFor: (spanId) => bridge?.sentrySpanFor(spanId) }),
+    inSpan: (effectSpanId, record) => {
+      const span = bridge?.sentrySpanFor(effectSpanId);
+      if (span === undefined) record();
+      else SentryCore.withActiveSpan(span, record);
+    },
   };
 }
 

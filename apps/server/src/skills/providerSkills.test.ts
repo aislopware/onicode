@@ -9,7 +9,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildSkillsList } from "./listSkills.ts";
-import { codexSkillRoots, linkedNativeSkills, withStoreSkills } from "./providerSkills.ts";
+import {
+  codexDeliveredSkills,
+  codexSkillRoots,
+  linkedNativeSkills,
+  withStoreSkills,
+} from "./providerSkills.ts";
 import { mentionedSkills, skillBlocks } from "./skillExpansion.ts";
 import type { StoredSkill } from "./SkillStore.ts";
 
@@ -180,6 +185,16 @@ describe("codexSkillRoots", () => {
       "/state/skills",
     ]);
     expect(codexSkillRoots(skills, [])).toEqual(["/home/user/.claude/skills", "/state/skills"]);
+  });
+
+  it("counts the plugin skills Codex lists, from their folders or from its copies", () => {
+    const delivered = (ids?: ReadonlySet<string>) =>
+      codexDeliveredSkills(skills, ids).map((entry) => entry.directory);
+    const store = ["/state/skills/deploy", "/state/skills/notes", "/home/user/.claude/skills/review"];
+    const lint = "/state/plugins/installed/acme/h1/skills/lint";
+    expect(delivered()).toEqual([...store, lint]);
+    expect(delivered(new Set(["acme"]))).toEqual([...store, lint]);
+    expect(delivered(new Set())).toEqual(store);
   });
 });
 

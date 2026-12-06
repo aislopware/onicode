@@ -29,7 +29,7 @@ const HINTS: Readonly<Record<string, string>> = {
   oni_memory_delete: "-D-",
   oni_memory_read: "R--",
   oni_memory_search: "R--",
-  oni_plugins_read: "R--",
+  oni_plugins_read: "---",
   oni_plugin_install: "-D-",
   oni_plugin_update: "-D-",
   oni_plugin_uninstall: "-D-",

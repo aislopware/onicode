@@ -156,6 +156,21 @@ export function withStoreSkills(
  * copies. Without plugin copies (`undefined`, Codex before 0.172) the plugins' own skill folders.
  * Codex replaces the whole list on every call, so this is the one list every caller sends.
  */
+/**
+ * The stored skills Codex lists from Onicode: the ones `codexSkillRoots` sends, with the plugin
+ * skills of `copiedPluginIds`, the plugins Codex reads from its copies (`undefined`: all of them,
+ * sent from the plugins' own folders).
+ */
+export function codexDeliveredSkills<
+  S extends Pick<StoredSkill, "nativeTo" | "source">,
+>(skills: ReadonlyArray<S>, copiedPluginIds?: ReadonlySet<string>) {
+  return skills.filter((skill) =>
+    skill.source._tag === "plugin"
+      ? copiedPluginIds === undefined || copiedPluginIds.has(skill.source.pluginId)
+      : !skill.nativeTo?.some((driver) => driver === "codex"),
+  );
+}
+
 export function codexSkillRoots(
   skills: ReadonlyArray<Pick<StoredSkill, "directory" | "nativeTo" | "source">>,
   pluginRoots?: ReadonlyArray<string>,

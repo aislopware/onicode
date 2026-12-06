@@ -96,7 +96,7 @@ const EnvironmentReadTool = Tool.make("oni_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("oni_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "Update environment-wide preferences. Live full-access caller outside plan mode only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
@@ -161,7 +161,7 @@ const McpServersReadTool = Tool.make("oni_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("oni_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an MCP server this environment gives agents. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered with a server that needs one, such as Google's). Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. `{ enabled }` alone switches an existing server. With `projectId`, that project only; there it switches the project's own server, else the environment's.",
+    "Add, replace or remove (`server: null`) an MCP server this environment gives agents. Live full-access caller outside plan mode only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered with a server that needs one, such as Google's). Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. `{ enabled }` alone switches an existing server. With `projectId`, that project only; there it switches the project's own server, else the environment's.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -222,18 +222,17 @@ const PluginConfigWrite = Schema.Record(
 const PluginsReadTool = Tool.make("oni_plugins_read", {
   ...pluginShared,
   description:
-    "List the plugins installed here (skills, commands, agents, hooks, MCP servers and rules Onicode gives every agent), or one by `id`. `native`: plugins Claude Code, Codex, Antigravity or Cursor installed themselves, and whether Onicode imported them.",
+    "List the plugins installed here (skills, commands, agents, hooks, MCP servers and rules Onicode gives every agent), or one by `id`. `native`: plugins Claude Code, Codex, Antigravity or Cursor installed themselves, and whether Onicode imported them. `rescan: true` first looks again for those, importing new ones as Onicode does at start; it needs a live full-access caller outside plan mode.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     id: Schema.optional(PluginId),
+    rescan: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     plugins: Schema.Array(PluginSummary),
     native: Schema.Array(PluginNativeEntry),
   }),
-})
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+}).annotate(Tool.Destructive, false);
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:
@@ -260,7 +259,7 @@ const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
 const McpRepositoryServerTrustTool = Tool.make("oni_mcp_repository_server_trust", {
   ...repositoryShared,
   description:
-    "Trust a server the project's `.mcp.json` names (from `suggested`), copying that entry into the project's servers; `sha256: null` removes the copy. Live full-access or default caller only. Send the `sha256` you reviewed: a file edited since is refused. One that `runsWorkspaceFile` starts only in Full access threads.",
+    "Trust a server the project's `.mcp.json` names (from `suggested`), copying that entry into the project's servers; `sha256: null` removes the copy. Live full-access caller outside plan mode only. Send the `sha256` you reviewed: a file edited since is refused. One that `runsWorkspaceFile` starts only in Full access threads.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -272,7 +271,7 @@ const McpRepositoryServerTrustTool = Tool.make("oni_mcp_repository_server_trust"
 const PluginInstallTool = Tool.make("oni_plugin_install", {
   ...pluginShared,
   description:
-    "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` and its `provider` from `oni_plugins_read`). Live full-access or default caller only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
+    "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` and its `provider` from `oni_plugins_read`). Live full-access caller outside plan mode only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     source: Schema.Union([
@@ -297,7 +296,7 @@ const PluginInstallTool = Tool.make("oni_plugin_install", {
 const PluginUpdateTool = Tool.make("oni_plugin_update", {
   ...pluginShared,
   description:
-    "Change an installed plugin. Live full-access or default caller only. `enabled` switches it for every agent; `userConfig` sets its settings (`{ secretRef }` for a sensitive one); `update: true` fetches its source again and installs the new version once the user approves the changes on a card.",
+    "Change an installed plugin. Live full-access caller outside plan mode only. `enabled` switches it for every agent; `userConfig` sets its settings (`{ secretRef }` for a sensitive one); `update: true` fetches its source again and installs the new version once the user approves the changes on a card.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     id: PluginId,
@@ -313,7 +312,7 @@ const PluginUpdateTool = Tool.make("oni_plugin_update", {
 const PluginUninstallTool = Tool.make("oni_plugin_uninstall", {
   ...pluginShared,
   description:
-    "Uninstall a plugin with its files, data and stored settings, once the user approves on a card. Live full-access or default caller only. A plugin imported from a provider's own install stays out until imported again. To pause one, use `oni_plugin_update` with `enabled: false`.",
+    "Uninstall a plugin with its files, data and stored settings, once the user approves on a card. Live full-access caller outside plan mode only. A plugin imported from a provider's own install stays out until imported again. To pause one, use `oni_plugin_update` with `enabled: false`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     id: PluginId,

@@ -124,7 +124,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
-import { codexSkillRoots } from "../../skills/providerSkills.ts";
+import { codexDeliveredSkills, codexSkillRoots } from "../../skills/providerSkills.ts";
 import { skillCatalogBytes } from "../../skills/skillTelemetry.ts";
 import * as SkillStore from "../../skills/SkillStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -2481,6 +2481,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         let pluginsSupported = false;
         /** The skill folders of Codex's plugin copies, for the last session prepared. */
         let pluginSkillRoots: ReadonlyArray<string> = [];
+        let pluginCopyIds: ReadonlySet<string> = new Set();
         /** The roots last given to this app-server, which holds one list for every thread. */
         let sentSkillRoots: string | undefined;
         const skillRootsPermit = yield* Semaphore.make(1);
@@ -2492,19 +2493,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const roots = codexSkillRoots(skills, pluginsSupported ? pluginSkillRoots : undefined);
             const key = roots.join("\n");
             if (key === sentSkillRoots) return;
-            yield* FeatureMetrics.sample(
-              FeatureMetrics.contextBytes,
-              skillCatalogBytes(
-                skills.filter(
-                  (skill) => skill.nativeTo?.some((driver) => driver === "codex") !== true,
-                ),
-              ),
-              { provider: "codex", part: "skills_catalog" },
-            );
             yield* client
               .request("skills/extraRoots/set", { extraRoots: roots })
               .pipe(withAppServerDeadline("skills/extraRoots/set"));
             sentSkillRoots = key;
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.contextBytes,
+              skillCatalogBytes(
+                codexDeliveredSkills(skills, pluginsSupported ? pluginCopyIds : undefined),
+              ),
+              { provider: "codex", part: "skills_catalog" },
+            );
           }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Codex did not take Onicode's skill folders.", { cause }),
@@ -2526,6 +2525,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.provideService(FileSystem.FileSystem, pluginFileSystem),
             Effect.provideService(Path.Path, pathService),
           );
+          pluginCopyIds = new Set(views.map((view) => view.plugin.id));
           pluginSkillRoots = [
             ...new Set(
               views.flatMap((view) => [

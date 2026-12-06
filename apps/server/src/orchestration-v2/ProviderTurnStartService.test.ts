@@ -94,6 +94,7 @@ import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter"
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import { InstructionsService } from "../instructions/InstructionsService.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 
 // The user saved no instructions.
 const noInstructions: Partial<InstructionsService["Service"]> = {
@@ -3220,6 +3221,32 @@ effectIt.effect.each([
         expect.objectContaining({ runId: "run-native-account-command", hash: "hash-1" }),
       );
     }),
+);
+
+effectIt.effect("a turn with no instructions to deliver still counts its delivery as none", () =>
+  Effect.gen(function* () {
+    const planDelivery = vi.fn(() => Effect.succeed({ plan: { type: "none" as const }, standing: "" }));
+    const deliveries: Array<object> = [];
+    const harness = makeLocalCommandHarness({
+      text: "fix the bug",
+      instructions: {
+        planDelivery,
+        prepareTurn: () => Effect.succeed({ resolved: null, mayDeliver: false }),
+      },
+    });
+
+    yield* harness.start.pipe(
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, {
+        count: (name, _value, { attributes }) => {
+          if (name === "instructions.delivery") deliveries.push(attributes);
+        },
+        distribution: () => undefined,
+      }),
+    );
+
+    expect(planDelivery).not.toHaveBeenCalled();
+    expect(deliveries).toEqual([expect.objectContaining({ outcome: "none", oversize: false })]);
+  }),
 );
 
 effectIt.effect.each([

@@ -75,6 +75,7 @@ import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorke
 import { HubApprovalRegistry, type ScriptCardAnswer } from "./HubApprovalRegistry.ts";
 import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
+import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
@@ -200,9 +201,13 @@ const runCodeOutcome = (
 
 const isOniErrorReason = Schema.is(OniErrorReason);
 
-const opNamespace = (op: string): string | undefined => {
+const UI_ROOTS: ReadonlySet<string> = new Set(UI_SURFACES.map((surface) => surface.root));
+
+/** The `code_mode.op` namespace: `oni.<namespace>`, a UI surface's root, or `mcp`. */
+export const opNamespace = (op: string): string | undefined => {
   if (isUpstreamName(op)) return "mcp";
   const [head, namespace] = op.split(".", 3);
+  if (head !== undefined && UI_ROOTS.has(head)) return head;
   return head === "oni" && namespace !== undefined && namespace !== "" ? namespace : undefined;
 };
 
@@ -376,6 +381,10 @@ const make = Effect.gen(function* () {
       entry.provider === "antigravity"
         ? ((yield* sessions.liveSessionMode(threadId)) ?? "default")
         : claudeRuntimeQueryPolicyForRuntimePolicy(entry.policy).permissionMode;
+    // agy's own request for this call was decided, and counted, by its permission hook.
+    const claimed =
+      entry.provider === "antigravity" &&
+      (yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256(input) }));
     const decision = yield* boundary.decide({
       threadId,
       prepared,
@@ -387,6 +396,7 @@ const make = Effect.gen(function* () {
       rules: entry.provider === "claude" ? rules.get(threadId) : "none",
       managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
       writesEnabled: CODE_MODE_WRITES_ENABLED,
+      countDisposition: !claimed,
     });
     const approvalRequired = (data?: Record<string, unknown>) =>
       oniError("permission_denied", "The script needs approval before it runs.", {
@@ -411,9 +421,7 @@ const make = Effect.gen(function* () {
         return yield* approvalRequired();
       case "Ask": {
         if (entry.provider === "claude") return yield* approvalRequired();
-        if (yield* grants.takeClaim({ threadId, codeSha256: decision.codeSha256 })) {
-          return yield* approvalRequired();
-        }
+        if (claimed) return yield* approvalRequired();
         if (liveMode === "auto") {
           // agy shows hooks only on its own card, and skipped it: never asked here.
           if (decision.pushHooksByCwd !== undefined) {
@@ -769,26 +777,31 @@ const make = Effect.gen(function* () {
         : grant === undefined || approvedPushDigests === undefined
           ? undefined
           : { source: grant.source, approvedPushDigests, dispositions: grant.dispositions };
-    const loaded =
-      prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
     const { hydration, built } = prepared;
-    yield* typeCheck.check({
-      code: built.check,
-      wrapped: true,
-      sourceMap: built.checkLineMap,
-      extraDts: [
-        ...stateTypings({
-          hydratedNames: hydration.values.map((value) => value.name),
-          declarationNames: hydration.declarations.map((declaration) => declaration.name),
-          dtsFiles: loaded?.dtsFiles,
-          untyped: loaded?.untyped,
-        }),
-        // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
-        ...(Option.isSome(upstreamTypings)
-          ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
-          : []),
-      ],
+    const loadAndCheck = Effect.gen(function* () {
+      const loaded =
+        prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
+      yield* typeCheck.check({
+        code: built.check,
+        wrapped: true,
+        sourceMap: built.checkLineMap,
+        extraDts: [
+          ...stateTypings({
+            hydratedNames: hydration.values.map((value) => value.name),
+            declarationNames: hydration.declarations.map((declaration) => declaration.name),
+            dtsFiles: loaded?.dtsFiles,
+            untyped: loaded?.untyped,
+          }),
+          // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
+          ...(Option.isSome(upstreamTypings)
+            ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
+            : []),
+        ],
+      });
+      return loaded;
     });
+    // Tier 2 asks inside the exec, so its packages download only once approved, under the detach.
+    const checked = generic === undefined ? yield* loadAndCheck : undefined;
     // Prepared calls run concurrently: one approval runs one script, and a withdrawn one none.
     if (
       grant !== undefined &&
@@ -848,6 +861,7 @@ const make = Effect.gen(function* () {
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
       exec: Effect.gen(function* () {
         if (generic?.ask !== undefined) yield* generic.ask;
+        const loaded = generic === undefined ? checked : yield* loadAndCheck;
         // Read when the VM starts: a card answered after a detach runs against the background wall.
         return yield* workers.exec({
           ctx,

@@ -115,7 +115,7 @@ interface ThreadState {
   readonly servers: Map<string, ServerState>;
   /** Servers whose typings changed since the model last heard, for the next turn's context. */
   readonly changes: Set<string>;
-  /** The first server set is no change: the static index line already points the model here. */
+  /** The first server set is no change: the turn context's standing entry names the folder. */
   primed: boolean;
 }
 
@@ -124,6 +124,8 @@ export class UpstreamMcpTypings extends Context.Service<
   {
     /** The thread's typings directory. */
     readonly dir: (threadId: ThreadId) => string;
+    /** Whether the thread's scripts reach any user MCP server, so its directory is worth naming. */
+    readonly hasServers: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** Replaces the thread's servers: new ones show `(loading)`, dropped ones lose their file. */
     readonly setServers: (
       threadId: ThreadId,
@@ -321,8 +323,12 @@ const make = Effect.gen(function* () {
       return changed;
     });
 
+  const hasServers = (threadId: ThreadId) =>
+    Effect.sync(() => (threads.get(threadId)?.servers.size ?? 0) > 0);
+
   return UpstreamMcpTypings.of({
     dir,
+    hasServers,
     setServers,
     listed,
     failed,

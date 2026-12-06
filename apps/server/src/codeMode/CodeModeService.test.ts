@@ -109,6 +109,7 @@ const setup = (options: Setup = {}) => {
   const cards: Array<HubScriptAsk> = [];
   const asked = Deferred.makeUnsafe<void>();
   let pushes = 0;
+  let checks = 0;
   const execRecords: Array<string> = [];
   const ended = Deferred.makeUnsafe<CodeExecRecorder.CodeExecEnd>();
   const recorder = Layer.succeed(
@@ -262,6 +263,7 @@ const setup = (options: Setup = {}) => {
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
       check: () =>
         Effect.suspend(() => {
+          checks += 1;
           if (options.stopDuringCheck === true) active = false;
           return Effect.andThen(
             options.duringCheck?.current ?? Effect.void,
@@ -277,6 +279,7 @@ const setup = (options: Setup = {}) => {
     cards,
     asked,
     pushes: () => pushes,
+    checks: () => checks,
     execRecords,
     ended,
     commits,
@@ -349,6 +352,17 @@ const savedRows = (sha: string): Hydration => ({
 });
 const rowsDigest = (sha: string): RunCodeResolved => ({
   hydrated: [{ name: "rows", kind: "value", sha }],
+});
+
+it.each([
+  ["oni.threads.read", "threads"],
+  ["browser.page.click", "browser"],
+  ["device.command.home", "device"],
+  ["computer.tools.screenshot", "computer"],
+  ["mcp.linear.list_issues", "mcp"],
+  ["oni", undefined],
+])("op %s counts under namespace %s", (op, namespace) => {
+  assert.strictEqual(CodeModeService.opNamespace(op), namespace);
 });
 
 describe("CodeModeService.run", () => {
@@ -602,7 +616,7 @@ describe("CodeModeService.run", () => {
       assert.deepStrictEqual(approvedMetrics.named("code_mode.run.result_bytes"), [
         { provider: "codex", spilled: false },
       ]);
-      assert.strictEqual(approved.pushes(), 1);
+      assert.deepEqual([approved.pushes(), approved.checks()], [1, 1]);
       assert.strictEqual(approved.cards[0]?.card.codeMode?.script, WRITE);
       assert.deepEqual(
         approved.cards[0]?.card.codeMode?.manifest.map((entry) => entry.disposition),
@@ -628,9 +642,11 @@ describe("CodeModeService.run", () => {
           runtimeMode: "approval-required",
           outcome: "declined",
           errorCode: "permission_denied",
+          reason: "declined",
         },
       ]);
-      assert.strictEqual(declined.pushes(), 0);
+      // Nothing is fetched or checked for a script the person turned down.
+      assert.deepEqual([declined.pushes(), declined.checks()], [0, 0]);
 
       const plan = setup({
         driver: "codex",
@@ -730,6 +746,7 @@ describe("CodeModeService.run", () => {
     Effect.gen(function* () {
       const scope = scopeWith(["code-mode"], "antigravity");
       const claimed = setup({ driver: "antigravity", runtimeMode: "approval-required" });
+      const claimedMetrics = metricSink();
       const withClaim = yield* Effect.gen(function* () {
         const grants = yield* CodeModeGrants.CodeModeGrants;
         yield* grants.noteClaim({
@@ -737,9 +754,11 @@ describe("CodeModeService.run", () => {
           codeSha256: runCodeSha256({ code: READ }),
         });
         return errorOf(yield* run(READ, scope));
-      }).pipe(Effect.provide(claimed.layer));
+      }).pipe(Effect.provide(claimed.layer), claimedMetrics.provide);
       assert.strictEqual(withClaim?.reason, "approval_required");
       assert.isUndefined(withClaim?.data);
+      // agy's permission hook counted the claimed call's disposition already.
+      assert.deepEqual(claimedMetrics.named("code_mode.disposition"), []);
 
       // agy's guardian let it through without asking.
       const auto = setup({
@@ -747,9 +766,13 @@ describe("CodeModeService.run", () => {
         runtimeMode: "approval-required",
         liveMode: "auto",
       });
-      const unclaimed = errorOf(yield* run(READ, scope).pipe(Effect.provide(auto.layer)));
+      const autoMetrics = metricSink();
+      const unclaimed = errorOf(
+        yield* run(READ, scope).pipe(Effect.provide(auto.layer), autoMetrics.provide),
+      );
       assert.strictEqual(unclaimed?.reason, "approval_required");
       assert.deepEqual(unclaimed?.data, { unclaimed: true });
+      assert.lengthOf(autoMetrics.named("code_mode.disposition"), 1);
 
       const drift = setup({ driver: "antigravity", runtimeMode: "approval-required" });
       const withdrawnError = errorOf(yield* run(READ, scope).pipe(Effect.provide(drift.layer)));

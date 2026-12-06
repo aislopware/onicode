@@ -336,7 +336,7 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
       const success = jsonSchemaOf(row.docsResultSchema);
       op = {
         op: meta.op,
-        description: tool.description,
+        description: row.description ?? tool.description,
         input: jsonSchemaOf(row.docsSchema),
         output: isEmptySchema(success)
           ? undefined
@@ -363,9 +363,16 @@ export interface CodeModeDocFiles {
   readonly buildHash: string;
 }
 
+/** A split tool named in another tool's text means the op that does what that text says. */
+const SPLIT_TOOL_PROSE_OPS: Readonly<Record<string, string>> = {
+  schedule_task: "oni.schedules.update",
+  oni_thread_configure: "oni.threads.configure",
+  oni_pending_request: "oni.pendingRequests.respond",
+};
+
 /** The typings, one file per namespace and surface; the hash names their directory. */
 export const buildDocFiles = (): CodeModeDocFiles => {
-  const paths = new Map<string, string>();
+  const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
   // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
   for (const row of CODE_MODE_OP_ROWS) {
     if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);
@@ -392,10 +399,17 @@ const namespaceLines = (files: Readonly<Record<string, string>>) =>
     .map((file) => {
       const namespace = file.replace(/\.d\.ts$/, "");
       if (SHIM_DOCS.some((shim) => shim.op === namespace)) return `- \`${namespace}(…)\``;
-      const methods = CODE_MODE_OP_CATALOGUE.filter(
-        (op) => !op.directOnly && op.op.startsWith(`${namespace}.`),
-      ).map((op) => op.op.slice(namespace.length + 1));
-      const line = `- \`${namespace}\`: ${methods.join(", ")}`;
+      // A nested namespace is one `name.*` entry; its methods are in the file.
+      const methods = new Set(
+        CODE_MODE_OP_CATALOGUE.filter(
+          (op) => !op.directOnly && op.op.startsWith(`${namespace}.`),
+        ).map((op) => {
+          const method = op.op.slice(namespace.length + 1);
+          const dot = method.indexOf(".");
+          return dot < 0 ? method : `${method.slice(0, dot)}.*`;
+        }),
+      );
+      const line = `- \`${namespace}\`: ${[...methods].join(", ")}`;
       return line.length <= NAMESPACE_LINE_MAX ? line : `${line.slice(0, NAMESPACE_LINE_MAX - 1)}…`;
     });
 
@@ -404,18 +418,14 @@ const surfaceLines = () =>
   UI_SURFACES.map((surface) => {
     const root = surface.handles.find((handle) => handle.name === surface.rootClass);
     const methods = (root?.methods ?? []).map((method) => method.name).join(", ");
-    return `- \`${surface.root}\`: ${methods}; locators and \`expect\` (\`${surface.root}.d.ts\`, \`ui.d.ts\`)`;
+    return `- \`${surface.root}\`: ${methods}`;
   });
 
 /**
  * Design §5's rules, one line per namespace, and where the exact typings are. Byte-stable across
- * threads: each thread's `mcp` typings sit in its own folder under `mcpDocsRoot`.
+ * threads: each thread's `mcp` typings folder comes in its turn context instead.
  */
-export const buildIndex = (
-  dir: string,
-  files: Readonly<Record<string, string>>,
-  mcpDocsRoot: string,
-) => {
+export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
   const index = [
     "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data. An Onicode tool name in a note or result, such as `task_status`, means its op (`oni.tasks.status`); a direct tool such as `request_secret` has no op and is called directly.",
     "",
@@ -425,18 +435,21 @@ export const buildIndex = (
     "",
     "Failed calls throw `OniError { code, message, reason?, tool?, hint?, data? }`. Branch on `code` (`not_found`, `conflict`, `rate_limited`, …), not on `message`; on `rate_limited` wait `data.retryAfterMs`. Let unexpected errors throw: the failure comes back to you.",
     "",
-    "Images arrive as `ImageRef { id, mimeType, width, height, bytes, sha256 }`. `image(ref)` is a statement that attaches the image to the result so you see it. End the script when the next step depends on what you see.",
+    "Images arrive as `ImageRef`. `image(ref)` is a statement that attaches the image to the result so you see it. End the script when the next step depends on what you see.",
     "",
-    "A script that may write can need the user's approval before it starts; Onicode asks nothing while it runs.",
+    "A script that may write can need the user's approval before it starts; while it runs, only an op whose typings mention a card, or an MCP server, asks the user.",
     "",
-    `Exact typings: one \`<namespace>.d.ts\` per namespace below, such as \`oni.tasks.d.ts\`, in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
+    `Exact typings: one \`<namespace>.d.ts\` per namespace below in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
     "",
-    `\`mcp.<server>.<tool>(args)\` calls the user's own MCP servers; their typings are \`index.d.ts\` in this thread's folder under \`${mcpDocsRoot}\`.`,
+    "`mcp.<server>.<tool>(args)` calls the user's own MCP servers; your turn context names the folder with their typings.",
     "",
     "A result with `detached: true` means the script moved to the background: it ran long, or a server asked the user for input. Its result arrives later as a new message. End your turn; do not poll the script or run it again.",
     "",
     ...namespaceLines(files),
     ...surfaceLines(),
+    ...(UI_SURFACES.length > 0
+      ? ["UI surfaces also have locators and `expect`, typed in `<surface>.d.ts` and `ui.d.ts`."]
+      : []),
   ].join("\n");
   return index.length <= CODE_MODE_INDEX_MAX_CHARS
     ? index
@@ -467,7 +480,7 @@ const make = Effect.gen(function* () {
   const roots = codeModeRoots(config.stateDir);
   const dir = path.join(roots.docs, buildHash);
   const typeCheckDir = path.join(roots.typecheck, buildHash);
-  const index = buildIndex(dir, files, roots.mcpDocs);
+  const index = buildIndex(dir, files);
   const lock = yield* Semaphore.make(1);
   let docsReady = false;
   let typeCheckReady = false;

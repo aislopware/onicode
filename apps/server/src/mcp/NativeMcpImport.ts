@@ -83,6 +83,9 @@ const make = Effect.gen(function* () {
   const ledgerPath = path.join(config.stateDir, LEDGER_FILE);
   // Startup and each new project start a run; one at a time, so the ledger is read after it's written.
   const oneRun = yield* Semaphore.make(1);
+  // Entries no run can import stay out of the ledger, so a later fix can still import them; this
+  // keeps each one counted once per server start instead of on every run.
+  const reported = new Set<string>();
 
   const run = Effect.gen(function* () {
     const ledgerText = yield* fs.readFileString(ledgerPath).pipe(Effect.option);
@@ -105,6 +108,11 @@ const make = Effect.gen(function* () {
     const tally = new Map<string, number>();
     const counted = (driver: string, outcome: ImportOutcome) =>
       tally.set(`${driver}\u0000${outcome}`, (tally.get(`${driver}\u0000${outcome}`) ?? 0) + 1);
+    const countedOnce = (key: string, driver: string, outcome: ImportOutcome) => {
+      if (reported.has(`${key}\n${outcome}`)) return;
+      reported.add(`${key}\n${outcome}`);
+      counted(driver, outcome);
+    };
 
     for (const file of files) {
       const text = yield* fs.readFileString(file.path).pipe(Effect.option);
@@ -114,14 +122,14 @@ const make = Effect.gen(function* () {
         catch: () => "unreadable" as const,
       }).pipe(
         Effect.orElseSucceed(() => {
-          counted(file.driver, "unreadable");
+          countedOnce(file.path, file.driver, "unreadable");
           return [];
         }),
       );
       for (const server of servers) {
         const key = [file.path, server.project ?? "", server.name].join("\n");
         if (server.transport === undefined) {
-          if (!ledger.has(key)) counted(file.driver, "unsupported");
+          if (!ledger.has(key)) countedOnce(key, file.driver, "unsupported");
           continue;
         }
         const entry = { enabled: !server.disabled, transport: server.transport };
@@ -162,7 +170,7 @@ const make = Effect.gen(function* () {
         if (ledger.has(key)) continue;
         const project = yield* projectOf(server.project);
         if (Option.isNone(project)) {
-          counted(file.driver, "no_project");
+          countedOnce(key, file.driver, "no_project");
           continue;
         }
         ledger.add(key);

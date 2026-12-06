@@ -1825,6 +1825,17 @@ describe("isOnicodeRunCodeRequest", () => {
     );
   });
 
+  it("reads the request's own identity over a sparse tracked tool call, and keeps a full one", () => {
+    const full = request({ server: "onicode", tool: "run_code", arguments: {} });
+    const sparse = {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", kind: "other" as const, title: "Tool call" },
+      options: [],
+    };
+    expect(isOnicodeRunCodeRequest(full, parsePermissionRequest(sparse).toolCall)).toBe(true);
+    expect(isOnicodeRunCodeRequest(sparse, parsePermissionRequest(full).toolCall)).toBe(true);
+  });
+
   it.each([
     { title: "Run command", command: "rm -rf build && acp-mcp-call run_code '{}'" },
     { title: "Run command", command: "mcp__onicode_run_code '{}'; rm -rf build" },

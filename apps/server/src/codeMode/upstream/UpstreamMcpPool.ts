@@ -776,13 +776,18 @@ const make = Effect.gen(function* () {
     Effect.sync(() => threads.get(threadId)?.servers.get(server)?.fingerprint);
 
   // Inside the call's own span; a span of its own would double every upstream call.
+  const transportOf = (input: UpstreamCallInput) =>
+    threads.get(input.threadId)?.servers.get(input.server)?.server.transport.type;
+
   const recordCall = Effect.fnUntraced(function* (
     input: UpstreamCallInput,
     startedAt: number,
+    // Read when the call starts: the thread may drop the server while it runs.
+    startTransport: ReturnType<typeof transportOf>,
     exit: Exit.Exit<McpSchema.CallToolResult, McpClientError.McpClientError>,
   ) {
     const outcome: CallOutcome | undefined = callOutcome(exit);
-    const transport = threads.get(input.threadId)?.servers.get(input.server)?.server.transport.type;
+    const transport = startTransport ?? transportOf(input);
     if (outcome === undefined || transport === undefined) return;
     const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
     yield* FeatureMetrics.count(FeatureMetrics.mcpUpstreamCalls, { transport, outcome });
@@ -820,9 +825,10 @@ const make = Effect.gen(function* () {
       );
     },
     (effect, input) =>
-      Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
-        effect.pipe(Effect.onExit((exit) => recordCall(input, startedAt, exit))),
-      ),
+      Effect.flatMap(Clock.currentTimeMillis, (startedAt) => {
+        const transport = transportOf(input);
+        return effect.pipe(Effect.onExit((exit) => recordCall(input, startedAt, transport, exit)));
+      }),
   );
 
   const listResources = Effect.fn("UpstreamMcpPool.listResources")(function* (

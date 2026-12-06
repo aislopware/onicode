@@ -122,7 +122,7 @@ const mapBuiltInFailure = Effect.fnUntraced(function* (
     }
     return oniError("upstream_error", error.message, { tool });
   }
-  yield* Effect.logError("code mode built-in tool failed", { tool, error: String(error) });
+  yield* Effect.logError("code mode built-in tool failed", { tool, error });
   return oniError("internal", `${tool} failed.`, { tool });
 });
 

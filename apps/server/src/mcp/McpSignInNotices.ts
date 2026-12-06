@@ -38,8 +38,18 @@ const make = Effect.gen(function* () {
           candidate.providerThreadId !== null,
       );
       if (run === undefined) return;
-      const now = yield* DateTime.now;
       const kind = requested ? "requested-sign-in" : "sign-in";
+      const itemId = ids.derive.runSignalTurnItem({
+        runId: run.id,
+        signal: `mcp-gateway-${kind}:${server}`,
+      });
+      const shown = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["system_notice"],
+        messageRoles: [],
+      });
+      if (shown.turnItems.some((item) => item.id === itemId)) return;
+      const now = yield* DateTime.now;
       const commandId = CommandId.make(`command:mcp-gateway:${kind}:${run.id}:${server}`);
       yield* eventSink.write({
         events: [
@@ -52,10 +62,7 @@ const make = Effect.gen(function* () {
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
             payload: {
-              id: ids.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `mcp-gateway-${kind}:${server}`,
-              }),
+              id: itemId,
               threadId,
               runId: run.id,
               nodeId: run.rootNodeId,

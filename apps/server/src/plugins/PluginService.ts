@@ -125,7 +125,14 @@ export class PluginService extends Context.Service<
     }) => Effect.Effect<PluginSummary, PluginError>;
     /** Removes the plugin, its copies, its data and its stored settings. */
     readonly uninstall: (id: PluginId) => Effect.Effect<void, PluginError>;
-    readonly discardStaging: (stagingId: PluginStagingId) => Effect.Effect<void>;
+    /**
+     * Drops a review: `declined` (the default) or `expired` counts it closed without installing;
+     * `abandoned` is a review nobody answered because the call failed first, and counts nothing.
+     */
+    readonly discardStaging: (
+      stagingId: PluginStagingId,
+      outcome?: "declined" | "expired" | "abandoned",
+    ) => Effect.Effect<void>;
     /** Looks for provider installs again and imports the new ones. */
     readonly rescanNative: Effect.Effect<PluginList, PluginError>;
     /** Imports one provider install, including one the user removed here before. */
@@ -1317,9 +1324,12 @@ const make = Effect.gen(function* () {
     uninstall: Effect.fn("PluginService.uninstall.serialized")(function* (id) {
       return yield* serialized(uninstall(id));
     }),
-    discardStaging: Effect.fn("PluginService.discardStaging.byUser")(function* (stagingId) {
+    discardStaging: Effect.fn("PluginService.discardStaging.byUser")(function* (
+      stagingId,
+      outcome = "declined",
+    ) {
       const entry = (yield* Ref.get(staged)).get(stagingId);
-      if (entry !== undefined) yield* countUnreviewed(entry, "declined");
+      if (entry !== undefined && outcome !== "abandoned") yield* countUnreviewed(entry, outcome);
       yield* dropStaging(stagingId);
     }),
     rescanNative: serialized(rescanNative()),

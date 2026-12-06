@@ -26,13 +26,16 @@ const countingSink = () => {
   return { counts, sink };
 };
 
-/** One import run reading `home`'s config files, with a project at each of `roots`. */
-const importRun = (home: string, roots: ReadonlyMap<string, ProjectId>) =>
+/** `times` import runs of one server reading `home`'s config files, with a project at each of `roots`. */
+const importRun = (home: string, roots: ReadonlyMap<string, ProjectId>, times = 1) =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const settings = yield* ServerSettings.ServerSettingsService;
     return yield* Effect.gen(function* () {
-      return yield* (yield* NativeMcpImport.NativeMcpImport).run;
+      const importer = yield* NativeMcpImport.NativeMcpImport;
+      let result = yield* importer.run;
+      for (let run = 1; run < times; run++) result = yield* importer.run;
+      return result;
     }).pipe(
       Effect.provide(
         NativeMcpImport.layer.pipe(
@@ -134,6 +137,42 @@ it.effect(
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     ),
+);
+
+it.effect("counts an entry no run can import once per server start, not on every run", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-native-mcp-home-" });
+    yield* fs.makeDirectory(path.join(home, ".codex"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: { "Old SSE": { type: "sse", url: "https://example.com/sse" } },
+        projects: { [path.join(home, "elsewhere")]: { mcpServers: { db: { command: "db-mcp" } } } },
+      }),
+    );
+    yield* fs.writeFileString(path.join(home, ".codex", "config.toml"), "[[[ not toml");
+    const metrics = countingSink();
+
+    yield* importRun(home, new Map(), 2).pipe(
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+    );
+
+    assert.deepEqual(metrics.counts.toSorted(), [
+      "mcp_hub.native_import claudeAgent no_project 1",
+      "mcp_hub.native_import claudeAgent unsupported 1",
+      "mcp_hub.native_import codex unreadable 1",
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettings.ServerSettingsService.layerTest(),
+        ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+  ),
 );
 
 it.effect("counts a run that could not read the settings as failed", () =>

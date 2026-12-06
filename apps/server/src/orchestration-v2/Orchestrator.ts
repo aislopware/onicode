@@ -15900,6 +15900,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .filter((subagent) => subagent.origin === "app_owned")
         .map((subagent) => subagent.id),
     );
+    // A background script outlives the run, with its `exec:` node and its own cards; it ends them.
+    const survivingExecItems = input.projection.turnItems.filter(
+      (item) =>
+        item.runId === run.id &&
+        isOrchestrationV2WorkActive(item.status) &&
+        codeExecIdOfTurnItem(item) !== undefined,
+    );
+    const survivingExecIds = new Set(
+      survivingExecItems.flatMap((item) => codeExecIdOfTurnItem(item) ?? []),
+    );
+    const survivingRequests = input.projection.runtimeRequests.filter((request) => {
+      if (request.responseCapability.type !== "live") return false;
+      const execId = hubExecIdOf(request.responseCapability.providerSessionId);
+      return execId !== undefined && survivingExecIds.has(execId);
+    });
+    const survivingRequestIds = new Set<string>(survivingRequests.map((request) => request.id));
+    const survivingNodeIds = new Set<string>([
+      ...survivingExecItems.flatMap((item) => (item.nodeId === null ? [] : [item.nodeId])),
+      ...survivingRequests.map((request) => request.nodeId),
+    ]);
     // Callers load only tool and message items; the request cards close with the requests below.
     const requestCards = yield* projectionStore
       .getThreadRecords(run.threadId, ["turnItems"], {
@@ -15925,7 +15945,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
         nodes: new Map(
           input.projection.nodes
-            .filter((node) => node.runId === run.id && !delegatedNodeIds.has(node.id))
+            .filter(
+              (node) =>
+                node.runId === run.id &&
+                !delegatedNodeIds.has(node.id) &&
+                !survivingNodeIds.has(node.id),
+            )
             .map((node) => [node.id, node]),
         ),
         turnItems: new Map(),
@@ -15936,7 +15961,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 item.runId === run.id &&
                 (item.type === "assistant_message" || item.type === "reasoning"),
             ),
-            ...requestCards.turnItems,
+            ...requestCards.turnItems.filter(
+              (item) =>
+                !(
+                  (item.type === "approval_request" || item.type === "user_input_request") &&
+                  survivingRequestIds.has(item.requestId)
+                ),
+            ),
           ].map((item) => [item.id, item]),
         ),
         linkedChildThreadIds: new Set([run.threadId]),
@@ -15946,6 +15977,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const request of input.projection.runtimeRequests) {
       if (
         request.status !== "pending" ||
+        survivingRequestIds.has(request.id) ||
         !input.projection.nodes.some((node) => node.id === request.nodeId && node.runId === run.id)
       )
         continue;

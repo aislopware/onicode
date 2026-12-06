@@ -54,6 +54,7 @@ const FIXED_ROW_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
   "oni.mcpServers.remove": { name: "server-1" },
   "oni.preview.snapshot": {},
   "oni.preview.saveSnapshot": {},
+  "oni.plugins.rescan": {},
 };
 
 describe("code mode op rows", () => {
@@ -86,6 +87,8 @@ describe("code mode op rows", () => {
     ["oni.threads.send", "write"],
     ["oni.html.preview", "read"],
     ["oni.html.render", "write"],
+    ["oni.plugins.list", "read"],
+    ["oni.plugins.rescan", "write"],
   ])("%s is a %s", (op, access) => {
     expect(CODE_MODE_OP_ROWS.find((row) => row.op === op)?.access).toBe(access);
   });
@@ -112,17 +115,11 @@ describe("code mode op rows", () => {
     }
   });
 
-  it.each([["oni.theme.read", "guide"]])(
-    "%s types its result without %s, the direct call's guidance",
-    (op, key) => {
-      const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === op)!;
-      expect(row.omitResult).toEqual([key]);
-      expect(jsonKeysOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.successSchema as Schema.Top)).toContain(
-        key,
-      );
-      expect(jsonKeysOf(row.docsResultSchema)).not.toContain(key);
-    },
-  );
+  it("oni.theme.read returns the restyling guide, which no other path gives an agent", () => {
+    const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.theme.read")!;
+    expect(row.omitResult).toBeUndefined();
+    expect(jsonKeysOf(row.docsResultSchema)).toContain("guide");
+  });
 
   it("keeps every field that writes out of the read side of oni_thread_configure", () => {
     const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.threads.configuration")!;
@@ -166,6 +163,7 @@ describe("code mode op rows", () => {
       "oni.pendingRequests.list",
       "oni.pendingRequests.read",
       "oni.plugins.list",
+      "oni.plugins.rescan",
       "oni.pullRequests.list",
       "oni.pullRequests.listLinked",
       "oni.pullRequests.read",
