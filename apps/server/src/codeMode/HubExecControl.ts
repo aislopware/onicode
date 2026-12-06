@@ -101,6 +101,8 @@ interface EndedExec {
   readonly startedAt: number;
   readonly endedAt: number;
   readonly settled: Deferred.Deferred<void>;
+  /** The exec read untrusted content, so its result carries it too. */
+  readonly tainted: boolean;
   result?: RunCodeEnvelope | undefined;
 }
 
@@ -162,6 +164,8 @@ export class HubExecControl extends Context.Service<
     /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
     readonly recordResult: (execId: ExecId, result: RunCodeEnvelope) => Effect.Effect<void>;
     readonly status: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecStatus, OniError>;
+    /** Whether the exec read untrusted content; false for one this thread does not know. */
+    readonly tainted: (threadId: ThreadId, execId: ExecId) => Effect.Effect<boolean>;
     /** The status once the exec has settled or `timeoutMs` passed, whichever is first. */
     readonly wait: (
       threadId: ThreadId,
@@ -356,6 +360,7 @@ const make = Effect.gen(function* () {
               startedAt: entry.startedAt,
               endedAt,
               settled: entry.settled,
+              tainted: input.cells.tainted.value,
             });
             if (
               entry.cause !== undefined &&
@@ -533,6 +538,13 @@ const make = Effect.gen(function* () {
       if (settled !== undefined) Deferred.doneUnsafe(settled, Exit.void);
     }),
     status,
+    tainted: Effect.fn("HubExecControl.tainted")(function* (threadId: ThreadId, execId: ExecId) {
+      const entry = entries.get(execId);
+      if (entry !== undefined && entry.input.threadId === threadId) {
+        return entry.input.cells.tainted.value;
+      }
+      return endedOf(threadId, execId)?.tainted === true;
+    }),
     wait,
     narrow,
     hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")(function* (threadId) {

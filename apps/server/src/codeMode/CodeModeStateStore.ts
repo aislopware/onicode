@@ -201,11 +201,12 @@ export class CodeModeStateStore extends Context.Service<
       { readonly rows: ReadonlyArray<CallRow>; readonly nextCursor?: number },
       OniError
     >;
+    /** A recorded call's result, with the op that returned it. */
     readonly callResult: (
       threadId: ThreadId,
       execId: ExecId,
       seq: number,
-    ) => Effect.Effect<Uint8Array, OniError>;
+    ) => Effect.Effect<{ readonly op: string; readonly bytes: Uint8Array }, OniError>;
     readonly summary: (threadId: ThreadId) => Effect.Effect<ScriptStateSummary, OniError>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void, OniError>;
     /** Drops the rows, lock rows included, written under `runIds`. */
@@ -1359,10 +1360,11 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
   const callResult = Effect.fn("CodeModeStateStore.callResult")(
     function* (threadId: ThreadId, execId: ExecId, seq: number) {
       const [row] = yield* sql<{
+        readonly op: string;
         readonly result_blob_sha256: string | null;
         readonly status: string;
       }>`
-        SELECT result_blob_sha256, status FROM code_mode_calls
+        SELECT op, result_blob_sha256, status FROM code_mode_calls
         WHERE thread_id = ${threadId} AND exec_id = ${execId} AND seq = ${seq}
       `;
       if (row === undefined) {
@@ -1379,7 +1381,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       if (row.result_blob_sha256 === null) return yield* notRecorded;
       const bytes = yield* blobs.read(row.result_blob_sha256).pipe(Effect.option);
       if (bytes._tag === "None") return yield* notRecorded;
-      return bytes.value;
+      return { op: row.op, bytes: bytes.value };
     },
     (effect) => provideServices(effect),
     Effect.catchTags({ SqlError: storageFailure("read") }),

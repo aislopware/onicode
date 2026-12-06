@@ -1,8 +1,11 @@
-import { ExecId } from "@onicode/contracts";
+import { ExecId, type ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import { CODE_MODE_OP_CATALOGUE } from "../codeModeCatalogue.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import { CodeModeStateStore } from "../CodeModeStateStore.ts";
+import { UpstreamMcpAdapter } from "../upstream/UpstreamMcpAdapter.ts";
 import { CodecValue } from "../ValueCodec.ts";
 import {
   EXEC_CALLS_MAX,
@@ -29,7 +32,28 @@ const fromRecorded = (bytes: Uint8Array) => {
   }
 };
 
+const CATALOGUE = new Map(CODE_MODE_OP_CATALOGUE.map((meta) => [meta.op, meta]));
+
+/** Ops whose result is another call's or exec's, or depends on the URL: their source is unknown. */
+const FORWARDING_OPS: ReadonlySet<string> = new Set([
+  "oni.exec.status",
+  "oni.exec.wait",
+  "oni.exec.stop",
+  "oni.exec.callResult",
+]);
+
 export const makeRuns = Effect.gen(function* () {
+  const upstream = yield* Effect.serviceOption(UpstreamMcpAdapter);
+  /** Whether a recorded call's result may hold untrusted content, as its op's live read would. */
+  const untrustedResult = (threadId: ThreadId, op: string) => {
+    if (FORWARDING_OPS.has(op) || op.startsWith("oni.fetch.")) return true;
+    const meta = op.startsWith("mcp.")
+      ? Option.isSome(upstream)
+        ? upstream.value.op(threadId, op)
+        : undefined
+      : CATALOGUE.get(op);
+    return meta === undefined || meta.taintSource === true;
+  };
   const store = yield* CodeModeStateStore;
   return {
     "oni.vars.list": (ctx) =>
@@ -77,9 +101,12 @@ export const makeRuns = Effect.gen(function* () {
     },
     "oni.exec.callResult": (ctx, args) => {
       const input = args as ExecCallResultInput;
-      return store
-        .callResult(ctx.threadId, ExecId.make(input.execId), input.seq)
-        .pipe(Effect.map(fromRecorded));
+      return store.callResult(ctx.threadId, ExecId.make(input.execId), input.seq).pipe(
+        Effect.map((recorded) => {
+          if (untrustedResult(ctx.threadId, recorded.op)) ctx.markTainted();
+          return fromRecorded(recorded.bytes);
+        }),
+      );
     },
   } satisfies OpRuns;
 });

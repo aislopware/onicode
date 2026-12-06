@@ -11,8 +11,10 @@ import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
-import { type ExecCells, makeCells } from "./CodeModeContext.ts";
+import { cellReaders, type ExecCells, makeCells } from "./CodeModeContext.ts";
+import { testExecContext } from "./codeModeTestkit.ts";
 import * as HubExecControl from "./HubExecControl.ts";
+import * as ExecOpRuns from "./ops/execOpRuns.ts";
 
 const isOniError = Schema.is(OniError);
 const threadA = ThreadId.make("thread-a");
@@ -286,6 +288,45 @@ describe("HubExecControl", () => {
         assert.deepEqual(settled.result, { ok: true, execId: exec.execId, text: "1" });
         yield* Scope.close(scope, Exit.void);
       }),
+  );
+
+  it.effect("reading a tainted exec's result taints the reader; its status alone does not", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const runs = yield* ExecOpRuns.makeRuns.pipe(
+        Effect.provideService(HubExecControl.HubExecControl, hub),
+      );
+      const reader = () => {
+        const cells = makeCells({ background: false, capabilities: CODE_MODE });
+        return {
+          cells,
+          ctx: testExecContext("return 1;", { ...cellReaders(cells), threadId: threadA }),
+        };
+      };
+      const tainted = yield* launch(hub, { background: true });
+      const clean = yield* launch(hub, { background: true });
+      tainted.cells.tainted.value = true;
+
+      const early = reader();
+      yield* runs["oni.exec.status"](early.ctx, { execId: tainted.execId });
+      assert.isFalse(early.cells.tainted.value);
+
+      for (const exec of [tainted, clean]) {
+        yield* exec.finish;
+        yield* exec.join;
+        yield* hub.recordResult(exec.execId, { ok: true, execId: exec.execId, text: "1" });
+      }
+      const read = [];
+      for (const op of ["oni.exec.status", "oni.exec.wait", "oni.exec.stop"] as const) {
+        for (const exec of [tainted, clean]) {
+          const { cells, ctx } = reader();
+          yield* runs[op](ctx, { execId: exec.execId });
+          read.push(cells.tainted.value);
+        }
+      }
+      assert.deepEqual(read, [true, false, true, false, true, false]);
+      yield* Scope.close(scope, Exit.void);
+    }),
   );
 
   it.effect("a stop that the exec's first step wakes ends it", () =>
