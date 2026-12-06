@@ -202,6 +202,11 @@ export const PluginSummary = Schema.Struct({
   warnings: Schema.Array(Schema.String),
   installedAt: Schema.String,
   updatedAt: Schema.String,
+  /**
+   * Since a provider install was copied: `updated` when the provider moved it to another version
+   * (checking for an update reviews it), `removed` when the provider no longer has it.
+   */
+  nativeChange: Schema.optionalKey(Schema.Literals(["updated", "removed"])),
 });
 export type PluginSummary = typeof PluginSummary.Type;
 

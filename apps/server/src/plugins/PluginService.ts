@@ -289,8 +289,8 @@ const make = Effect.gen(function* () {
 
   const loaded = yield* repository.list().pipe(Effect.mapError(storage("read plugins")));
   const records = yield* SubscriptionRef.make<ReadonlyArray<Plugins.PluginRecord>>(loaded);
-  /** Provider installs from the last scan, and what became of each. */
-  const discovered = yield* Ref.make<ReadonlyArray<NativePlugin>>([]);
+  /** Provider installs from the last scan, and what became of each; undefined before one. */
+  const discovered = yield* Ref.make<ReadonlyArray<NativePlugin> | undefined>(undefined);
   const nativeEntries = yield* Ref.make<ReadonlyArray<PluginNativeEntry>>([]);
   /** Bumped on every change clients see. */
   const revision = yield* SubscriptionRef.make(0);
@@ -415,7 +415,25 @@ const make = Effect.gen(function* () {
     ),
   });
 
-  const summarize = (record: Plugins.PluginRecord): PluginSummary => {
+  /** How the provider install a copy came from moved since, by the last scan. */
+  const nativeChangeOf = (
+    record: Plugins.PluginRecord,
+    found: ReadonlyArray<NativePlugin> | undefined,
+  ): PluginSummary["nativeChange"] => {
+    const source = record.source;
+    if (source.type !== "native" || found === undefined) return undefined;
+    // Claude, Codex and Cursor install each version in its own folder.
+    const plugin = found.find(
+      (entry) => entry.provider === source.provider && entry.nativeId === source.nativeId,
+    );
+    if (plugin === undefined) return "removed";
+    return plugin.path === source.path ? undefined : "updated";
+  };
+
+  const summarize = (
+    record: Plugins.PluginRecord,
+    found?: ReadonlyArray<NativePlugin>,
+  ): PluginSummary => {
     // Secrets are never read for a summary: a stored one counts as present.
     const present: Record<string, string> = {};
     for (const field of record.userConfigFields) {
@@ -433,6 +451,7 @@ const make = Effect.gen(function* () {
     for (const field of record.userConfigFields) {
       if (field.required && present[field.key] === undefined) missing.add(field.key);
     }
+    const nativeChange = nativeChangeOf(record, found);
     const userConfig: Record<string, PluginUserConfigValue> = {};
     for (const field of record.userConfigFields) {
       if (field.sensitive) {
@@ -462,12 +481,14 @@ const make = Effect.gen(function* () {
       ],
       installedAt: record.installedAt,
       updatedAt: record.updatedAt,
+      ...(nativeChange === undefined ? {} : { nativeChange }),
     };
   };
 
   const list = Effect.gen(function* () {
+    const found = yield* Ref.get(discovered);
     return {
-      plugins: (yield* SubscriptionRef.get(records)).map(summarize),
+      plugins: (yield* SubscriptionRef.get(records)).map((record) => summarize(record, found)),
       native: yield* Ref.get(nativeEntries),
     } satisfies PluginList;
   });
@@ -1110,7 +1131,7 @@ const make = Effect.gen(function* () {
       yield* repository.listDismissed().pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])),
     );
     const previous = yield* Ref.get(nativeEntries);
-    const entries = (yield* Ref.get(discovered)).map((plugin): PluginNativeEntry => {
+    const entries = ((yield* Ref.get(discovered)) ?? []).map((plugin): PluginNativeEntry => {
       const base = {
         provider: plugin.provider,
         nativeId: plugin.nativeId,
@@ -1258,7 +1279,7 @@ const make = Effect.gen(function* () {
     }
     // Off natively: installs imported, removed here, or duplicates. One Onicode could not take
     // over stays the provider's.
-    const found = yield* Ref.get(discovered);
+    const found = (yield* Ref.get(discovered)) ?? [];
     const failed = new Set(
       (yield* Ref.get(nativeEntries))
         .filter((entry) => entry.state === "failed")
@@ -1319,7 +1340,7 @@ const make = Effect.gen(function* () {
   return PluginService.of({
     list,
     get: Effect.fn("PluginService.get")(function* (id) {
-      return summarize(yield* findRecord(id));
+      return summarize(yield* findRecord(id), yield* Ref.get(discovered));
     }),
     changes: SubscriptionRef.changes(revision).pipe(Stream.mapEffect(() => list)),
     revision: SubscriptionRef.get(revision),

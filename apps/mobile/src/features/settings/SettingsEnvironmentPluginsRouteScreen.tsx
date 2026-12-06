@@ -9,6 +9,7 @@ import {
   pluginConfigMissing,
   pluginDeliveryRows,
   pluginNativeAttention,
+  pluginNativeChangeNote,
   pluginSurfaceSummary,
   pluginSourceFromInput,
   type PluginSourceProblem,
@@ -173,6 +174,7 @@ function InstalledPlugins({
   readonly list: PluginList;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const canManage = useAtomValue(serverEnvironment.installPlugin.permissionAtom(environmentId));
   const attention = pluginNativeAttention(list);
@@ -203,9 +205,8 @@ function InstalledPlugins({
               description={
                 plugin.missingConfig.length > 0
                   ? gt`Needs settings before its servers start.`
-                  : plugin.enabled
-                    ? (plugin.description ?? gt`On`)
-                    : gt`Off`
+                  : (pluginNativeChangeNote(plugin, m) ??
+                    (plugin.enabled ? (plugin.description ?? gt`On`) : gt`Off`))
               }
               onPress={() =>
                 navigation.navigate("SettingsEnvironmentPlugin", {
@@ -433,6 +434,7 @@ function PluginDetail({
   }
 
   const surfaceSummary = pluginSurfaceSummary(plugin.surfaces, m);
+  const nativeNote = pluginNativeChangeNote(plugin, m);
   return (
     <>
       <SettingsSection
@@ -451,8 +453,13 @@ function PluginDetail({
           onValueChange={(enabled) => void toggle(enabled)}
         />
       </SettingsSection>
-      {plugin.warnings.length === 0 && plugin.missingConfig.length === 0 ? null : (
+      {plugin.warnings.length === 0 &&
+      plugin.missingConfig.length === 0 &&
+      nativeNote === null ? null : (
         <SettingsSection title={gt`Warnings`}>
+          {nativeNote === null ? null : (
+            <Text className="px-4 py-3 text-sm text-warning-foreground">{nativeNote}</Text>
+          )}
           {plugin.missingConfig.length === 0 ? null : (
             <Text className="px-4 py-3 text-sm text-warning-foreground">
               <T>Needs settings before its servers start.</T>
