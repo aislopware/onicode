@@ -125,7 +125,11 @@ Traps that have broken multiple adapters:
   projection (`agent_instruction_deliveries` joined to runs and compaction items), not tracked by
   each adapter. An adapter that echoes the prompt back as a user message shows the block unless
   `ProviderEventIngestor` strips it; one with native subagents that never see the prompt needs
-  `userInstructions` from the turn input, as Claude's `SubagentStart` hook does.
+  `userInstructions` from the turn input, as Claude's `SubagentStart` hook does. The projection
+  only sees a compaction when the next turn is planned, so a turn that compacts while it runs keeps
+  going on whatever the summary kept. Claude restates the block from its `SessionStart` hook with
+  `source: "compact"`; the other adapters have no hook that runs after an in-turn compaction, so
+  they get it back only with the next prompted turn.
 
 ## Skills
 
