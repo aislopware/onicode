@@ -36,6 +36,8 @@ import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
+import { SkillsToolkit } from "./toolkits/skills/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
@@ -115,6 +117,7 @@ export const BUILT_IN_TOOLKITS = {
   previewControls: entry(PreviewControlsToolkit, PreviewControlsHandlers.layer),
   project: entry(ProjectToolkit, ProjectHandlers.layer),
   pullRequests: entry(PullRequestsToolkit, PullRequestsHandlers.layer),
+  skills: entry(SkillsToolkit, SkillsHandlers.layer),
   theme: entry(ThemeToolkit, ThemeHandlers.layer),
   thread: entry(ThreadToolkit, ThreadHandlers.layer),
   worktree: entry(WorktreeToolkit, WorktreeHandlers.layer),
@@ -139,6 +142,7 @@ export const BUILT_IN_HANDLERS = Layer.mergeAll(
   handlersOf(T.previewControls.handlers),
   handlersOf(T.project.handlers),
   handlersOf(T.pullRequests.handlers),
+  handlersOf(T.skills.handlers),
   handlersOf(T.theme.handlers),
   handlersOf(T.thread.handlers),
   handlersOf(T.worktree.handlers),

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import {
+  BookOpenIcon,
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
@@ -90,6 +91,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/providers": BotIcon,
   "/settings/instructions": ScrollTextIcon,
   "/settings/tools": PlugIcon,
+  "/settings/skills": BookOpenIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,

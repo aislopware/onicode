@@ -113,6 +113,10 @@ honoring `inherits`, `include_only`, and `exclude`. Use absolute paths there:
 Antigravity does not expand `~`, so `~/.agents/skills` points inside the config
 file's own folder.
 
+Onicode also gives Antigravity the skills you added to Onicode and those in other agents' folders,
+without changing anything under `~/.gemini`, and hides the skills you switch off in
+[Settings → Skills](./skills.md). Antigravity matches a switched-off skill by its folder name.
+
 Antigravity threads get MCP servers from Onicode only. Onicode copies the
 servers in `~/.gemini/config/mcp_config.json` into its own list once and leaves
 that file out of the threads' Antigravity, without changing it; see

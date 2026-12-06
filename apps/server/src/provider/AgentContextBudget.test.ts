@@ -65,6 +65,8 @@ import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
+import { SkillFetcher } from "../skills/SkillFetcher.ts";
+import { SkillStore } from "../skills/SkillStore.ts";
 
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
@@ -106,6 +108,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(RepositoryMcpServers)({}),
   Layer.mock(ScheduledTaskService)({}),
   Layer.mock(SecretRequests)({}),
+  Layer.mock(SkillFetcher)({}),
+  Layer.mock(SkillStore)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "oni-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),

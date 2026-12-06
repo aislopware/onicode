@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { classifySkillSource } from "./SkillFetcher.ts";
+import { diffSkillTrees, nameSkillTree, skillSlugFor } from "./skillTree.ts";
+
+const file = (path: string, text: string) => ({ path, bytes: new TextEncoder().encode(text) });
+const text = (files: ReturnType<typeof nameSkillTree>, path: string) =>
+  new TextDecoder().decode(files.find((entry) => entry.path === path)?.bytes);
+
+describe("skillSlugFor", () => {
+  it.each([
+    ["Code Review", "code-review"],
+    ["  _lint__", "lint"],
+    ["日本語", "skill"],
+    ["a".repeat(80), "a".repeat(64)],
+  ])("%s → %s", (name, slug) => {
+    expect(skillSlugFor(name)).toBe(slug);
+  });
+});
+
+describe("nameSkillTree", () => {
+  it("sets SKILL.md's name to the folder and keeps everything else", () => {
+    const files = [
+      file("SKILL.md", "---\nname: Code Review # theirs\ndescription: Reviews.\n---\n\n# Body\n"),
+      file("notes.md", "name: untouched"),
+    ];
+    const named = nameSkillTree(files, "code-review");
+    expect(text(named, "SKILL.md")).toBe(
+      "---\nname: code-review # theirs\ndescription: Reviews.\n---\n\n# Body\n",
+    );
+    expect(named[1]).toBe(files[1]);
+    expect(nameSkillTree(named, "code-review")[0]).toBe(named[0]);
+    const broken = [file("SKILL.md", "---\nname: [unclosed\n---\n")];
+    expect(nameSkillTree(broken, "x")[0]).toBe(broken[0]);
+  });
+});
+
+describe("diffSkillTrees", () => {
+  it("reports added, removed and changed files, with no text diff for binaries", () => {
+    const changes = diffSkillTrees(
+      [file("SKILL.md", "one\n"), file("old.md", "gone\n"), file("same.md", "same\n")],
+      [
+        file("SKILL.md", "two\n"),
+        file("same.md", "same\n"),
+        { path: "logo.png", bytes: new Uint8Array([137, 80, 0, 1]) },
+      ],
+    );
+    expect(changes.map(({ path, status, binary }) => [path, status, binary])).toEqual([
+      ["SKILL.md", "changed", undefined],
+      ["logo.png", "added", true],
+      ["old.md", "removed", undefined],
+    ]);
+    expect(changes[0]?.diff).toContain("-one\n+two");
+    expect(changes[1]?.diff).toBeUndefined();
+  });
+});
+
+describe("classifySkillSource", () => {
+  it("badges registry ids, git hosts and folders", () => {
+    expect(
+      classifySkillSource("acme/skills@review", {
+        type: "github",
+        url: "https://github.com/acme/skills.git",
+        commit: "abc",
+      } as Parameters<typeof classifySkillSource>[1]),
+    ).toEqual({
+      _tag: "registry",
+      id: "acme/skills@review",
+      url: "https://github.com/acme/skills.git",
+      commit: "abc",
+    });
+    expect(
+      classifySkillSource("https://gitlab.com/acme/skills", {
+        type: "gitlab",
+        url: "https://gitlab.com/acme/skills.git",
+        ref: "main",
+        subpath: "skills",
+      } as Parameters<typeof classifySkillSource>[1]),
+    ).toEqual({
+      _tag: "git",
+      url: "https://gitlab.com/acme/skills.git",
+      ref: "main",
+      subpath: "skills",
+    });
+    expect(
+      classifySkillSource("/home/user/skills", {
+        type: "local",
+        url: "/home/user/skills",
+      } as Parameters<typeof classifySkillSource>[1]),
+    ).toEqual({ _tag: "local", path: "/home/user/skills" });
+  });
+});

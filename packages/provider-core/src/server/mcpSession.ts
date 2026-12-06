@@ -47,6 +47,23 @@ export interface McpLeftOutServer {
   readonly missingVariables: ReadonlyArray<string>;
 }
 
+/** An enabled Onicode skill a session gets, from the store in `<userdata>/skills`. */
+export interface OnicodeSessionSkill {
+  readonly slug: string;
+  /** The name agents invoke it with. */
+  readonly name: string;
+  readonly description?: string;
+  /** The skill's folder, holding its SKILL.md. */
+  readonly directory: string;
+  /** Changes whenever any of its files do. */
+  readonly contentHash: string;
+  /**
+   * Linked from a provider's own folder: the drivers that load it themselves, which Onicode
+   * leaves it out for so each agent sees it once.
+   */
+  readonly nativeTo?: ReadonlyArray<string>;
+}
+
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
  * session is prepared. Adapters add the servers next to `onicode` and hide
@@ -59,6 +76,8 @@ export interface McpProviderSessionTools {
   readonly disabledSkills: ReadonlyArray<string>;
   /** Enabled servers that `servers` lacks, so clients can say why. */
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
+  /** Onicode's own skills the thread has on, sorted by name; switched-off ones are left out. */
+  readonly onicodeSkills?: ReadonlyArray<OnicodeSessionSkill>;
   /**
    * Trusted repository servers left out because they run a workspace file and the thread is not
    * in Full access.
@@ -70,7 +89,7 @@ export interface McpProviderSessionTools {
    */
   readonly repositoryMcpServerNames?: ReadonlyArray<string>;
   /**
-   * Changes whenever `servers` or `disabledSkills` do, without exposing a
+   * Changes whenever `servers`, `disabledSkills` or `onicodeSkills` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
    */
   readonly fingerprint: string;

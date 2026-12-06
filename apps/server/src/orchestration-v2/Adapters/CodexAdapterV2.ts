@@ -125,6 +125,8 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { codexSkillRoots } from "../../skills/providerSkills.ts";
+import * as SkillStore from "../../skills/SkillStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
@@ -2429,6 +2431,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const skillStore = Option.getOrUndefined(yield* Effect.serviceOption(SkillStore.SkillStore));
   // The elicitation handler shows Onicode's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -2561,6 +2564,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ProviderAdapter.ProviderAdapterEventStreamError
         >();
         const initialized = yield* Ref.make(false);
+        const appServerScope = yield* Effect.scope;
+        // Codex scans these like its own skill folders for every thread on this app-server; a
+        // thread's switched-off names still reach it through `skills.config`.
+        const sendSkillRoots =
+          skillStore === undefined
+            ? Effect.void
+            : skillStore.list.pipe(
+                Effect.flatMap((skills) =>
+                  client.request("skills/extraRoots/set", { extraRoots: codexSkillRoots(skills) }),
+                ),
+                Effect.catch((cause) =>
+                  Effect.logDebug("Codex did not take Onicode's skill folders.", { cause }),
+                ),
+              );
         // After a timeout the session is retiring; waiters must not re-send to the hung app-server.
         const initializeTimeout = yield* Ref.make<
           ProviderAdapter.ProviderAdapterEventStreamError | undefined
@@ -2628,6 +2645,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
             yield* Ref.set(initialized, true);
+            if (skillStore !== undefined) {
+              // The first value is the current revision, so this also sends the roots now.
+              yield* skillStore.changes.pipe(
+                Stream.runForEach(() => sendSkillRoots),
+                Effect.forkIn(appServerScope),
+              );
+            }
           }),
         );
         // A failed open is discarded, so the next turn spawns the updated binary.

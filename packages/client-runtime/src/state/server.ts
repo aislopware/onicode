@@ -1638,6 +1638,57 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:issue-agent-token",
       tag: WS_METHODS.agentTokensIssue,
     }),
+    /** Every skill agents get, with how each provider gets it; live as the store, settings or scans change. */
+    skillsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:skills:live",
+      tag: WS_METHODS.skillsSubscribe,
+    }),
+    skillsRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:read",
+      tag: WS_METHODS.skillsRead,
+    }),
+    skillsSearch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:search",
+      tag: WS_METHODS.skillsSearch,
+    }),
+    skillsPreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:preview",
+      tag: WS_METHODS.skillsPreview,
+    }),
+    skillsInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:install",
+      tag: WS_METHODS.skillsInstall,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsCheckUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:check-update",
+      tag: WS_METHODS.skillsCheckUpdate,
+    }),
+    skillsApplyUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:apply-update",
+      tag: WS_METHODS.skillsApplyUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsRemove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:remove",
+      tag: WS_METHODS.skillsRemove,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:import",
+      tag: WS_METHODS.skillsImport,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsSetEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:set-enabled",
+      tag: WS_METHODS.skillsSetEnabled,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,

@@ -207,6 +207,8 @@ import {
 } from "./claudePermissionMode.ts";
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
+import * as SkillDelivery from "../../skills/SkillDelivery.ts";
+import { claudeSkillListingFraction } from "../../skills/SkillDelivery.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import {
@@ -231,6 +233,7 @@ import {
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
   customClaudeApiEndpointHost,
+  deliveredSkillRoots,
   discoverClaudeSkillTargets,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
@@ -2950,6 +2953,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  /** Onicode's skill views, each holding `.claude/skills`. */
+  readonly skillDirectories?: ReadonlyArray<string>;
   /** Labs code mode: its hooks and the thread's code-mode directories. */
   readonly codeMode?: {
     readonly hooks: Readonly<Partial<Record<HookEvent, ReadonlyArray<HookCallbackMatcher>>>>;
@@ -3176,6 +3181,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.workspace?.extraRoots ?? []),
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...(input.codeMode?.directories ?? []),
+    ...(input.skillDirectories ?? []),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
   ];
   const withDirectories =
@@ -6838,6 +6844,8 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
   /** Labs code mode; absent, the adapter never declares it. */
   readonly codeMode?: ClaudeCodeMode;
+  /** Hands Onicode's own skills to Claude; absent, sessions get only Claude's. */
+  readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -7100,11 +7108,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null) =>
+  // The Onicode skill view each thread's process got, which Claude lists as its own.
+  const deliveredSkillDirs = new Map<ThreadId, string>();
+  const userInvocableSkills = (cwd: string | null, threadId?: ThreadId) =>
     discoverClaudeSkillTargets(
       adapterOptions.settings,
       cwd ?? undefined,
       adapterOptions.environment,
+      deliveredSkillRoots(threadId === undefined ? undefined : deliveredSkillDirs.get(threadId)),
     ).pipe(
       Effect.map(
         (skills) =>
@@ -15689,6 +15700,57 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
         });
 
+        /**
+         * Onicode's skills as an added folder of `.claude/skills`, minus names Claude already lists
+         * for the folder, and the listing budget raised when every description would not fit.
+         */
+        const claudeSkillsLaunch = Effect.fnUntraced(function* (
+          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+        ) {
+          const delivery = adapterOptions.skillDelivery;
+          const skills = (mcpSession?.tools?.onicodeSkills ?? []).filter(
+            (skill) => skill.nativeTo?.includes("claudeAgent") !== true,
+          );
+          const native = yield* discoverClaudeSkillTargets(
+            adapterOptions.settings,
+            turnInput.runtimePolicy.cwd ?? undefined,
+            adapterOptions.environment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          const disabled = new Set(
+            (mcpSession?.tools?.disabledSkills ?? []).map((name) => name.toLowerCase()),
+          );
+          const view =
+            delivery === undefined || skills.length === 0
+              ? undefined
+              : yield* delivery
+                  .claude({ skills, nativeNames: native.map((skill) => skill.name) })
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logWarning("Onicode's skills could not be prepared for Claude.", {
+                        threadId: turnInput.threadId,
+                        message: error.message,
+                      }),
+                    ),
+                    Effect.orElseSucceed(() => undefined),
+                  );
+          if (view === undefined) deliveredSkillDirs.delete(turnInput.threadId);
+          else deliveredSkillDirs.set(turnInput.threadId, view.directory);
+          const listed = [
+            ...native.filter((skill) => skill.enabled && !disabled.has(skill.name.toLowerCase())),
+            ...skills.filter((skill) => view?.names.includes(skill.name) === true),
+          ];
+          const listingFraction = claudeSkillListingFraction(listed);
+          if (view === undefined && listingFraction === undefined) return undefined;
+          return {
+            ...(view === undefined ? {} : { directory: view.directory, deny: view.deny }),
+            ...(listingFraction === undefined ? {} : { listingFraction }),
+          };
+        });
+
         const openQuery = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
@@ -15725,19 +15787,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpSession?.capabilities?.has("code-mode") === true
               ? yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput, queryPolicy)
               : undefined;
+          const skillsLaunch = yield* claudeSkillsLaunch(turnInput, mcpSession);
           // The deny rules ride in the thread's settings, so they also feed the policy key.
+          const extraDeny = [...(codeModeLaunch?.deny ?? []), ...(skillsLaunch?.deny ?? [])];
           const mcpOverrides =
-            codeModeLaunch === undefined
+            extraDeny.length === 0 && skillsLaunch?.listingFraction === undefined
               ? baseMcpOverrides
               : {
                   ...baseMcpOverrides,
                   sdkSettings: {
                     ...baseMcpOverrides.sdkSettings,
+                    ...(skillsLaunch?.listingFraction === undefined
+                      ? {}
+                      : { skillListingBudgetFraction: skillsLaunch.listingFraction }),
                     permissions: {
                       ...baseMcpOverrides.sdkSettings?.permissions,
                       deny: [
                         ...(baseMcpOverrides.sdkSettings?.permissions?.deny ?? []),
-                        ...codeModeLaunch.deny,
+                        ...extraDeny,
                       ],
                     },
                   },
@@ -16032,6 +16099,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     directories: codeModeLaunch.directories,
                   },
                 }),
+            ...(skillsLaunch?.directory === undefined
+              ? {}
+              : { skillDirectories: [skillsLaunch.directory] }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -16427,7 +16497,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               [
                 promptUuid === null
                   ? Effect.undefined
-                  : userInvocableSkills(turnInput.runtimePolicy.cwd),
+                  : userInvocableSkills(turnInput.runtimePolicy.cwd, turnInput.threadId),
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -16974,7 +17044,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
-            const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
+            const skills = yield* userInvocableSkills(
+              currentTurn.input.runtimePolicy.cwd,
+              currentTurn.input.threadId,
+            );
             if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                 driver: CLAUDE_PROVIDER,
@@ -18414,7 +18487,9 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       rules: yield* ClaudeRuleCache.ClaudeRuleCache,
       dirs: yield* CodeModeDirs.CodeModeDirs,
     };
+    const skillDelivery = yield* Effect.serviceOption(SkillDelivery.SkillDelivery);
     return yield* makeClaudeAdapterV2({
+      ...(Option.isSome(skillDelivery) ? { skillDelivery: skillDelivery.value } : {}),
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,

@@ -25,6 +25,7 @@ import {
   RunId,
   WS_METHODS,
   WsRpcGroup,
+  CLIENT_GUARDED_RPC_SCOPES,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -112,6 +113,30 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.workspaceApproveLayoutCommands)).toBe(
       AuthTerminalOperateScope,
     );
+  });
+
+  it("lets thread readers list and read skills and takes the settings grant to fetch or change them", () => {
+    for (const method of [
+      WS_METHODS.skillsList,
+      WS_METHODS.skillsSubscribe,
+      WS_METHODS.skillsRead,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    // A preview or search reaches the network on the environment's behalf.
+    for (const method of [
+      WS_METHODS.skillsSearch,
+      WS_METHODS.skillsPreview,
+      WS_METHODS.skillsInstall,
+      WS_METHODS.skillsCheckUpdate,
+      WS_METHODS.skillsApplyUpdate,
+      WS_METHODS.skillsRemove,
+      WS_METHODS.skillsImport,
+      WS_METHODS.skillsSetEnabled,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
+      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthSettingsWriteScope);
+    }
   });
 
   it("rejects unknown RPC method names", () => {

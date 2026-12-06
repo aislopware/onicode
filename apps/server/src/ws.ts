@@ -16,6 +16,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import { listThreadAgentTools } from "./mcp/resolveAgentTools.ts";
+import { listSkills, readSkill, skillsTarget, watchSkills } from "./skills/listSkills.ts";
+import { SkillFetcher } from "./skills/SkillFetcher.ts";
+import { setSkillEnabled } from "./skills/skillSwitches.ts";
+import { SkillStore } from "./skills/SkillStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -1620,6 +1624,8 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const skillStore = yield* SkillStore;
+      const skillFetcher = yield* SkillFetcher;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -2992,6 +2998,27 @@ export const layerWsRpc = (
             thread,
           });
         }),
+        [WS_METHODS.skillsList]: (input) =>
+          skillsTarget(input).pipe(Effect.flatMap((target) => listSkills(target))),
+        [WS_METHODS.skillsSubscribe]: (input) =>
+          skillsTarget(input).pipe(Effect.flatMap(watchSkills), Stream.unwrap),
+        [WS_METHODS.skillsRead]: ({ name, file, ...input }) =>
+          skillsTarget(input).pipe(
+            Effect.flatMap((target) => readSkill({ ...target, name, file })),
+          ),
+        [WS_METHODS.skillsSearch]: ({ query, limit }) =>
+          skillFetcher
+            .search(query, Math.min(Math.max(limit ?? 20, 1), 50))
+            .pipe(Effect.map((skills) => ({ skills }))),
+        [WS_METHODS.skillsPreview]: (input) => skillStore.preview(input),
+        [WS_METHODS.skillsInstall]: (input) => skillStore.install(input),
+        [WS_METHODS.skillsCheckUpdate]: ({ slug }) => skillStore.checkUpdate(slug),
+        [WS_METHODS.skillsApplyUpdate]: ({ slug, token }) =>
+          skillStore.applyUpdate(slug, token).pipe(Effect.as({})),
+        [WS_METHODS.skillsRemove]: ({ slug }) => skillStore.remove(slug).pipe(Effect.as({})),
+        [WS_METHODS.skillsImport]: ({ path, driver, slug }) =>
+          skillStore.importNative({ skillFile: path, driver, slug }),
+        [WS_METHODS.skillsSetEnabled]: (input) => setSkillEnabled(input).pipe(Effect.as({})),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
             Effect.andThen(threadHandoff.options(threadId)),

@@ -49,6 +49,7 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
+import * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import * as CodeModeWithdrawals from "../../codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import { antigravitySupportsCodeMode } from "../../orchestration-v2/Adapters/AntigravityCodeMode.ts";
@@ -250,6 +251,9 @@ export const AntigravityDriver: ProviderDriver<
     const hubExecControl = yield* HubExecControl.HubExecControl;
     const bridgeReadiness = yield* McpBridgeReadiness.McpBridgeReadiness;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const skillDelivery = Option.getOrUndefined(
+      yield* Effect.serviceOption(SkillDelivery.SkillDelivery),
+    );
     const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
@@ -405,6 +409,7 @@ export const AntigravityDriver: ProviderDriver<
         readonly profileDirectory?: string;
         readonly isolated?: boolean;
         readonly includeDefaultCustomizations?: boolean;
+        readonly addDirs?: ReadonlyArray<string>;
       },
     ): Effect.fn.Return<
       {
@@ -469,6 +474,7 @@ export const AntigravityDriver: ProviderDriver<
           ...(options?.includeDefaultCustomizations === undefined
             ? {}
             : { includeDefaultCustomizations: options.includeDefaultCustomizations }),
+          ...(options?.addDirs === undefined ? {} : { addDirs: options.addDirs }),
         }),
       };
     });
@@ -547,6 +553,7 @@ export const AntigravityDriver: ProviderDriver<
         profileDirectory: profileDirectoryOverride,
         isolated,
         includeDefaultCustomizations,
+        addDirs,
         ...runtimeInput
       } = input;
       const { executable, spawn } = yield* prepareSpawn(
@@ -560,6 +567,7 @@ export const AntigravityDriver: ProviderDriver<
             : { profileDirectory: profileDirectoryOverride }),
           ...(isolated === undefined ? {} : { isolated }),
           ...(includeDefaultCustomizations === undefined ? {} : { includeDefaultCustomizations }),
+          ...(addDirs === undefined ? {} : { addDirs }),
         },
       );
       const buildAtSpawn = yield* AntigravityInstallation.readAntigravityExecutableBuild(
@@ -1039,6 +1047,7 @@ export const AntigravityDriver: ProviderDriver<
       codeModeBoundary,
       hubExecControl,
       codeModeThread: codeModeDirs.forThread,
+      ...(skillDelivery === undefined ? {} : { skillDelivery }),
       supportsCodeMode: antigravitySupportsCodeMode({
         delivery: onicodeDelivery,
         version: provider.snapshot.getSnapshot.pipe(Effect.map((snapshot) => snapshot.version)),

@@ -128,6 +128,15 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       '? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })',
       "orchestration_error",
     ],
+    ['code: error.changed === true ? "conflict"', "conflict"],
+    ['code: error.changed === true ? "conflict" : "orchestration_error"', "orchestration_error"],
+    ['? "not_found" : error.reason === "conflict"', "not_found"],
+    [': error.reason === "conflict" ? "conflict"', "conflict"],
+    ['? "conflict" : "orchestration_error", message: error.message,', "conflict"],
+    [': "orchestration_error", message: error.message, });', "orchestration_error"],
+  ],
+  "toolkits/environment/tools.ts": [
+    ['Schema.Literals(["approved", "declined", "expired", "conflict", "unchanged"])', "conflict"],
   ],
   "toolkits/html/handlers.ts": [
     ['? "invalid_request"', "invalid_request"],
@@ -201,6 +210,13 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       'new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),',
       "invalid_request",
     ],
+  ],
+  "toolkits/skills/handlers.ts": [
+    ['? "not_found" : error.reason === "slug-taken"', "not_found"],
+    ['? "conflict" : error.reason === "io"', "conflict"],
+    ['? "orchestration_error" : "invalid_request",', "orchestration_error"],
+    [': "invalid_request", message: error.message,', "invalid_request"],
+    ["Pass `source` to preview it", "invalid_request"],
   ],
   "toolkits/thread/handlers.ts": [
     ["The pending user-input request was not found.", "not_found"],

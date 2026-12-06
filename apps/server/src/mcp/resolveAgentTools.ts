@@ -27,10 +27,14 @@ import {
   COMPUTER_MCP_SERVER_NAME,
   type McpLeftOutServer,
   type McpProviderSessionTools,
+  type OnicodeSessionSkill,
 } from "@onicode/provider-core/server/mcpSession";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+import type { LinkedNativeSkill } from "../skills/providerSkills.ts";
+import { skillSlugFor } from "../skills/skillTree.ts";
+import type { StoredSkill } from "../skills/SkillStore.ts";
 import { leftOutEnvironmentReferences } from "./mcpEnvironmentReferences.ts";
 import { runsWorkspaceFile } from "./RepositoryMcpServers.ts";
 
@@ -60,21 +64,25 @@ export function agentTools(
   skills: ReadonlyArray<string>,
   leftOut: ReadonlyArray<McpLeftOutServer> = [],
   extra: Pick<McpProviderSessionTools, "fullAccessOnly" | "repositoryMcpServerNames"> = {},
+  onicodeSkills: ReadonlyArray<OnicodeSessionSkill> = [],
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
   const fullAccessOnly = [...new Set(extra.fullAccessOnly ?? [])].toSorted();
   const repositoryMcpServerNames = [...new Set(extra.repositoryMcpServerNames ?? [])].toSorted();
+  const delivered = onicodeSkills.map((skill) => `${skill.slug}@${skill.contentHash}`);
   const fingerprint =
     servers.length === 0 &&
     disabledSkills.length === 0 &&
     fullAccessOnly.length === 0 &&
-    repositoryMcpServerNames.length === 0
+    repositoryMcpServerNames.length === 0 &&
+    delivered.length === 0
       ? ""
       : JSON.stringify({
           servers,
           disabledSkills,
           ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
           ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
+          ...(delivered.length === 0 ? {} : { onicodeSkills: delivered }),
         });
   return {
     servers,
@@ -83,7 +91,55 @@ export function agentTools(
     ...(leftOut.length === 0 ? {} : { leftOut }),
     ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
     ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
+    ...(onicodeSkills.length === 0 ? {} : { onicodeSkills }),
   };
+}
+
+/**
+ * A thread's tools with the skills Onicode delivers that its switches leave on: the store's, then
+ * the skills linked from providers' folders for the thread's folder.
+ */
+export function withOnicodeSkills(
+  tools: McpProviderSessionTools,
+  stored: ReadonlyArray<StoredSkill>,
+  linked: ReadonlyArray<LinkedNativeSkill> = [],
+): McpProviderSessionTools {
+  const owned = stored.filter((skill) => skill.source._tag !== "native");
+  const names = new Set(owned.map((skill) => skill.name.toLowerCase()));
+  const slugs = new Set(owned.map((skill) => skill.slug));
+  const linkedSkills = linked
+    .filter((skill) => !names.has(skill.name.toLowerCase()))
+    .map((skill): OnicodeSessionSkill => {
+      const base = skillSlugFor(skill.name);
+      let slug = base;
+      for (let index = 2; slugs.has(slug); index++) slug = `${base.slice(0, 60)}-${index}`;
+      slugs.add(slug);
+      return {
+        slug,
+        name: skill.name,
+        ...(skill.description === undefined ? {} : { description: skill.description }),
+        directory: skill.directory,
+        contentHash: `native:${skill.path}`,
+        nativeTo: skill.nativeTo,
+      };
+    });
+  const onicodeSkills = [
+    ...owned.map((skill): OnicodeSessionSkill => ({
+      slug: skill.slug,
+      name: skill.name,
+      ...(skill.description === undefined ? {} : { description: skill.description }),
+      directory: skill.directory,
+      contentHash: skill.contentHash,
+    })),
+    ...linkedSkills,
+  ].filter((skill) => !isSkillDisabled(tools.disabledSkills, skill.name));
+  return agentTools(
+    tools.servers,
+    tools.disabledSkills,
+    tools.leftOut,
+    agentToolExtras(tools),
+    onicodeSkills,
+  );
 }
 
 /** The parts of a session's tools that are not servers or skills, to carry into a rebuilt set. */
@@ -219,19 +275,21 @@ export function withThreadToolSwitches(
   return { overrides: next };
 }
 
+export interface AgentToolsThread {
+  readonly worktreePath: string | null;
+  readonly toolOverrides?: ThreadToolOverrides | undefined;
+  readonly modelSelection?: { readonly instanceId: ProviderInstanceId } | undefined;
+}
+
 /**
- * What a thread's sessions get, or without a thread what a new one in the project gets, as
- * clients and agents list it. Refreshes the providers' skill scans of the thread's folder first.
+ * The folder a thread's agents work in (its worktree or the project root), the settings, and the
+ * providers after their skill scans of that folder are refreshed.
  */
-export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (input: {
+export const threadToolsContext = Effect.fn("AgentTools.context")(function* (input: {
   readonly projectId: ProjectId | null;
-  readonly thread?:
-    | {
-        readonly worktreePath: string | null;
-        readonly toolOverrides?: ThreadToolOverrides | undefined;
-        readonly modelSelection?: { readonly instanceId: ProviderInstanceId } | undefined;
-      }
-    | undefined;
+  readonly thread?: AgentToolsThread | undefined;
+  /** False reads the snapshots as they are. */
+  readonly rescan?: boolean;
 }) {
   const projects = yield* ProjectService.ProjectService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -248,7 +306,7 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
             (project) => project.workspaceRoot,
           ),
         ));
-  if (cwd !== undefined) {
+  if (cwd !== undefined && input.rescan !== false) {
     const scanCwd = yield* projects.workspaceScanDirectory(cwd);
     yield* Effect.forEach(
       (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
@@ -261,7 +319,22 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
       { concurrency: "unbounded", discard: true },
     );
   }
-  const settings = yield* (yield* ServerSettingsService.ServerSettingsService).getSettings;
+  return {
+    cwd,
+    settings: yield* (yield* ServerSettingsService.ServerSettingsService).getSettings,
+    providers: yield* providerRegistry.getProviders,
+  };
+});
+
+/**
+ * What a thread's sessions get, or without a thread what a new one in the project gets, as
+ * clients and agents list it. Refreshes the providers' skill scans of the thread's folder first.
+ */
+export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (input: {
+  readonly projectId: ProjectId | null;
+  readonly thread?: AgentToolsThread | undefined;
+}) {
+  const { cwd, settings, providers } = yield* threadToolsContext(input);
   const overrides = input.thread?.toolOverrides;
   // Sessions read the login shell through the server's spawner; without one, only the environment.
   const leftOut = yield* leftOutEnvironmentReferences(
@@ -289,7 +362,7 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     settings,
     projectId: input.projectId,
     overrides,
-    providers: yield* providerRegistry.getProviders,
+    providers,
     cwd,
     leftOut,
     providerInstanceId: input.thread?.modelSelection?.instanceId,

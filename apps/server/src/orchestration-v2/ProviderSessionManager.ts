@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  type ProjectId,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -69,9 +70,18 @@ import {
 } from "@onicode/provider-core/server/mcpSession";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentToolExtras, agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import {
+  agentToolExtras,
+  agentTools,
+  resolveAgentTools,
+  withOnicodeSkills,
+} from "../mcp/resolveAgentTools.ts";
 import * as RepositoryMcpServers from "../mcp/RepositoryMcpServers.ts";
 import { runsWorkspaceFile } from "../mcp/RepositoryMcpServers.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { linkedNativeSkills } from "../skills/providerSkills.ts";
+import { expandSkillMentions } from "../skills/skillExpansion.ts";
+import * as SkillStore from "../skills/SkillStore.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -592,6 +602,46 @@ export const layerWithOptions = (
       const platform = yield* HostProcess.Platform;
       const browserUseService = yield* Effect.serviceOption(BrowserUseService.BrowserUseService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      const skillStore = yield* Effect.serviceOption(SkillStore.SkillStore);
+      const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+      /**
+       * The skills Onicode delivers join the thread's tools, so a store change restarts idle
+       * sessions: the store's own, and those linked from providers' folders for the thread's folder.
+       */
+      const withStoreSkills = Effect.fn("ProviderSessionManagerV2.withStoreSkills")(function* (
+        tools: McpProviderSessionTools,
+        thread: { readonly worktreePath: string | null; readonly projectId: ProjectId },
+      ) {
+        if (Option.isNone(skillStore)) return tools;
+        const stored = yield* skillStore.value.list;
+        if (Option.isNone(providerRegistry)) return withOnicodeSkills(tools, stored);
+        const cwd =
+          thread.worktreePath ??
+          (Option.isSome(projectService)
+            ? Option.getOrUndefined(
+                Option.map(
+                  yield* projectService.value
+                    .getById(thread.projectId)
+                    .pipe(Effect.orElseSucceed(() => Option.none())),
+                  (project) => project.workspaceRoot,
+                ),
+              )
+            : undefined);
+        const providers = yield* providerRegistry.value.getProviders;
+        return withOnicodeSkills(tools, stored, linkedNativeSkills(providers, cwd));
+      });
+      /** A provider Onicode can't hand skill folders to gets a mentioned skill's instructions inline. */
+      const withSkillInstructions = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
+        function* (driver: string, input: ProviderAdapter.ProviderAdapterV2TurnInput) {
+          const skills = (yield* mcpSessions.read(input.threadId))?.tools?.onicodeSkills ?? [];
+          const text = yield* expandSkillMentions(input.message.text, skills, driver).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
+          return text === input.message.text
+            ? input
+            : { ...input, message: { ...input.message, text } };
+        },
+      );
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
@@ -608,6 +658,7 @@ export const layerWithOptions = (
           tools.disabledSkills,
           expanded.leftOut,
           agentToolExtras(tools),
+          tools.onicodeSkills,
         );
       });
       const eventSink = yield* EventSink.EventSinkV2;
@@ -694,6 +745,7 @@ export const layerWithOptions = (
               fullAccessOnly: [...heldBack],
               repositoryMcpServerNames,
             },
+            tools.onicodeSkills,
           );
         },
         Effect.orElseSucceed((): McpProviderSessionTools | undefined => undefined),
@@ -768,7 +820,10 @@ export const layerWithOptions = (
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    yield* withStoreSkills(
+                      resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                      thread,
+                    ),
                   ),
                 };
               }
@@ -784,7 +839,10 @@ export const layerWithOptions = (
               ),
               tools: yield* withEnvironmentReferences(
                 threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                yield* withStoreSkills(
+                  resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                  thread,
+                ),
               ),
             };
           }).pipe(
@@ -796,7 +854,8 @@ export const layerWithOptions = (
                 );
                 // Servers can be withheld, but skills belong to the provider: every skill still
                 // known to be off stays off.
-                const lastKnown = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+                const lastTools = (yield* mcpSessions.read(threadId))?.tools;
+                const lastKnown = lastTools?.disabledSkills ?? [];
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -810,7 +869,16 @@ export const layerWithOptions = (
                   device: false,
                   computer: false,
                   browserUse: undefined,
-                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                  tools: agentTools(
+                    [],
+                    [...lastKnown, ...threadOff],
+                    [],
+                    {},
+                    (lastTools?.onicodeSkills ?? []).filter(
+                      (skill) =>
+                        !threadOff.some((name) => name.toLowerCase() === skill.name.toLowerCase()),
+                    ),
+                  ),
                 };
               }),
             ),
@@ -923,7 +991,13 @@ export const layerWithOptions = (
       const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
         codeModeThread && Option.isSome(upstreamPool)
           ? {
-              direct: agentTools([], tools.disabledSkills, tools.leftOut, agentToolExtras(tools)),
+              direct: agentTools(
+                [],
+                tools.disabledSkills,
+                tools.leftOut,
+                agentToolExtras(tools),
+                tools.onicodeSkills,
+              ),
               hub: tools.servers,
             }
           : { direct: tools, hub: undefined };
@@ -3510,7 +3584,10 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              runtime.startTurn(input).pipe(turnMetrics("send", input.modelSelection.model)),
+              withSkillInstructions(runtime.driver, input).pipe(
+                Effect.flatMap(runtime.startTurn),
+                turnMetrics("send", input.modelSelection.model),
+              ),
             ),
           ...(runtime.resumeTurn === undefined
             ? {}
