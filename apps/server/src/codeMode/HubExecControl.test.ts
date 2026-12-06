@@ -265,7 +265,7 @@ describe("HubExecControl", () => {
   );
 
   it.effect(
-    "status and wait: another thread's id is not found; wait returns at settle or timeout",
+    "status and wait: another thread's id is not found; wait returns at settle or timeout; archive forgets",
     () =>
       Effect.gen(function* () {
         const { hub, scope } = yield* setup;
@@ -283,6 +283,12 @@ describe("HubExecControl", () => {
         const settled = yield* Fiber.join(waiting);
         assert.strictEqual(settled.status, "completed");
         assert.deepEqual(settled.result, { ok: true, execId: exec.execId, text: "1" });
+        // An archived or deleted thread's ended execs are let go; another thread's are kept.
+        yield* hub.stopThread(threadB, "delete");
+        assert.strictEqual((yield* hub.status(threadA, exec.execId)).status, "completed");
+        yield* hub.stopThread(threadA, "archive");
+        const gone = errorOf(yield* hub.status(threadA, exec.execId).pipe(Effect.exit));
+        assert.strictEqual(gone.reason, "exec_not_found");
         yield* Scope.close(scope, Exit.void);
       }),
   );

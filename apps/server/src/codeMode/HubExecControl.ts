@@ -265,6 +265,11 @@ const make = Effect.gen(function* () {
     cause: ExecStopCause,
   ) {
     yield* stopAll(execsOf(threadId), cause);
+    // The thread left use: nothing reads its ended execs or journal again.
+    if (cause === "archive" || cause === "delete") {
+      ended.delete(threadId);
+      journals.delete(threadId);
+    }
     if (THREAD_END_CAUSES.has(cause)) {
       yield* PubSub.publish(events, {
         _tag: "ThreadEnded",
