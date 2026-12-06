@@ -226,10 +226,11 @@ const zstdDecompress = NodeUtil.promisify(NodeZlib.zstdDecompress);
 const sha256Hex = (bytes: Uint8Array | string) =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
+/** Logs the store's own error; the script sees only what failed, never database or file text. */
 const storageFailure = (operation: string) => (cause: unknown) =>
-  oniError("internal", `Script state could not be ${operation}.`, {
-    data: { cause: cause instanceof Error ? cause.message : String(cause) },
-  });
+  Effect.logWarning(`Script state could not be ${operation}`, { cause }).pipe(
+    Effect.andThen(Effect.fail(oniError("internal", `Script state could not be ${operation}.`))),
+  );
 
 const evicted = (names: ReadonlyArray<string>) =>
   oniError(
@@ -355,7 +356,9 @@ const blobFiles = Effect.gen(function* () {
   ) {
     const file = fileOf(sha256);
     const compressed = new Uint8Array(
-      yield* Effect.tryPromise({ try: () => zstdCompress(raw), catch: storageFailure("saved") }),
+      yield* Effect.tryPromise({ try: () => zstdCompress(raw), catch: (cause) => cause }).pipe(
+        Effect.catch(storageFailure("saved")),
+      ),
     );
     if (yield* fs.exists(file)) return compressed.length;
     yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -370,8 +373,8 @@ const blobFiles = Effect.gen(function* () {
     return new Uint8Array(
       yield* Effect.tryPromise({
         try: () => zstdDecompress(compressed),
-        catch: storageFailure("read"),
-      }),
+        catch: (cause) => cause,
+      }).pipe(Effect.catch(storageFailure("read"))),
     );
   });
 
@@ -457,12 +460,16 @@ export const sweepOrphanBlobs = Effect.fn("CodeModeStateStore.sweepOrphanBlobs")
     );
     let removed = 0;
     let bytes = 0;
+    // Only what the store writes: two-hex-digit folders of files. Anything else is left alone.
     for (const prefix of yield* fs.readDirectory(blobs.root)) {
+      if (!/^[0-9a-f]{2}$/.test(prefix)) continue;
       const directory = path.join(blobs.root, prefix);
+      if ((yield* fs.stat(directory)).type !== "Directory") continue;
       for (const name of yield* fs.readDirectory(directory)) {
         if (referenced.has(name)) continue;
         const file = path.join(directory, name);
         const info = yield* fs.stat(file);
+        if (info.type !== "File") continue;
         yield* fs.remove(file, { force: true });
         removed += 1;
         bytes += Number(info.size);
@@ -616,35 +623,36 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
   /**
    * Copies a run fork's source state up to the fork run: rows of that run and of earlier runs of
-   * the source not rolled back, commit order kept. Once per thread, even after a later clear.
+   * the source not rolled back, commit order kept. Once per thread; a clear before it counts as it.
    */
   const copyFork = Effect.fn("CodeModeStateStore.copyFork")(function* (threadId: ThreadId) {
-    const [fork] = yield* sql<{
-      readonly type: string | null;
-      readonly source: ThreadId | null;
-      readonly run: RunId | null;
-      readonly copied: number;
-    }>`
+    const copiedAt = yield* nowIso;
+    const usedAt = yield* Clock.currentTimeMillis;
+    // One transaction from the check to the mark, so a clear in between cannot be copied over.
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const [fork] = yield* sql<{
+          readonly type: string | null;
+          readonly source: ThreadId | null;
+          readonly run: RunId | null;
+          readonly copied: number;
+        }>`
       SELECT json_extract(thread.payload_json, '$.forkedFrom.type') AS type,
         json_extract(thread.payload_json, '$.forkedFrom.threadId') AS source,
         json_extract(thread.payload_json, '$.forkedFrom.runId') AS run,
         EXISTS (SELECT 1 FROM code_mode_forks WHERE thread_id = ${threadId}) AS copied
       FROM orchestration_v2_projection_threads thread WHERE thread.thread_id = ${threadId}
     `;
-    if (fork === undefined || fork.type !== "run" || fork.copied === 1) return;
-    if (fork.source === null || fork.run === null) return;
-    const source = fork.source;
-    const runs = sql`
+        if (fork === undefined || fork.type !== "run" || fork.copied === 1) return;
+        if (fork.source === null || fork.run === null) return;
+        const source = fork.source;
+        const runs = sql`
       SELECT run.run_id FROM orchestration_v2_projection_runs run
       WHERE run.thread_id = ${source} AND run.status <> 'rolled_back'
         AND run.ordinal <= (
           SELECT ordinal FROM orchestration_v2_projection_runs WHERE run_id = ${fork.run}
         )
     `;
-    const copiedAt = yield* nowIso;
-    const usedAt = yield* Clock.currentTimeMillis;
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
         yield* sql`
           INSERT OR IGNORE INTO code_mode_values (thread_id, exec_id, run_id, commit_seq, seq, name,
             kind, blob_sha256, blob_bytes, value_type, preview, line, col, size_bytes, pinned,
@@ -808,7 +816,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       } satisfies Hydration;
     },
     (effect) => provideServices(effect),
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   /**
@@ -945,8 +953,23 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
     yield* unlinkUnreferenced(chosen.map((candidate) => candidate.sha));
   });
 
+  const threadDeleted = (threadId: ThreadId) =>
+    sql<{ readonly deleted: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
+      ) AS deleted
+    `.pipe(Effect.map(([row]) => row?.deleted === 1));
+
   const commit = Effect.fn("CodeModeStateStore.commit")(
     function* (input: CommitInput) {
+      // A capture can land after its thread was deleted (a Stop's capture runs on): it saves nothing.
+      const discarded = {
+        saved: [],
+        notPersisted: input.notPersisted,
+        conflicts: [],
+      } satisfies CommitResult;
+      if (yield* threadDeleted(input.threadId)) return discarded;
       const plan = planCapture(input.values, input.base.hydrated);
       const deletedHere = new Set(
         (yield* sql<{ readonly name: string }>`
@@ -974,6 +997,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
       const conflicts = yield* sql.withTransaction(
         Effect.gen(function* () {
+          // Deletion's cleanup waits on the blob gate this commit holds, so this check is final.
+          if (yield* threadDeleted(input.threadId)) return undefined;
           const commitSeq = yield* nextCommitSeq(input.threadId);
           const names = finals.map((value) => value.name);
           const moved =
@@ -1106,6 +1131,10 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           return moved.map((row) => row.name);
         }),
       );
+      if (conflicts === undefined) {
+        yield* unlinkUnreferenced([...blobBytes.keys()]);
+        return discarded;
+      }
       yield* evict(input.threadId);
 
       const notPersisted: Record<string, string> = { ...input.notPersisted };
@@ -1124,8 +1153,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
     (effect) => provideServices(effect),
     blobGate.withPermits(1),
     Effect.catchTags({
-      SqlError: (error) => Effect.fail(storageFailure("saved")(error)),
-      PlatformError: (error) => Effect.fail(storageFailure("saved")(error)),
+      SqlError: storageFailure("saved"),
+      PlatformError: storageFailure("saved"),
     }),
   );
 
@@ -1141,7 +1170,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         }))
         .toSorted((a, b) => a.name.localeCompare(b.name));
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const history = Effect.fn("CodeModeStateStore.history")(
@@ -1174,7 +1203,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         preview: row.preview,
       }));
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const get = Effect.fn("CodeModeStateStore.get")(
@@ -1219,7 +1248,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       return { type: row.value_type, bytes: bytes.value };
     },
     (effect) => provideServices(effect),
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const remove = Effect.fn("CodeModeStateStore.remove")(
@@ -1264,7 +1293,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         }),
       );
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("saved")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("saved") }),
   );
 
   const pin = Effect.fn("CodeModeStateStore.pin")(
@@ -1278,7 +1307,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         WHERE thread_id = ${threadId} AND exec_id = ${head.exec_id} AND seq = ${head.seq}
       `;
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("saved")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("saved") }),
   );
 
   const callsOf = Effect.fn("CodeModeStateStore.calls")(
@@ -1319,7 +1348,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         ? { rows: pageRows, nextCursor: pageRows.at(-1)!.seq }
         : { rows: pageRows };
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const callResult = Effect.fn("CodeModeStateStore.callResult")(
@@ -1348,7 +1377,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       return bytes.value;
     },
     (effect) => provideServices(effect),
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const summary = Effect.fn("CodeModeStateStore.summary")(
@@ -1382,16 +1411,20 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           : { allowedServers: yield* serverAllows.list(threadId) }),
       } satisfies ScriptStateSummary;
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const clear = Effect.fn("CodeModeStateStore.clear")(
     function* (threadId: ThreadId) {
+      // A run fork not copied yet stays empty: the clear stands in for its copy.
+      yield* sql`
+        INSERT OR IGNORE INTO code_mode_forks (thread_id, copied_at) VALUES (${threadId}, ${yield* nowIso})
+      `;
       yield* provideServices(cleanupThreadState(threadId));
     },
     Effect.catchTags({
-      SqlError: (error) => Effect.fail(storageFailure("cleared")(error)),
-      PlatformError: (error) => Effect.fail(storageFailure("cleared")(error)),
+      SqlError: storageFailure("cleared"),
+      PlatformError: storageFailure("cleared"),
     }),
   );
 
@@ -1420,8 +1453,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       }).pipe(blobGate.withPermits(1));
     },
     Effect.catchTags({
-      SqlError: (error) => Effect.fail(storageFailure("rolled back")(error)),
-      PlatformError: (error) => Effect.fail(storageFailure("rolled back")(error)),
+      SqlError: storageFailure("rolled back"),
+      PlatformError: storageFailure("rolled back"),
     }),
   );
 
