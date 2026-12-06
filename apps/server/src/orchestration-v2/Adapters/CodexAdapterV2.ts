@@ -1979,7 +1979,7 @@ function codexThreadRuntimeParams(input: {
               // Onicode's own card decides each script; Codex asking first would double it.
               tools: { run_code: { approval_mode: "approve" } },
               // Every tool here is a direct call. Nested in Codex's Code Mode, a blocking wait
-              // gets polled again (#29026); deferred behind tool search, the model can't see it.
+              // gets polled again; deferred behind tool search, the model can't see it.
               omit_tools_from: ["code_mode", "deferred"],
             },
           }),

@@ -112,11 +112,9 @@ function commandAsSkill(name: string, markdown: string): string {
 }
 
 /**
- * Builds (or reuses) a provider's copy of a plugin: every file of the installed copy except its MCP
- * declarations and rules, which Onicode serves, and the skills switched off. Antigravity gets a root
- * manifest it reads and no skills at all: its copy sits in a profile every session shares, so the
- * skills and commands reach each thread through its own skill view ({@link antigravityCommandSkills}).
- * Codex gets commands as skills. Returns the view's folder.
+ * A provider's copy of a plugin, without the MCP declarations and rules Onicode serves or switched-off
+ * skills. Antigravity's copy sits in a profile every session shares, so it has a root manifest and no
+ * skills: those reach each thread through its own skill view ({@link antigravityCommandSkills}).
  */
 export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: {
   readonly plugin: SessionPlugin;

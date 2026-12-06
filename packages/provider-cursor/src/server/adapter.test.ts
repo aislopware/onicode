@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- A loopback fake of Cursor's backend drives the real SDK.
-import * as NodeFs from "node:fs";
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -3497,7 +3497,7 @@ describe("CursorAdapterV2", () => {
     const requireSdk = NodeModule.createRequire(import.meta.url);
     const dist = NodePath.dirname(NodePath.dirname(requireSdk.resolve("@cursor/sdk")));
     for (const bundle of ["esm/614.js", "cjs/614.js", "bundled/index.js"]) {
-      const source = NodeFs.readFileSync(NodePath.join(dist, bundle), "utf8");
+      const source = NodeFS.readFileSync(NodePath.join(dist, bundle), "utf8");
       assert.include(source, "includeProjectMcp:!1,includeUserMcp:!1", bundle);
       assert.notInclude(source, "includeUserMcp:e.includeUserMcp", bundle);
     }
