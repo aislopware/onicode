@@ -41,14 +41,38 @@ const WRITE_RULE_TOOLS: ReadonlySet<string> = new Set([
   "NotebookEdit",
   "Read",
 ]);
-const PROTECTED_TOP_DIRS: ReadonlySet<string> = new Set([".agents", ".agent", ".husky", ".gemini"]);
+/** Directories whose files run code or configure an agent or editor, at any depth. */
+const PROTECTED_DIRS: ReadonlySet<string> = new Set([
+  ".git",
+  ".agents",
+  ".agent",
+  ".husky",
+  ".gemini",
+  ".vscode",
+  ".idea",
+]);
 const PROTECTED_CLAUDE_DIRS: ReadonlySet<string> = new Set([
   "hooks",
   "agents",
   "skills",
   "commands",
 ]);
-const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set([".mcp.json", "onicode.json"]);
+/** Files Claude's own edit tools ask for at any depth: git and shell config, agent settings. */
+const PROTECTED_FILES: ReadonlySet<string> = new Set([
+  ".mcp.json",
+  ".claude.json",
+  ".gitconfig",
+  ".gitmodules",
+  ".bashrc",
+  ".bash_profile",
+  ".zshrc",
+  ".zprofile",
+  ".zshenv",
+  ".zlogin",
+  ".profile",
+  ".ripgreprc",
+]);
+const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set(["onicode.json"]);
 
 /** The file Win32 opens for a path: each name without trailing dots or spaces or a stream. */
 const win32Resolved = (value: string) =>
@@ -66,19 +90,22 @@ const win32Resolved = (value: string) =>
 const foldSegment = (segment: string) =>
   (segment.split(":", 1)[0] ?? "").replace(/[. ]+$/, "").toLowerCase();
 
-/** Design §4's protected paths, by their segments under a workspace root; any git dir too. */
+/** Design §4's protected paths, by their segments under a workspace root, nested ones too. */
 const isProtectedRelative = (raw: ReadonlyArray<string>) => {
   const segments = raw.map(foldSegment);
-  const [first, second] = segments;
-  if (segments.includes(".git")) return true;
-  if (first === undefined) return false;
-  if (segments.length === 1 && PROTECTED_TOP_FILES.has(first)) return true;
-  if (PROTECTED_TOP_DIRS.has(first)) return true;
-  return (
-    first === ".claude" &&
-    second !== undefined &&
-    (second.startsWith("settings") || PROTECTED_CLAUDE_DIRS.has(second))
-  );
+  const last = segments.at(-1);
+  if (last === undefined) return false;
+  if (segments.length === 1 && PROTECTED_TOP_FILES.has(last)) return true;
+  if (PROTECTED_FILES.has(last)) return true;
+  return segments.some((segment, index) => {
+    if (PROTECTED_DIRS.has(segment)) return true;
+    const next = segments[index + 1];
+    return (
+      segment === ".claude" &&
+      next !== undefined &&
+      (next.startsWith("settings") || PROTECTED_CLAUDE_DIRS.has(next))
+    );
+  });
 };
 const CASE_INSENSITIVE_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(["darwin", "win32"]);
 /** Linux's own limit; past it a write fails `ELOOP`, so nothing could land. */
@@ -340,6 +367,19 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       );
 
+  /** The repository a write lands in: the nearest directory up to `root` that holds `.git`. */
+  const enclosingRepository = (root: string, real: string) =>
+    Effect.promise(async () => {
+      for (let dir = path.dirname(real); isWithinRoot(path, dir, root); dir = path.dirname(dir)) {
+        const marked = await NodeFSP.lstat(path.join(dir, ".git")).then(
+          () => true,
+          () => false,
+        );
+        if (marked || dir === root) return dir;
+      }
+      return root;
+    });
+
   const confineWrite = Effect.fn("HubPolicy.confineWrite")(function* (
     ctx: ExecContext,
     raw: string,
@@ -368,10 +408,15 @@ const make = Effect.gen(function* () {
         roots: [ctx.cwd, ...ctx.extraRoots],
       });
     }
-    const hooks = yield* hooksDirectoryOf(ctx, root);
+    // A nested repository's own `core.hooksPath` runs on a push from inside it.
+    const repository = yield* enclosingRepository(root, real);
+    const hooks = yield* Effect.forEach(
+      repository === root ? [root] : [root, repository],
+      (directory) => hooksDirectoryOf(ctx, directory),
+    );
     if (
       isProtectedRelative(path.relative(root, real).split(path.sep)) ||
-      (hooks !== null && isWithinRoot(path, foldPath(real), foldPath(hooks)))
+      hooks.some((found) => found !== null && isWithinRoot(path, foldPath(real), foldPath(found)))
     ) {
       return yield* refuse("protected_path", `${raw} is a protected path.`);
     }

@@ -378,6 +378,14 @@ describe("HubPolicy.confineWrite", () => {
           cwd: repo,
           args: ["config", "core.hooksPath", "tools/hooks"],
         });
+        const nested = path.join(repo, "vendor", "nested");
+        yield* Effect.promise(() => NodeFSP.mkdir(nested, { recursive: true }));
+        yield* git.execute({ operation: "test.init", cwd: nested, args: ["init", "-q"] });
+        yield* git.execute({
+          operation: "test.hooksPath",
+          cwd: nested,
+          args: ["config", "core.hooksPath", "ci/hooks"],
+        });
         const ctx = claudeCtx(repo);
         const own = codeModeThreadDirs(stateDir, testThreadId);
         const table: ReadonlyArray<readonly [string, string]> = [
@@ -414,6 +422,24 @@ describe("HubPolicy.confineWrite", () => {
           [".git. /config", "protected_path"],
           [".husky:stream/pre-push", "protected_path"],
           [".Claude/Notes.md", "allowed"],
+          // Claude's own edit tools ask for these too; `.claude`, `.agents`, `.husky` at any depth.
+          [".vscode/tasks.json", "protected_path"],
+          [".idea/workspace.xml", "protected_path"],
+          [".gitmodules", "protected_path"],
+          [".gitconfig", "protected_path"],
+          [".zshrc", "protected_path"],
+          [".bash_profile", "protected_path"],
+          [".ripgreprc", "protected_path"],
+          [".claude.json", "protected_path"],
+          ["pkg/.claude/skills/x/SKILL.md", "protected_path"],
+          ["pkg/.claude/settings.json", "protected_path"],
+          ["pkg/.claude/notes.md", "allowed"],
+          ["pkg/.husky/pre-commit", "protected_path"],
+          ["pkg/.agents/x.md", "protected_path"],
+          ["pkg/.VSCode/settings.json", "protected_path"],
+          ["pkg/.mcp.json", "protected_path"],
+          ["vendor/nested/ci/hooks/pre-push", "protected_path"],
+          ["vendor/nested/ci/other.sh", "allowed"],
           ["etc-link/hosts", "outside_roots"],
           ["notes.md", "protected_path"],
           ["todo.md", "protected_path"],
