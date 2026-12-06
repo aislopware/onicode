@@ -164,8 +164,8 @@ and a thread already set to it asks about each action. See [Permission modes](pe
 
 ## Code mode
 
-With **Settings → Labs → [Code mode](./code-mode.md)** on, Claude can batch Onicode and MCP tool
-calls into one script with `run_code`. Your `PreToolUse` hooks, and those of plugins, see the
+Claude batches Onicode and MCP tool calls into one script with `run_code`; see
+[Code mode](./code-mode.md). It needs Claude Code 2.1.317 or newer. Your `PreToolUse` hooks, and those of plugins, see the
 script, not each call inside it. Claude's permission rules still apply to each call.
 
 ## Sign in to an MCP server
