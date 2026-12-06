@@ -2553,8 +2553,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let pluginsSupported = false;
-        /** The skill folders last given to this app-server, which holds them for every thread. */
-        let pluginSkillRoots = "";
+        /** The skill folders of Codex's plugin copies, for the last session prepared. */
+        let pluginSkillRoots: ReadonlyArray<string> = [];
+        /** The roots last given to this app-server, which holds one list for every thread. */
+        let sentSkillRoots: string | undefined;
+        const skillRootsPermit = yield* Semaphore.make(1);
+        // Codex replaces the whole list on every call, so the store's folders and the plugin
+        // copies' always go together; a thread's switched-off names reach it through `skills.config`.
+        const sendSkillRoots = skillRootsPermit.withPermit(
+          Effect.gen(function* () {
+            const skills = skillStore === undefined ? [] : yield* skillStore.list;
+            const roots = codexSkillRoots(skills, pluginsSupported ? pluginSkillRoots : undefined);
+            const key = roots.join("\n");
+            if (key === sentSkillRoots) return;
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.contextBytes,
+              skillCatalogBytes(
+                skills.filter(
+                  (skill) => skill.nativeTo?.some((driver) => driver === "codex") !== true,
+                ),
+              ),
+              { provider: "codex", part: "skills_catalog" },
+            );
+            yield* client.request("skills/extraRoots/set", { extraRoots: roots }).pipe(
+              withAppServerDeadline("skills/extraRoots/set"),
+            );
+            sentSkillRoots = key;
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Codex did not take Onicode's skill folders.", { cause }),
+            ),
+          ),
+        );
         /** Builds Codex's copies of the session's plugins and points the app-server at their skills. */
         const preparePlugins = Effect.fn("CodexAdapterV2.preparePlugins")(function* (
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
@@ -2570,19 +2600,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.provideService(FileSystem.FileSystem, pluginFileSystem),
             Effect.provideService(Path.Path, pathService),
           );
-          const roots = views
-            .filter((view) => view.plugin.skills.length + view.plugin.commands.length > 0)
-            .map((view) => pathService.join(view.dir, "skills"))
-            .toSorted();
-          const key = roots.join("\n");
-          if (key === pluginSkillRoots) return;
-          yield* client.request("skills/extraRoots/set", { extraRoots: roots }).pipe(
-            withAppServerDeadline("skills/extraRoots/set"),
-            Effect.tap(() => Effect.sync(() => (pluginSkillRoots = key))),
-            Effect.catch((cause) =>
-              Effect.logWarning("Codex did not take the plugins' skill folders.", { cause }),
+          pluginSkillRoots = [
+            ...new Set(
+              views.flatMap((view) => [
+                ...view.plugin.skills.map((skill) =>
+                  pathService.dirname(pathService.join(view.dir, ...skill.dir.split("/"))),
+                ),
+                // Commands become skills under the copy's `skills/`.
+                ...(view.plugin.commands.length > 0 ? [pathService.join(view.dir, "skills")] : []),
+              ]),
             ),
-          );
+          ].toSorted();
+          yield* sendSkillRoots;
         });
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
@@ -2628,30 +2657,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         >();
         const initialized = yield* Ref.make(false);
         const appServerScope = yield* Effect.scope;
-        // Codex scans these like its own skill folders for every thread on this app-server; a
-        // thread's switched-off names still reach it through `skills.config`.
-        const sendSkillRoots =
-          skillStore === undefined
-            ? Effect.void
-            : skillStore.list.pipe(
-                Effect.tap((skills) =>
-                  FeatureMetrics.sample(
-                    FeatureMetrics.contextBytes,
-                    skillCatalogBytes(
-                      skills.filter(
-                        (skill) => skill.nativeTo?.some((driver) => driver === "codex") !== true,
-                      ),
-                    ),
-                    { provider: "codex", part: "skills_catalog" },
-                  ),
-                ),
-                Effect.flatMap((skills) =>
-                  client.request("skills/extraRoots/set", { extraRoots: codexSkillRoots(skills) }),
-                ),
-                Effect.catch((cause) =>
-                  Effect.logDebug("Codex did not take Onicode's skill folders.", { cause }),
-                ),
-              );
         // After a timeout the session is retiring; waiters must not re-send to the hung app-server.
         const initializeTimeout = yield* Ref.make<
           ProviderAdapter.ProviderAdapterEventStreamError | undefined

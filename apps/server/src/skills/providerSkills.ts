@@ -151,18 +151,26 @@ export function withStoreSkills(
 }
 
 /**
- * The folders holding the skills Onicode delivers to Codex: the store, each plugin's skills folder,
- * and other providers' skill folders. Codex's own folders it already scans.
+ * The folders holding the skills Onicode delivers to Codex: the store and other providers' skill
+ * folders (Codex's own it already scans), plus `pluginRoots`, the skill folders of Codex's plugin
+ * copies. Without plugin copies (`undefined`, Codex before 0.172) the plugins' own skill folders.
+ * Codex replaces the whole list on every call, so this is the one list every caller sends.
  */
 export function codexSkillRoots(
-  skills: ReadonlyArray<Pick<StoredSkill, "directory" | "nativeTo">>,
+  skills: ReadonlyArray<Pick<StoredSkill, "directory" | "nativeTo" | "source">>,
+  pluginRoots?: ReadonlyArray<string>,
 ) {
   const parent = (directory: string) => directory.replace(/[\\/][^\\/]+[\\/]?$/, "");
   return [
-    ...new Set(
-      skills
-        .filter((skill) => !skill.nativeTo?.some((driver) => driver === "codex"))
+    ...new Set([
+      ...skills
+        .filter((skill) =>
+          skill.source._tag === "plugin"
+            ? pluginRoots === undefined
+            : !skill.nativeTo?.some((driver) => driver === "codex"),
+        )
         .map((skill) => parent(skill.directory)),
-    ),
+      ...(pluginRoots ?? []),
+    ]),
   ].toSorted();
 }

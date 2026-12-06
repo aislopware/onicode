@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { parse as parseYamlDocument } from "yaml";
 
+import { ANTIGRAVITY_PLUGIN_MARKER } from "../../plugins/PluginViews.ts";
+
 /** Match Python os.path.expanduser: USERPROFILE, then HOMEDRIVE+HOMEPATH on Windows; HOME elsewhere. */
 export function resolveAntigravityUserHome(
   platform: NodeJS.Platform,
@@ -536,6 +538,9 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       const pluginDirectory = path.join(pluginsDirectory, plugin);
       const info = yield* readIfPresent(fileSystem.stat(pluginDirectory), pluginDirectory);
       if (info?.type !== "Directory") continue;
+      // Onicode's own copies of its plugins: the skill store lists their skills already.
+      const marker = path.join(pluginDirectory, ANTIGRAVITY_PLUGIN_MARKER);
+      if ((yield* readIfPresent(fileSystem.stat(marker), marker)) !== undefined) continue;
       const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory);
       if (manifestSkillPaths === undefined) continue;
       yield* scanDirectory(

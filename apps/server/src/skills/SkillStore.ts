@@ -2,7 +2,7 @@ import {
   SKILL_SLUG_PATTERN,
   SkillSource,
   SkillsError,
-  type ProviderDriverKind,
+  ProviderDriverKind,
   type SkillInstallResult,
   type SkillPreview,
   type SkillUpdateCheck,
@@ -52,9 +52,19 @@ export interface StoredSkill {
   readonly installedAt: string;
   readonly updatedAt: string;
   readonly contentHash: string;
-  /** Linked skills: the drivers that load its folder themselves. */
+  /** Linked and plugin skills: the drivers that load it themselves. */
   readonly nativeTo?: ReadonlyArray<ProviderDriverKind>;
 }
+
+/**
+ * The drivers that load a plugin's skills from Onicode's copy of the plugin, so the store
+ * delivers them only to the rest.
+ */
+export const PLUGIN_SKILL_NATIVE_DRIVERS: ReadonlyArray<ProviderDriverKind> = [
+  ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("antigravity"),
+  ProviderDriverKind.make("codex"),
+];
 
 export const skillStorePaths = (path: Path.Path, stateDir: string) => {
   const root = path.join(stateDir, "skills");
@@ -283,10 +293,13 @@ const make = Effect.gen(function* () {
       toStored(slug, entry),
     );
     const names = new Set(installed.map((skill) => skill.name.toLowerCase()));
-    const registered = [...(yield* Ref.get(plugins)).values()]
-      .flat()
-      .filter((skill) => !names.has(skill.name.toLowerCase()));
-    for (const skill of registered) names.add(skill.name.toLowerCase());
+    // Two plugins may ship a skill of the same name: the first keeps it, as against the store.
+    const registered = [...(yield* Ref.get(plugins)).values()].flat().filter((skill) => {
+      const key = skill.name.toLowerCase();
+      if (names.has(key)) return false;
+      names.add(key);
+      return true;
+    });
     const natives = (yield* Ref.get(linked)).filter(
       (skill) => !names.has(skill.name.toLowerCase()),
     );
@@ -716,6 +729,7 @@ const make = Effect.gen(function* () {
     skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
   ) {
     const now = yield* nowIso;
+    const previous = (yield* Ref.get(plugins)).get(plugin.id) ?? [];
     const stored = yield* Effect.forEach(skills, (skill) =>
       Effect.gen(function* () {
         const files = yield* readTree(skill.directory);
@@ -725,18 +739,37 @@ const make = Effect.gen(function* () {
             ? {}
             : parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
         const slug = skillSlugFor(skill.name);
+        const directory = path.resolve(skill.directory);
+        const contentHash = skillTreeHash(files);
+        const earlier = previous.find((entry) => entry.directory === directory);
         return {
           slug,
           name: slug,
           ...(front.description === undefined ? {} : { description: front.description }),
-          directory: path.resolve(skill.directory),
+          directory,
           source: { _tag: "plugin", pluginId: plugin.id, pluginName: plugin.name },
-          installedAt: now,
-          updatedAt: now,
-          contentHash: skillTreeHash(files),
+          installedAt: earlier?.installedAt ?? now,
+          updatedAt:
+            earlier !== undefined && earlier.contentHash === contentHash ? earlier.updatedAt : now,
+          contentHash,
+          nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS,
         } satisfies StoredSkill;
       }),
     );
+    const same =
+      stored.length === previous.length &&
+      stored.every((skill, index) => {
+        const other = previous[index]!;
+        return (
+          skill.slug === other.slug &&
+          skill.directory === other.directory &&
+          skill.contentHash === other.contentHash &&
+          skill.description === other.description &&
+          other.source._tag === "plugin" &&
+          skill.source.pluginName === other.source.pluginName
+        );
+      });
+    if (same) return;
     yield* Ref.update(plugins, (map) => new Map(map).set(plugin.id, stored));
     yield* bump;
   });

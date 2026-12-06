@@ -8,7 +8,13 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
-import { listAgentTools, resolveAgentTools, withThreadToolSwitches } from "./resolveAgentTools.ts";
+import { PLUGIN_SKILL_NATIVE_DRIVERS, type StoredSkill } from "../skills/SkillStore.ts";
+import {
+  listAgentTools,
+  resolveAgentTools,
+  withOnicodeSkills,
+  withThreadToolSwitches,
+} from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -240,5 +246,29 @@ describe("listAgentTools", () => {
       }).skills.map((row) => row.name);
     expect(listed("/work")).toEqual(["lint"]);
     expect(listed("/elsewhere")).toEqual(["machine-only"]);
+  });
+
+  it("delivers plugin skills only where no plugin copy loads them, honouring plugin:skill switches", () => {
+    const stored = (name: string, pluginName?: string): StoredSkill => ({
+      slug: name,
+      name,
+      directory: `/state/${name}`,
+      source:
+        pluginName === undefined
+          ? { _tag: "local", path: `/src/${name}` }
+          : { _tag: "plugin", pluginId: pluginName.toLowerCase(), pluginName },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: name,
+      ...(pluginName === undefined ? {} : { nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS }),
+    });
+    const tools = withOnicodeSkills(
+      { servers: [], disabledSkills: ["Acme:off"], fingerprint: "" },
+      [stored("deploy"), stored("lint", "Acme"), stored("off", "Acme")],
+    );
+    expect(tools.onicodeSkills?.map((entry) => [entry.name, entry.nativeTo])).toEqual([
+      ["deploy", undefined],
+      ["lint", PLUGIN_SKILL_NATIVE_DRIVERS],
+    ]);
   });
 });

@@ -180,12 +180,24 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-home-" });
       const pluginSkill = path.join(home, "plugin", "skills", "lint");
       const nativeSkill = path.join(home, ".agents", "skills", "triage");
+      const otherSkill = path.join(home, "other", "skills", "lint");
       yield* writeSkill(pluginSkill, "lint");
+      yield* writeSkill(otherSkill, "lint");
       yield* writeSkill(nativeSkill, "triage");
       yield* withStore((store) =>
         Effect.gen(function* () {
           yield* store.registerPluginSkills({ id: "acme", name: "Acme" }, [
             { name: "lint", directory: pluginSkill },
+          ]);
+          const registeredAt = yield* store.revision;
+          // Registering the same set again (every plugin commit does) is no change.
+          yield* store.registerPluginSkills({ id: "acme", name: "Acme" }, [
+            { name: "lint", directory: pluginSkill },
+          ]);
+          assert.strictEqual(yield* store.revision, registeredAt);
+          // A second plugin's skill of the same name stays out, so no two share a slug.
+          yield* store.registerPluginSkills({ id: "other", name: "Other" }, [
+            { name: "lint", directory: otherSkill },
           ]);
           yield* store.linkNative([
             {
@@ -216,14 +228,19 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
               ["triage", "native", nativeSkill],
             ],
           );
+          // Claude, Antigravity and Codex load plugin skills from their copy of the plugin.
+          assert.deepStrictEqual(listed[0]?.nativeTo, SkillStore.PLUGIN_SKILL_NATIVE_DRIVERS);
           assert.strictEqual((yield* store.remove("lint").pipe(Effect.flip)).reason, "read-only");
           assert.strictEqual((yield* store.remove("triage").pipe(Effect.flip)).reason, "read-only");
           assert.isTrue(yield* fs.exists(nativeSkill));
 
           yield* store.unregisterPluginSkills("acme");
           assert.deepStrictEqual(
-            (yield* store.list).map((skill) => skill.slug),
-            ["triage"],
+            (yield* store.list).map((skill) => [skill.slug, skill.directory]),
+            [
+              ["lint", otherSkill],
+              ["triage", nativeSkill],
+            ],
           );
         }),
       );
