@@ -769,7 +769,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 
   // Windows copies these files instead; the copy test below covers that path.
   it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
-    "links the user's global MCP config over the CLI's empty placeholder only",
+    "links the user's global MCP config over the CLI's empty placeholder only, unless Onicode-only",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -784,6 +784,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(userMcpConfig, '{"mcpServers":{"hub":{"serverUrl":"x"}}}');
         yield* fs.writeFileString(profileMcpConfig, "");
 
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
+
+        // Onicode-only unlinks agy's own servers and leaves the user's file alone; keep relinks.
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, userMcpServers: false });
+        expect(yield* fs.exists(profileMcpConfig)).toBe(false);
+        expect(yield* fs.exists(userMcpConfig)).toBe(true);
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
 
@@ -818,6 +825,15 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.writeFileString(profileMcpConfig, "");
       yield* fs.writeFileString(path.join(userGemini, "config", "mcp_config.json"), "{}");
 
+      yield* prepare;
+      expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
+      yield* prepareAntigravityProfile({
+        profileDirectory,
+        userHome,
+        platform: "win32",
+        userMcpServers: false,
+      });
+      expect(yield* fs.exists(profileMcpConfig)).toBe(false);
       yield* prepare;
       expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
       expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");

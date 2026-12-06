@@ -338,6 +338,10 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
+/** agy's own MCP servers; the Onicode-only policy leaves the user's copy out of the profile. */
+const isMcpConfigFile = (segments: ReadonlyArray<string>) =>
+  segments.join("/") === "config/mcp_config.json";
+
 const ISOLATED_PROFILE_FILES = [
   [ANTIGRAVITY_ACP_DIRECTORY_NAME, "settings.json"],
   [ANTIGRAVITY_ACP_DIRECTORY_NAME, "antigravity-oauth-token"],
@@ -385,6 +389,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   readonly profileDirectory: string;
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
+  readonly userMcpServers: boolean;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -402,14 +407,16 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           (segments) =>
             [
               path.join(input.profileDirectory, ...segments),
-              path.join(userGemini, ...segments),
+              input.userMcpServers || !isMcpConfigFile(segments)
+                ? path.join(userGemini, ...segments)
+                : undefined,
               "file",
             ] as const,
         )),
   ] as const) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
-      if (!(yield* fs.exists(target))) {
+      if (target === undefined || !(yield* fs.exists(target))) {
         const linked = yield* fs.readLink(link).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -466,6 +473,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly userMcpServers: boolean;
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -486,7 +494,10 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        const source = yield* readOptional(target);
+        const source =
+          input.userMcpServers || !isMcpConfigFile(segments)
+            ? yield* readOptional(target)
+            : undefined;
         if (source === undefined) {
           if (current !== undefined) yield* fs.remove(link);
           delete copies[key];
@@ -523,6 +534,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly isolated?: boolean;
+  /** False under the Onicode-only policy: agy's own `mcp_config.json` stays out of the profile. */
+  readonly userMcpServers?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -665,9 +678,19 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     );
   }
   if (!input.isolated) {
-    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+    const userMcpServers = input.userMcpServers ?? true;
+    yield* linkAntigravityUserConfig({
+      profileDirectory: geminiHome,
+      userHome,
+      platform,
+      userMcpServers,
+    });
     if (platform === "win32") {
-      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+      yield* copyAntigravityUserConfigFiles({
+        profileDirectory: geminiHome,
+        userHome,
+        userMcpServers,
+      });
     }
   }
   return profile;
