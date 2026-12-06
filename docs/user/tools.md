@@ -9,8 +9,9 @@ running threads right away; other changes reach a thread when its agent next sta
 
 ## Servers from your agents' own configs
 
-Onicode turns off the servers Claude, Codex and Antigravity load from their own config files, so a
-server runs once, through Onicode, with one sign-in. When the server starts, Onicode copies each
+Onicode turns off the servers Claude, Codex, Antigravity, Grok Build and fx load from their own
+config files, so a server runs once, through Onicode, with one sign-in. Kiro has no switch for this,
+so Kiro threads also start the servers in Kiro's own `mcp.json` files. When the server starts, Onicode copies each
 server it finds in those files into its own list, once: keys written in the file go to the secret
 store, and a server that belongs to one project goes to that project. A server you remove from
 Onicode's list stays removed. Onicode never changes the agents' files, so the same servers still work
@@ -106,8 +107,8 @@ use the server without asking. **Script state** in Thread details lists those se
 **Script state** in a thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp`
 lists them too.
 
-Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
-`onicode-direct` are reserved for Onicode.
+Set `"enabled": false` on a server to switch it off without removing it. The name `onicode` is
+reserved for Onicode.
 
 ## Skills
 

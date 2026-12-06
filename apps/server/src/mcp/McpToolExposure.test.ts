@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
-  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
   oniAcpPromptWithInstructions,
+  onicodeOrchestrationInstructions,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
@@ -58,11 +58,11 @@ describe("code mode withholding", () => {
     );
     const ops = CODE_MODE_OP_CATALOGUE.map((op) => op.op);
     const texts = {
-      orchestration: ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
+      orchestration: onicodeOrchestrationInstructions(true),
       pullRequestLinking: CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
       acpPrompt: oniAcpPromptWithInstructions({
         prompt: "Delegate a review.",
-        state: { interactionMode: "default", hasOniMcp: true },
+        state: { interactionMode: "default", hasOniMcp: true, hasDeviceTools: true },
       }),
     };
     for (const [name, text] of Object.entries(texts)) {

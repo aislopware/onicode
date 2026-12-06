@@ -6,7 +6,6 @@ import {
   oniError,
   type OniError,
   OniErrorReason,
-  type ProviderApprovalDecision,
   type ProviderInstanceId,
   RunCodeEnvelope,
   type RunCodeInput,
@@ -73,7 +72,7 @@ import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
 import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
-import { HubApprovalRegistry } from "./HubApprovalRegistry.ts";
+import { HubApprovalRegistry, type ScriptCardAnswer } from "./HubApprovalRegistry.ts";
 import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
 
@@ -85,6 +84,8 @@ const HARD_END_MS = 64 * 60 * 1000;
  * the thread with its result. The card waits inside the exec so an answer after this still runs it.
  */
 const GENERIC_FOREGROUND_MS = 45 * 1000;
+/** As long as Onicode's other cards wait; an unanswered tier-2 card then expires and nothing runs. */
+const SCRIPT_CARD_TIMEOUT = Duration.minutes(60);
 
 export interface CallMeta {
   /** Claude's `_meta["claudecode/toolUseId"]` from the `tools/call` request itself. */
@@ -146,7 +147,8 @@ const SCRIPT_CARD_OUTCOME = {
   acceptAlways: "approved_session",
   decline: "declined",
   cancel: "cancelled",
-} as const satisfies Record<ProviderApprovalDecision, string>;
+  expired: "expired",
+} as const satisfies Record<ScriptCardAnswer, string>;
 
 const PUSH_HOOKS_OUTCOME = {
   accepted: "approved",
@@ -494,6 +496,7 @@ const make = Effect.gen(function* () {
           threadId,
           runId: entry.ctx.runId,
           card: boundary.card(decision),
+          timeout: SCRIPT_CARD_TIMEOUT,
         })
         .pipe(
           Effect.onExit((exit) => {
@@ -508,6 +511,13 @@ const make = Effect.gen(function* () {
               : scriptCardAnswered(entry.driverKind, askedAt, outcome);
           }),
         );
+      if (answer === "expired") {
+        return yield* oniError(
+          "permission_denied",
+          "Nobody answered the script's approval card within an hour, so it expired. Nothing ran.",
+          { reason: "approval_required", tool: "run_code" },
+        );
+      }
       if (answer !== "accept" && answer !== "acceptForSession") {
         return yield* oniError(
           "permission_denied",
@@ -524,7 +534,7 @@ const make = Effect.gen(function* () {
         approvedPushDigests: { ...decision.pushDigests },
         dispositions,
       },
-      ask: Option.isSome(hub) ? hub.value.waitingOnUser(entry.ctx.execId, ask) : ask,
+      ask: Option.isSome(hub) ? hub.value.askBeforeVm(entry.ctx.execId, ask) : ask,
     };
   });
 

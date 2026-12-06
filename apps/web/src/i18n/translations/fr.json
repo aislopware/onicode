@@ -21243,7 +21243,7 @@
   "8c5c52778b03ca0e": "Les agents ne le reçoivent plus de Onicode.",
   "93f4645eb48bd182": "Désactivé dans les paramètres. Onicode conserve sa connexion.",
   "3c68f10b11e4853c": "Désactivé dans les paramètres.",
-  "17362e8085667426": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
+  "a750d0e45ae04953": "S'exécute sur cette machine ; Onicode le lance pour les scripts.",
   "259290ed61a804d3": "HTTP non chiffré vers une autre machine ; Onicode n'y enverra pas de connexion.",
   "a3185dc5609e375a": "Connecté. Mettez à jour Onicode sur cette machine pour que les agents l’utilisent.",
   "d0f10e6c26c3eb66": "Mettez à jour Onicode sur cette machine pour vous connecter ici.",

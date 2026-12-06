@@ -493,7 +493,7 @@ function McpGatewayServerStatus({
         <T>Turned off in settings.</T>
       );
     case "runs-locally":
-      return <T>Runs on this machine; agents start it themselves.</T>;
+      return <T>Runs on this machine; Onicode starts it for scripts.</T>;
     case "insecure-address":
       return <T>Plain HTTP to another machine; Onicode won't send it a sign-in.</T>;
     case "labs-off":

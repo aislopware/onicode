@@ -1851,7 +1851,7 @@ describe("AcpRegistryAdapterV2", () => {
               ordinal === 1
                 ? oniAcpPromptWithInstructions({
                     prompt: "test prompt",
-                    state: { interactionMode: "default", hasOniMcp: false },
+                    state: { interactionMode: "default", hasOniMcp: false, hasDeviceTools: false },
                   })
                 : "test prompt",
           },

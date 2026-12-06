@@ -1,5 +1,8 @@
 import { decodeRunCodeInput, RUN_CODE_TOOL_NAME, type ThreadId } from "@onicode/contracts";
-import type { OnicodePermissionDecision } from "@onicode/provider-acp/server/adapter";
+import {
+  isAcceptedDecision,
+  type OnicodePermissionDecision,
+} from "@onicode/provider-acp/server/adapter";
 import type * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
@@ -85,11 +88,19 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
         _tag: "Ask",
         card: codeMode.boundary.card(decision),
         // The thread allow is Onicode's own list; agy is answered `allow_once` either way.
-        onDecision: (accepted: boolean, forThread = false) =>
-          scriptCardAnswered(
+        onDecision: (answer) => {
+          const accepted = isAcceptedDecision(answer);
+          const forThread = answer === "acceptForSession";
+          return scriptCardAnswered(
             "antigravity",
             askedAt,
-            !accepted ? "declined" : forThread ? "approved_session" : "approved",
+            answer === "cancel"
+              ? "cancelled"
+              : !accepted
+                ? "declined"
+                : forThread
+                  ? "approved_session"
+                  : "approved",
           ).pipe(
             Effect.andThen(
               accepted
@@ -105,7 +116,8 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
                     )
                 : Effect.void,
             ),
-          ),
+          );
+        },
       } satisfies OnicodePermissionDecision;
     }
   }

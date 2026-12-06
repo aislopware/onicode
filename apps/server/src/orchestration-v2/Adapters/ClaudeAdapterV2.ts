@@ -291,7 +291,10 @@ import {
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
-import { ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDeviceAccess,
+  onicodeOrchestrationInstructions,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -2929,6 +2932,8 @@ const claudeOnicodeSystemAppend = (input: {
   readonly cwd: string | null;
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  /** The session may drive simulators and emulators (`device.*`). */
+  readonly deviceToolsAvailable?: boolean;
 }): string => {
   const runtime = buildRuntimeInstructions({
     harness: "Claude Code",
@@ -2937,7 +2942,7 @@ const claudeOnicodeSystemAppend = (input: {
   return input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
     ? runtime
     : [
-        ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+        onicodeOrchestrationInstructions(input.deviceToolsAvailable === true).trim(),
         runtime,
         `${CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS}\n${CLAUDE_SEND_TO_USER_INSTRUCTIONS}`,
       ].join("\n\n");
@@ -2959,6 +2964,8 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  /** The session may drive simulators and emulators (`device.*`). */
+  readonly deviceToolsAvailable?: boolean;
   readonly strictMcpConfig?: true;
   /** The user turned the servers of their claude.ai account off. */
   readonly claudeAiMcpServers?: false;
@@ -2999,6 +3006,8 @@ export function makeClaudeQueryOptions(input: {
     "append-system-prompt-file": _launchArgAppendSystemPromptFile,
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
     settings: _launchArgSettings,
+    // Onicode serves the user's MCP servers; --strict-mcp-config would still start these too.
+    "mcp-config": _launchArgMcpConfig,
     ...extraArgs
   } = input.settings === undefined
     ? {}
@@ -6837,16 +6846,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.gatewaySignInRequired === undefined
-            ? Effect.succeed(false)
-            : session.gatewaySignInRequired(server),
-        ),
-      );
   // `onElicitation` shows Onicode's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -10315,11 +10314,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (status.status === "connected") announcedMcpSignIns.delete(key);
             // Every claude.ai connector the user never connected reports this too.
             if (status.scope === "claudeai") continue;
-            const needsSignIn =
-              status.status === "needs-auth" ||
-              (status.status === "failed" &&
-                (yield* gatewaySignInRequired(context.input.threadId, status.name)));
-            if (!needsSignIn) continue;
+            if (status.status !== "needs-auth") continue;
             if (announcedMcpSignIns.has(key)) continue;
             rememberAnnouncedMcpSignIn(key);
             const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
@@ -16119,6 +16114,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
+            deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
             ...(mcpOverrides.strictMcpConfig === undefined
               ? {}
               : { strictMcpConfig: mcpOverrides.strictMcpConfig }),
@@ -16157,6 +16153,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 cwd: turnInput.runtimePolicy.cwd,
                 workspace: turnInput.runtimePolicy.workspace,
                 mcpServers: mcpOverrides.mcpServers,
+                deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
               }),
             ),
             { provider: "claudeAgent", part: "system_append" },

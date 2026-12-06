@@ -1,5 +1,5 @@
 // No Onicode imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS } from "@onicode/provider-core/server/orchestrationInstructions";
+import { onicodeOrchestrationInstructions } from "@onicode/provider-core/server/orchestrationInstructions";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
 export const PI_ONI_MCP_EXTENSION_FILENAME = "pi-oni-mcp-extension.ts";
@@ -8,6 +8,8 @@ export const ONICODE_MCP_URL_ENV = "ONICODE_MCP_URL";
 export const ONICODE_MCP_BEARER_ENV = "ONICODE_MCP_BEARER_TOKEN";
 export const ONICODE_PI_RUNTIME_MODE_ENV = "ONICODE_PI_RUNTIME_MODE";
 export const ONICODE_PI_MCP_EXTENSION_PATH_ENV = "ONICODE_PI_MCP_EXTENSION_PATH";
+/** "1" when the session may drive simulators and emulators, so the instructions carry `device.*`. */
+export const ONICODE_PI_DEVICE_TOOLS_ENV = "ONICODE_PI_DEVICE_TOOLS";
 /** JSON object of the stdio MCP servers to register, keyed by server name. */
 export const ONICODE_STDIO_MCP_ENV = "ONICODE_STDIO_MCP";
 export const PI_ONI_SERVICE_TIER_COMMAND = "oni-service-tier";
@@ -29,7 +31,9 @@ const TOKEN_ENV = ${JSON.stringify(ONICODE_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(ONICODE_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(ONICODE_PI_MCP_EXTENSION_PATH_ENV)};
 const STDIO_ENV = ${JSON.stringify(ONICODE_STDIO_MCP_ENV)};
-const INSTRUCTIONS = ${JSON.stringify(`${ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const DEVICE_TOOLS_ENV = ${JSON.stringify(ONICODE_PI_DEVICE_TOOLS_ENV)};
+const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(false).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(true).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ONI_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -626,13 +630,14 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    const instructions = env(DEVICE_TOOLS_ENV) === "1" ? DEVICE_INSTRUCTIONS : INSTRUCTIONS;
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
-      sections.oni_code_orchestration = INSTRUCTIONS;
+      sections.oni_code_orchestration = instructions;
       return undefined;
     }
-    return { systemPrompt: event.systemPrompt + "\\n\\n" + INSTRUCTIONS };
+    return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };
   });
 }
 `;

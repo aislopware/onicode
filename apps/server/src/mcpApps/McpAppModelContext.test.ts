@@ -296,24 +296,26 @@ it.effect("sends the project's memory index under one key before the other notes
       set: () => Effect.void,
       forThread: () => Effect.succeed([]),
     });
-    const indexed: Array<ProjectId> = [];
+    const indexed: Array<readonly [ProjectId, string | undefined]> = [];
     const entries = yield* McpAppModelContext.forProvider(
       store,
       threadId,
       RunId.make("run-a"),
       ProjectId.make("project-a"),
+      "codex",
     ).pipe(
       Effect.provide(
         Layer.mock(MemoryService.MemoryService)({
-          indexFor: (projectId) =>
+          indexFor: (projectId, driver) =>
             Effect.sync(() => {
-              indexed.push(projectId);
+              indexed.push([projectId, driver]);
               return "the index";
             }),
         }),
       ),
     );
     assert.deepStrictEqual(entries, [{ key: "onicode_memory", text: "the index" }]);
-    assert.deepStrictEqual(indexed, [ProjectId.make("project-a")]);
+    // The turn's provider goes along, so the index's size metric names it.
+    assert.deepStrictEqual(indexed, [[ProjectId.make("project-a"), "codex"]]);
   }),
 );

@@ -11,6 +11,7 @@ import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.t
 import { driverServicesLayer, testThreadId } from "../../codeMode/codeModeTestkit.ts";
 import type { ClaudeRules } from "../../codeMode/directCallDisposition.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as ClaudeCodeMode from "./ClaudeCodeMode.ts";
 import * as ClaudeRuleCache from "./ClaudeRuleCache.ts";
 
@@ -211,14 +212,27 @@ describe("claudeRunCodeCanUseTool", () => {
     "recomputes: allow upserts, deny removes, an answer replaces the provisional grant",
     () =>
       Effect.gen(function* () {
+        const dispositions: Array<object> = [];
+        const sink: FeatureMetrics.SentryMetricsApi = {
+          count: (name, _value, { attributes }) => {
+            if (name === "code_mode.disposition") dispositions.push(attributes);
+          },
+          distribution: () => undefined,
+        };
         const forced: { current: Forced } = { current: "Ask" };
         const codeMode = yield* makeCodeMode(forced);
         yield* withRules(codeMode, []);
-        yield* ClaudeCodeMode.claudeRunCodePreToolUse(codeMode, call());
+        yield* ClaudeCodeMode.claudeRunCodePreToolUse(codeMode, call()).pipe(
+          Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+        );
         assert.strictEqual((yield* grantFor(codeMode))?.stage, "provisional");
 
-        const asked = yield* ClaudeCodeMode.claudeRunCodeCanUseTool(codeMode, call());
+        const asked = yield* ClaudeCodeMode.claudeRunCodeCanUseTool(codeMode, call()).pipe(
+          Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+        );
         assert.strictEqual(asked._tag, "Ask");
+        // One call, one disposition: canUseTool's second decision is not counted again.
+        assert.strictEqual(dispositions.length, 1);
         if (asked._tag !== "Ask") return;
         yield* ClaudeCodeMode.claudeRunCodeAnswer(codeMode, call(), asked.decision, true);
         const approved = yield* grantFor(codeMode);

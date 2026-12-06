@@ -10,6 +10,7 @@ type SkillAttributes = FeatureMetrics.FeatureAttributes<
 >;
 type SkillAction = NonNullable<SkillAttributes["action"]>;
 type SkillSourceKind = NonNullable<SkillAttributes["sourceKind"]>;
+type SkillActor = NonNullable<SkillAttributes["actor"]>;
 
 export const skillSourceKind = (source: SkillSource): SkillSourceKind => {
   switch (source._tag) {
@@ -48,6 +49,7 @@ export const recordSkillAction =
   <A>(
     action: SkillAction,
     sourceKind?: SkillSourceKind | ((value: A) => SkillSourceKind | undefined),
+    actor?: SkillActor,
   ) =>
   <E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.onExit(effect, (exit) => {
@@ -55,6 +57,7 @@ export const recordSkillAction =
         return FeatureMetrics.count(FeatureMetrics.skillActions, {
           action,
           outcome: "ok",
+          actor,
           sourceKind: typeof sourceKind === "function" ? sourceKind(exit.value) : sourceKind,
         });
       }
@@ -65,6 +68,7 @@ export const recordSkillAction =
         FeatureMetrics.count(FeatureMetrics.skillActions, {
           action,
           outcome: "failed",
+          actor,
           sourceKind: typeof sourceKind === "function" ? undefined : sourceKind,
           errorTag,
           reason,

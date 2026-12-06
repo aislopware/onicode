@@ -194,7 +194,6 @@ export const mcpUpstreamCalls = counter(
   {
     transport: TRANSPORT_KINDS,
     outcome: ["ok", "tool_error", "input_required", "auth_required", "timeout", "failed"],
-    sourceKind: SOURCE_KINDS,
   },
 );
 
@@ -238,6 +237,8 @@ export const instructionsProposals = counter(
 export const skillActions = counter("skills.action", "Skill store operations.", {
   action: ["list", "read", "install", "update", "remove", "import", "enable", "disable"],
   outcome: ["ok", "failed"],
+  /** On `list`: an agent's tool call, or a client (Settings → Skills, the composer menu). */
+  actor: ["agent", "user"],
   sourceKind: SOURCE_KINDS,
   errorTag: ERROR_TAG,
   reason: SkillsErrorReason.literals,
@@ -319,7 +320,7 @@ const CONTEXT_PARTS = [
 export const contextBytes = distribution(
   "context.bytes",
   "byte",
-  "Text Onicode adds to an agent's turn, by part.",
+  "Text Onicode adds to an agent's context, by part, sampled each time that part is delivered.",
   { provider: PROVIDER_KINDS, part: CONTEXT_PARTS },
 );
 

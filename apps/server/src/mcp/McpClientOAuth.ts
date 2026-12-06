@@ -1,5 +1,5 @@
 // Onicode signs agents' MCP servers in itself and keeps the tokens in its secret store.
-// Only the MCP gateway reads them, to add them to the upstream request; they never reach
+// Only code mode's connections read them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
 import type { ResolvedMcpServer } from "@onicode/contracts";
 import * as Clock from "effect/Clock";

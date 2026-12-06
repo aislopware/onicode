@@ -37,6 +37,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  type ProviderApprovalDecision,
   type ProviderOptionDescriptor,
   type ProviderUserInputAnswers,
 } from "@onicode/contracts";
@@ -9233,7 +9234,7 @@ describe("AcpAdapterV2", () => {
    */
   const claimingFlavor = (input: {
     readonly onicodeCalls: { count: number };
-    readonly decisions: Array<readonly [accepted: boolean, forThread: boolean]>;
+    readonly decisions: Array<string>;
     readonly threadAllow?: boolean;
   }) =>
     ({
@@ -9270,8 +9271,8 @@ describe("AcpAdapterV2", () => {
                   }
                 : {}),
             },
-            onDecision: (accepted: boolean, forThread = false) =>
-              Effect.sync(() => void input.decisions.push([accepted, forThread])),
+            onDecision: (decision: ProviderApprovalDecision) =>
+              Effect.sync(() => void input.decisions.push(decision)),
           };
         }),
     }) satisfies Partial<AcpAdapterV2Flavor>;
@@ -9312,7 +9313,7 @@ describe("AcpAdapterV2", () => {
           }),
         });
         const onicodeCalls = { count: 0 };
-        const decisions: Array<readonly [boolean, boolean]> = [];
+        const decisions: Array<string> = [];
         const instanceId = ProviderInstanceId.make("acp-test-claimed-permission");
         const adapter = yield* makeAcpAdapterV2({
           instanceId,
@@ -9433,9 +9434,33 @@ describe("AcpAdapterV2", () => {
           { onicodeCalls: onicodeCalls.count, decisions },
           {
             onicodeCalls: 1,
-            decisions: [[true, threadAllow]],
+            decisions: [threadAllow ? "acceptForSession" : "accept"],
           },
         );
+        // A card whose wait ends unanswered still reports an answer, so its metrics close.
+        const abandonedFiber = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "tracked-tool-call",
+              title: "Run pull_request_create?",
+              kind: "execute",
+            },
+            options: claimedOptions,
+          },
+          { requestId: "claimed-permission-abandoned", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped);
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.requestId !== approval.requestId,
+          ),
+          Stream.runHead,
+        );
+        yield* Fiber.interrupt(abandonedFiber);
+        assert.deepEqual(decisions.slice(1), ["cancel"]);
 
         // Approving the execute-kind card did not approve commands for the turn.
         const terminalExit = yield* createTerminal(

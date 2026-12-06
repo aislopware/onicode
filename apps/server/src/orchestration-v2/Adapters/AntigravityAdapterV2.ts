@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   type OniError,
   type OrchestrationV2ProviderCapabilities,
+  type ProviderApprovalDecision,
   type ProviderSetupError,
   type ThreadId,
 } from "@onicode/contracts";
@@ -98,6 +99,7 @@ import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAda
 import {
   AcpProviderCapabilitiesV2,
   acpDefaultPromptFailureClass,
+  isAcceptedDecision,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
@@ -223,8 +225,10 @@ const pushHooksPermission = Effect.fn("AntigravityAdapterV2.pushHooksPermission"
   return {
     _tag: "Ask" as const,
     card: { prompt: pushHooksQuestion(named, unapproved), pushHooks: named },
-    onDecision: (accepted: boolean) =>
-      accepted ? services.codeModeGrants.putPushHooks({ threadId, cwd, digest }) : Effect.void,
+    onDecision: (decision: ProviderApprovalDecision) =>
+      isAcceptedDecision(decision)
+        ? services.codeModeGrants.putPushHooks({ threadId, cwd, digest })
+        : Effect.void,
   };
 });
 
@@ -357,9 +361,9 @@ export function makeAntigravityAcpAdapterFlavor(
       card: {
         prompt: `Let Antigravity read ${paths.length === 1 ? paths[0] : `${paths.length} files`} outside this thread's folders?`,
       },
-      onDecision: (accepted: boolean) =>
+      onDecision: (decision: ProviderApprovalDecision) =>
         Effect.sync(() => {
-          if (!accepted) return;
+          if (!isAcceptedDecision(decision)) return;
           const approved = approvedReads.get(threadId) ?? new Set<string>();
           for (const path of paths) approved.add(path);
           approvedReads.set(threadId, approved);

@@ -21186,7 +21186,7 @@
   "8c5c52778b03ca0e": "Agenten erhalten ihn nicht mehr über Onicode.",
   "93f4645eb48bd182": "In den Einstellungen deaktiviert. Onicode ist weiterhin angemeldet.",
   "3c68f10b11e4853c": "In den Einstellungen deaktiviert.",
-  "17362e8085667426": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
+  "a750d0e45ae04953": "Läuft auf diesem Rechner; Onicode startet ihn für Skripte.",
   "259290ed61a804d3": "Unverschlüsseltes HTTP zu einem anderen Rechner; Onicode sendet keine Anmeldung dorthin.",
   "a3185dc5609e375a": "Angemeldet. Aktualisiere Onicode auf diesem Rechner, damit Agenten ihn nutzen.",
   "d0f10e6c26c3eb66": "Aktualisiere Onicode auf diesem Rechner, um dich hier anzumelden.",

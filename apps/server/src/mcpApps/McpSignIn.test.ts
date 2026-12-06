@@ -15,7 +15,6 @@ import * as Layer from "effect/Layer";
 
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -34,25 +33,12 @@ const harness = (options: {
   readonly oniCantSignIn?: boolean;
   /** Onicode refused where the server sends its sign-in. */
   readonly untrusted?: boolean;
-  /** Settings no longer have the server the route was recorded for. */
-  readonly removed?: boolean;
-  /** The thread's session already reaches the server through the gateway. */
-  readonly routed?: boolean;
-  /** The server was added after the session was prepared, so it has no route yet. */
-  readonly unrouted?: boolean;
-  /** The provider can't connect a server again in its live session. */
-  readonly noReconnect?: boolean;
-  readonly busy?: boolean;
-  /** Another thread still works on the shared provider session. */
-  readonly othersWorking?: boolean;
   /** The thread's scripts reach the server through code mode, so the agent never has it. */
   readonly codeMode?: boolean;
 }) => {
   const calls = {
     oniCompleted: [] as Array<string>,
     native: [] as Array<string>,
-    released: 0,
-    reconnected: [] as Array<string>,
     codeModeChanged: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
@@ -70,20 +56,6 @@ const harness = (options: {
           ),
         serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
         listed: () => new Map(),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(McpGateway.McpGateway)({
-        routes: () => Effect.succeed(options.routed === true),
-        signInTarget: (_thread, providerInstanceId, name) =>
-          Effect.succeed(
-            name === "logs" && providerInstanceId === claude && options.unrouted !== true
-              ? {
-                  name: McpServerName.make("logs"),
-                  transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
-                }
-              : undefined,
-          ),
       }),
     ),
     Layer.provide(
@@ -106,14 +78,12 @@ const harness = (options: {
     ),
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
-        mcpServers: options.removed
-          ? {}
-          : {
-              logs: {
-                enabled: true,
-                transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
-              },
-            },
+        mcpServers: {
+          logs: {
+            enabled: true,
+            transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+          },
+        },
       }),
     ),
     Layer.provide(
@@ -145,25 +115,8 @@ const harness = (options: {
                   return { authorizationUrl: "https://agent.example/authorize" };
                 }),
               complete: () => Effect.sync(() => void calls.native.push("complete")),
-              ...(options.noReconnect
-                ? {}
-                : {
-                    reconnect: ({ server }: { server: string }) =>
-                      Effect.sync(() => void calls.reconnected.push(server)),
-                  }),
             },
           } as never),
-        isLive: () => Effect.succeed(true),
-        otherWorkingThreads: () =>
-          Effect.succeed(options.othersWorking ? [ThreadId.make("thread-b")] : []),
-        releaseUnlessBusy: (release) =>
-          Effect.gen(function* () {
-            if (options.busy === true || (yield* release.keepIf ?? Effect.succeed(false))) {
-              return false;
-            }
-            calls.released += 1;
-            return true;
-          }),
       }),
     ),
   );
@@ -172,32 +125,16 @@ const harness = (options: {
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
 
-it.effect("signs a gateway server in through Onicode, then reopens the idle agent through it", () =>
+it.effect("leaves a server code mode doesn't reach to the agent's own sign-in", () =>
   Effect.gen(function* () {
-    // Routed when the session started, or added after it and so not routed yet.
-    for (const unrouted of [false, true]) {
-      const { calls, signIn } = harness({ unrouted });
-      const service = yield* signIn;
-      const started = yield* service.start(input);
-      assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.oniCompleted, [callbackUrl]);
-      assert.deepStrictEqual(calls.native, []);
-      assert.strictEqual(calls.released, 1);
-    }
-  }),
-);
-
-it.effect("keeps the agent's own sign-in when Onicode can't sign the server in", () =>
-  Effect.gen(function* () {
-    const { calls, signIn } = harness({ oniCantSignIn: true });
+    const { calls, signIn } = harness({});
     const service = yield* signIn;
     const started = yield* service.start(input);
     assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
     yield* service.complete({ ...input, callbackUrl });
     assert.deepStrictEqual(calls.native, ["start", "complete"]);
     assert.deepStrictEqual(calls.oniCompleted, []);
-    assert.strictEqual(calls.released, 0);
+    assert.deepStrictEqual(calls.codeModeChanged, []);
   }),
 );
 
@@ -211,9 +148,9 @@ it.effect("finishes a sign-in only with the owner that started it", () =>
   }),
 );
 
-it.effect("never falls back to the agent when Onicode refused to trust the sign-in server", () =>
+it.effect("never falls back to the agent for a server code mode reaches", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = harness({ untrusted: true });
+    const { calls, signIn } = harness({ codeMode: true, untrusted: true });
     const error = yield* Effect.flip((yield* signIn).start(input));
     assert.include(error.detail, "doesn't trust");
     assert.deepStrictEqual(calls.native, []);
@@ -228,56 +165,15 @@ it.effect("never falls back to the agent when Onicode refused to trust the sign-
 
 it.effect("signs a server code mode reaches in through Onicode, leaving the agent's session", () =>
   Effect.gen(function* () {
-    // Whether or not the gateway also routes the server for another session.
-    for (const options of [{}, { routed: true }]) {
-      const { calls, signIn } = harness({ ...options, codeMode: true });
-      const service = yield* signIn;
-      const started = yield* service.start(input);
-      assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.oniCompleted, [callbackUrl]);
-      // Its connections pick the token up on their next request; the agent is never reopened.
-      assert.deepStrictEqual(calls.codeModeChanged, ["logs"]);
-      assert.deepStrictEqual(calls.native, []);
-      assert.deepStrictEqual(calls.reconnected, []);
-      assert.strictEqual(calls.released, 0);
-    }
-  }),
-);
-
-it.effect("checks the server against current settings, and spares a session already routed", () =>
-  Effect.gen(function* () {
-    // Removed since the route was recorded: Onicode no longer signs it in; the agent's own card does.
-    const removed = harness({ removed: true });
-    const started = yield* (yield* removed.signIn).start(input);
-    assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
-
-    // A lost grant on a routed server: the same live session connects it again.
-    const routed = harness({ routed: true });
-    const service = yield* routed.signIn;
-    yield* service.start(input);
-    yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(routed.calls.oniCompleted, [callbackUrl]);
-    assert.deepStrictEqual(routed.calls.reconnected, ["logs"]);
-    assert.strictEqual(routed.calls.released, 0);
-
-    // A provider that can't reconnect in place reopens the session instead.
-    const reopening = harness({ routed: true, noReconnect: true });
-    const other = yield* reopening.signIn;
-    yield* other.start(input);
-    yield* other.complete({ ...input, callbackUrl });
-    assert.strictEqual(reopening.calls.released, 1);
-  }),
-);
-
-it.effect("keeps a provider session another thread still works on", () =>
-  Effect.gen(function* () {
-    const { calls, signIn } = harness({ othersWorking: true });
+    const { calls, signIn } = harness({ codeMode: true });
     const service = yield* signIn;
-    yield* service.start(input);
+    const started = yield* service.start(input);
+    assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
     yield* service.complete({ ...input, callbackUrl });
     assert.deepStrictEqual(calls.oniCompleted, [callbackUrl]);
-    assert.strictEqual(calls.released, 0);
+    // Its connections pick the token up on their next request; the agent is never reopened.
+    assert.deepStrictEqual(calls.codeModeChanged, ["logs"]);
+    assert.deepStrictEqual(calls.native, []);
   }),
 );
 
@@ -297,7 +193,6 @@ const toolsHarness = (
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
   const signedIn = new Set<string>(["old\n"]);
   const calls = {
-    serverChanged: [] as Array<string>,
     codeModeChanged: [] as Array<string>,
     notices: [] as Array<string>,
   };
@@ -312,12 +207,6 @@ const toolsHarness = (
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
           Effect.sync(() => void calls.notices.push(`${server}${requested ? " (requested)" : ""}`)),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(McpGateway.McpGateway)({
-        serverChanged: (name) => Effect.sync(() => void calls.serverChanged.push(name)),
-        threadsOffering: () => Effect.succeed([]),
       }),
     ),
     Layer.provide(
@@ -412,7 +301,7 @@ const toolsHarness = (
   return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
 };
 
-it.effect("lists the environment's servers for the gateway without a secret", () =>
+it.effect("lists the environment's servers without a secret", () =>
   Effect.gen(function* () {
     const service = yield* toolsHarness().signIn;
     const listed = yield* service.gatewayServers;
@@ -499,12 +388,10 @@ it.effect("signs a server in and out from Settings, and only while Onicode can s
     const signedIn = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedIn?.signIn, "signed-in");
 
-    // Signing out ends open relays, so routed agents ask for a sign-in again.
     yield* service.gatewaySignOut(logs);
     const signedOut = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedOut?.signIn, "signed-out");
-    // Only that server's relays end. Code mode reconnects after the sign-in and the sign-out.
-    assert.deepStrictEqual(calls.serverChanged, ["logs"]);
+    // Code mode reconnects that server after the sign-in and the sign-out.
     assert.deepStrictEqual(calls.codeModeChanged, ["logs", "logs"]);
 
     // Nothing to sign in for a command server or plain HTTP off this machine.
@@ -556,7 +443,6 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     yield* service.gatewaySignInStart({ server: name });
     yield* service.gatewaySignInComplete({ server: name, callbackUrl });
     yield* service.saveServer({ threadId, name, config: null });
-    assert.deepStrictEqual(calls.serverChanged, ["added"]);
     // After the sign-in, then the removal.
     assert.deepStrictEqual(calls.codeModeChanged, ["added", "added"]);
     // Added back, it starts signed out: no grant outlives its server.

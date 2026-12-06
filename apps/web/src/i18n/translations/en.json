@@ -20927,7 +20927,7 @@
   "8c5c52778b03ca0e": "Agents stop getting it from Onicode.",
   "93f4645eb48bd182": "Turned off in settings. Onicode still holds its sign-in.",
   "3c68f10b11e4853c": "Turned off in settings.",
-  "17362e8085667426": "Runs on this machine; agents start it themselves.",
+  "a750d0e45ae04953": "Runs on this machine; Onicode starts it for scripts.",
   "259290ed61a804d3": "Plain HTTP to another machine; Onicode won't send it a sign-in.",
   "a3185dc5609e375a": "Signed in. Update Onicode on that machine for agents to use it.",
   "d0f10e6c26c3eb66": "Update Onicode on that machine to sign in here.",

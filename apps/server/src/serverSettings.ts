@@ -165,7 +165,8 @@ const normalizeServerSettings = (
     Effect.map(normalizeProviderInstances),
     Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
-    // Code mode and the MCP gateway are always on; old clients' Labs switches read them and spring back.
+    // Code mode is always on and Onicode is the only MCP path; old clients' Labs switches read
+    // both as on and spring back.
     Effect.map((next) => ({ ...next, codeMode: true, mcpGatewayEnabled: true })),
     Effect.mapError(
       (cause) =>

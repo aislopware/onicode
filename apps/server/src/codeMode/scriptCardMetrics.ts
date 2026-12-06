@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 
-type ScriptCardOutcome = "approved" | "approved_session" | "declined" | "cancelled";
+type ScriptCardOutcome = "approved" | "approved_session" | "declined" | "expired" | "cancelled";
 
 /** Counts a script approval card as shown; returns when, for {@link scriptCardAnswered}. */
 export const scriptCardAsked = (provider: FeatureMetrics.ProviderKind) =>

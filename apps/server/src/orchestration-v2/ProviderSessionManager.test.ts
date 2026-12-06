@@ -55,9 +55,9 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
+import * as SkillStore from "../skills/SkillStore.ts";
 import * as PluginService from "../plugins/PluginService.ts";
 import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
-import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -4288,7 +4288,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 fills MCP servers' environment variables and leaves out one that isn't set",
+  "ProviderSessionManagerV2 fills MCP servers' environment variables, sends them to the hub, and keeps left-out servers and store skills in the session's tools",
   () =>
     Effect.gen(function* () {
       const hub = yield* Ref.make<ReadonlyArray<unknown>>([]);
@@ -4328,8 +4328,29 @@ it.effect(
             listed: () => new Map(),
           }),
         ),
+        Effect.provide(
+          Layer.mock(SkillStore.SkillStore)({
+            list: Effect.succeed([
+              {
+                slug: "deploy",
+                name: "deploy",
+                directory: "/state/skills/deploy",
+                source: { _tag: "git", url: "https://example.com/acme/skills.git" },
+                installedAt: "2026-12-01T00:00:00.000Z",
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                contentHash: "abc",
+              },
+            ]),
+            revision: Effect.succeed(1),
+          }),
+        ),
       );
       assert.deepEqual(captured?.tools?.servers, []);
+      // Skill delivery and the session's MCP list read these, so splitting the servers off keeps them.
+      assert.deepEqual(
+        captured?.tools?.onicodeSkills?.map((skill) => skill.slug),
+        ["deploy"],
+      );
       assert.deepEqual(yield* Ref.get(hub), [
         {
           name: "linear",
@@ -4623,7 +4644,6 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
     const mcpConfigs = yield* Ref.make<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >([]);
-    const revokedRoutes: Array<string> = [];
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4650,10 +4670,7 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
         modelSelection,
         runtimePolicy,
       });
-      const original = (yield* Ref.get(mcpConfigs)).at(-1);
       yield* manager.detach({ providerSessionId: oldSessionId, threadId });
-      // The detached attachment's gateway routes end with it.
-      assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
       yield* manager.open({
         threadId,
         providerSessionId: replacementSessionId,
@@ -4677,8 +4694,6 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
         replacement?.providerSessionId,
       );
       assert.equal((yield* registry.resolve(replacementToken!))?.thread.threadId, threadId);
-      // A late duplicate of the old detach leaves the replacement's gateway routes alone.
-      assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
     });
 
     yield* effect.pipe(
@@ -4688,16 +4703,7 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
           idleTimeoutMs: 1_000,
           capabilities: ExclusiveCapabilities,
           mcpConfigs,
-        }).pipe(
-          Layer.provide(
-            Layer.mock(McpGateway.McpGateway)({
-              route: (input) => Effect.succeed(input.tools),
-              forgetThread: () => Effect.void,
-              revokeCredential: (credentialId) =>
-                Effect.sync(() => void revokedRoutes.push(credentialId)),
-            }),
-          ),
-        ),
+        }),
       ),
     );
   }),
@@ -4776,7 +4782,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 ends a reused credential's gateway route when re-attaching fails",
+  "ProviderSessionManagerV2 keeps a reused credential the running process holds when re-attaching fails",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -4785,7 +4791,6 @@ it.effect(
       >([]);
       const armed = yield* Ref.make(false);
       const paused = yield* Deferred.make<void>();
-      const revokedRoutes: Array<string> = [];
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4805,9 +4810,8 @@ it.effect(
         const originalToken = original?.authorizationHeader.replace(/^Bearer\s+/, "");
         assert.isDefined(originalToken);
         yield* manager.detach({ providerSessionId, threadId });
-        revokedRoutes.length = 0;
 
-        // The re-attach reuses the credential and restores its route, then fails to publish.
+        // The re-attach reuses the credential, then fails to publish.
         yield* Ref.set(armed, true);
         const reattach = yield* manager
           .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
@@ -4815,8 +4819,7 @@ it.effect(
         yield* Deferred.await(paused);
         yield* Fiber.interrupt(reattach);
 
-        // The route ends; the credential the still-running process holds does not.
-        assert.deepStrictEqual(revokedRoutes, [original?.providerSessionId]);
+        // The still-running process keeps the credential it holds.
         assert.equal((yield* registry.resolve(originalToken!))?.thread.threadId, threadId);
       });
 
@@ -4827,16 +4830,7 @@ it.effect(
             idleTimeoutMs: 1_000,
             mcpConfigs,
             pauseAttachWrite: { armed, paused },
-          }).pipe(
-            Layer.provide(
-              Layer.mock(McpGateway.McpGateway)({
-                route: (input) => Effect.succeed(input.tools),
-                forgetThread: () => Effect.void,
-                revokeCredential: (credentialId) =>
-                  Effect.sync(() => void revokedRoutes.push(credentialId)),
-              }),
-            ),
-          ),
+          }),
         ),
       );
     }),

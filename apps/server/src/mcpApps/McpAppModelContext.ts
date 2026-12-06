@@ -85,10 +85,13 @@ const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(fun
  * The project's memory index under one fixed key. Adapters send a key's text again only when it
  * changes, so the index goes out once and again whenever a note in its scopes changes.
  */
-const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (projectId: ProjectId) {
+const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (
+  projectId: ProjectId,
+  driver: string | undefined,
+) {
   const memory = yield* Effect.serviceOption(MemoryService.MemoryService);
   if (Option.isNone(memory)) return [];
-  return [{ key: MEMORY_APP_CONTEXT_KEY, text: yield* memory.value.indexFor(projectId) }];
+  return [{ key: MEMORY_APP_CONTEXT_KEY, text: yield* memory.value.indexFor(projectId, driver) }];
 });
 
 const MEMORY_APP_CONTEXT_KEY = "onicode_memory";
@@ -99,6 +102,8 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   threadId: ThreadId,
   runId: RunId,
   projectId: ProjectId | undefined,
+  /** The turn's provider driver, for the memory index's size metric. */
+  driver?: string,
 ) {
   const entries = yield* modelContext
     .forThread(threadId, runId)
@@ -120,7 +125,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
     }),
   );
   const browser = [
-    ...(projectId === undefined ? [] : yield* memoryEntry(projectId)),
+    ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
     ...(yield* codeModeBrowserEntry(threadId)),
   ];
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);

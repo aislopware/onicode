@@ -152,6 +152,7 @@ import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEve
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
+import { hasDeviceAccess } from "@onicode/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import {
   MCP_APP_EXTENSION_ID,
@@ -996,6 +997,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasOniMcp?: boolean;
+    /** The session may drive simulators and emulators (`device.*`). */
+    readonly hasDeviceTools?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1054,7 +1057,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       input.hasOniMcp === true
         ? buildCodexAdditionalContext(
             { model: input.modelSelection.model, reasoningEffort: effort ?? undefined },
-            { nativeSubagents: input.subscriptionSharing !== true },
+            {
+              nativeSubagents: input.subscriptionSharing !== true,
+              device: input.hasDeviceTools === true,
+            },
           )
         : undefined;
     // Its own entry, so the folder list reaches the model without Onicode's MCP tools too.
@@ -1968,10 +1974,13 @@ function codexThreadRuntimeParams(input: {
       ...(oniServer === undefined
         ? {}
         : {
-            // Onicode's own card decides each script; Codex asking first would double it.
             [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
               ...oniServer,
+              // Onicode's own card decides each script; Codex asking first would double it.
               tools: { run_code: { approval_mode: "approve" } },
+              // Every tool here is a direct call. Nested in Codex's Code Mode, a blocking wait
+              // gets polled again (#29026); deferred behind tool search, the model can't see it.
+              omit_tools_from: ["code_mode", "deferred"],
             },
           }),
       ...Object.fromEntries(
@@ -2392,16 +2401,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const pluginFileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
   const pathService = yield* Path.Path;
-  const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.gatewaySignInRequired === undefined
-            ? Effect.succeed(false)
-            : session.gatewaySignInRequired(server),
-        ),
-      );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -3219,10 +3218,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const [name, failure] of failures) {
               if (shown.get(name) === failure.message) continue;
               shown.set(name, failure.message);
-              // A server Onicode relays fails its handshake when Onicode must sign it in again; Codex can't
-              // tell that from any other failure, so the gateway says.
-              const signIn =
-                failure.signIn || (yield* gatewaySignInRequired(context.projectionThreadId, name));
+              const signIn = failure.signIn;
               const nativeItemId = `mcp-startup-failed:${context.providerTurnId}:${name}`;
               const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
               yield* emitProviderEvent({
@@ -9011,6 +9007,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasOniMcp: mcpSession !== undefined,
+              hasDeviceTools: hasDeviceAccess(mcpSession?.capabilities),
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

@@ -67,7 +67,10 @@ import {
   summarizeNativeProtocolPayload,
 } from "@onicode/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
-import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDeviceAccess,
+  oniOrchestrationSystemPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -1191,7 +1194,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasOniMcp = mcpSession !== undefined && !connection.external;
-        const orchestrationSystemPrompt = oniOrchestrationSystemPrompt(hasOniMcp);
+        const orchestrationSystemPrompt = oniOrchestrationSystemPrompt(
+          hasOniMcp,
+          hasDeviceAccess(mcpSession?.capabilities),
+        );
         if (hasOniMcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({

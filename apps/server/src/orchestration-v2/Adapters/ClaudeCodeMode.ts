@@ -82,7 +82,11 @@ const encodeError = Schema.encodeEffect(Schema.fromJsonString(OniError));
 const errorReason = (error: OniError) =>
   encodeError(error).pipe(Effect.orElseSucceed(() => error.message));
 
-const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: ClaudeRunCodeCall) {
+const decideCall = Effect.fnUntraced(function* (
+  codeMode: ClaudeCodeMode,
+  call: ClaudeRunCodeCall,
+  countDisposition = true,
+) {
   const decoded = yield* decodeRunCodeInput(call.toolInput).pipe(Effect.result);
   if (decoded._tag === "Failure") {
     return {
@@ -105,6 +109,7 @@ const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: 
     rules,
     managedOnly: codeMode.rules.managedOnly(call.threadId),
     writesEnabled: CODE_MODE_WRITES_ENABLED,
+    countDisposition,
   });
   return { _tag: "Decided" as const, decision, rules };
 });
@@ -185,7 +190,8 @@ export const claudeRunCodeCanUseTool = Effect.fn("ClaudeCodeMode.canUseTool")(fu
   codeMode: ClaudeCodeMode,
   call: ClaudeRunCodeCall,
 ) {
-  const decided = yield* decideCall(codeMode, call);
+  // PreToolUse already counted this call's disposition.
+  const decided = yield* decideCall(codeMode, call, false);
   const remove = codeMode.grants.remove({ threadId: call.threadId, toolUseId: call.toolUseId });
   if (decided._tag === "Undecodable") {
     yield* remove;

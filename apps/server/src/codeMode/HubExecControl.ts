@@ -125,6 +125,8 @@ interface ExecEntry {
   /** Counts toward the background caps and holds `backgroundPermits` of the background half. */
   liveBackground: boolean;
   backgroundPermits: number;
+  /** Waiting on a question before its VM starts: a detach then holds no memory until the VM runs. */
+  beforeVm: boolean;
   detaching: boolean;
   readonly startedAt: number;
   readonly admitted: Deferred.Deferred<void>;
@@ -249,6 +251,14 @@ export class HubExecControl extends Context.Service<
       execId: ExecId,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /**
+     * `waitingOnUser` for a question asked before the exec's VM starts: a detach meanwhile keeps
+     * the background slot but charges the background half only once the question is answered.
+     */
+    readonly askBeforeVm: <A, E, R>(
+      execId: ExecId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly events: Stream.Stream<HubExecEvent>;
   }
 >()("onicode/codeMode/HubExecControl") {}
@@ -294,6 +304,11 @@ const make = Effect.gen(function* () {
       entry.phase = "running";
       Deferred.doneUnsafe(entry.admitted, Exit.void);
     }
+  };
+
+  const chargeMemory = (entry: ExecEntry) => {
+    entry.backgroundPermits = EXEC_PERMITS;
+    backgroundPermits += EXEC_PERMITS;
   };
 
   const release = (entry: ExecEntry) => {
@@ -393,6 +408,7 @@ const make = Effect.gen(function* () {
       waiting: 0,
       liveBackground: false,
       backgroundPermits: 0,
+      beforeVm: false,
       detaching: false,
       startedAt: yield* Clock.currentTimeMillis,
       admitted: yield* Deferred.make<void>(),
@@ -502,8 +518,7 @@ const make = Effect.gen(function* () {
     entry.detaching = true;
     entry.input.cells.background.value = true;
     entry.liveBackground = true;
-    entry.backgroundPermits = EXEC_PERMITS;
-    backgroundPermits += EXEC_PERMITS;
+    if (!entry.beforeVm) chargeMemory(entry);
     Deferred.doneUnsafe(entry.detachRequested, Exit.succeed(waitingOn));
     yield* Deferred.await(entry.detached);
   });
@@ -594,6 +609,30 @@ const make = Effect.gen(function* () {
         }),
     );
 
+  const askBeforeVm = <A, E, R>(execId: ExecId, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const entry = entries.get(execId);
+        if (entry !== undefined) entry.beforeVm = true;
+        return entry;
+      }),
+      () => waitingOnUser(execId, effect),
+      (entry, exit) =>
+        Effect.sync(() => {
+          if (entry === undefined) return;
+          entry.beforeVm = false;
+          // Detached while it waited: the VM about to run holds its memory, like a deadline detach.
+          if (
+            Exit.isSuccess(exit) &&
+            entry.liveBackground &&
+            entry.backgroundPermits === 0 &&
+            entries.has(execId)
+          ) {
+            chargeMemory(entry);
+          }
+        }),
+    );
+
   const foregroundOf = (threadId: ThreadId) =>
     execsOf(threadId).filter((entry) => !entry.input.cells.background.value);
 
@@ -675,6 +714,7 @@ const make = Effect.gen(function* () {
       }),
     ),
     waitingOnUser,
+    askBeforeVm,
     events: Stream.fromPubSub(events),
   });
 });

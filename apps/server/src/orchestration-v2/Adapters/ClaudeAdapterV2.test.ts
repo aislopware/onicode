@@ -423,7 +423,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude", () => {
+  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude, but no --mcp-config", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
@@ -437,7 +437,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       settings: {
         ...AUTO_COMPACT_CLAUDE_SETTINGS,
         launchArgs:
-          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --append-system-prompt "--plugin-dir=./prompt"',
+          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --mcp-config ./servers.json --append-system-prompt "--plugin-dir=./prompt"',
       },
       pluginViews: ["/plugins/views/claude/kit/abc"],
     });
@@ -465,6 +465,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       { type: "local", path: "/plugins/views/claude/kit/abc", skipMcpDiscovery: true },
     ]);
     assert.isUndefined(options.extraArgs?.["plugin-dir"]);
+    assert.isUndefined(options.extraArgs?.["mcp-config"]);
     const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-bare-plugin-dir",
@@ -10041,79 +10042,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
-  );
-
-  it.effect(
-    "asks to sign in to a server Onicode relays when it failed for want of Onicode's sign-in",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({
-          mcp: {
-            mcpServerStatus: Effect.succeed([
-              { name: "logs", status: "failed" },
-              { name: "other", status: "failed" },
-            ]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
-          },
-        });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-claude-gateway"),
-          threadId: harness.threadId,
-          providerSessionId: "provider-session-claude-gateway",
-          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-claude-token",
-          browserToolsAvailable: true,
-          // The gateway refused only logs for want of a sign-in; other failed for another reason.
-          gatewaySignInRequired: (server) => Effect.succeed(server === "logs"),
-        });
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("mcp-gateway-sign-in"),
-            text: "Read the logs",
-            attachments: [],
-          }),
-        );
-        yield* harness.offerAndWait(
-          claudeSdkFrame({
-            type: "system",
-            subtype: "init",
-            uuid: "mcp-gateway-sign-in-init",
-            session_id: WAKE_NATIVE_SESSION,
-            mcp_servers: [
-              { name: "logs", status: "failed" },
-              { name: "other", status: "failed" },
-            ],
-          }),
-        );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeResultFrame({ uuid: "mcp-gateway-sign-in-result", result: "Done" }),
-        );
-        yield* Queue.take(harness.terminalReceipts);
-        const signIns = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "system_notice" &&
-          event.turnItem.mcpSignIn !== undefined
-            ? [event.turnItem.mcpSignIn.server]
-            : [],
-        );
-        assert.deepEqual(signIns, ["logs"]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
   );
 
   it.effect(

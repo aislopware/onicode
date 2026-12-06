@@ -262,7 +262,7 @@ describe("CodeModePushHooks", () => {
           if (permission._tag !== "Ask") return;
           assert.deepStrictEqual(permission.card.pushHooksByCwd, decision.pushHooksByCwd);
           yield* permission
-            .onDecision(true)
+            .onDecision("accept")
             .pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
           assert.deepStrictEqual(cards, [
             { name: "code_mode.approval", outcome: "asked" },
@@ -275,6 +275,14 @@ describe("CodeModePushHooks", () => {
             inputDigest: runCodeInputDigest({ code }),
           });
           assert.deepStrictEqual(grant?.approvedPushDigests, { [OWN]: "agy-digest" });
+          // Cancel, or a wait that ended unanswered, is not a decline.
+          yield* permission
+            .onDecision("cancel")
+            .pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
+          assert.deepStrictEqual(cards.slice(3), [
+            { name: "code_mode.approval", outcome: "cancelled" },
+            { name: "code_mode.approval.wait", outcome: "cancelled" },
+          ]);
         }).pipe(Effect.provide(layer));
       });
     },

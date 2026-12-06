@@ -3,7 +3,12 @@ import * as NodeStream from "node:stream";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type McpHttpTransport, type ResolvedMcpServer, ThreadId } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type McpHttpTransport,
+  type ResolvedMcpServer,
+  ThreadId,
+} from "@onicode/contracts";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -29,7 +34,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../../config.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as SafeHttpFetch from "../SafeHttpFetch.ts";
+import * as UpstreamMcpPolicyWatch from "./UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
 
@@ -757,4 +764,48 @@ it.effect("shuts down while a listing still waits for its server to connect", ()
     const exit = yield* Fiber.await(listing);
     assert.isTrue(Exit.isFailure(exit));
   }),
+);
+
+it.effect("only a change to MCP servers re-reads code mode's servers", () =>
+  Effect.gen(function* () {
+    const changes = yield* Queue.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
+    const reread = yield* Queue.unbounded<void>();
+    const withServer = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        docs: {
+          enabled: true,
+          transport: { type: "http" as const, url: "https://docs.example.test/mcp", headers: [] },
+        },
+      },
+    };
+    yield* Layer.build(
+      UpstreamMcpPolicyWatch.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              subscribeChanges: Effect.succeed(Stream.fromQueue(changes)),
+            }),
+            Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+              listed: () => new Map(),
+              policyChanged: Queue.offer(reread, undefined).pipe(Effect.asVoid),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* Queue.offerAll(changes, [
+      { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true },
+      withServer,
+      { ...withServer, fastWorktreeCheckout: true },
+      // The old Labs switch no longer matters.
+      { ...withServer, fastWorktreeCheckout: true, codeMode: false },
+      DEFAULT_SERVER_SETTINGS,
+    ]);
+    yield* Queue.take(reread);
+    yield* Queue.take(reread);
+    // Changes are handled in order, so the last one is in by now and nothing else is.
+    assert.strictEqual(yield* Queue.size(reread), 0);
+  }).pipe(Effect.scoped),
 );

@@ -103,6 +103,8 @@ export interface BoundaryInput {
   /** Claude reports that only managed settings apply: code mode adds no allow of its own. */
   readonly managedOnly?: boolean | undefined;
   readonly writesEnabled: boolean;
+  /** False for a second decision on the same call, as Claude's `canUseTool` after its hook. */
+  readonly countDisposition?: boolean | undefined;
 }
 
 export interface BoundaryDecision {
@@ -669,11 +671,13 @@ const make = Effect.gen(function* () {
     },
     (effect, input) =>
       Effect.tap(effect, (decision) =>
-        FeatureMetrics.count(FeatureMetrics.codeModeDispositions, {
-          provider: metricProvider(input),
-          runtimeMode: input.policy.runtimeMode,
-          disposition: DISPOSITION_OF[decision._tag],
-        }),
+        input.countDisposition === false
+          ? Effect.void
+          : FeatureMetrics.count(FeatureMetrics.codeModeDispositions, {
+              provider: metricProvider(input),
+              runtimeMode: input.policy.runtimeMode,
+              disposition: DISPOSITION_OF[decision._tag],
+            }),
       ),
   );
 

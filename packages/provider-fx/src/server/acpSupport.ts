@@ -62,8 +62,8 @@ export const FX_SUPPORTED_RUNTIME_MODES = [
 export const FX_FULL_ACCESS_MODE_ID = "full-access";
 /** fx 0.0.13 answers a cancelled prompt with `stopReason: cancelled`. */
 export const FX_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
-/** fx inherits the user's `~/.fx/mcp.json` servers only when session setup asks for them. */
-export const FX_SESSION_META = { fx: { profileMcpServers: true } };
+/** fx starts `~/.fx/mcp.json` servers only when asked; Onicode's hub runs its imported copies. */
+export const FX_SESSION_META = { fx: { profileMcpServers: false } };
 
 const isCancelledFxCommand = Schema.is(
   Schema.Struct({
