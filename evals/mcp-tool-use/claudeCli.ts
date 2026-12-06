@@ -363,8 +363,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   let outputs = 0;
   // A runner failure inside a hook or the stub ends the sample as an error, not as a tool result.
   let failure: { readonly cause: unknown } | undefined;
-  const answer = (id: string, name: string, input: unknown) =>
-    runPromise(
+  const answer = (id: string, name: string, input: unknown) => {
+    // The CLI loads its deferred tools itself, so any tool it runs is loaded.
+    if (!sample.tools.some((tool) => tool.name === name)) sample.tools.push({ name });
+    return runPromise(
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
@@ -382,6 +384,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         return { text: "The eval runner failed on this call.", isError: true };
       },
     );
+  };
 
   const stub = yield* Effect.promise(() =>
     startStubServer({

@@ -236,8 +236,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   };
   // A runner failure inside the stub ends the sample as an error, not as a tool result.
   let failure: { readonly cause: unknown } | undefined;
-  const answer = (id: string, name: string, input: unknown) =>
-    runPromise(
+  const answer = (id: string, name: string, input: unknown) => {
+    // agy loads its own tools, so any tool it runs is loaded.
+    if (!sample.tools.some((tool) => tool.name === name)) sample.tools.push({ name });
+    return runPromise(
       answerToolCall(sample, config, { type: "tool_use", id, name, input: outOfSandbox(input) }),
     ).then(
       (block) => ({
@@ -253,6 +255,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
         return { block, text: "The eval runner failed on this call.", isError: true };
       },
     );
+  };
 
   // The agent's run_command calls, so the zsh stand-in answers only those.
   const pendingCommands = new Map<string, string>();
