@@ -743,8 +743,8 @@ export const make = (options: {
     });
 
   /**
-   * An Effect `HttpClient` with a profile's address rules: `mcp` refuses redirects (as the MCP
-   * gateway does) and sends the headers it is given, the owner's configured ones included, as a
+   * An Effect `HttpClient` with a profile's address rules: `mcp` refuses redirects, so a
+   * sign-in token never follows one, and sends the headers it is given, the owner's configured ones included, as a
    * direct connection would (Onicode's own token is the pool's to withhold); `npm` reaches only
    * globally routable `https:` hosts, redirects included.
    */

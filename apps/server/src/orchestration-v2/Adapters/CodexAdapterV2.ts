@@ -2392,16 +2392,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const pluginFileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
   const pathService = yield* Path.Path;
-  const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.gatewaySignInRequired === undefined
-            ? Effect.succeed(false)
-            : session.gatewaySignInRequired(server),
-        ),
-      );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -3219,10 +3209,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const [name, failure] of failures) {
               if (shown.get(name) === failure.message) continue;
               shown.set(name, failure.message);
-              // A server Onicode relays fails its handshake when Onicode must sign it in again; Codex can't
-              // tell that from any other failure, so the gateway says.
-              const signIn =
-                failure.signIn || (yield* gatewaySignInRequired(context.projectionThreadId, name));
+              const signIn = failure.signIn;
               const nativeItemId = `mcp-startup-failed:${context.providerTurnId}:${name}`;
               const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
               yield* emitProviderEvent({

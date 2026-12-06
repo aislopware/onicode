@@ -122,18 +122,17 @@ import * as CodeModeStateStore from "./codeMode/CodeModeStateStore.ts";
 import * as NpmModuleResolver from "./codeMode/npm/NpmModuleResolver.ts";
 import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
 import * as CodeModeServerAllows from "./codeMode/upstream/CodeModeServerAllows.ts";
+import * as UpstreamMcpPolicyWatch from "./codeMode/upstream/UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
 import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
-import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
@@ -1054,12 +1053,10 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
     speechStreamRouteLayer,
   ),
-  McpGatewayHttp.layer.pipe(
-    Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, layerMcpSignInNotices)),
-  ),
+  UpstreamMcpPolicyWatch.layer,
   McpHttpServer.layer.pipe(
     Layer.provide(CodeModeLayer.layerMcpSide),
-    // A script's 401 from the user's server shows the same Sign in notice the gateway does.
+    // A script's 401 from the user's server shows a Sign in notice in its thread.
     Layer.provide(layerMcpSignInNotices),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
@@ -1427,19 +1424,14 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(layerTailscaleFunnel),
       Layer.provideMerge(layerRuntimeServices),
       // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
-      // sign in with the gateway's OAuth below.
+      // sign in with Onicode's OAuth client below.
       Layer.provideMerge(
         UpstreamMcpPool.layer.pipe(
           Layer.provideMerge(UpstreamMcpTypings.layer),
           Layer.provide(SafeHttpFetch.layer.pipe(Layer.provide(layerPublicAccessState))),
         ),
       ),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      Layer.provideMerge(
-        McpGateway.layer.pipe(
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        ),
-      ),
+      Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(RepositoryMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),

@@ -31,13 +31,11 @@ import * as Schema from "effect/Schema";
 
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
-import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import {
   environmentReferenceNames,
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
-import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -49,10 +47,9 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 /**
- * Signs an agent's MCP server in through the session that reported it needs
- * one. Agents keep the credential themselves, so this never starts a session.
- * With the Labs MCP gateway, Onicode signs a server it can relay in itself and keeps the token, as
- * it does for a server a code-mode thread's scripts reach, which the agent never sees.
+ * Signs an MCP server in for a thread. A server the thread's scripts reach through code mode is
+ * signed in by Onicode, which keeps the token; any other goes through the agent's own sign-in, and
+ * the agent keeps the credential. Neither starts a session.
  */
 export class McpSignIn extends Context.Service<
   McpSignIn,
@@ -63,7 +60,7 @@ export class McpSignIn extends Context.Service<
     readonly complete: (
       input: ProviderMcpSignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
-    /** The environment's servers as the gateway sees them, for Settings → Tools. No secrets. */
+    /** The environment's servers as code mode reaches them, for Settings → Tools. No secrets. */
     readonly gatewayServers: Effect.Effect<McpGatewayServers, ServerSettingsError>;
     /** Each server's icon, without the status checks `gatewayServers` makes. */
     readonly serverIcons: Effect.Effect<McpServerIconsResult, ServerSettingsError>;
@@ -74,7 +71,7 @@ export class McpSignIn extends Context.Service<
     readonly gatewaySignInComplete: (
       input: McpGatewaySignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
-    /** Forgets Onicode's sign-in; agents routed to the server are asked to sign in again. */
+    /** Forgets Onicode's sign-in; scripts that reach the server are asked to sign in again. */
     readonly gatewaySignOut: (
       input: McpGatewayServerInput,
     ) => Effect.Effect<void, ProviderMcpSignInError>;
@@ -105,7 +102,6 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
-  const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const pool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
@@ -161,127 +157,19 @@ const make = Effect.gen(function* () {
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
-  /**
-   * The server, when Onicode signs it in itself rather than the agent: one the thread's scripts
-   * reach through code mode, or for the gateway with Labs on now and the card's provider thread on
-   * the provider instance the gateway routed for.
-   */
-  const gatewayTarget = Effect.fn("McpSignIn.gatewayTarget")(function* (
+  /** The server, when Onicode signs it in itself rather than the agent: one the thread's scripts reach. */
+  const onicodeTarget = Effect.fn("McpSignIn.onicodeTarget")(function* (
     input: ProviderMcpSignInStartInput,
   ) {
-    if (Option.isSome(oauth)) {
-      const scripts = yield* codeModeServer(input.threadId, input.server);
-      if (scripts !== undefined) {
-        return scripts.transport.type === "http" &&
-          parseCredentialDestination(scripts.transport.url) !== undefined
-          ? { server: scripts, oauth: oauth.value, codeMode: true }
-          : undefined;
-      }
-    }
-    if (Option.isNone(gateway) || Option.isNone(oauth)) {
-      return undefined;
-    }
-    const projection = yield* threadManagement.getLiveThreadRecords(input.threadId, [
-      "providerThreads",
-    ]);
-    const providerThread = projection.providerThreads.find(
-      (candidate) => candidate.id === input.providerThreadId,
-    );
-    if (providerThread === undefined) return undefined;
-    const routed = yield* gateway.value.signInTarget(
-      input.threadId,
-      providerThread.providerInstanceId,
-      input.server,
-    );
-    if (Option.isNone(settings)) return undefined;
-    const read = yield* Effect.all([
-      settings.value.getSettings,
-      projections.getThreadShell(input.threadId),
-    ]).pipe(Effect.option);
-    if (Option.isNone(read)) return undefined;
-    const [current, thread] = read.value;
-    // A route was recorded when the session was prepared; the server must still be configured the
-    // same way now. One added since isn't routed yet: signed in, its session reopens with it.
-    // Configured differently since, the route gives way to the server as it is now.
-    const candidate =
-      routed !== undefined && gatewayStillAllows(current, thread, routed)
-        ? routed
-        : gatewayCandidate(current, thread, input.server);
-    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate)) {
-      return undefined;
-    }
-    const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
-    return server?.transport.type === "http" &&
+    if (Option.isNone(oauth)) return undefined;
+    const server = yield* codeModeServer(input.threadId, input.server);
+    if (server === undefined) return undefined;
+    return server.transport.type === "http" &&
       parseCredentialDestination(server.transport.url) !== undefined
-      ? { server, oauth: oauth.value, codeMode: false }
+      ? { server, oauth: oauth.value }
       : undefined;
   });
 
-  /**
-   * A live process keeps the config it opened with, so an idle one closes and the next message
-   * reopens it through the gateway. A busy one picks the sign-in up when it next reopens.
-   */
-  const reopenThroughGateway = Effect.fn("McpSignIn.reopenThroughGateway")(
-    function* (input: ProviderMcpSignInStartInput) {
-      const projection = yield* threadManagement.getLiveThreadRecords(input.threadId, [
-        "providerThreads",
-      ]);
-      const providerSessionId = projection.providerThreads.find(
-        (candidate) => candidate.id === input.providerThreadId,
-      )?.providerSessionId;
-      if (providerSessionId == null || !(yield* providerSessions.isLive(providerSessionId))) return;
-      // Background tasks, live requests and other threads' work outlive a turn; closing the
-      // process would kill them, so any of those, or a failed check, keeps the session.
-      const unfinished = Effect.gen(function* () {
-        const others = yield* providerSessions.otherWorkingThreads({
-          providerSessionId,
-          threadId: input.threadId,
-        });
-        if (others.length > 0) return true;
-        const records = yield* projections.getThreadRecords(
-          input.threadId,
-          ["runtimeRequests", "providerThreads"],
-          { runtimeRequestStatuses: ["pending"] },
-        );
-        return (
-          records.runtimeRequests.some(
-            (request) =>
-              request.responseCapability.type === "live" &&
-              request.responseCapability.providerSessionId === providerSessionId,
-          ) ||
-          records.providerThreads.some(
-            (providerThread) =>
-              providerThread.providerSessionId === providerSessionId &&
-              (providerThread.pendingBackgroundTasks ?? []).length > 0,
-          )
-        );
-      }).pipe(Effect.orElseSucceed(() => true));
-      const released = yield* providerSessions.releaseUnlessBusy({
-        providerSessionId,
-        ownProviderThreadIds: [],
-        keepIf: unfinished,
-        reason: "manual_shutdown",
-        detail: `Signed in to ${input.server}; reopening through Onicode's MCP gateway.`,
-      });
-      if (!released) {
-        yield* Effect.logInfo("mcp-sign-in.reopen-deferred", {
-          threadId: input.threadId,
-          server: input.server,
-          reason: "busy",
-        });
-      }
-    },
-    (effect, input) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("mcp-sign-in.reopen-failed", {
-            threadId: input.threadId,
-            server: input.server,
-            cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
-          }),
-        ),
-      ),
-  );
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
@@ -319,22 +207,14 @@ const make = Effect.gen(function* () {
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
       owners.delete(key);
-      const target = yield* gatewayTarget(input);
+      const target = yield* onicodeTarget(input);
       if (target !== undefined) {
-        const started = yield* target.oauth.start(target.server).pipe(Effect.result);
-        if (started._tag === "Success") {
-          owners.set(key, { owner: "onicode" });
-          return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
-        }
-        // Onicode refused where the server sends its sign-in: nothing else may sign it in either.
         // The agent never sees a server code mode reaches, so it can't sign that one in.
-        if (started.failure.untrusted === true || target.codeMode) {
-          return yield* fail(input.server, started.failure.detail);
-        }
-        // Onicode can't sign this one in; the agent's own sign-in still can, and then the server
-        // stays the agent's rather than the gateway's.
-        const native = yield* resolve(input).pipe(Effect.option);
-        if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
+        const { authorizationUrl } = yield* target.oauth
+          .start(target.server)
+          .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+        owners.set(key, { owner: "onicode" });
+        return { authorizationUrl, signedInAt: null };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
       owners.set(key, { owner: "agent" });
@@ -353,56 +233,6 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /**
-   * After Onicode signs a server in: a server already routed takes the new grant on its next request,
-   * but a provider that failed it at startup has to connect it again, in the same session. One the
-   * agent still holds natively needs its session reopened through the gateway.
-   */
-  /** Whether the thread's recorded route to the server still matches its current config. */
-  const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
-    function* (input: ProviderMcpSignInStartInput) {
-      if (Option.isNone(gateway) || Option.isNone(settings)) return false;
-      const projection = yield* threadManagement.getLiveThreadRecords(input.threadId, [
-        "providerThreads",
-      ]);
-      const providerThread = projection.providerThreads.find(
-        (candidate) => candidate.id === input.providerThreadId,
-      );
-      if (providerThread === undefined) return false;
-      const routed = yield* gateway.value.signInTarget(
-        input.threadId,
-        providerThread.providerInstanceId,
-        input.server,
-      );
-      if (routed === undefined) return false;
-      const [current, thread] = yield* Effect.all([
-        settings.value.getSettings,
-        projections.getThreadShell(input.threadId),
-      ]);
-      return gatewayStillAllows(current, thread, routed);
-    },
-    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
-  );
-
-  const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
-    input: ProviderMcpSignInStartInput,
-  ) {
-    // Code mode reads a fresh token for every request, so its agent session stays as it is.
-    if ((yield* codeModeServer(input.threadId, input.server)) !== undefined) {
-      return yield* codeModeServerChanged(input.server);
-    }
-    const routed = Option.isSome(gateway)
-      ? yield* gateway.value.routes(input.threadId, input.server)
-      : false;
-    // A route recorded for the server as it was configured then would reach the old address.
-    if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
-    const live = yield* resolve(input).pipe(Effect.option);
-    if (Option.isNone(live)) return;
-    const reconnect = live.value.mcpSignIn.reconnect;
-    if (reconnect === undefined) return yield* reopenThroughGateway(input);
-    yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
-  });
-
   const complete = Effect.fn("McpSignIn.complete")(
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
@@ -411,8 +241,8 @@ const make = Effect.gen(function* () {
         if (owners.get(key) === attempt) owners.delete(key);
       };
       if (attempt?.owner === "onicode") {
-        // Labs, the provider instance and the server must all still route through Onicode.
-        const target = yield* gatewayTarget(input);
+        // The thread's scripts must still reach the server.
+        const target = yield* onicodeTarget(input);
         if (target === undefined) {
           forget();
           return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
@@ -421,7 +251,8 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* connectSignedIn(input);
+        // Code mode reads a fresh token for every request, so its agent session stays as it is.
+        yield* codeModeServerChanged(input.server);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
@@ -585,7 +416,7 @@ const make = Effect.gen(function* () {
     return { enabled, servers: listed };
   }).pipe(Effect.withSpan("McpSignIn.gatewayServers"));
 
-  /** A server Onicode may sign in to for the gateway or code mode right now. */
+  /** A server Onicode may sign in to for code mode right now. */
   const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (name: string) {
     const { servers, switchedOn } = yield* serversFor(name);
     const server = servers.find((candidate) => candidate.name === name);
@@ -593,7 +424,7 @@ const make = Effect.gen(function* () {
       return yield* fail(name, `${name} isn't one of this environment's servers.`);
     const unavailable = unavailableReason(switchedOn, server);
     if (unavailable !== undefined || Option.isNone(oauth)) {
-      return yield* fail(name, `Onicode can't sign ${name} in for the gateway.`);
+      return yield* fail(name, `Onicode can't sign ${name} in.`);
     }
     return { server, oauth: oauth.value };
   });
@@ -616,46 +447,10 @@ const make = Effect.gen(function* () {
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     yield* codeModeServerChanged(input.server);
-    // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
-    // best effort: one that can't still picks the sign-in up when it next opens.
-    if (Option.isSome(gateway)) {
-      const threads = yield* gateway.value.threadsOffering(input.server);
-      yield* Effect.forEach(
-        threads,
-        (threadId) =>
-          threadManagement.getLiveThreadRecords(threadId, ["providerThreads"]).pipe(
-            Effect.flatMap((records) =>
-              Effect.forEach(
-                records.providerThreads.filter((thread) => thread.providerSessionId != null),
-                // Each on its own: one session that can't reconnect doesn't hold the rest back.
-                (thread) =>
-                  Effect.gen(function* () {
-                    // Only a session whose server this grant serves: a project's same-named
-                    // server at another address or client is left alone.
-                    const candidate = yield* gateway.value.signInTarget(
-                      threadId,
-                      thread.providerInstanceId,
-                      input.server,
-                    );
-                    if (candidate === undefined || !(yield* client.holdsToken(candidate))) return;
-                    yield* connectSignedIn({
-                      threadId,
-                      providerThreadId: thread.id,
-                      server: input.server,
-                    });
-                  }).pipe(Effect.ignoreCause),
-                { discard: true },
-              ),
-            ),
-            Effect.ignoreCause,
-          ),
-        { discard: true },
-      );
-    }
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
-  // Labs off doesn't block it: every sign-in needs a way out.
+  // A switched-off server can still be signed out of: every sign-in needs a way out.
   const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
     input: McpGatewayServerInput,
   ) {
@@ -667,8 +462,7 @@ const make = Effect.gen(function* () {
     yield* oauth.value
       .signOut(server)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-    if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
+    // Open connections end, so each script's next call finds no sign-in and asks for one.
     yield* codeModeServerChanged(input.server);
   });
 
@@ -779,7 +573,6 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
       yield* codeModeServerChanged(input.name);
     }
     if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
@@ -791,7 +584,12 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
     const [current, thread] = read.value;
-    const candidate = gatewayCandidate(current, thread, input.name);
+    const candidate =
+      thread === null
+        ? undefined
+        : resolveAgentTools(current, thread.projectId, thread.toolOverrides).servers.find(
+            (server) => server.name === input.name,
+          );
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
     const [server] = yield* expanded([candidate]);
     if (
