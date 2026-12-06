@@ -35,13 +35,6 @@ export class BrowserUseService extends Context.Service<
   {
     /** Installs obu when it is missing. False when it cannot run on this machine. */
     readonly ready: Effect.Effect<boolean>;
-    /** The `browser` MCP server for one thread's provider session. Call after `ready`. */
-    readonly mcpServer: (input: {
-      readonly scope: McpInvocationContext.McpThreadInvocationScope;
-      readonly target: AgentBrowserUseTarget;
-      /** The personal browser's fixed debug port, when it has one. */
-      readonly port: number | null;
-    }) => Effect.Effect<Option.Option<McpStdioServer>>;
     /**
      * The thread's `obu data` client for code mode, started on first use. A new target, port or
      * panel credential replaces the thread's previous child. Call after `ready`.
@@ -71,8 +64,8 @@ const OBU_DISCOVERS = new Set([
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
 ]);
-// obu tells the agent these in place of its own guess that an attached browser is the user's.
-// The personal browser needs none: that guess is right there.
+// Code mode's per-turn context tells the agent these, so it never takes an attached browser for the
+// user's. The personal browser needs none: it is the user's.
 export const PANEL_NOTE =
   "Use these tools for browser work, in place of starting a browser of your own: they drive a tab of your own in Onicode's Browser panel, where the user can watch. It is not the user's own browser, so a task that names theirs is not for these tools. It opens http and https pages only: for a local file, serve its folder over http, as with `python3 -m http.server`, and open that address.";
 export const ISOLATED_NOTE =
@@ -167,21 +160,18 @@ export const make = Effect.gen(function* () {
     Effect.map(Option.map((browser) => browser.path)),
   );
 
-  /** How obu starts for one thread: `mcp` for the provider's stdio server, `data` for code mode. */
+  /** How `obu data` starts for one thread's code mode. */
   const launchSpec = Effect.fn("BrowserUseService.launchSpec")(function* (input: {
     readonly scope: McpInvocationContext.McpThreadInvocationScope;
     readonly target: AgentBrowserUseTarget;
     readonly port: number | null;
-    readonly mode: "mcp" | "data";
   }) {
-    const { scope, target, port, mode } = input;
+    const { scope, target, port } = input;
     const command = yield* driver.executable;
-    const base = sessionEnvironment(scope.thread.threadId);
-    // Data mode opens its tabs in the background, and the model reads the target's note from its
-    // per-turn context instead of obu's.
-    const env: Record<string, string> =
-      mode === "data" ? { ...base, OBU_NO_ACTIVATE: "1" } : { ...base };
-    const note = (text: string) => (mode === "mcp" ? { OBU_HOST_NOTE: text } : {});
+    // Its tabs open in the background, and the model reads the target's note from its per-turn
+    // context instead of obu's.
+    const env = { ...sessionEnvironment(scope.thread.threadId), OBU_NO_ACTIVATE: "1" };
+    const mode = "data";
     switch (target) {
       case "panel": {
         const endpoint = yield* bridge.endpoint(scope);
@@ -193,7 +183,6 @@ export const make = Effect.gen(function* () {
             ...env,
             OBU_LANE: "real",
             OBU_ENDPOINT_PATH: endpoint.path,
-            ...note(PANEL_NOTE),
           },
         } satisfies McpStdioServer;
       }
@@ -206,7 +195,6 @@ export const make = Effect.gen(function* () {
             ...env,
             ...(Option.isSome(browser) ? { CHROME_PATH: browser.value } : {}),
             OBU_LANE: "agent",
-            ...note(ISOLATED_NOTE),
           },
         } satisfies McpStdioServer;
       }
@@ -220,23 +208,10 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const mcpServer: BrowserUseService["Service"]["mcpServer"] = Effect.fn(
-    "BrowserUseService.mcpServer",
-  )(
-    function* (input) {
-      return Option.some<McpStdioServer>(yield* launchSpec({ ...input, mode: "mcp" }));
-    },
-    Effect.catch((cause) =>
-      Effect.logWarning("Browser use is unavailable for this session.", { cause }).pipe(
-        Effect.as(Option.none<McpStdioServer>()),
-      ),
-    ),
-  );
-
   const dataSession: BrowserUseService["Service"]["dataSession"] = Effect.fn(
     "BrowserUseService.dataSession",
   )(function* ({ scope, target, port }) {
-    const spec = yield* launchSpec({ scope, target, port, mode: "data" }).pipe(
+    const spec = yield* launchSpec({ scope, target, port }).pipe(
       Effect.mapError((cause) =>
         oniError("unavailable", "obu is not available on this machine.", {
           reason: "driver_tool_missing",
@@ -314,7 +289,6 @@ export const make = Effect.gen(function* () {
 
   return BrowserUseService.of({
     ready,
-    mcpServer,
     dataSession,
     endSession,
     status,

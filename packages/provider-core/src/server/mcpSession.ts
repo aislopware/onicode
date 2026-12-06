@@ -22,7 +22,6 @@ export interface McpStdioServer {
 }
 
 export const COMPUTER_MCP_SERVER_NAME = "computer";
-export const BROWSER_MCP_SERVER_NAME = "browser";
 
 /** A user server left out of a session because environment variables it names aren't set. */
 export interface McpLeftOutServer {
@@ -148,11 +147,8 @@ export interface McpProviderSessionConfig {
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
-  readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** cua-driver's MCP server, present when this session may drive the machine's desktop apps. */
   readonly computerMcpServer?: McpStdioServer;
-  /** obu's MCP server, present when this session browses with obu. */
-  readonly browserMcpServer?: McpStdioServer;
   /** The browser `browser.*` drives in code mode. Server-internal: providers ignore it. */
   readonly browserUse?: { readonly target: AgentBrowserUseTarget; readonly port: number | null };
   /** True while a delegated task this thread started will wake it with its result. */
@@ -171,33 +167,11 @@ export interface McpProviderSessionConfig {
  * Turning one on is the user's consent, so providers run their tools without a prompt per call.
  */
 export const stdioMcpServers = (
-  config: Pick<McpProviderSessionConfig, "computerMcpServer" | "browserMcpServer"> | undefined,
-): ReadonlyArray<readonly [name: string, server: McpStdioServer]> => [
-  ...(config?.computerMcpServer
-    ? [[COMPUTER_MCP_SERVER_NAME, config.computerMcpServer] as const]
-    : []),
-  ...(config?.browserMcpServer
-    ? [[BROWSER_MCP_SERVER_NAME, config.browserMcpServer] as const]
-    : []),
-];
+  config: Pick<McpProviderSessionConfig, "computerMcpServer"> | undefined,
+): ReadonlyArray<readonly [name: string, server: McpStdioServer]> =>
+  config?.computerMcpServer ? [[COMPUTER_MCP_SERVER_NAME, config.computerMcpServer] as const] : [];
 
 /** The names of {@link stdioMcpServers}: where a tool came from Onicode's own driver. */
 export const ownMcpServerNames = (
-  config: Pick<McpProviderSessionConfig, "computerMcpServer" | "browserMcpServer"> | undefined,
+  config: Pick<McpProviderSessionConfig, "computerMcpServer"> | undefined,
 ): ReadonlyArray<string> => stdioMcpServers(config).map(([name]) => name);
-
-export function withAgentDeviceEnvironment(
-  base: NodeJS.ProcessEnv,
-  config: Pick<McpProviderSessionConfig, "agentDeviceEnvironment"> | undefined,
-): NodeJS.ProcessEnv {
-  const extra = config?.agentDeviceEnvironment;
-  if (!extra) return base;
-  const separator = extra.PATH_SEPARATOR ?? ":";
-  const basePath = base.PATH ?? base.Path;
-  const { PATH: shimDir, PATH_SEPARATOR: _separator, ...rest } = extra;
-  return {
-    ...base,
-    ...rest,
-    ...(shimDir ? { PATH: basePath ? `${shimDir}${separator}${basePath}` : shimDir } : {}),
-  };
-}
