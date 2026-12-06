@@ -251,6 +251,23 @@ describe("browserRuns", () => {
     ),
   );
 
+  it.effect("scrollUntilVisible scrolls the node in and leaves the device's options out", () =>
+    withRuns({ browserUse: panel }, ({ runs, obu }) =>
+      Effect.gen(function* () {
+        yield* run(runs, "browser.locator.scrollUntilVisible", testExecContext("return 1;"), {
+          expr: saveButton(1),
+          args: [{ direction: "up", maxPasses: 3, timeout: 2000 }],
+        });
+        assert.deepStrictEqual(obu.sent.find((entry) => entry.method === "perform")?.params, {
+          tab: "tab-1",
+          h: "h1",
+          action: "scrollUntilVisible",
+          args: {},
+        });
+      }),
+    ),
+  );
+
   it.effect("expect runs the engine's predicate, .not included", () =>
     withRuns({ browserUse: panel }, ({ runs, obu }) =>
       Effect.gen(function* () {
