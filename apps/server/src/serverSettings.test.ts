@@ -3765,6 +3765,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         ),
       ),
     );
+    it.effect("holds a skills lock inside a project's per-skill switches", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("project-locked-skills");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            projectSettingsOverrides: { [projectId]: { disabledSkills: { audit: false } } },
+          }),
+        );
+
+        assert.deepEqual(
+          (yield* service.getSettings).projectSettingsOverrides[projectId]?.disabledSkills,
+          { audit: true },
+        );
+        // A switch that agrees with the lock changes nothing and is accepted.
+        yield* service.updateProjectSettingsOverride(projectId, {
+          disabledSkills: { audit: true },
+        });
+        const another = yield* service
+          .updateProjectSettingsOverride(projectId, { disabledSkills: { deploy: true } })
+          .pipe(Effect.flip);
+        assert.equal(another.managedSetting, "disabledSkills");
+        const reEnable = yield* service
+          .updateProjectSettingsOverride(ProjectId.make("project-other"), {
+            disabledSkills: { audit: false },
+          })
+          .pipe(Effect.flip);
+        assert.equal(reEnable.managedSetting, "disabledSkills");
+        // The user's own switch stays on disk for when the policy is gone.
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(stored.projectSettingsOverrides[projectId].disabledSkills, {
+          audit: false,
+        });
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { disabledSkills: { value: ["audit"], locked: true } },
+          }),
+        ),
+      ),
+    );
     it.effect("accepts a project override that brings the locked value inside a new setting", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
