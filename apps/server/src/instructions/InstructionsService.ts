@@ -197,8 +197,13 @@ const make = Effect.gen(function* () {
         project = { title: row.value.title, text: stored.text };
       }
     }
-    const rules = Option.isSome(ruleSource)
-      ? yield* ruleSource.value.rules({ projectId: input.projectId })
+    // Layers memoize by reference, so this instance may be built where plugins are not yet in
+    // context; the caller's context has them.
+    const source = Option.isSome(ruleSource)
+      ? ruleSource
+      : yield* Effect.serviceOption(InstructionRuleSource);
+    const rules = Option.isSome(source)
+      ? yield* source.value.rules({ projectId: input.projectId })
       : [];
     return resolveInstructions({ environment: environment.text, project, rules });
   });

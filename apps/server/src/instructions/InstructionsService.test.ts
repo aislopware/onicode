@@ -148,6 +148,13 @@ layer("InstructionsService", (it) => {
         (yield* service.resolve({ projectId: null }))?.body,
         "## Environment\nUse pnpm.",
       );
+      // Plugins' rules come from the caller's context when the service was built without them.
+      const withRules = yield* service.resolve({ projectId: null }).pipe(
+        Effect.provideService(InstructionsService.InstructionRuleSource, {
+          rules: () => Effect.succeed([{ origin: "lint-plugin", text: "Run lint." }]),
+        }),
+      );
+      assert.include(withRules?.body, "### lint-plugin\nRun lint.");
       yield* service.write({ scope: { type: "environment" }, text: "" });
     }),
   );
