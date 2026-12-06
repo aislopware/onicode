@@ -652,7 +652,7 @@ const instanceLock: ManagedPolicyDocument = {
   settings: { "providerInstances.codex_work": { value: { driver: "codex" }, locked: true } },
 };
 
-it.effect("a deleted project's skills go under a skills lock, though the lock hides them", () =>
+it.effect("a deleted project's skills go under a skills lock, which shows as its switches", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:locked-skills");
     yield* seedProject(projectId);
@@ -672,7 +672,10 @@ it.effect("a deleted project's skills go under a skills lock, though the lock hi
       ),
       Effect.provide(layerStoredSettings()),
     );
-    assert.deepStrictEqual(yield* stored(skillsLock), { worktreeCleanup: { mode: "off" } });
+    assert.deepStrictEqual(yield* stored(skillsLock), {
+      worktreeCleanup: { mode: "off" },
+      disabledSkills: { deploy: true },
+    });
 
     yield* ProjectService.make.pipe(
       Effect.flatMap((service) =>
