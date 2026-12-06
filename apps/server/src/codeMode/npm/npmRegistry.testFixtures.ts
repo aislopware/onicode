@@ -84,6 +84,17 @@ export interface FakeVersion {
   readonly files: ReadonlyArray<TarEntry>;
   /** Serve these bytes instead of the tarball the integrity was computed over. */
   readonly tamper?: boolean;
+  /** The packument's `time` entry, when not derived from `ageMs`. */
+  readonly published?: string;
+}
+
+export interface FakeRegistryOptions {
+  /** Package → the `name` its packument claims. */
+  readonly documentNames?: Readonly<Record<string, string>>;
+  /** Packages whose packument never stops streaming. */
+  readonly endless?: ReadonlyArray<string>;
+  /** Called before a URL is served; the answer waits for the promise. */
+  readonly hold?: (url: string) => Promise<void> | undefined;
 }
 
 /**
@@ -94,6 +105,7 @@ export const fakeRegistry = (
   now: number,
   packages: Readonly<Record<string, ReadonlyArray<FakeVersion>>>,
   latest: Readonly<Record<string, string>> = {},
+  options: FakeRegistryOptions = {},
 ) => {
   const served: Array<string> = [];
   const tarballs = new Map<string, Uint8Array>();
@@ -115,13 +127,13 @@ export const fakeRegistry = (
         dependencies: entry.dependencies ?? {},
         dist: { tarball: url, integrity: sri(bytes) },
       };
-      time[entry.version] = new Date(now - entry.ageMs).toISOString();
+      time[entry.version] = entry.published ?? new Date(now - entry.ageMs).toISOString();
     }
     const sorted = versions.map((entry) => entry.version);
     documents.set(
       `https://registry.npmjs.org/${name.replace("/", "%2f")}`,
       JSON.stringify({
-        name,
+        name: options.documentNames?.[name] ?? name,
         "dist-tags": { latest: latest[name] ?? sorted.at(-1) },
         versions: versionDocs,
         time,
@@ -130,8 +142,27 @@ export const fakeRegistry = (
   }
   const transport: SafeHttpTransport = (request) =>
     new Promise((done, fail) => {
+      const endless = new Set(
+        (options.endless ?? []).map(
+          (name) => `https://registry.npmjs.org/${name.replace("/", "%2f")}`,
+        ),
+      );
       const respond = () => {
         served.push(request.url.href);
+        if (endless.has(request.url.href)) {
+          const chunk = Buffer.alloc(1024 * 1024, 0x20);
+          done({
+            status: 200,
+            statusText: "",
+            headers: [],
+            body: NodeStream.Readable.from(
+              (function* () {
+                for (;;) yield chunk;
+              })(),
+            ),
+          });
+          return;
+        }
         const document = documents.get(request.url.href);
         const tarball = tarballs.get(request.url.href);
         const body = document ?? tarball;
@@ -142,9 +173,14 @@ export const fakeRegistry = (
           body: NodeStream.Readable.from([Buffer.from(body ?? "")]),
         });
       };
-      if (NodeNet.isIP(request.url.hostname) !== 0) return respond();
+      const held = () => {
+        const wait = options.hold?.(request.url.href);
+        if (wait === undefined) respond();
+        else void wait.then(respond);
+      };
+      if (NodeNet.isIP(request.url.hostname) !== 0) return held();
       request.lookup(request.url.hostname, { all: true }, (error) =>
-        error ? fail(error) : respond(),
+        error ? fail(error) : held(),
       );
     });
   return { transport, served, resolve: async () => ["104.16.1.34"] as ReadonlyArray<string> };

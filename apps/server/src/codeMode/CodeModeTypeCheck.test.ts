@@ -72,6 +72,18 @@ describe("CodeModeTypeCheck", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.live("writes declaration files only inside its own folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const copy = yield* CodeModeDocs.CodeModeDocs.use((docs) => docs.ensureTypeCheckCopy());
+      yield* check({
+        code: "1",
+        extraDts: [{ path: "node_modules/../../escaped.d.ts", text: "export {};" }],
+      });
+      assert.isFalse(yield* fs.exists(`${copy.dir}/escaped.d.ts`));
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live("checks browser scripts against the surface typings", () =>
     Effect.gen(function* () {
       const clean = yield* check({
