@@ -728,10 +728,30 @@ describe("code mode on clients from before it", () => {
       ]),
       prompt: Schema.optional(Schema.String),
       pushHooks: Schema.optional(Schema.Unknown),
+      options: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            decision: Schema.Literals([
+              "accept",
+              "acceptForSession",
+              "acceptAlways",
+              "decline",
+              "cancel",
+            ]),
+            label: Schema.String,
+          }),
+        ),
+      ),
     });
     const decodePreCodeMode = Schema.decodeUnknownSync(PreCodeModeApproval);
     const sendOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
     const prompt = 'Run this script?\n\nawait oni.fs.write({ path: "a.txt", content: "a" });';
+    // The thread allow for upstream servers rides an existing decision, so old builds offer it too.
+    const options = [
+      { decision: "decline", label: "Deny" },
+      { decision: "accept", label: "Allow once" },
+      { decision: "acceptForSession", label: "Allow linear in this thread" },
+    ] as const;
     const card = decodeOrchestrationV2TurnItemJson(
       stored({
         type: "approval_request",
@@ -745,6 +765,7 @@ describe("code mode on clients from before it", () => {
           ],
         },
         pushHooksByCwd: { "/repo": { branch: "main", files: [".husky/pre-push"], commands: [] } },
+        options,
       }),
     );
     for (const encoded of [encodeOrchestrationV2TurnItemJson(card), sendOverWire(card)]) {
@@ -753,6 +774,7 @@ describe("code mode on clients from before it", () => {
         requestId: "request-1",
         requestKind: "permission",
         prompt,
+        options,
       });
       expect(decodeOrchestrationV2TurnItemJson(encoded)).toEqual(card);
     }

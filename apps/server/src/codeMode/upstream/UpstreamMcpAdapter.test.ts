@@ -120,6 +120,7 @@ const makeLayer = (options: {
             mimeType === "image/png"
               ? Effect.succeed(IMAGE)
               : Effect.fail(oniError("invalid_arguments", "unsupported image")),
+          attachedPath: () => "/media/image.png",
         }),
         Layer.mock(McpSignInNotices)({
           announce: (_threadId, server) =>
@@ -350,7 +351,7 @@ describe("UpstreamMcpAdapter ops", () => {
         (error?.data as { retryAfterMs?: number } | undefined)?.retryAfterMs,
         "retryAfterMs" in testCase ? testCase.retryAfterMs : undefined,
       );
-      assert.deepEqual(harness.announced, "announced" in testCase ? testCase.announced : []);
+      assert.deepEqual(harness.announced, "announced" in testCase ? [...testCase.announced] : []);
     }).pipe(Effect.provide(layer));
   });
 

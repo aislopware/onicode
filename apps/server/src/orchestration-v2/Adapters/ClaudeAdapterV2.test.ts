@@ -7201,19 +7201,27 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       CodeModeTestkit.driverServicesLayer,
     );
 
-    /** The real boundary, its verdict forced to `Ask` where a row needs a card. */
-    const makeCodeMode = (forced: { ask: boolean }) =>
+    /**
+     * The real boundary, its verdict forced to `Ask` where a row needs a card, offering a thread
+     * allow for `offer`; `allowed` records the servers a thread allow saves.
+     */
+    const makeCodeMode = (forced: {
+      readonly ask: boolean;
+      readonly offer?: ReadonlyArray<string>;
+    }) =>
       Effect.gen(function* () {
         const boundary = yield* CodeModeBoundary.CodeModeBoundary;
         const fileSystem = yield* FileSystem.FileSystem;
         const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
         const stops: Array<string> = [];
+        const allowed: Array<string> = [];
         const hub = yield* HubExecControl.HubExecControl;
         const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
           supported: Effect.succeed(true),
           boundary: {
             card: boundary.card,
-            allowServers: boundary.allowServers,
+            allowServers: (_threadId, decision) =>
+              Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
             decide: (input) =>
               boundary.decide(input).pipe(
                 Effect.map((decision): CodeModeBoundary.BoundaryDecision =>
@@ -7225,6 +7233,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                           ...entry,
                           disposition: "ask",
                         })),
+                        ...(forced.offer === undefined ? {} : { offerServers: forced.offer }),
                       }
                     : decision,
                 ),
@@ -7248,7 +7257,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             cleanupThread: () => Effect.void,
           },
         };
-        return { codeMode, root, stops };
+        return { codeMode, root, stops, allowed };
       });
 
     const openCodeModeTurn = Effect.fn("openCodeModeTurn")(function* (input: {
@@ -7498,6 +7507,53 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
           yield* harness.awaitTerminal(2);
           assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
+        }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
+    );
+
+    it.effect(
+      "a thread allow on a run_code card saves the servers in Onicode, never as a CLI rule",
+      () =>
+        Effect.gen(function* () {
+          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
+          const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
+          const toolUseId = "toolu_run_code_thread_allow";
+          const permission = yield* Effect.promise(() =>
+            canUseTool(
+              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              { code: READ },
+              { signal: new AbortController().signal, toolUseID: toolUseId, requestId: toolUseId },
+            ),
+          ).pipe(Effect.forkScoped);
+          const request = yield* Queue.take(harness.runtimeRequestReceipts);
+          const card = harness.events.findLast(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          );
+          assert.deepEqual(
+            card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+              ? card.turnItem.options
+              : undefined,
+            [
+              { decision: "decline", label: "Decline" },
+              { decision: "accept", label: "Approve" },
+              { decision: "acceptForSession", label: "Allow linear in this thread" },
+            ],
+          );
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: request.runtimeRequest.id,
+            decision: "acceptForSession",
+          });
+          // No `updatedPermissions`: the CLI never learns a rule that would skip the next card.
+          assert.deepEqual(yield* Fiber.join(permission), {
+            behavior: "allow",
+            toolUseID: toolUseId,
+            decisionClassification: "user_temporary",
+          });
+          assert.strictEqual(
+            (yield* grantFor(codeMode, harness.threadId, toolUseId))?.source,
+            "user_card",
+          );
+          assert.deepEqual(allowed, ["linear"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 

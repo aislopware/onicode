@@ -441,6 +441,7 @@ describe("AntigravityAdapterV2 run_code", () => {
     const boundary = yield* CodeModeBoundary.CodeModeBoundary;
     const grants = yield* CodeModeGrants.CodeModeGrants;
     const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const allowed: Array<string> = [];
     const flavor = makeAntigravityAcpAdapterFlavor({
       instanceId: ProviderInstanceId.make("antigravity-test"),
       random: undefined as never,
@@ -455,14 +456,15 @@ describe("AntigravityAdapterV2 run_code", () => {
       mcpSessions: sessions,
       codeModeBoundary: {
         card: boundary.card,
-        allowServers: boundary.allowServers,
+        allowServers: (_threadId, decision) =>
+          Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
         decide: (input) =>
           boundary
             .decide(input)
             .pipe(Effect.map((decision) => decide?.(decision, input) ?? decision)),
       },
     });
-    return { flavor, grants, sessions };
+    return { flavor, grants, sessions, allowed };
   });
 
   it.effect.each(shapes)(
@@ -516,9 +518,9 @@ describe("AntigravityAdapterV2 run_code", () => {
     () =>
       Effect.gen(function* () {
         const liveModes: Array<string> = [];
-        const { flavor, grants, sessions } = yield* codeModeFlavor((decision, input) => {
+        const { flavor, grants, sessions, allowed } = yield* codeModeFlavor((decision, input) => {
           liveModes.push(input.liveMode);
-          return decision;
+          return { ...decision, offerServers: ["linear"] };
         });
         yield* flavor.onicodePermission!({
           threadId,
@@ -536,13 +538,19 @@ describe("AntigravityAdapterV2 run_code", () => {
         if (decision?._tag !== "Ask") return;
         assert.strictEqual(decision.card.codeMode?.script, READ);
         assert.isUndefined(decision.card.pushHooks);
+        assert.deepEqual(decision.card.extraOptions, [
+          { decision: "acceptForSession", label: "Allow linear in this thread" },
+        ]);
         assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision(false);
+        yield* decision.onDecision(false, true);
         assert.isUndefined(yield* grants.peek(keyFor(READ)));
         yield* decision.onDecision(true);
         const grant = yield* grants.peek(keyFor(READ));
         assert.strictEqual(grant?.stage, "approved");
         assert.strictEqual(grant?.source, "user_card");
+        assert.deepEqual(allowed, []);
+        yield* decision.onDecision(true, true);
+        assert.deepEqual(allowed, ["linear"]);
         assert.isTrue(
           yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
         );
