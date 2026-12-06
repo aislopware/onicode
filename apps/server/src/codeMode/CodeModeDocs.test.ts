@@ -28,12 +28,12 @@ describe("CodeModeDocs", () => {
     ]);
     const threads = files["oni.threads.d.ts"]!;
     assert.include(threads, "declare namespace oni.threads.organize {");
-    const pin = /function pin\(args: (\w+)/.exec(threads)?.[1];
+    const pin = /function pin\(args\??: (\w+)/.exec(threads)?.[1];
     assert.isDefined(pin);
     const pinInput = new RegExp(`interface ${pin} \\{([^}]*)\\}`).exec(threads)?.[1] ?? "";
     assert.notInclude(pinInput, "action");
     const preview = files["oni.preview.d.ts"]!;
-    const snapshot = /function snapshot\(args: (\w+)/.exec(preview)?.[1];
+    const snapshot = /function snapshot\(args\??: (\w+)/.exec(preview)?.[1];
     const snapshotInput =
       new RegExp(`interface ${snapshot} \\{([^}]*)\\}`).exec(preview)?.[1] ?? "";
     assert.notInclude(snapshotInput, "save");
