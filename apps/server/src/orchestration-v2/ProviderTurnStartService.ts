@@ -3089,6 +3089,14 @@ export const layer: Layer.Layer<
         !instructionsTurn.mayDeliver
           ? session
           : makeDeliverySession(session, startWithHandoffs);
+      // Delivery planning, which counts each prompted turn, never runs when nothing could go out.
+      if (deliverySession === session && !compaction && !slashCommand) {
+        yield* FeatureMetrics.count(FeatureMetrics.instructionsDeliveries, {
+          provider: FeatureMetrics.providerKind(runningProviderThread.driver),
+          outcome: "none",
+          oversize: false,
+        });
+      }
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
