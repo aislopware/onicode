@@ -1,0 +1,210 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a view's folder name is a sha256 of what it holds.
+import * as NodeCrypto from "node:crypto";
+
+import { SkillsError } from "@onicode/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import type { OnicodeSessionSkill } from "@onicode/provider-core/server/mcpSession";
+import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
+
+import * as ServerConfig from "../config.ts";
+import { skillStorePaths } from "./SkillStore.ts";
+
+/** Claude lists skills in 1% of the context window (4 characters a token) unless told otherwise. */
+const CLAUDE_DEFAULT_LISTING_FRACTION = 0.01;
+const CLAUDE_MAX_LISTING_FRACTION = 0.02;
+const CLAUDE_LISTING_CONTEXT_TOKENS = 200_000;
+const CLAUDE_MAX_DESCRIPTION_CHARS = 1_536;
+
+export interface ListedSkill {
+  readonly name: string;
+  readonly description?: string | undefined;
+}
+
+/**
+ * The fraction of the context window Claude needs to list every skill with its description, when
+ * that is more than its default; undefined when the default fits. Measured on 2.1.337: past the
+ * budget Claude cuts descriptions, plugin and `--add-dir` skills first.
+ */
+export function claudeSkillListingFraction(skills: ReadonlyArray<ListedSkill>): number | undefined {
+  const chars = skills.reduce(
+    (total, skill) =>
+      total +
+      skill.name.length +
+      Math.min(skill.description?.length ?? 0, CLAUDE_MAX_DESCRIPTION_CHARS) +
+      4,
+    0,
+  );
+  const needed = chars / (CLAUDE_LISTING_CONTEXT_TOKENS * 4);
+  if (needed <= CLAUDE_DEFAULT_LISTING_FRACTION) return undefined;
+  return Math.min(CLAUDE_MAX_LISTING_FRACTION, Math.ceil(needed * 1.1 * 1000) / 1000);
+}
+
+export interface ClaudeSkillDelivery {
+  /** Passed as an additional directory; holds `.claude/skills/<slug>`. */
+  readonly directory: string;
+  /** Delivered names, so dispatch and the composer treat them as Claude's own. */
+  readonly names: ReadonlyArray<string>;
+  /** Write and Edit denied on the view and the store. */
+  readonly deny: ReadonlyArray<string>;
+}
+
+export interface AntigravitySkillDelivery {
+  /** Passed as `--add-dir`; holds `.agents/skills/<slug>` and `.agents/skills.json`. */
+  readonly directory: string;
+}
+
+/**
+ * Read-only, content-addressed folders that hand Onicode's skills to providers: one per distinct set,
+ * built once and shared by every session that needs the same set. A store change makes a new set,
+ * so a running session keeps reading the view it started with.
+ */
+export class SkillDelivery extends Context.Service<
+  SkillDelivery,
+  {
+    readonly claude: (input: {
+      readonly skills: ReadonlyArray<OnicodeSessionSkill>;
+      /** Names Claude already lists for the thread's folder: a clash is left out, not doubled. */
+      readonly nativeNames: ReadonlyArray<string>;
+    }) => Effect.Effect<ClaudeSkillDelivery | undefined, SkillsError>;
+    readonly antigravity: (input: {
+      readonly skills: ReadonlyArray<OnicodeSessionSkill>;
+      /** Every name switched off for the thread, native and Onicode alike. */
+      readonly disabled: ReadonlyArray<string>;
+    }) => Effect.Effect<AntigravitySkillDelivery | undefined, SkillsError>;
+    /** The store root Codex scans as an extra skills root. */
+    readonly storeRoot: string;
+    /** Where every view lives, for providers that serve file reads themselves. */
+    readonly viewsRoot: string;
+  }
+>()("onicode/skills/SkillDelivery") {}
+
+function viewKey(parts: ReadonlyArray<string>): string {
+  return NodeCrypto.createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
+}
+
+const lower = (name: string) => name.toLowerCase();
+
+const encodeSkillsJson = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ exclude: Schema.Array(Schema.String) })),
+);
+
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const paths = skillStorePaths(path, config.stateDir);
+  const lock = yield* Semaphore.make(1);
+
+  /** Builds `<delivery>/<provider>/<key>` once: a temp folder renamed into place, then made read-only. */
+  const ensureView = Effect.fn("SkillDelivery.ensureView")(function* (
+    provider: string,
+    key: string,
+    build: (directory: string) => Effect.Effect<void, PlatformError>,
+  ) {
+    const directory = path.join(paths.delivery, provider, key);
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        if (yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => false))) return directory;
+        const temp = path.join(paths.delivery, provider, `.${key}.${yield* randomUuidV4}`);
+        yield* fs.makeDirectory(temp, { recursive: true });
+        yield* build(temp).pipe(
+          Effect.andThen(fs.rename(temp, directory)),
+          Effect.onError(() =>
+            fs.remove(temp, { recursive: true, force: true }).pipe(Effect.ignore),
+          ),
+        );
+        return directory;
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SkillsError({
+              reason: "io",
+              message: `Couldn't prepare Onicode's skills for ${provider}.`,
+              cause,
+            }),
+        ),
+      ),
+    );
+  });
+
+  /** Links each skill folder under `skillsDir`; agents follow the links, the store stays the only copy. */
+  const linkSkills = Effect.fn("SkillDelivery.linkSkills")(function* (
+    skillsDir: string,
+    skills: ReadonlyArray<OnicodeSessionSkill>,
+  ) {
+    yield* fs.makeDirectory(skillsDir, { recursive: true });
+    for (const skill of skills) {
+      yield* fs.symlink(skill.directory, path.join(skillsDir, skill.slug));
+    }
+  });
+
+  const claude = Effect.fn("SkillDelivery.claude")(function* (input: {
+    readonly skills: ReadonlyArray<OnicodeSessionSkill>;
+    readonly nativeNames: ReadonlyArray<string>;
+  }) {
+    const native = new Set(input.nativeNames.map(lower));
+    const skills = input.skills
+      .filter((skill) => !native.has(lower(skill.name)))
+      .toSorted((left, right) => left.slug.localeCompare(right.slug));
+    if (skills.length === 0) return undefined;
+    const key = viewKey(
+      skills.map((skill) => `${skill.slug}@${skill.contentHash}@${skill.directory}`),
+    );
+    const directory = yield* ensureView("claude", key, (temp) =>
+      linkSkills(path.join(temp, ".claude", "skills"), skills),
+    );
+    return {
+      directory,
+      names: skills.map((skill) => skill.name),
+      deny: [directory, paths.root].flatMap((root) => [`Edit(${root}/**)`, `Write(${root}/**)`]),
+    } satisfies ClaudeSkillDelivery;
+  });
+
+  const antigravity = Effect.fn("SkillDelivery.antigravity")(function* (input: {
+    readonly skills: ReadonlyArray<OnicodeSessionSkill>;
+    readonly disabled: ReadonlyArray<string>;
+  }) {
+    const disabled = new Set(input.disabled.map(lower));
+    const skills = input.skills
+      .filter((skill) => !disabled.has(lower(skill.name)))
+      .toSorted((left, right) => left.slug.localeCompare(right.slug));
+    const exclude = [...new Set(input.disabled)].toSorted();
+    if (skills.length === 0 && exclude.length === 0) return undefined;
+    const key = viewKey([
+      ...skills.map((skill) => `${skill.slug}@${skill.contentHash}@${skill.directory}`),
+      "--exclude--",
+      ...exclude,
+    ]);
+    const directory = yield* ensureView("antigravity", key, (temp) =>
+      Effect.gen(function* () {
+        yield* linkSkills(path.join(temp, ".agents", "skills"), skills);
+        // A top-level exclude in an added folder's skills.json hides repo, user and skills.json
+        // skills for this process; agy 1.5.25 matches the folder name exactly, never a pattern.
+        if (exclude.length > 0) {
+          yield* fs.writeFileString(
+            path.join(temp, ".agents", "skills.json"),
+            `${encodeSkillsJson({ exclude })}\n`,
+          );
+        }
+      }),
+    );
+    return { directory } satisfies AntigravitySkillDelivery;
+  });
+
+  return SkillDelivery.of({
+    claude,
+    antigravity,
+    storeRoot: paths.root,
+    viewsRoot: paths.delivery,
+  });
+});
+
+export const layer = Layer.effect(SkillDelivery, make);

@@ -40,6 +40,7 @@ import type { CodeModeBoundary } from "../../codeMode/CodeModeBoundary.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
+import type * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import {
   antigravityCodeModeSystemPrompt,
   antigravityRunCodePermission,
@@ -129,7 +130,11 @@ const AntigravityProviderCapabilitiesV2 = {
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
-> & { readonly processEnvironment?: NodeJS.ProcessEnv };
+> & {
+  readonly processEnvironment?: NodeJS.ProcessEnv;
+  /** Onicode's skill view for the thread, passed to agy as `--add-dir`. */
+  readonly addDirs?: ReadonlyArray<string>;
+};
 
 export interface AntigravityAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -178,6 +183,8 @@ export interface AntigravityAdapterV2Options {
   readonly supportsCodeMode?: Effect.Effect<boolean>;
   /** `CodeModeDirs.forThread`: makes the docs, spill and media dirs before agy is told of them. */
   readonly codeModeThread?: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
+  /** Hands Onicode's skills to each agy process and hides the thread's switched-off ones. */
+  readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
 }
 
 /** agy reads profile plugins after the session starts; without Onicode's tools a turn is useless. */
@@ -295,6 +302,7 @@ export function makeAntigravityAcpAdapterFlavor(
     codeModeBoundary,
     mcpSessions,
     hubExecControl,
+    skillDelivery,
   } = options;
   const pushHookServices =
     pushTarget === undefined || gitCore === undefined || codeModeGrants === undefined
@@ -344,8 +352,34 @@ export function makeAntigravityAcpAdapterFlavor(
       threadDirs.spills,
       threadDirs.media,
       threadDirs.mcpDocs,
+      // Onicode's skills: agy follows the view's links into the store.
+      ...(skillDelivery === undefined ? [] : [skillDelivery.storeRoot, skillDelivery.viewsRoot]),
     ];
   };
+  /** The thread's skill view; agy reads it once, at spawn, and a change restarts the session. */
+  const skillAddDirs = Effect.fn("AntigravityAdapterV2.skillAddDirs")(function* (
+    threadId: ThreadId,
+  ) {
+    if (skillDelivery === undefined || mcpSessions === undefined) return [];
+    const tools = (yield* mcpSessions.read(threadId))?.tools;
+    if (tools === undefined) return [];
+    const view = yield* skillDelivery
+      .antigravity({
+        skills: (tools.onicodeSkills ?? []).filter(
+          (skill) => skill.nativeTo?.includes("antigravity") !== true,
+        ),
+        disabled: tools.disabledSkills,
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Onicode's skills could not be prepared for Antigravity", {
+            threadId,
+            message: error.message,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+    return view === undefined ? [] : [view.directory];
+  });
   // Only a credential that carries code mode gets the index; otherwise the text stays as it was.
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
     function* (input: AcpAdapterV2RuntimeInput) {
@@ -431,6 +465,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 }),
             clientFileReads: true,
             sessionSystemPromptAppend: yield* sessionSystemPromptAppend(input),
+            addDirs: yield* skillAddDirs(input.threadId),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

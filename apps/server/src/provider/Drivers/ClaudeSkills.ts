@@ -18,7 +18,7 @@ import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { openZipArchive } from "../../zipArchive.ts";
 import { FRONTMATTER_PATTERN } from "./ClaudeSkillDispatch.ts";
 
-type ClaudeSkillScope = "user" | "project";
+type ClaudeSkillScope = "user" | "project" | "onicode";
 
 type ClaudeSkillRoot = {
   readonly directory: string;
@@ -972,10 +972,17 @@ export type ClaudeDiscoveredSkill = ServerProviderSkill & {
 };
 
 /** First name wins: managed skills, then user skills, then project skills. */
+/** The folders a thread's process gets Onicode's skills from, as `deliveredSkillRoots` names them. */
+export function deliveredSkillRoots(directory: string | undefined): ReadonlyArray<string> {
+  return directory === undefined ? [] : [directory];
+}
+
 export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
+  /** Onicode's skill views the process gets as added folders, each holding `.claude/skills`. */
+  onicodeDirectories: ReadonlyArray<string> = [],
 ): Effect.fn.Return<
   ReadonlyArray<ClaudeDiscoveredSkill>,
   never,
@@ -1015,6 +1022,10 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
         directory: path.join(path.resolve(cwd ?? ".", directory), ".claude", "skills"),
         scope: "project" as const,
       })),
+    ...onicodeDirectories.map((directory) => ({
+      directory: path.join(directory, ".claude", "skills"),
+      scope: "onicode" as const,
+    })),
     ...inlinePlugins.roots,
     ...(yield* discoverPluginSkillRoots(
       configDirPath,

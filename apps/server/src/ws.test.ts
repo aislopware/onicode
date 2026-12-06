@@ -140,6 +140,8 @@ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.t
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as SkillFetcher from "./skills/SkillFetcher.ts";
+import * as SkillStore from "./skills/SkillStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -1034,6 +1036,8 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
   Layer.mock(DocumentText.DocumentText)({}),
+  Layer.mock(SkillStore.SkillStore)({}),
+  Layer.mock(SkillFetcher.SkillFetcher)({}),
   Layer.mock(PushNotifications.PushNotifications)({
     registrationInfo: { environmentKey: "", gatewayUrls: [] },
     alertsOnInput: Effect.succeed(false),

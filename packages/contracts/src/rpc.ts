@@ -13,6 +13,23 @@ import {
   AgentToolsListInput,
 } from "./agentTools.ts";
 import {
+  SkillApplyUpdateInput,
+  SkillFileRead,
+  SkillImportInput,
+  SkillInstallInput,
+  SkillInstallResult,
+  SkillPreview,
+  SkillReadInput,
+  SkillSearchInput,
+  SkillSearchResult,
+  SkillSlugInput,
+  SkillSourceInput,
+  SkillsError,
+  SkillsList,
+  SkillsListInput,
+  SkillUpdateCheck,
+} from "./skills.ts";
+import {
   McpAppCallToolInput,
   McpAppCallToolResult,
   McpAppReadResourceInput,
@@ -660,6 +677,16 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  skillsList: "skills.list",
+  skillsSubscribe: "skills.subscribe",
+  skillsRead: "skills.read",
+  skillsSearch: "skills.search",
+  skillsPreview: "skills.preview",
+  skillsInstall: "skills.install",
+  skillsCheckUpdate: "skills.checkUpdate",
+  skillsApplyUpdate: "skills.applyUpdate",
+  skillsRemove: "skills.remove",
+  skillsImport: "skills.import",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverCancelProviderUpdate: "server.cancelProviderUpdate",
@@ -1045,6 +1072,60 @@ const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
   success: AgentMcpServers,
   error: EnvironmentAuthorizationError,
+});
+
+const skillsErrors = Schema.Union([SkillsError, EnvironmentAuthorizationError]);
+const WsSkillsListRpc = Rpc.make(WS_METHODS.skillsList, {
+  payload: SkillsListInput,
+  success: SkillsList,
+  error: skillsErrors,
+});
+/** The list again whenever the store, the skill switches or a provider's skills change. */
+const WsSkillsSubscribeRpc = Rpc.make(WS_METHODS.skillsSubscribe, {
+  payload: SkillsListInput,
+  success: SkillsList,
+  stream: true,
+  error: skillsErrors,
+});
+const WsSkillsReadRpc = Rpc.make(WS_METHODS.skillsRead, {
+  payload: SkillReadInput,
+  success: SkillFileRead,
+  error: skillsErrors,
+});
+const WsSkillsSearchRpc = Rpc.make(WS_METHODS.skillsSearch, {
+  payload: SkillSearchInput,
+  success: SkillSearchResult,
+  error: skillsErrors,
+});
+const WsSkillsPreviewRpc = Rpc.make(WS_METHODS.skillsPreview, {
+  payload: SkillSourceInput,
+  success: SkillPreview,
+  error: skillsErrors,
+});
+const WsSkillsInstallRpc = Rpc.make(WS_METHODS.skillsInstall, {
+  payload: SkillInstallInput,
+  success: SkillInstallResult,
+  error: skillsErrors,
+});
+const WsSkillsCheckUpdateRpc = Rpc.make(WS_METHODS.skillsCheckUpdate, {
+  payload: SkillSlugInput,
+  success: SkillUpdateCheck,
+  error: skillsErrors,
+});
+const WsSkillsApplyUpdateRpc = Rpc.make(WS_METHODS.skillsApplyUpdate, {
+  payload: SkillApplyUpdateInput,
+  success: Schema.Struct({}),
+  error: skillsErrors,
+});
+const WsSkillsRemoveRpc = Rpc.make(WS_METHODS.skillsRemove, {
+  payload: SkillSlugInput,
+  success: Schema.Struct({}),
+  error: skillsErrors,
+});
+const WsSkillsImportRpc = Rpc.make(WS_METHODS.skillsImport, {
+  payload: SkillImportInput,
+  success: SkillInstallResult,
+  error: skillsErrors,
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -2848,6 +2929,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsSkillsListRpc,
+  WsSkillsSubscribeRpc,
+  WsSkillsReadRpc,
+  WsSkillsSearchRpc,
+  WsSkillsPreviewRpc,
+  WsSkillsInstallRpc,
+  WsSkillsCheckUpdateRpc,
+  WsSkillsApplyUpdateRpc,
+  WsSkillsRemoveRpc,
+  WsSkillsImportRpc,
   WsServerUpdateProviderRpc,
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,

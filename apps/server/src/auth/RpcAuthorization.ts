@@ -101,6 +101,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetStorageCleanupReport]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
   [WS_METHODS.toolsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsRead]: AuthOrchestrationReadScope,
+  // Fetching a source runs git or downloads, so it takes the grant that installs.
+  [WS_METHODS.skillsSearch]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsPreview]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsCheckUpdate]: AuthSettingsWriteScope,
   // Other agents' configs can name private URLs and commands; only someone who manages agents sees them.
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,

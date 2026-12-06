@@ -14,6 +14,7 @@ import { PreviewToolkit } from "../mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { PullRequestsToolkit } from "../mcp/toolkits/pullRequests/tools.ts";
+import { SkillsToolkit } from "../mcp/toolkits/skills/tools.ts";
 import { ThemeToolkit } from "../mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../mcp/toolkits/worktree/tools.ts";
@@ -33,6 +34,7 @@ export const CODE_MODE_BUILT_IN_TOOLS: Readonly<Record<string, Tool.Any>> = {
   ...PreviewControlsToolkit.tools,
   ...ProjectToolkit.tools,
   ...PullRequestsToolkit.tools,
+  ...SkillsToolkit.tools,
   ...ThemeToolkit.tools,
   ...ThreadToolkit.tools,
   ...WorktreeToolkit.tools,
@@ -288,6 +290,15 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
     docsSchema: withRequiredField("server"),
   }),
   write("oni.mcpServers.remove", "oni_mcp_server_update", "none", { fixed: { server: null } }),
+  // Skills: a skill's text and the registry are third-party content.
+  read("oni.skills.list", "oni_skills_list", "none"),
+  read("oni.skills.read", "oni_skill_read", "source"),
+  read("oni.skills.search", "oni_skill_search", "source"),
+  write("oni.skills.install", "oni_skill_install", "source"),
+  write("oni.skills.update", "oni_skill_update", "source"),
+  write("oni.skills.remove", "oni_skill_delete", "none"),
+  write("oni.skills.import", "oni_skill_import", "none"),
+  write("oni.skills.setEnabled", "oni_skill_set_enabled", "none"),
   read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set", "none"),
   // Worktrees

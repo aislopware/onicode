@@ -1,0 +1,237 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
+
+import * as ServerConfig from "../config.ts";
+import * as SkillFetcher from "./SkillFetcher.ts";
+import * as SkillStore from "./SkillStore.ts";
+
+const writeSkill = Effect.fn(function* (directory: string, name: string, body = "Do the thing.") {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(directory, { recursive: true });
+  yield* fs.writeFileString(
+    path.join(directory, "SKILL.md"),
+    `---\nname: ${name}\ndescription: ${name} helps.\n---\n\n${body}\n`,
+  );
+});
+
+/** A fresh store over its own state folder; `before` runs on that folder first. */
+const withStore = <A, E, R>(
+  use: (store: SkillStore.SkillStore["Service"], root: string) => Effect.Effect<A, E, R>,
+  before?: (root: string) => Effect.Effect<void, PlatformError, FileSystem.FileSystem | Path.Path>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-store-" });
+    const config = Layer.fresh(ServerConfig.layerTest(base, base));
+    const root = yield* Effect.gen(function* () {
+      const resolved = yield* ServerConfig.ServerConfig;
+      return SkillStore.skillStorePaths(path, resolved.stateDir).root;
+    }).pipe(Effect.provide(config));
+    if (before !== undefined) yield* Effect.orDie(before(root));
+    return yield* Effect.gen(function* () {
+      return yield* use(yield* SkillStore.SkillStore, root);
+    }).pipe(
+      Effect.provide(
+        SkillStore.layer.pipe(Layer.provide(SkillFetcher.layer), Layer.provide(config)),
+      ),
+    );
+  });
+
+it.layer(NodeServices.layer)("SkillStore", (it) => {
+  it.effect("installs a previewed folder and refuses a taken name unless renamed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-source-" });
+      yield* writeSkill(path.join(source, "review"), "review");
+      yield* withStore((store, root) =>
+        Effect.gen(function* () {
+          const preview = yield* store.preview({ source: path.join(source, "review") });
+          assert.deepStrictEqual(
+            preview.skills.map((skill) => [skill.name, skill.slug, skill.slugTaken]),
+            [["review", "review", false]],
+          );
+          assert.strictEqual(preview.source._tag, "local");
+          assert.deepStrictEqual((yield* store.install({ token: preview.token })).installed, [
+            "review",
+          ]);
+          const [installed] = yield* store.list;
+          assert.strictEqual(installed?.directory, path.join(root, "review"));
+          assert.strictEqual(installed?.description, "review helps.");
+          assert.include((yield* store.read("review")).text, "Do the thing.");
+
+          const again = yield* store.preview({ source: path.join(source, "review") });
+          assert.isTrue(again.skills[0]?.slugTaken);
+          const taken = yield* store.install({ token: again.token }).pipe(Effect.flip);
+          assert.strictEqual(taken.reason, "slug-taken");
+          const renamed = yield* store.install({
+            token: again.token,
+            rename: { review: "review-two" },
+          });
+          assert.deepStrictEqual(renamed.installed, ["review-two"]);
+          // Every provider lists the folder name, so SKILL.md says it too.
+          assert.include((yield* store.read("review-two")).text, "name: review-two");
+          const spent = yield* store.install({ token: again.token }).pipe(Effect.flip);
+          assert.strictEqual(spent.reason, "stale-token");
+        }),
+      );
+    }),
+  );
+
+  it.effect("shows an update's diff and applies it only over the content it was checked on", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-source-" });
+      const folder = path.join(source, "deploy");
+      yield* writeSkill(folder, "deploy", "Version one.");
+      yield* withStore((store, root) =>
+        Effect.gen(function* () {
+          const preview = yield* store.preview({ source: folder });
+          yield* store.install({ token: preview.token });
+          assert.isTrue((yield* store.checkUpdate("deploy")).upToDate);
+
+          yield* writeSkill(folder, "deploy", "Version two.");
+          const check = yield* store.checkUpdate("deploy");
+          assert.isFalse(check.upToDate);
+          assert.deepStrictEqual(
+            check.files.map((file) => [file.path, file.status]),
+            [["SKILL.md", "changed"]],
+          );
+          assert.include(check.files[0]?.diff ?? "", "+Version two.");
+
+          // The stored copy changed after the check: the approved diff no longer describes it.
+          yield* fs.writeFileString(path.join(root, "deploy", "notes.md"), "local edit");
+          const stale = yield* store.applyUpdate("deploy", check.token!).pipe(Effect.flip);
+          assert.strictEqual(stale.reason, "stale-token");
+          yield* fs.remove(path.join(root, "deploy", "notes.md"));
+
+          yield* store.applyUpdate("deploy", check.token!);
+          assert.include((yield* store.read("deploy")).text, "Version two.");
+          assert.isTrue((yield* store.checkUpdate("deploy")).upToDate);
+        }),
+      );
+    }),
+  );
+
+  it.effect("imports a copy of a provider's skill and never touches the original", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-home-" });
+      const original = path.join(home, ".claude", "skills", "Notes");
+      yield* writeSkill(original, "Notes");
+      yield* withStore((store, root) =>
+        Effect.gen(function* () {
+          const imported = yield* store.importNative({
+            skillFile: path.join(original, "SKILL.md"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+          });
+          assert.deepStrictEqual(imported.installed, ["notes"]);
+          const [skill] = yield* store.list;
+          assert.strictEqual(skill?.source._tag, "imported");
+          assert.include((yield* store.read("notes")).text, "name: notes");
+
+          yield* store.remove("notes");
+          assert.isFalse(yield* fs.exists(path.join(root, "notes")));
+          assert.include(yield* fs.readFileString(path.join(original, "SKILL.md")), "name: Notes");
+          const again = yield* store
+            .importNative({
+              skillFile: path.join(root, "x", "SKILL.md"),
+              driver: ProviderDriverKind.make("codex"),
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(again.reason, "invalid-source");
+        }),
+      );
+    }),
+  );
+
+  it.effect("lists plugin and linked skills without owning their files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-home-" });
+      const pluginSkill = path.join(home, "plugin", "skills", "lint");
+      const nativeSkill = path.join(home, ".agents", "skills", "triage");
+      yield* writeSkill(pluginSkill, "lint");
+      yield* writeSkill(nativeSkill, "triage");
+      yield* withStore((store) =>
+        Effect.gen(function* () {
+          yield* store.registerPluginSkills({ id: "acme", name: "Acme" }, [
+            { name: "lint", directory: pluginSkill },
+          ]);
+          yield* store.linkNative([
+            {
+              name: "triage",
+              directory: nativeSkill,
+              path: path.join(nativeSkill, "SKILL.md"),
+              driver: ProviderDriverKind.make("codex"),
+              nativeTo: [ProviderDriverKind.make("codex")],
+            },
+          ]);
+          const revision = yield* store.revision;
+          // Linking the same set again is no change.
+          yield* store.linkNative([
+            {
+              name: "triage",
+              directory: nativeSkill,
+              path: path.join(nativeSkill, "SKILL.md"),
+              driver: ProviderDriverKind.make("codex"),
+              nativeTo: [ProviderDriverKind.make("codex")],
+            },
+          ]);
+          assert.strictEqual(yield* store.revision, revision);
+          const listed = yield* store.list;
+          assert.deepStrictEqual(
+            listed.map((skill) => [skill.slug, skill.source._tag, skill.directory]),
+            [
+              ["lint", "plugin", pluginSkill],
+              ["triage", "native", nativeSkill],
+            ],
+          );
+          assert.strictEqual((yield* store.remove("lint").pipe(Effect.flip)).reason, "read-only");
+          assert.strictEqual((yield* store.remove("triage").pipe(Effect.flip)).reason, "read-only");
+          assert.isTrue(yield* fs.exists(nativeSkill));
+
+          yield* store.unregisterPluginSkills("acme");
+          assert.deepStrictEqual(
+            (yield* store.list).map((skill) => skill.slug),
+            ["triage"],
+          );
+        }),
+      );
+    }),
+  );
+
+  it.effect("rebuilds a lost manifest from the folders and adopts a hand-copied skill", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      yield* withStore(
+        (store) =>
+          Effect.gen(function* () {
+            const listed = yield* store.list;
+            assert.deepStrictEqual(
+              listed.map((skill) => [skill.slug, skill.source._tag]),
+              [["handmade", "local"]],
+            );
+          }),
+        (root) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            yield* writeSkill(path.join(root, "handmade"), "handmade");
+            yield* fs.makeDirectory(path.join(root, "Not A Slug"), { recursive: true });
+            yield* fs.writeFileString(path.join(root, ".onicode-skills.json"), "{ not json");
+          }),
+      );
+    }),
+  );
+});

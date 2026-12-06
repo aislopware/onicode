@@ -171,6 +171,9 @@ import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as SkillDelivery from "./skills/SkillDelivery.ts";
+import * as SkillFetcher from "./skills/SkillFetcher.ts";
+import * as SkillStore from "./skills/SkillStore.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -906,6 +909,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      // Drivers deliver Onicode's skills, and the provider registry lists them.
+      SkillDelivery.layer,
+      SkillStore.layer.pipe(Layer.provide(SkillFetcher.layer)),
       CodeModeGrants.layer,
       // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
       CodeModeManifestAnalyser.layer,

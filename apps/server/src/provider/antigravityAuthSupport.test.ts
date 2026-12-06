@@ -137,6 +137,16 @@ describe("Antigravity process environment", () => {
         includeDefaultCustomizations: true,
       }).args,
     ).toEqual(["acp", "--gemini-dir", profile.geminiHome, "--app-data-dir", "antigravity-acp"]);
+    // Onicode's skill view for the thread joins the workspace, never the user's ~/.gemini.
+    expect(
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: "/project",
+        baseEnv,
+        addDirs: ["/state/skills-delivery/antigravity/abc"],
+      }).args.slice(-2),
+    ).toEqual(["--add-dir", "/state/skills-delivery/antigravity/abc"]);
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
