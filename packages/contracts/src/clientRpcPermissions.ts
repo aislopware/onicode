@@ -100,7 +100,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.memoryUndo]: AuthProvidersManageScope,
   [WS_METHODS.memoryPurge]: AuthProvidersManageScope,
   [WS_METHODS.memoryConfirm]: AuthProvidersManageScope,
-  [WS_METHODS.memoryImport]: AuthProvidersManageScope,
   [WS_METHODS.memoryPromote]: AuthProvidersManageScope,
   [WS_METHODS.memorySetConsolidation]: AuthProvidersManageScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,

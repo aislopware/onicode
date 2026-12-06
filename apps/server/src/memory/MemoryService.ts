@@ -8,11 +8,8 @@ import {
   MEMORY_TITLE_MAX_LENGTH,
   type MemoryConfirmInput,
   MemoryError,
-  type MemoryImportInput,
-  type MemoryImportResult,
   type MemoryListResult,
   type MemoryMutationResult,
-  type MemoryNativeScope,
   type MemoryNote,
   type MemoryNoteRef,
   type MemoryNoteSummary,
@@ -25,7 +22,6 @@ import {
   type MemoryScopeSummary,
   type MemorySetConsolidationInput,
   type MemorySetConsolidationResult,
-  type MemorySource,
   type MemoryUndoInput,
   type MemoryWriteInput,
   type ProjectId,
@@ -50,12 +46,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import { InstructionsWriter } from "./InstructionsWriter.ts";
 import { byNewest, fitIndex, indexLine, parseNote } from "./MemoryFiles.ts";
 import { MemoryProjects, type ProjectMemoryScope } from "./MemoryProjects.ts";
 import {
-  CLAUDE_NATIVE_HEADING,
   MEMORY_CONSOLIDATION_PROMPT,
   MEMORY_CONSOLIDATION_TITLE,
   MEMORY_INDEX_HEADER,
@@ -109,7 +103,6 @@ export interface MemoryWriteRef {
 
 export interface AgentNote extends MemoryNote {
   readonly scope: MemoryScopeId;
-  readonly source: MemorySource;
 }
 
 export type AgentNoteHit = Omit<AgentNote, "body">;
@@ -233,12 +226,8 @@ export const scoreNote = (
 export class MemoryService extends Context.Service<
   MemoryService,
   {
-    readonly enabled: Effect.Effect<boolean>;
-    /** The `onicode_memory` note for a turn in `projectId`, or undefined while memory is off. */
-    readonly indexFor: (input: {
-      readonly projectId: ProjectId;
-      readonly omitClaudeNative: boolean;
-    }) => Effect.Effect<string | undefined>;
+    /** The `onicode_memory` note every turn in `projectId` carries. */
+    readonly indexFor: (projectId: ProjectId) => Effect.Effect<string>;
     readonly agentSave: (
       agent: MemoryAgent,
       input: AgentSaveInput,
@@ -256,7 +245,6 @@ export class MemoryService extends Context.Service<
       input: {
         readonly names: ReadonlyArray<string>;
         readonly scope?: AgentScopeChoice | undefined;
-        readonly source?: MemorySource | undefined;
       },
     ) => Effect.Effect<
       { readonly notes: ReadonlyArray<AgentNote>; readonly missing: ReadonlyArray<string> },
@@ -286,9 +274,6 @@ export class MemoryService extends Context.Service<
     readonly confirm: (
       input: MemoryConfirmInput,
     ) => Effect.Effect<MemoryMutationResult, MemoryError>;
-    readonly importNotes: (
-      input: MemoryImportInput,
-    ) => Effect.Effect<MemoryImportResult, MemoryError>;
     readonly promote: (
       input: MemoryPromoteInput,
     ) => Effect.Effect<MemoryMutationResult, MemoryError>;
@@ -304,7 +289,6 @@ const storeFailure = (cause: { readonly message: string }) =>
 export const make = Effect.gen(function* () {
   const store = yield* MemoryStore;
   const projects = yield* MemoryProjects;
-  const settings = yield* ServerSettings.ServerSettingsService;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Both are built above this layer (the orchestration runtime) and reach it through the caller.
@@ -314,56 +298,10 @@ export const make = Effect.gen(function* () {
   const turnWrites = new Map<string, number>();
   const execWrites = new Map<string, Array<MemoryWriteRef>>();
   const claudeDirs = new Map<string, string | undefined>();
-  const nativeIndexCache = new Map<string, { readonly mtime: number; readonly text: string }>();
-
-  const enabled = settings.getSettings.pipe(
-    Effect.map((value) => value.memoryEnabled),
-    Effect.orElseSucceed(() => false),
-  );
-  const requireEnabled = enabled.pipe(
-    Effect.flatMap((on) =>
-      on
-        ? Effect.void
-        : Effect.fail(
-            new MemoryError({
-              code: "disabled",
-              message: "Memory is off. The user can turn it on in Settings → Memory.",
-            }),
-          ),
-    ),
-  );
+  // Native memory directories by the modification time they were last imported at.
+  const importedAt = new Map<string, number>();
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
-
-  /** A project's scope, moving its notes from the `local:` scope once its repository has a remote. */
-  const projectScope = Effect.fn("MemoryService.projectScope")(function* (projectId: ProjectId) {
-    const resolved = yield* projects.scopeOf(projectId);
-    if (resolved === undefined) {
-      return yield* invalid("That project no longer exists.");
-    }
-    if (resolved.localScope !== resolved.scope) {
-      yield* store
-        .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
-        .pipe(Effect.mapError(storeFailure));
-    }
-    yield* store
-      .ensureScope({ scope: resolved.scope, label: resolved.label })
-      .pipe(Effect.mapError(storeFailure));
-    return resolved;
-  });
-
-  const agentScope = Effect.fn("MemoryService.agentScope")(function* (
-    agent: MemoryAgent,
-    choice: AgentScopeChoice | undefined,
-  ) {
-    if (choice === "global" || (choice === undefined && agent.projectId === undefined)) {
-      return GLOBAL_SCOPE;
-    }
-    if (agent.projectId === undefined) {
-      return yield* invalid("This caller has no project; save with scope `global`.");
-    }
-    return (yield* projectScope(agent.projectId)).scope;
-  });
 
   const claudeDirFor = Effect.fn("MemoryService.claudeDirFor")(function* (workspaceRoot: string) {
     if (claudeDirs.has(workspaceRoot)) return claudeDirs.get(workspaceRoot);
@@ -392,44 +330,131 @@ export const make = Effect.gen(function* () {
     return notes.sort(byNewest);
   });
 
-  /** Claude's own `MEMORY.md`, cut to Claude's limits, re-read only when it changes. */
-  const claudeNativeIndex = Effect.fn("MemoryService.claudeNativeIndex")(function* (dir: string) {
-    const file = path.join(dir, "MEMORY.md");
-    const mtime = yield* fs.stat(file).pipe(
+  /**
+   * Copies a native memory's notes into `scope`, once each: a note already there, or deleted
+   * there, stays as Onicode has it. Re-reads the directory only when its listing changes.
+   */
+  const importNative = Effect.fn("MemoryService.importNative")(function* (
+    dir: string,
+    scope: MemoryScopeId,
+    readNotes: () => Effect.Effect<ReadonlyArray<MemoryNote>>,
+  ) {
+    const mtime = yield* fs.stat(dir).pipe(
       Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? 0),
       Effect.orElseSucceed(() => undefined),
     );
-    if (mtime === undefined) return [] as ReadonlyArray<string>;
-    const cached = nativeIndexCache.get(file);
-    const text =
-      cached !== undefined && cached.mtime === mtime
-        ? cached.text
-        : yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
-    nativeIndexCache.set(file, { mtime, text });
-    return text
-      .split(/\r?\n/)
-      .map((line) => stripInvisible(line).trimEnd())
-      .filter((line) => line.trim().length > 0 && !/^#\s/.test(line));
+    if (mtime === undefined || importedAt.get(`${scope}\n${dir}`) === mtime) return;
+    const candidates = yield* readNotes();
+    const live = yield* store.notes(scope).pipe(Effect.orElseSucceed(() => []));
+    const deleted = yield* store.deleted(scope).pipe(Effect.orElseSucceed(() => []));
+    const known = new Set([...live, ...deleted].map((note) => note.name));
+    let count = live.length;
+    const at = yield* now;
+    for (const note of candidates) {
+      if (known.has(note.name) || count >= MEMORY_NOTES_PER_SCOPE_MAX) continue;
+      const screened = screenNoteText({
+        title: note.title,
+        description: note.description.length > 0 ? note.description : note.title,
+        body: note.body,
+      });
+      if (typeof screened === "string") continue;
+      const written = yield* store
+        .write(
+          scope,
+          { ...note, ...screened, createdAt: note.createdAt ?? at, updatedAt: at },
+          "import",
+        )
+        .pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+      if (!written) continue;
+      known.add(note.name);
+      count += 1;
+    }
+    importedAt.set(`${scope}\n${dir}`, mtime);
   });
 
-  const indexFor = Effect.fn("MemoryService.indexFor")(function* (input: {
-    readonly projectId: ProjectId;
-    readonly omitClaudeNative: boolean;
-  }) {
-    if (!(yield* enabled)) return undefined;
-    const resolved = yield* projectScope(input.projectId).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+  const codexNotes = Effect.fn("MemoryService.codexNotes")(function* (dir: string) {
+    const entries = yield* fs
+      .readDirectory(dir)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    const notes: Array<MemoryNote> = [];
+    for (const entry of entries.toSorted()) {
+      // Raw extractions are what Codex consolidates; its summaries are the memory.
+      if (!entry.endsWith(".md") || entry === "raw_memories.md" || entry.startsWith(".")) continue;
+      const contents = yield* fs
+        .readFileString(path.join(dir, entry))
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (contents === undefined) continue;
+      const stem = entry.slice(0, -".md".length);
+      const lines = stripInvisible(contents).split("\n");
+      const heading = lines.find((line) => /^#\s/.test(line))?.replace(/^#+\s*/, "");
+      const first = lines.find((line) => line.trim().length > 0 && !/^#/.test(line));
+      notes.push({
+        name: memoryNameFromText(`codex ${stem}`) ?? "codex-memory",
+        type: "reference",
+        title: singleLine(heading ?? `Codex ${stem}`).slice(0, MEMORY_TITLE_MAX_LENGTH),
+        description: singleLine(first ?? `Codex memory file ${entry}`).slice(
+          0,
+          MEMORY_DESCRIPTION_MAX_LENGTH,
+        ),
+        writer: "import:codex",
+        body: contents,
+      });
+    }
+    return notes;
+  });
+
+  const importCodex = Effect.gen(function* () {
+    const dir = yield* projects.codexMemoryDirectory;
+    yield* importNative(dir, GLOBAL_SCOPE, () => codexNotes(dir));
+  }).pipe(Effect.withSpan("MemoryService.importCodex"));
+
+  /** A project's scope, moving its notes from the `local:` scope once its repository has a remote. */
+  const projectScope = Effect.fn("MemoryService.projectScope")(function* (projectId: ProjectId) {
+    const resolved = yield* projects.scopeOf(projectId);
+    if (resolved === undefined) {
+      return yield* invalid("That project no longer exists.");
+    }
+    if (resolved.localScope !== resolved.scope) {
+      yield* store
+        .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
+        .pipe(Effect.mapError(storeFailure));
+    }
+    yield* store
+      .ensureScope({ scope: resolved.scope, label: resolved.label })
+      .pipe(Effect.mapError(storeFailure));
+    const claudeDir = yield* claudeDirFor(resolved.workspaceRoot);
+    if (claudeDir !== undefined) {
+      yield* importNative(claudeDir, resolved.scope, () =>
+        readDirNotes(claudeDir, "import:claude"),
+      );
+    }
+    return resolved;
+  });
+
+  const agentScope = Effect.fn("MemoryService.agentScope")(function* (
+    agent: MemoryAgent,
+    choice: AgentScopeChoice | undefined,
+  ) {
+    if (choice === "global" || (choice === undefined && agent.projectId === undefined)) {
+      return GLOBAL_SCOPE;
+    }
+    if (agent.projectId === undefined) {
+      return yield* invalid("This caller has no project; save with scope `global`.");
+    }
+    return (yield* projectScope(agent.projectId)).scope;
+  });
+
+  const indexFor = Effect.fn("MemoryService.indexFor")(function* (projectId: ProjectId) {
+    yield* importCodex;
+    const resolved = yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
     const repoNotes =
       resolved === undefined
         ? []
         : yield* store.notes(resolved.scope).pipe(Effect.orElseSucceed(() => []));
     const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.orElseSucceed(() => []));
-    const claudeDir =
-      resolved === undefined || input.omitClaudeNative
-        ? undefined
-        : yield* claudeDirFor(resolved.workspaceRoot);
-    const nativeLines = claudeDir === undefined ? [] : yield* claudeNativeIndex(claudeDir);
     const body = fitIndex(
       [
         {
@@ -437,7 +462,6 @@ export const make = Effect.gen(function* () {
           lines: repoNotes.map(indexLine),
         },
         { heading: "Every repository", lines: globalNotes.map(indexLine) },
-        { heading: CLAUDE_NATIVE_HEADING, lines: nativeLines },
       ],
       { maxBytes: MEMORY_INDEX_MAX_BYTES, maxLines: MEMORY_INDEX_MAX_LINES },
     );
@@ -460,7 +484,6 @@ export const make = Effect.gen(function* () {
     agent: MemoryAgent,
     scope: MemoryScopeId,
   ) {
-    yield* requireEnabled;
     const consolidation = yield* consolidationTaskFor(scope);
     const refusal = memoryWriteRefusal(agent, consolidation);
     if (refusal !== undefined) return yield* refused(refusal);
@@ -602,17 +625,13 @@ export const make = Effect.gen(function* () {
     return ref;
   });
 
-  /** The stores an agent in `projectId` reads: its repository's, the global one, Claude's native one. */
-  const readableStores = Effect.fn("MemoryService.readableStores")(function* (
+  const agentProjectScope = Effect.fn("MemoryService.agentProjectScope")(function* (
     projectId: ProjectId | undefined,
   ) {
-    const resolved =
-      projectId === undefined
-        ? undefined
-        : yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
-    const claudeDir =
-      resolved === undefined ? undefined : yield* claudeDirFor(resolved.workspaceRoot);
-    return { resolved, claudeDir };
+    yield* importCodex;
+    return projectId === undefined
+      ? undefined
+      : yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
   });
 
   const agentRead = Effect.fn("MemoryService.agentRead")(function* (
@@ -620,38 +639,26 @@ export const make = Effect.gen(function* () {
     input: {
       readonly names: ReadonlyArray<string>;
       readonly scope?: AgentScopeChoice | undefined;
-      readonly source?: MemorySource | undefined;
     },
   ) {
-    yield* requireEnabled;
     if (input.names.length > NOTE_READS_MAX) {
       return yield* invalid(`Read at most ${NOTE_READS_MAX} notes at once.`);
     }
-    const { resolved, claudeDir } = yield* readableStores(agent.projectId);
+    const resolved = yield* agentProjectScope(agent.projectId);
+    const scopes: ReadonlyArray<MemoryScopeId> =
+      input.scope === "global" || resolved === undefined
+        ? [GLOBAL_SCOPE]
+        : input.scope === "project"
+          ? [resolved.scope]
+          : [resolved.scope, GLOBAL_SCOPE];
     const notes: Array<AgentNote> = [];
     const missing: Array<string> = [];
-    const native =
-      input.source === "claude" && claudeDir !== undefined && resolved !== undefined
-        ? yield* readDirNotes(claudeDir, "agent")
-        : [];
     for (const name of input.names) {
-      if (input.source === "claude") {
-        const note = native.find((candidate) => candidate.name === name);
-        if (note === undefined || resolved === undefined) missing.push(name);
-        else notes.push({ ...note, scope: resolved.scope, source: "claude" });
-        continue;
-      }
-      const scopes: ReadonlyArray<MemoryScopeId> =
-        input.scope === "global" || resolved === undefined
-          ? [GLOBAL_SCOPE]
-          : input.scope === "project"
-            ? [resolved.scope]
-            : [resolved.scope, GLOBAL_SCOPE];
       let found: AgentNote | undefined;
       for (const scope of scopes) {
         const note = yield* store.read(scope, name).pipe(Effect.mapError(storeFailure));
         if (note !== undefined) {
-          found = { ...note, scope, source: "onicode" };
+          found = { ...note, scope };
           break;
         }
       }
@@ -665,21 +672,12 @@ export const make = Effect.gen(function* () {
     agent: MemoryAgent,
     input: { readonly query: string; readonly limit?: number | undefined },
   ) {
-    yield* requireEnabled;
     const tokens = tokensOf(input.query);
-    const { resolved, claudeDir } = yield* readableStores(agent.projectId);
+    const resolved = yield* agentProjectScope(agent.projectId);
     const candidates: Array<AgentNote> = [];
-    if (resolved !== undefined) {
-      for (const note of yield* store.notes(resolved.scope).pipe(Effect.mapError(storeFailure))) {
-        candidates.push({ ...note, scope: resolved.scope, source: "onicode" });
-      }
-    }
-    for (const note of yield* store.notes(GLOBAL_SCOPE).pipe(Effect.mapError(storeFailure))) {
-      candidates.push({ ...note, scope: GLOBAL_SCOPE, source: "onicode" });
-    }
-    if (claudeDir !== undefined && resolved !== undefined) {
-      for (const note of yield* readDirNotes(claudeDir, "agent")) {
-        candidates.push({ ...note, scope: resolved.scope, source: "claude" });
+    for (const scope of resolved === undefined ? [GLOBAL_SCOPE] : [resolved.scope, GLOBAL_SCOPE]) {
+      for (const note of yield* store.notes(scope).pipe(Effect.mapError(storeFailure))) {
+        candidates.push({ ...note, scope });
       }
     }
     const limit = Math.min(Math.max(input.limit ?? 10, 1), 50);
@@ -709,8 +707,12 @@ export const make = Effect.gen(function* () {
     });
 
   const list = Effect.gen(function* () {
-    const stored = yield* store.scopes.pipe(Effect.mapError(storeFailure));
+    yield* importCodex;
     const projectScopes = yield* projects.all;
+    for (const project of projectScopes) {
+      yield* projectScope(project.projectId).pipe(Effect.ignore);
+    }
+    const stored = yield* store.scopes.pipe(Effect.mapError(storeFailure));
     const byScope = new Map<
       MemoryScopeId,
       { label: string; projects: Array<ProjectMemoryScope> }
@@ -727,7 +729,6 @@ export const make = Effect.gen(function* () {
     }
     const config = yield* store.config.pipe(Effect.mapError(storeFailure));
     const scopes: Array<MemoryScopeSummary> = [];
-    const native: Array<MemoryNativeScope> = [];
     for (const [scope, entry] of byScope) {
       const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
       const deleted = yield* store.deleted(scope).pipe(Effect.mapError(storeFailure));
@@ -741,40 +742,15 @@ export const make = Effect.gen(function* () {
         ...(key === undefined ? {} : { projectIds: entry.projects.map((p) => p.projectId) }),
         ...(consolidationTaskId === undefined ? {} : { consolidationTaskId }),
       });
-      const first = entry.projects[0];
-      if (first === undefined) continue;
-      const dir = yield* claudeDirFor(first.workspaceRoot);
-      if (dir === undefined) continue;
-      const nativeNotes = yield* readDirNotes(dir, "agent");
-      if (nativeNotes.length === 0) continue;
-      native.push({ scope, label: entry.label, directory: dir, notes: nativeNotes.map(summaryOf) });
     }
     return {
-      enabled: yield* enabled,
       directory: store.directory,
       scopes,
-      native,
       promoteAvailable: Option.isSome(yield* instructionsWriter),
     } satisfies MemoryListResult;
   }).pipe(Effect.withSpan("MemoryService.list"));
 
-  const nativeScopeDir = Effect.fn("MemoryService.nativeScopeDir")(function* (
-    scope: MemoryScopeId,
-  ) {
-    const project = (yield* projects.all).find((candidate) => candidate.scope === scope);
-    return project === undefined ? undefined : yield* claudeDirFor(project.workspaceRoot);
-  });
-
   const read = Effect.fn("MemoryService.read")(function* (input: MemoryReadInput) {
-    if (input.source === "claude") {
-      const dir = yield* nativeScopeDir(input.scope);
-      const note =
-        dir === undefined
-          ? undefined
-          : (yield* readDirNotes(dir, "agent")).find((candidate) => candidate.name === input.name);
-      if (note === undefined) return yield* notFound(input.name);
-      return { note, live: true, revisions: [] } satisfies MemoryReadResult;
-    }
     const revisions = yield* store
       .revisions(input.scope, input.name)
       .pipe(Effect.mapError(storeFailure));
@@ -887,97 +863,6 @@ export const make = Effect.gen(function* () {
     return { scope: input.scope, name: input.name, ...result } satisfies MemoryMutationResult;
   });
 
-  const codexNotes = Effect.fn("MemoryService.codexNotes")(function* () {
-    const dir = yield* projects.codexMemoryDirectory;
-    const entries = yield* fs
-      .readDirectory(dir)
-      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-    const notes: Array<MemoryNote> = [];
-    for (const entry of entries.toSorted()) {
-      // Raw extractions are what Codex consolidates; its summaries are the memory.
-      if (!entry.endsWith(".md") || entry === "raw_memories.md" || entry.startsWith(".")) continue;
-      const contents = yield* fs
-        .readFileString(path.join(dir, entry))
-        .pipe(Effect.orElseSucceed(() => undefined));
-      if (contents === undefined) continue;
-      const stem = entry.slice(0, -".md".length);
-      const lines = stripInvisible(contents).split("\n");
-      const heading = lines.find((line) => /^#\s/.test(line))?.replace(/^#+\s*/, "");
-      const first = lines.find((line) => line.trim().length > 0 && !/^#/.test(line));
-      notes.push({
-        name: memoryNameFromText(`codex ${stem}`) ?? "codex-memory",
-        type: "reference",
-        title: singleLine(heading ?? `Codex ${stem}`).slice(0, MEMORY_TITLE_MAX_LENGTH),
-        description: singleLine(first ?? `Codex memory file ${entry}`).slice(
-          0,
-          MEMORY_DESCRIPTION_MAX_LENGTH,
-        ),
-        writer: "import:codex",
-        body: contents,
-      });
-    }
-    return notes;
-  });
-
-  const importNotes = Effect.fn("MemoryService.importNotes")(function* (input: MemoryImportInput) {
-    let scope: MemoryScopeId;
-    let candidates: ReadonlyArray<MemoryNote>;
-    if (input.source === "claude") {
-      if (input.projectId === undefined) {
-        return yield* invalid("Pick the project whose Claude Code memory to import.");
-      }
-      const resolved = yield* projectScope(input.projectId);
-      scope = resolved.scope;
-      const dir = yield* claudeDirFor(resolved.workspaceRoot);
-      candidates =
-        dir === undefined
-          ? []
-          : (yield* readDirNotes(dir, "import:claude")).map((note) => ({
-              ...note,
-              writer: "import:claude" as const,
-            }));
-    } else {
-      scope = GLOBAL_SCOPE;
-      candidates = yield* codexNotes();
-    }
-    const existing = new Set(
-      (yield* store.notes(scope).pipe(Effect.mapError(storeFailure))).map((note) => note.name),
-    );
-    const imported: Array<string> = [];
-    const skipped: Array<string> = [];
-    const at = yield* now;
-    for (const note of candidates) {
-      if (existing.has(note.name) || existing.size >= MEMORY_NOTES_PER_SCOPE_MAX) {
-        skipped.push(note.name);
-        continue;
-      }
-      const screened = screenNoteText({
-        title: note.title,
-        description: note.description.length > 0 ? note.description : note.title,
-        body: note.body,
-      });
-      if (typeof screened === "string") {
-        skipped.push(note.name);
-        continue;
-      }
-      yield* store
-        .write(
-          scope,
-          {
-            ...note,
-            ...screened,
-            createdAt: note.createdAt ?? at,
-            updatedAt: at,
-          },
-          "import",
-        )
-        .pipe(Effect.mapError(storeFailure));
-      existing.add(note.name);
-      imported.push(note.name);
-    }
-    return { scope, imported, skipped } as MemoryImportResult;
-  });
-
   const promote = Effect.fn("MemoryService.promote")(function* (input: MemoryPromoteInput) {
     const instructions = yield* instructionsWriter;
     if (Option.isNone(instructions)) {
@@ -1059,7 +944,6 @@ export const make = Effect.gen(function* () {
   });
 
   return MemoryService.of({
-    enabled,
     indexFor,
     agentSave,
     agentUpdate,
@@ -1075,7 +959,6 @@ export const make = Effect.gen(function* () {
     undo,
     purge,
     confirm,
-    importNotes,
     promote,
     setConsolidation,
   });

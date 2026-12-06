@@ -146,7 +146,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.memoryUndo]: "memory",
   [WS_METHODS.memoryPurge]: "memory",
   [WS_METHODS.memoryConfirm]: "memory",
-  [WS_METHODS.memoryImport]: "memory",
   [WS_METHODS.memoryPromote]: "memory",
   [WS_METHODS.memorySetConsolidation]: "memory",
   [WS_METHODS.secretsAnswerRequest]: "secrets",

@@ -506,8 +506,6 @@ import {
 import {
   MemoryConfirmInput,
   MemoryError,
-  MemoryImportInput,
-  MemoryImportResult,
   MemoryListInput,
   MemoryListResult,
   MemoryMutationResult,
@@ -769,7 +767,6 @@ export const WS_METHODS = {
   memoryUndo: "memory.undo",
   memoryPurge: "memory.purge",
   memoryConfirm: "memory.confirm",
-  memoryImport: "memory.import",
   memoryPromote: "memory.promote",
   memorySetConsolidation: "memory.setConsolidation",
 
@@ -2812,7 +2809,6 @@ const WsMemoryConfirmRpc = memoryRpc(
   MemoryConfirmInput,
   MemoryMutationResult,
 );
-const WsMemoryImportRpc = memoryRpc(WS_METHODS.memoryImport, MemoryImportInput, MemoryImportResult);
 const WsMemoryPromoteRpc = memoryRpc(
   WS_METHODS.memoryPromote,
   MemoryPromoteInput,
@@ -3015,7 +3011,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMemoryUndoRpc,
   WsMemoryPurgeRpc,
   WsMemoryConfirmRpc,
-  WsMemoryImportRpc,
   WsMemoryPromoteRpc,
   WsMemorySetConsolidationRpc,
   WsServerReportClientActivityRpc,

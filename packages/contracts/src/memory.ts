@@ -39,10 +39,6 @@ export type MemoryNoteName = typeof MemoryNoteName.Type;
 export const MemoryNoteWriter = Schema.Literals(["agent", "user", "import:claude", "import:codex"]);
 export type MemoryNoteWriter = typeof MemoryNoteWriter.Type;
 
-/** Where a note lives: Onicode's own store, or Claude Code's native memory (read-only). */
-export const MemorySource = Schema.Literals(["onicode", "claude"]);
-export type MemorySource = typeof MemorySource.Type;
-
 export const MemoryNoteSummary = Schema.Struct({
   name: MemoryNoteName,
   type: MemoryNoteType,
@@ -98,23 +94,12 @@ export const MemoryScopeSummary = Schema.Struct({
 });
 export type MemoryScopeSummary = typeof MemoryScopeSummary.Type;
 
-/** Claude Code's native notes for one repository, read-only. */
-export const MemoryNativeScope = Schema.Struct({
-  scope: MemoryScopeId,
-  label: Schema.String,
-  directory: Schema.String,
-  notes: ForwardCompatibleArray(MemoryNoteSummary),
-});
-export type MemoryNativeScope = typeof MemoryNativeScope.Type;
-
 export const MemoryListInput = Schema.Struct({});
 export type MemoryListInput = typeof MemoryListInput.Type;
 
 export const MemoryListResult = Schema.Struct({
-  enabled: Schema.Boolean,
   directory: Schema.String,
   scopes: ForwardCompatibleArray(MemoryScopeSummary),
-  native: ForwardCompatibleArray(MemoryNativeScope),
   /** Whether this server can move a note into instructions. */
   promoteAvailable: Schema.Boolean,
 });
@@ -123,7 +108,6 @@ export type MemoryListResult = typeof MemoryListResult.Type;
 export const MemoryReadInput = Schema.Struct({
   scope: MemoryScopeId,
   name: MemoryNoteName,
-  source: Schema.optional(MemorySource),
   /** A revision to read instead of the current note. */
   revisionId: Schema.optional(TrimmedNonEmptyString),
 });
@@ -185,24 +169,6 @@ export const MemoryConfirmInput = Schema.Struct({
 });
 export type MemoryConfirmInput = typeof MemoryConfirmInput.Type;
 
-export const MemoryImportSource = Schema.Literals(["claude", "codex"]);
-export type MemoryImportSource = typeof MemoryImportSource.Type;
-
-export const MemoryImportInput = Schema.Struct({
-  source: MemoryImportSource,
-  /** Claude's notes are per repository: the project whose repository to import. */
-  projectId: Schema.optional(ProjectId),
-});
-export type MemoryImportInput = typeof MemoryImportInput.Type;
-
-export const MemoryImportResult = Schema.Struct({
-  scope: MemoryScopeId,
-  imported: Schema.Array(MemoryNoteName),
-  /** Names already in the store, left as they were. */
-  skipped: Schema.Array(Schema.String),
-});
-export type MemoryImportResult = typeof MemoryImportResult.Type;
-
 export const MemoryPromoteInput = Schema.Struct({
   scope: MemoryScopeId,
   name: MemoryNoteName,
@@ -226,7 +192,6 @@ export const MemorySetConsolidationResult = Schema.Struct({
 export type MemorySetConsolidationResult = typeof MemorySetConsolidationResult.Type;
 
 export const MemoryErrorCode = Schema.Literals([
-  "disabled",
   "not_found",
   "conflict",
   "invalid",

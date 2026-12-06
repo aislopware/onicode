@@ -15,7 +15,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import * as ServerSettings from "../serverSettings.ts";
 import { InstructionsWriter, type InstructionsScope } from "./InstructionsWriter.ts";
 import { MemoryProjects } from "./MemoryProjects.ts";
 import {
@@ -66,7 +65,7 @@ const withMemory = <A, E>(
   body: (
     fixture: Fixture,
   ) => Effect.Effect<A, E, MemoryService | MemoryStore | FileSystem.FileSystem | Path.Path>,
-  options: { readonly enabled?: boolean; readonly promote?: boolean } = {},
+  options: { readonly promote?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -111,7 +110,6 @@ const withMemory = <A, E>(
     const services = Layer.mergeAll(
       Layer.succeed(MemoryStore, store),
       Layer.succeed(MemoryProjects, projects),
-      ServerSettings.layerTest({ memoryEnabled: options.enabled ?? true }),
     );
     const service = yield* makeMemoryService.pipe(Effect.provide(services));
     const run = body(fixture).pipe(
@@ -202,7 +200,7 @@ describe("MemoryService", () => {
         assert.deepStrictEqual(yield* memory.takeExecWrites(ExecId.make("exec-1")), [saved]);
         assert.deepStrictEqual(yield* memory.takeExecWrites(ExecId.make("exec-1")), []);
 
-        const index = yield* memory.indexFor({ projectId, omitClaudeNative: true });
+        const index = yield* memory.indexFor(projectId);
         assert.include(index, "[Run focused checks](run-focused-checks.md) (feedback)");
         assert.match(index ?? "", /<onicode_memory_[0-9a-f]{12}>/);
         assert.include(index, "`user` and `feedback` notes record the user's preferences");
@@ -288,62 +286,46 @@ describe("MemoryService", () => {
     ),
   );
 
-  it.effect("refuses everything while memory is off and delivers no index", () =>
-    withMemory(
-      () =>
-        Effect.gen(function* () {
-          const memory = yield* MemoryService;
-          const error = yield* Effect.flip(memory.agentSave(agent(), note()));
-          assert.strictEqual(error.code, "disabled");
-          assert.isUndefined(yield* memory.indexFor({ projectId, omitClaudeNative: false }));
-        }),
-      { enabled: false },
-    ),
-  );
-
   it.effect(
-    "offers Claude's native index to other providers, never to Claude, and imports it",
+    "imports Claude Code's notes once, keeps the source, and never brings a deleted one back",
     () =>
       withMemory((fixture) =>
         Effect.gen(function* () {
           const memory = yield* MemoryService;
+          const fs = yield* FileSystem.FileSystem;
           yield* writeFile(
             `${fixture.claudeDir}/MEMORY.md`,
-            "# Memory\n- [Review model](review-model.md) — one Opus reviewer\n",
+            "# Memory\n- [Review model](review-model.md): one Opus reviewer\n",
           );
           yield* writeFile(
             `${fixture.claudeDir}/review-model.md`,
             "---\nname: review-model\ndescription: One Opus reviewer\nmetadata:\n  type: feedback\n---\n\nUse one Opus reviewer.\n",
           );
-          const codex = yield* memory.indexFor({ projectId, omitClaudeNative: false });
-          assert.include(codex, "Claude Code's own memory for this repository (read-only)");
-          assert.include(codex, "[Review model](review-model.md) — one Opus reviewer");
-          const claude = yield* memory.indexFor({ projectId, omitClaudeNative: true });
-          assert.notInclude(claude, "Review model");
-
-          const read = yield* memory.agentRead(agent(), {
-            names: ["review-model"],
-            source: "claude",
-          });
-          assert.strictEqual(read.notes[0]?.body, "Use one Opus reviewer.");
-          const found = yield* memory.agentSearch(agent(), { query: "opus reviewer" });
-          assert.deepStrictEqual(
-            found.notes.map((hit) => [hit.source, hit.name]),
-            [["claude", "review-model"]],
-          );
-
-          const imported = yield* memory.importNotes({ source: "claude", projectId });
-          assert.deepStrictEqual(imported, {
-            scope: repo,
-            imported: ["review-model"],
-            skipped: [],
-          });
-          const again = yield* memory.importNotes({ source: "claude", projectId });
-          assert.deepStrictEqual(again.skipped, ["review-model"]);
+          const index = yield* memory.indexFor(projectId);
+          assert.include(index, "[review-model](review-model.md) (feedback): One Opus reviewer");
           const copy = yield* memory.read({ scope: repo, name: "review-model" });
           assert.strictEqual(copy.note.writer, "import:claude");
-          // The source stays as it was.
-          const fs = yield* FileSystem.FileSystem;
+          assert.strictEqual(copy.note.body, "Use one Opus reviewer.");
+          assert.deepStrictEqual(
+            copy.revisions.map((revision) => revision.op),
+            [],
+          );
+          const found = yield* memory.agentSearch(agent(), { query: "opus reviewer" });
+          assert.deepStrictEqual(
+            found.notes.map((hit) => [hit.scope, hit.name]),
+            [[repo, "review-model"]],
+          );
+
+          yield* memory.remove({ scope: repo, name: "review-model" });
+          yield* writeFile(
+            `${fixture.claudeDir}/release-day.md`,
+            "---\nname: release-day\ndescription: Releases ship on Tuesday\nmetadata:\n  type: project\n---\n\nTuesday.\n",
+          );
+          const after = yield* memory.list;
+          assert.deepStrictEqual(
+            after.scopes.find((entry) => entry.scope === repo)?.notes.map((note) => note.name),
+            ["release-day"],
+          );
           assert.include(
             yield* fs.readFileString(`${fixture.claudeDir}/review-model.md`),
             "Use one Opus reviewer.",
@@ -352,7 +334,7 @@ describe("MemoryService", () => {
       ),
   );
 
-  it.effect("imports Codex memories into the global scope", () =>
+  it.effect("imports Codex memories into the global scope, without its raw extractions", () =>
     withMemory((fixture) =>
       Effect.gen(function* () {
         const memory = yield* MemoryService;
@@ -361,14 +343,12 @@ describe("MemoryService", () => {
           "# Summary\nPrefers small diffs.\n",
         );
         yield* writeFile(`${fixture.codexDir}/raw_memories.md`, "raw\n");
-        const imported = yield* memory.importNotes({ source: "codex" });
-        assert.deepStrictEqual(imported, {
-          scope: GLOBAL_SCOPE,
-          imported: ["codex-memory-summary"],
-          skipped: [],
-        });
-        const read = yield* memory.read({ scope: GLOBAL_SCOPE, name: "codex-memory-summary" });
-        assert.strictEqual(read.note.description, "Prefers small diffs.");
+        yield* memory.indexFor(projectId);
+        const global = (yield* memory.list).scopes.find((entry) => entry.scope === GLOBAL_SCOPE);
+        assert.deepStrictEqual(
+          global?.notes.map((note) => [note.name, note.description, note.writer]),
+          [["codex-memory-summary", "Prefers small diffs.", "import:codex"]],
+        );
       }),
     ),
   );

@@ -959,7 +959,6 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
     MemoryService.layer.pipe(
       Layer.provideMerge(MemoryStore.layer),
       Layer.provide(MemoryProjects.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
-      Layer.provide(layerServerSettings),
       Layer.provide(GitVcsDriver.layer),
     ),
   ),

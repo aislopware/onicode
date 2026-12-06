@@ -2492,7 +2492,6 @@ export const layerWsRpc = (
         [WS_METHODS.memoryUndo]: (input) => memory.undo(input),
         [WS_METHODS.memoryPurge]: (input) => memory.purge(input),
         [WS_METHODS.memoryConfirm]: (input) => memory.confirm(input),
-        [WS_METHODS.memoryImport]: (input) => memory.importNotes(input),
         [WS_METHODS.memoryPromote]: (input) => memory.promote(input),
         [WS_METHODS.memorySetConsolidation]: (input) => memory.setConsolidation(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
