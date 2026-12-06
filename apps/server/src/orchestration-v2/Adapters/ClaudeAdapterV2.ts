@@ -3006,6 +3006,8 @@ export function makeClaudeQueryOptions(input: {
     "append-system-prompt-file": _launchArgAppendSystemPromptFile,
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
     settings: _launchArgSettings,
+    // Onicode serves the user's MCP servers; --strict-mcp-config would still start these too.
+    "mcp-config": _launchArgMcpConfig,
     ...extraArgs
   } = input.settings === undefined
     ? {}

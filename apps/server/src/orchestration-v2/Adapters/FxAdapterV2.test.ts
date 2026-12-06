@@ -300,7 +300,7 @@ describe("FxAdapterV2", () => {
             outbound("session/new", {
               cwd: "<workspace>",
               mcpServers: "<any>",
-              _meta: { fx: { profileMcpServers: true } },
+              _meta: { fx: { profileMcpServers: false } },
             }),
             answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes })),
             ...setConfig(
@@ -336,7 +336,7 @@ describe("FxAdapterV2", () => {
           outbound("session/new", {
             cwd: "<workspace>",
             mcpServers: "<any>",
-            _meta: { fx: { profileMcpServers: true } },
+            _meta: { fx: { profileMcpServers: false } },
           }),
           answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
           ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
@@ -359,7 +359,7 @@ describe("FxAdapterV2", () => {
         outbound("session/new", {
           cwd: "<workspace>",
           mcpServers: "<any>",
-          _meta: { fx: { profileMcpServers: true } },
+          _meta: { fx: { profileMcpServers: false } },
         }),
         answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
         ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
@@ -387,7 +387,7 @@ describe("FxAdapterV2", () => {
               sessionId: SESSION_ID,
               cwd: "<workspace>",
               mcpServers: "<any>",
-              _meta: { fx: { profileMcpServers: true } },
+              _meta: { fx: { profileMcpServers: false } },
             }),
             answer("session/load", {
               ...fxSession({ model: NAMED_MODEL, modes: FX_0_0_13_MODES }),

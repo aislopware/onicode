@@ -375,7 +375,7 @@ packageExtensionsChecksum: sha256-LoBDqcYphXSv2HbPwdqNMBdfaTvvpuLYp79tV/a0Dzc=
 pnpmfileChecksum: sha256-V4l4scZuq2tJGzv9CIPYF0cGBGNRBI8wBVBZg42BsCM=
 
 patchedDependencies:
-  '@cursor/sdk@1.5.4': 2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e
+  '@cursor/sdk@1.5.4': f6a991a46ed51ba4ddaa6ca92a649a8023f7decb4a614cd46fdcbdf49671ea78
   '@e2e-dev/mobile@0.13.1': 32188d0c1251507f72db3d3afe613d38f5d6de1a60fcbf52ed21bc575f971874
   '@e2e-dev/web@0.17.2': c9a15d59a760c8bf0346a7d9751b5d234da61dc5e91daba42004b62192e2a29e
   '@effect/platform-node-shared@4.2.0': e0c1514fb1a2690c466cae472383ae525fece7a3717fac89ba41b5d135165a01
@@ -843,7 +843,7 @@ importers:
         version: 0.3.336(@anthropic-ai/sdk@1.12.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(zod@4.6.7)
       '@cursor/sdk':
         specifier: 1.5.4
-        version: 1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)
+        version: 1.5.4(patch_hash=f6a991a46ed51ba4ddaa6ca92a649a8023f7decb4a614cd46fdcbdf49671ea78)(zod@4.6.7)
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.4.0(@opentelemetry/api@1.10.0))
@@ -1855,7 +1855,7 @@ importers:
     dependencies:
       '@cursor/sdk':
         specifier: 1.5.4
-        version: 1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)
+        version: 1.5.4(patch_hash=f6a991a46ed51ba4ddaa6ca92a649a8023f7decb4a614cd46fdcbdf49671ea78)(zod@4.6.7)
       '@onicode/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1868,9 +1868,6 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
-      jsonc-parser:
-        specifier: 'catalog:'
-        version: 3.3.1
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -13250,7 +13247,7 @@ snapshots:
   '@cursor/sdk-win32-x64@1.5.4':
     optional: true
 
-  '@cursor/sdk@1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)':
+  '@cursor/sdk@1.5.4(patch_hash=f6a991a46ed51ba4ddaa6ca92a649a8023f7decb4a614cd46fdcbdf49671ea78)(zod@4.6.7)':
     dependencies:
       '@statsig/js-client': 3.31.0
       zod: 4.6.7

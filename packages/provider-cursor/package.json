@@ -58,7 +58,6 @@
     "@onicode/provider-core": "workspace:*",
     "@onicode/shared": "workspace:*",
     "effect": "catalog:",
-    "jsonc-parser": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {

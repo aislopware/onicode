@@ -423,7 +423,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude", () => {
+  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude, but no --mcp-config", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
@@ -437,7 +437,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       settings: {
         ...AUTO_COMPACT_CLAUDE_SETTINGS,
         launchArgs:
-          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --append-system-prompt "--plugin-dir=./prompt"',
+          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --mcp-config ./servers.json --append-system-prompt "--plugin-dir=./prompt"',
       },
       pluginViews: ["/plugins/views/claude/kit/abc"],
     });
@@ -465,6 +465,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       { type: "local", path: "/plugins/views/claude/kit/abc", skipMcpDiscovery: true },
     ]);
     assert.isUndefined(options.extraArgs?.["plugin-dir"]);
+    assert.isUndefined(options.extraArgs?.["mcp-config"]);
     const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-bare-plugin-dir",
