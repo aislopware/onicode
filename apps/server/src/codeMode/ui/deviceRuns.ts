@@ -14,9 +14,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { DeviceService } from "../../device/DeviceService.ts";
-import { pickDevice, resolveHostId } from "../../mcp/toolkits/device/handlers.ts";
+import { pickDevice, resolveHostId, settleClaims } from "../../mcp/toolkits/device/handlers.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeLanes } from "../CodeModeLanes.ts";
+import { HubExecControl } from "../HubExecControl.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import { AgentDeviceClients, type AgentDeviceTarget } from "./AgentDeviceClients.ts";
 import { callError, DeviceDriver, type ScreenRoot } from "./DeviceDriver.ts";
@@ -159,6 +161,8 @@ export const makeRuns = Effect.gen(function* () {
   const devices = yield* DeviceService;
   const clients = yield* AgentDeviceClients;
   const drivers = yield* DeviceDriver;
+  const threads = yield* ThreadManagementService;
+  const execs = yield* HubExecControl;
 
   const pick = Effect.fn("deviceRuns.pick")(function* (ctx: ExecContext, on: On | undefined) {
     const hostId = on?.hostId === undefined ? undefined : DeviceHostId.make(on.hostId);
@@ -364,6 +368,17 @@ export const makeRuns = Effect.gen(function* () {
           { workspaceRoot: ctx.cwd },
         )
         .pipe(Effect.mapError(deviceFailure));
+      // As the direct device_open does: free idle threads' claims, and name the busy ones.
+      const holders = yield* settleClaims({
+        threadId: ctx.threadId,
+        hostId: session.hostId,
+        deviceId: session.deviceId,
+      }).pipe(
+        Effect.provideService(DeviceService, devices),
+        Effect.provideService(ThreadManagementService, threads),
+        Effect.provideService(HubExecControl, execs),
+        Effect.mapError(deviceFailure),
+      );
       yield* onDevice(ctx, session, clients.binding(targetOf(ctx, session)));
       const after = yield* devices.state;
       return {
@@ -371,6 +386,7 @@ export const makeRuns = Effect.gen(function* () {
           after.devices.find(
             (device) => device.hostId === session.hostId && device.id === session.deviceId,
           ) ?? target,
+        holders,
       };
     }),
     "device.launch": Effect.fn("deviceRuns.launch")(function* (ctx: ExecContext, args: unknown) {

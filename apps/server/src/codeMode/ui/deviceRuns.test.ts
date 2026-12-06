@@ -4,6 +4,7 @@ import {
   type DeviceServiceState,
   type DeviceSession,
   type OniError,
+  ThreadId,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
@@ -12,10 +13,13 @@ import type { AgentDeviceDaemonTransport } from "agent-device";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { DeviceService } from "../../device/DeviceService.ts";
+import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as HubExecControl from "../HubExecControl.ts";
 import { CodeModeLanes } from "../CodeModeLanes.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
@@ -44,6 +48,11 @@ interface Harness {
   readonly calls: Array<readonly [string, unknown]>;
   readonly lanes: Array<string>;
   readonly closed: Array<unknown>;
+  /** Other threads' claims on the device `device.open` opens, and the ones it released. */
+  readonly claims: Array<DeviceSession>;
+  readonly released: Array<string>;
+  /** Threads with a live exec. */
+  readonly scripting: Set<string>;
   clientsBuilt: number;
   open: ReadonlyArray<DeviceSession>;
 }
@@ -87,9 +96,20 @@ const withRuns = <A, E>(
     calls: [],
     lanes: [],
     closed: [],
+    claims: [],
+    released: [],
+    scripting: new Set(),
     clientsBuilt: 0,
     open: [session()],
   };
+  const listed = {
+    hostStatus: "ready",
+    hostStatuses: {},
+    hosts: [],
+    devices: [{ id: deviceId, hostId, platform: "ios", name: "iPhone", booted: true }],
+    sessions: [session(), { ...session(DeviceId.make("other")), threadId: "thread-other" }],
+    ...options.state,
+  } as unknown as DeviceServiceState;
   const devices = Layer.mock(DeviceService)({
     agentBinding: () =>
       Effect.succeed({
@@ -110,14 +130,34 @@ const withRuns = <A, E>(
       Effect.sync(() => {
         harness.closed.push(input);
       }),
-    list: Effect.succeed({
-      hostStatus: "ready",
-      hostStatuses: {},
-      hosts: [],
-      devices: [],
-      sessions: [session(), { ...session(DeviceId.make("other")), threadId: "thread-other" }],
-      ...options.state,
-    } as unknown as DeviceServiceState),
+    list: Effect.succeed(listed),
+    state: Effect.succeed(listed),
+    locateDevice: (input) =>
+      Effect.succeed(
+        Option.fromUndefinedOr(listed.devices.find((entry) => entry.id === input.deviceId)),
+      ),
+    agentReadinessIfSupported: () => Effect.succeed({} as never),
+    open: () => Effect.succeed(session()),
+    agentClaims: () => Effect.sync(() => harness.claims),
+    releaseIdleClaim: (claim, idle) =>
+      idle.pipe(
+        Effect.tap((isIdle) =>
+          Effect.sync(() => {
+            if (isIdle) harness.released.push(claim.threadId);
+          }),
+        ),
+      ),
+  });
+  const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+    getThreadShell: (id) =>
+      Effect.succeed({
+        ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+        title: `Title of ${id}`,
+      }),
+  });
+  const execs = Layer.mock(HubExecControl.HubExecControl)({
+    events: Stream.never,
+    hasActiveExec: (id) => Effect.sync(() => harness.scripting.has(id)),
   });
   const sdk = Layer.succeed(AgentDeviceSdk, { load: Effect.succeed(recordingSdk(harness)) });
   const lanes = Layer.succeed(CodeModeLanes, {
@@ -128,9 +168,9 @@ const withRuns = <A, E>(
   const clients = AgentDeviceClients.layer.pipe(Layer.provide(devices), Layer.provide(sdk));
   const layer = Layer.mergeAll(
     LocatorEngine.layer,
-    UiRootPins.layer.pipe(
-      Layer.provide(Layer.mock(HubExecControl.HubExecControl)({ events: Stream.never })),
-    ),
+    UiRootPins.layer.pipe(Layer.provide(execs)),
+    execs,
+    threads,
     lanes,
     media,
     devices,
@@ -299,6 +339,26 @@ describe("deviceRuns", () => {
         yield* run(runs, "device.command.deepLink", [args]).pipe(Effect.exit);
         const open = harness.requests.find((request) => request.command === "open");
         expect(open?.positionals).toEqual(sent);
+      }),
+    ),
+  );
+
+  it.effect("device.open frees idle threads' claims and names the busy ones, a script's too", () =>
+    withRuns(({ runs, harness }) =>
+      Effect.gen(function* () {
+        const idle = ThreadId.make("thread-idle");
+        const scripting = ThreadId.make("thread-scripting");
+        harness.claims.push(
+          { ...session(), threadId: idle },
+          { ...session(), threadId: scripting },
+        );
+        // Its turn ended; a script it moved to the background still drives the device.
+        harness.scripting.add(scripting);
+        const opened = (yield* run(runs, "device.open", [{ deviceId }])) as {
+          readonly holders: ReadonlyArray<string>;
+        };
+        expect(harness.released).toEqual([idle]);
+        expect(opened.holders).toEqual([`'Title of ${scripting}' (${scripting})`]);
       }),
     ),
   );

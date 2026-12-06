@@ -291,8 +291,12 @@ const DEVICE_TYPINGS = `/**
 declare const device: {
   /** Hosts, their devices, and the devices this thread has open. */
   list(): Promise<{ hosts: unknown[]; hostStatuses: Record<string, unknown>; devices: DeviceSummary[]; open: DeviceOn[] }>;
-  /** Opens (and boots) a device for this thread: by id, or the booted one of \`platform\` on the host. */
-  open(options?: { deviceId?: string; platform?: "ios" | "android"; hostId?: string }): Promise<{ device: DeviceSummary }>;
+  /**
+   * Opens (and boots) a device for this thread: by id, or the booted one of \`platform\` on the host.
+   * \`holders\` names other threads that still have it open and may be driving it; their writes and
+   * yours can then fail DEVICE_IN_USE.
+   */
+  open(options?: { deviceId?: string; platform?: "ios" | "android"; hostId?: string }): Promise<{ device: DeviceSummary; holders: string[] }>;
   /** Launches an app by bundle id or package name. Locators fail app_not_launched until one runs. */
   launch(appId: string, on?: DeviceOn): Promise<void>;
   /** Closes the device for this thread; \`shutdown\` also stops the simulator or emulator. */
