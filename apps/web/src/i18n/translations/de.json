@@ -1457,6 +1457,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Gedächtnisnotiz gespeichert"],
+        "other": ["", ["count"], " Gedächtnisnotizen gespeichert"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Gedächtnisnotiz zu speichern"],
+        "other": ["Versucht, ", ["count"], " Gedächtnisnotizen zu speichern"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Gedächtnisnotiz aktualisiert"],
+        "other": ["", ["count"], " Gedächtnisnotizen aktualisiert"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Gedächtnisnotiz zu aktualisieren"],
+        "other": ["Versucht, ", ["count"], " Gedächtnisnotizen zu aktualisieren"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Gedächtnisnotiz gelöscht"],
+        "other": ["", ["count"], " Gedächtnisnotizen gelöscht"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Gedächtnisnotiz zu löschen"],
+        "other": ["Versucht, ", ["count"], " Gedächtnisnotizen zu löschen"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gedächtnis ", ["count"], "-mal gelesen"],
+        "other": ["Gedächtnis ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], "-mal versucht, das Gedächtnis zu lesen"],
+        "other": ["", ["count"], "-mal versucht, das Gedächtnis zu lesen"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gedächtnis ", ["count"], "-mal durchsucht"],
+        "other": ["Gedächtnis ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], "-mal versucht, das Gedächtnis zu durchsuchen"],
+        "other": ["", ["count"], "-mal versucht, das Gedächtnis zu durchsuchen"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3368,6 +3468,25 @@
       {
         "one": ["Verbunden als ", ["account"], " · ", ["count"], " Projekt verknüpft"],
         "other": ["Verbunden als ", ["account"], " · ", ["count"], " Projekte verknüpft"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "Über dich",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Projekt",
+  "6e35f9ef9bf19209": "Referenz",
+  "48ef7e3e2ce338d9": "Von einem Agenten gespeichert",
+  "0d948f5e30d3ee93": "Von dir geschrieben",
+  "c999fb26bb4191ae": "Aus Claude Code importiert",
+  "c293190e82375800": "Aus Codex importiert",
+  "b80b9f86f2172c46": "Alle Projekte",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Gedächtnisnotiz gespeichert",
+        "other": ["", ["count"], " Gedächtnisnotizen gespeichert"]
       }
     ]
   ],
@@ -5349,6 +5468,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotiz gespeichert",
+        "declined": "Speichern einer Gedächtnisnotiz abgelehnt",
+        "failed": "Gedächtnisnotiz konnte nicht gespeichert werden",
+        "inProgress": "Gedächtnisnotiz wird gespeichert",
+        "other": "Gedächtnisnotiz wird gespeichert",
+        "stopped": "Speichern einer Gedächtnisnotiz abgebrochen"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotiz aktualisiert",
+        "declined": "Aktualisieren einer Gedächtnisnotiz abgelehnt",
+        "failed": "Gedächtnisnotiz konnte nicht aktualisiert werden",
+        "inProgress": "Gedächtnisnotiz wird aktualisiert",
+        "other": "Gedächtnisnotiz wird aktualisiert",
+        "stopped": "Aktualisieren einer Gedächtnisnotiz abgebrochen"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotiz gelöscht",
+        "declined": "Löschen einer Gedächtnisnotiz abgelehnt",
+        "failed": "Gedächtnisnotiz konnte nicht gelöscht werden",
+        "inProgress": "Gedächtnisnotiz wird gelöscht",
+        "other": "Gedächtnisnotiz wird gelöscht",
+        "stopped": "Löschen einer Gedächtnisnotiz abgebrochen"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotizen gelesen",
+        "declined": "Lesen von Gedächtnisnotizen abgelehnt",
+        "failed": "Gedächtnisnotizen konnten nicht gelesen werden",
+        "inProgress": "Gedächtnisnotizen werden gelesen",
+        "other": "Gedächtnisnotizen werden gelesen",
+        "stopped": "Lesen von Gedächtnisnotizen abgebrochen"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnis durchsucht",
+        "declined": "Durchsuchen des Gedächtnisses abgelehnt",
+        "failed": "Gedächtnis konnte nicht durchsucht werden",
+        "inProgress": "Gedächtnis wird durchsucht",
+        "other": "Gedächtnis wird durchsucht",
+        "stopped": "Durchsuchen des Gedächtnisses abgebrochen"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5917,6 +6106,11 @@
   "7f749da297b2a09d": "Diesen Thread forken",
   "f1e708f4bc1674c2": "Thread-Kontext zusammenführen",
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
+  "a69f80f44f598ba5": "Gedächtnisnotiz speichern",
+  "cc6a7e99a6d47faa": "Gedächtnisnotiz aktualisieren",
+  "e16de98947e66a35": "Gedächtnisnotiz löschen",
+  "68901b749b37e906": "Gedächtnisnotizen lesen",
+  "926cd2a9f18c0e54": "Gedächtnis durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
   "f2ba3dc4ffb13c1b": "Metadaten des Onicode-Threads aktualisieren",
@@ -5952,7 +6146,6 @@
   "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Projekt",
   "bbb46141e6b2842e": "ID oder Link",
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
@@ -7879,7 +8072,6 @@
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
-  "b80b9f86f2172c46": "Alle Projekte",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
@@ -9913,6 +10105,9 @@
   "2d951e0612bc14d6": "Link kopieren",
   "880d3e6e7ff86899": "Adresse der Seite, die dein Browser geöffnet hat",
   "e52585cdfcf317cf": "Anmeldung abschließen",
+  "92f054f38fa2f11d": "Speichern im Gedächtnis rückgängig machen",
+  "eb2762ced90b31fa": "Rückgängig gemacht",
+  "f510356291976f4f": "Rückgängig",
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
   "d10c9348f818220f": "Der Diagramm-Renderer konnte nicht geladen werden.",
   "a257fdaf5b8d5def": "Diagramm vergrößern",
@@ -17261,6 +17456,42 @@
   "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
   "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
   "5528dc2da8d80128": "Geheim",
+  "d9c879efbd5f1fa0": "Bevor ein Agent sie überschrieben hat",
+  "8acac05ee01f8915": "Vor einer Bearbeitung",
+  "08785b4c59814337": "Vor dem Löschen",
+  "8c58981aef178b97": "Vor einer Wiederherstellung",
+  "935d7f5eefbe0952": "Vor einem Import",
+  "4d833dde8892fc5e": "Vor der Bestätigung",
+  "3a3ae2f4f40d974f": "Gedächtnis konnte nicht geladen werden",
+  "d3b85641a996d7ab": ["Gelöschte Notiz ", ["title"], " öffnen"],
+  "02af1840fb9dcf29": ["Notiz ", ["title"], " öffnen"],
+  "62f2db47f10293ca": "Gedächtnis jede Nacht aufräumen",
+  "8aee23987f89a680": "Neue Notiz",
+  "75de69a1c43caf92": ["", ["title"], " endgültig löschen?"],
+  "a9a2220a7676e90e": "Keine Umgebung verbunden",
+  "2e22fea5e4c74f16": "Verbinde eine Umgebung, um die Notizen zu sehen, die ihre Agenten gespeichert haben.",
+  "a363437c94a97dae": "Agenten speichern hier Notizen, die spätere Threads sehen, bei jedem Anbieter. Notizen aus dem Gedächtnis von Claude Code und Codex werden übernommen, und deren eigenes Gedächtnis bleibt in Onicode-Threads ausgeschaltet.",
+  "90567527ce7fbc9e": "Gespeichert in",
+  "e807fee27e5cd426": "Neue Notiz",
+  "9c8054771608b879": "Noch keine Notizen",
+  "efa663ebbd38bdfd": "Agenten fügen Notizen hinzu, während sie deine Vorlieben und diesen Code kennenlernen.",
+  "d6c8fad26b565faa": "Gelöscht",
+  "115c69de3202f664": "Öffnen",
+  "9b0060a7582bddfe": "Bestätigt",
+  "15b1f19d9811729d": "Gedächtnis jede Nacht aufräumen",
+  "f5a8f0b8f2297b72": "Eine geplante Aufgabe um 4:00 führt doppelte Notizen zusammen und korrigiert oder entfernt veraltete, mit dem Standardmodell des Projekts.",
+  "3ac8ed47fe50bd34": "Titel",
+  "35dfd187a3f73c68": "Art",
+  "6c95f544aeab1b7c": "Die eine Zeile, die jeder Thread in seinem Gedächtnisindex sieht.",
+  "16062ac4bcd9ab9e": "Notiz",
+  "1634284963571239": "Verlauf",
+  "4fc630d6b2bf647f": "Wiederherstellen",
+  "aba29e77e52bca46": "Löschen",
+  "9f339ffdddca80ac": "Bestätigung aufheben",
+  "672e5e7b00d63e8d": "In Anweisungen verschieben",
+  "4e3fc0fd5484575f": "Notiz hinzufügen",
+  "e6c1109fa39e2f8d": "Endgültig löschen",
+  "1914cc84f43d91eb": "Die Notiz und alle ihre früheren Versionen werden entfernt. Das kann nicht rückgängig gemacht werden.",
   "cf6dd5eb5d624b4b": "Mikrofone, bevorzugte zuerst",
   "77ed3a8ee4c895f3": [["name"], " nach oben verschieben"],
   "efea9381e4240de0": [["name"], " nach unten verschieben"],
@@ -20709,6 +20940,10 @@
   "59dec694d3e79544": "1password tresor zugangsdaten api-schlüssel",
   "1530004d22f67c92": "Geheimnisanbieter hinzufügen",
   "f1d6eafab620f7a8": "neu 1password tresor op cli konto",
+  "32649709cb8bbe90": "notizen merken agenten gespeichert vorlieben feedback claude code codex gedächtnis import",
+  "5a17fb9548c7e5bf": "Gelöschte Gedächtnisnotizen",
+  "915fb035d2bbc10b": "wiederherstellen version verlauf rückgängig endgültig löschen bereinigen",
+  "9a4d81660c8f61be": "konsolidieren zusammenführen doppelt duplikate veraltet notizen geplante aufgabe",
   "3ef2f40a87c9dfca": "Archivierte Threads",
   "bdf0ae3b21ae39bf": "wiederherstellen wieder öffnen gelöscht verlauf projekte",
   "848e3a957d60d93d": "Gib dem Host eine Bezeichnung.",
@@ -21866,7 +22101,6 @@
   "e5f0a740f34abf81": "Lauf öffnen",
   "b64bad46b0393fcc": "Lauf lesen",
   "8779da9f65deb1b4": "filtern",
-  "115c69de3202f664": "Öffnen",
   "a7cada74ffde72c4": [
     [
       "count",

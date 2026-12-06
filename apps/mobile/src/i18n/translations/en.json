@@ -1429,6 +1429,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " memory note"],
+        "other": ["Saved ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " memory note"],
+        "other": ["Tried to save ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " memory note"],
+        "other": ["Updated ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " memory note"],
+        "other": ["Tried to update ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " memory note"],
+        "other": ["Deleted ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " memory note"],
+        "other": ["Tried to delete ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read memory ", ["count"], " time"],
+        "other": ["Read memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read memory ", ["count"], " time"],
+        "other": ["Tried to read memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched memory ", ["count"], " time"],
+        "other": ["Searched memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search memory ", ["count"], " time"],
+        "other": ["Tried to search memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3276,6 +3376,25 @@
       {
         "one": ["Connected as ", ["account"], " · ", ["count"], " project linked"],
         "other": ["Connected as ", ["account"], " · ", ["count"], " projects linked"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "About you",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Project",
+  "6e35f9ef9bf19209": "Reference",
+  "48ef7e3e2ce338d9": "Saved by an agent",
+  "0d948f5e30d3ee93": "Written by you",
+  "c999fb26bb4191ae": "Imported from Claude Code",
+  "c293190e82375800": "Imported from Codex",
+  "b80b9f86f2172c46": "All projects",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Memory saved",
+        "other": [["count"], " memory notes saved"]
       }
     ]
   ],
@@ -5219,6 +5338,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Saved a memory note",
+        "declined": "Declined to save a memory note",
+        "failed": "Failed to save a memory note",
+        "inProgress": "Saving a memory note",
+        "other": "Saving a memory note",
+        "stopped": "Stopped saving a memory note"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated a memory note",
+        "declined": "Declined to update a memory note",
+        "failed": "Failed to update a memory note",
+        "inProgress": "Updating a memory note",
+        "other": "Updating a memory note",
+        "stopped": "Stopped updating a memory note"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Deleted a memory note",
+        "declined": "Declined to delete a memory note",
+        "failed": "Failed to delete a memory note",
+        "inProgress": "Deleting a memory note",
+        "other": "Deleting a memory note",
+        "stopped": "Stopped deleting a memory note"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read memory notes",
+        "declined": "Declined to read memory notes",
+        "failed": "Failed to read memory notes",
+        "inProgress": "Reading memory notes",
+        "other": "Reading memory notes",
+        "stopped": "Stopped reading memory notes"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched memory",
+        "declined": "Declined to search memory",
+        "failed": "Failed to search memory",
+        "inProgress": "Searching memory",
+        "other": "Searching memory",
+        "stopped": "Stopped searching memory"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5787,6 +5976,11 @@
   "7f749da297b2a09d": "Fork this thread",
   "f1e708f4bc1674c2": "Merge thread context",
   "b8f026420851a65e": "Search thread content",
+  "a69f80f44f598ba5": "Save a memory note",
+  "cc6a7e99a6d47faa": "Update a memory note",
+  "e16de98947e66a35": "Delete a memory note",
+  "68901b749b37e906": "Read memory notes",
+  "926cd2a9f18c0e54": "Search memory",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
   "f2ba3dc4ffb13c1b": "Update Onicode thread metadata",
@@ -5822,7 +6016,6 @@
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Project",
   "bbb46141e6b2842e": "ID or link",
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -5974,6 +6167,8 @@
   "c9fdb65e43b1029c": "Voice",
   "16da8b4d8924a6a2": "Chat",
   "c1d65ff684515b18": "Scheduled tasks",
+  "9a7160012020a576": "Memory",
+  "7993f585e987a780": "Memory note",
   "323911d52a848a99": "New scheduled task",
   "e16a5f04ad34bea6": "Edit scheduled task",
   "53bd5713144c647c": "Base branch",
@@ -7622,7 +7817,6 @@
     ]
   ],
   "c4664e872a13bbbb": "Filter threads by environment",
-  "b80b9f86f2172c46": "All projects",
   "52df2c66071357de": "Filter threads by project",
   "e0b74d6b4e32d3af": "Reset thread filters",
   "b4ccae094c938f64": "Settled thread",
@@ -7887,6 +8081,7 @@
   "c0a2d58ea50122a3": "The tracker refused it.",
   "255cee0e782b345c": "New thread in…",
   "03bc8a7318d5c286": "Manage environments",
+  "7ea34b669956ae45": "Memory",
   "6c6f3fe0e66aed59": "Usage",
   "9a9813c9ac981d18": "Triage an issue",
   "6c4164f24180e0ec": ["On ", ["environment"]],
@@ -9881,6 +10076,54 @@
   "10de548c96c85de5": "Return key",
   "06cd6b2977eca575": "Applies to the composer when a hardware keyboard is connected.",
   "2d305326dda2e5da": "System default",
+  "4a2528bddfc4b083": "The request failed.",
+  "0487a7e8af9d650d": "Connect an environment to see its memory.",
+  "88811154ed734369": "No environments match these filters. Change the filter above.",
+  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
+  "5d7f88cff012483f": "No memory yet",
+  "7af52b7d61296d03": "Agents save notes as they learn your preferences and this code. You can also write one.",
+  "8aee23987f89a680": "New note",
+  "62f2db47f10293ca": "Tidy memory nightly",
+  "733dc90a22ce8d01": "Each night an agent merges duplicate notes and fixes or removes ones that no longer hold.",
+  "a223179a7330b897": "Could not change nightly tidying",
+  "5d235619409bedd6": ["Deleted · ", ["scope"]],
+  "15164e861c8feaa6": "Open a deleted note to restore it or delete it forever.",
+  "a204db1afdee729c": "Confirmed",
+  "836ea91e7a814dae": "Could not save note",
+  "2502094cd1639ed2": "Could not restore note",
+  "24a80b5b89852823": "Deleted",
+  "bfc2ae6dff306097": "Note",
+  "b8280dcc9dac7ca8": "Title",
+  "d6a09e7ed0fbbb2d": "One line that tells an agent when this note matters",
+  "e73eb069acce4b24": "Body",
+  "6345fa1e1439b60a": "Type",
+  "8de89493e87a4ccf": "Save",
+  "c2d37b90e23fefb5": "Unconfirm",
+  "423bf0fb5c489b8d": "Confirm",
+  "6cafcd9986235640": "Mark that you checked this note.",
+  "e49303776b6dd93a": "Could not change note",
+  "aefa7d0bde5653ce": "Move to instructions",
+  "7005fbeac81412bf": "Every thread on this environment follows it, and the note leaves memory.",
+  "7ae360fdb8f890d2": "Every thread in this project follows it, and the note leaves memory.",
+  "775c5b060cbd7631": "Move to instructions?",
+  "3351e445fcd08158": "The note becomes an instruction and leaves memory. You can restore it from Deleted.",
+  "c9403ff5411abf38": "Could not move note",
+  "bc4488f7d4ceab77": "You can restore it later.",
+  "f5f5efe1b07459b8": "Could not delete note",
+  "38cff4f1fa314e4a": "Restore",
+  "1d9d3be050cc4702": "Delete forever",
+  "65ee336724282cd6": "Delete this note forever?",
+  "b08be70619de48a5": "The note and all of its history are removed. This cannot be undone.",
+  "297f415036fbc412": "History",
+  "e9b744743c641bd0": "Restoring a version keeps the current one in history.",
+  "01924a7ad03745c7": "Restore this version?",
+  "9885179d7635238b": "Before a save",
+  "8acac05ee01f8915": "Before an edit",
+  "08785b4c59814337": "Before it was deleted",
+  "8c58981aef178b97": "Before a restore",
+  "935d7f5eefbe0952": "Before an import",
+  "33c571062ac792b6": "Before confirming",
+  "bc522c452692b25b": "Agents save notes here that later threads read, in every provider. Claude Code and Codex memories are imported.",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
   "55e1dbf06069a49a": "Tab order",
@@ -10067,7 +10310,6 @@
   "0b1a5063ffd91314": "Values, comma-separated",
   "3bcdb4aa83c99ebf": "Value",
   "ef53234e7822c472": "Connect an environment to view and create scheduled tasks.",
-  "88811154ed734369": "No environments match these filters. Change the filter above.",
   "a4a6198c6841fb28": "Saving task",
   "2b79cc41a1d0bc6a": "Wait for the task to finish saving before leaving.",
   "1019f7f4e0084b01": "Discard changes?",
@@ -10656,6 +10898,12 @@
   "d1b6ae22b856c2b1": "schedule",
   "2a2660f4ff5ab85f": "recurring",
   "ce60d0ef054940d7": "webhook",
+  "9e09d40ef2078af9": "memory",
+  "e2c5367975b6d66a": "notes",
+  "6ab640953ec841de": "remember",
+  "b578fd49a3473c8f": "Claude memory",
+  "625d0c64fab3ba4e": "Codex memory",
+  "848bb77045c67e7a": "tidy memory",
   "820956969bef9b61": "project",
   "e893a8622cbc024f": "overview",
   "92163b55f329fb76": "checkouts",
@@ -10792,7 +11040,6 @@
   "06f2a471c549be90": "This terminal route needs an active thread and workspace.",
   "1a7617a039b685ae": ["Close terminal \"", ["label"], "\"?"],
   "6d38a02add68cecc": "This stops the running process and clears its history.",
-  "423bf0fb5c489b8d": "Confirm",
   "52b7ac343f4aa5c7": "Couldn't close terminal",
   "69b4919df47f81df": "Check the connection and try again.",
   "b3fa1369256921f6": "Terminal unavailable",
@@ -11100,6 +11347,9 @@
   "22061afc7cad5f74": "Address of the page your browser opened",
   "08ace06c89b1257e": "Finish sign-in",
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
+  "92f054f38fa2f11d": "Undo memory save",
+  "eb2762ced90b31fa": "Undone",
+  "f510356291976f4f": "Undo",
   "84b2622c626d0b01": "Subagent work",
   "91d4bb5c268624f3": "Refresh",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
@@ -12967,7 +13217,6 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Issue trackers · ", ["environment"]],
   "a7c420e54506ca34": "Issue trackers",
-  "4a2528bddfc4b083": "The request failed.",
   "0fa47bab705b125d": "Saved. Enter a new value to replace it",
   "dfee3fb99d0ae924": "Create one",
   "c692c133fd042255": "Disconnect",

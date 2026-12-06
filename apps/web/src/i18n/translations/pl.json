@@ -1746,6 +1746,126 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zapisano ", ["count"], " notatki w pamięci"],
+        "many": ["Zapisano ", ["count"], " notatek w pamięci"],
+        "one": ["Zapisano ", ["count"], " notatkę w pamięci"],
+        "other": ["Zapisano ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zapisać ", ["count"], " notatki w pamięci"],
+        "many": ["Próbowano zapisać ", ["count"], " notatek w pamięci"],
+        "one": ["Próbowano zapisać ", ["count"], " notatkę w pamięci"],
+        "other": ["Próbowano zapisać ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaktualizowano ", ["count"], " notatki w pamięci"],
+        "many": ["Zaktualizowano ", ["count"], " notatek w pamięci"],
+        "one": ["Zaktualizowano ", ["count"], " notatkę w pamięci"],
+        "other": ["Zaktualizowano ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zaktualizować ", ["count"], " notatki w pamięci"],
+        "many": ["Próbowano zaktualizować ", ["count"], " notatek w pamięci"],
+        "one": ["Próbowano zaktualizować ", ["count"], " notatkę w pamięci"],
+        "other": ["Próbowano zaktualizować ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto ", ["count"], " notatki z pamięci"],
+        "many": ["Usunięto ", ["count"], " notatek z pamięci"],
+        "one": ["Usunięto ", ["count"], " notatkę z pamięci"],
+        "other": ["Usunięto ", ["count"], " notatki z pamięci"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć ", ["count"], " notatki z pamięci"],
+        "many": ["Próbowano usunąć ", ["count"], " notatek z pamięci"],
+        "one": ["Próbowano usunąć ", ["count"], " notatkę z pamięci"],
+        "other": ["Próbowano usunąć ", ["count"], " notatki z pamięci"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odczytano pamięć ", ["count"], " razy"],
+        "many": ["Odczytano pamięć ", ["count"], " razy"],
+        "one": ["Odczytano pamięć ", ["count"], " raz"],
+        "other": ["Odczytano pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano odczytać pamięć ", ["count"], " razy"],
+        "many": ["Próbowano odczytać pamięć ", ["count"], " razy"],
+        "one": ["Próbowano odczytać pamięć ", ["count"], " raz"],
+        "other": ["Próbowano odczytać pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano pamięć ", ["count"], " razy"],
+        "many": ["Przeszukano pamięć ", ["count"], " razy"],
+        "one": ["Przeszukano pamięć ", ["count"], " raz"],
+        "other": ["Przeszukano pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przeszukać pamięć ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać pamięć ", ["count"], " razy"],
+        "one": ["Próbowano przeszukać pamięć ", ["count"], " raz"],
+        "other": ["Próbowano przeszukać pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -4085,6 +4205,27 @@
       }
     ]
   ],
+  "3fb44b05d60c58b0": "O Tobie",
+  "29150f26a842d812": "Uwagi",
+  "ade9e61c4ba82bd0": "Projekt",
+  "6e35f9ef9bf19209": "Odnośnik",
+  "48ef7e3e2ce338d9": "Zapisana przez agenta",
+  "0d948f5e30d3ee93": "Napisana przez Ciebie",
+  "c999fb26bb4191ae": "Zaimportowana z Claude Code",
+  "c293190e82375800": "Zaimportowana z Codex",
+  "b80b9f86f2172c46": "Wszystkie projekty",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zapisano ", ["count"], " notatki w pamięci"],
+        "many": ["Zapisano ", ["count"], " notatek w pamięci"],
+        "one": ["Zapisano ", ["count"], " notatkę w pamięci"],
+        "other": ["Zapisano ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
@@ -6079,6 +6220,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zapisano notatkę w pamięci",
+        "declined": "Odrzucono zapisanie notatki w pamięci",
+        "failed": "Nie udało się zapisać notatki w pamięci",
+        "inProgress": "Zapisywanie notatki w pamięci",
+        "other": "Zapisywanie notatki w pamięci",
+        "stopped": "Zatrzymano zapisywanie notatki w pamięci"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano notatkę w pamięci",
+        "declined": "Odrzucono aktualizację notatki w pamięci",
+        "failed": "Nie udało się zaktualizować notatki w pamięci",
+        "inProgress": "Aktualizowanie notatki w pamięci",
+        "other": "Aktualizowanie notatki w pamięci",
+        "stopped": "Zatrzymano aktualizowanie notatki w pamięci"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto notatkę z pamięci",
+        "declined": "Odrzucono usunięcie notatki z pamięci",
+        "failed": "Nie udało się usunąć notatki z pamięci",
+        "inProgress": "Usuwanie notatki z pamięci",
+        "other": "Usuwanie notatki z pamięci",
+        "stopped": "Zatrzymano usuwanie notatki z pamięci"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano notatki z pamięci",
+        "declined": "Odrzucono odczyt notatek z pamięci",
+        "failed": "Nie udało się odczytać notatek z pamięci",
+        "inProgress": "Odczytywanie notatek z pamięci",
+        "other": "Odczytywanie notatek z pamięci",
+        "stopped": "Zatrzymano odczytywanie notatek z pamięci"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przeszukano pamięć",
+        "declined": "Odrzucono przeszukanie pamięci",
+        "failed": "Nie udało się przeszukać pamięci",
+        "inProgress": "Przeszukiwanie pamięci",
+        "other": "Przeszukiwanie pamięci",
+        "stopped": "Zatrzymano przeszukiwanie pamięci"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -6663,6 +6874,11 @@
   "7f749da297b2a09d": "Sforkuj ten wątek",
   "f1e708f4bc1674c2": "Scal kontekst wątku",
   "b8f026420851a65e": "Przeszukaj treść wątku",
+  "a69f80f44f598ba5": "Zapisz notatkę w pamięci",
+  "cc6a7e99a6d47faa": "Zaktualizuj notatkę w pamięci",
+  "e16de98947e66a35": "Usuń notatkę z pamięci",
+  "68901b749b37e906": "Odczytaj notatki z pamięci",
+  "926cd2a9f18c0e54": "Przeszukaj pamięć",
   "5f92fd5ae0997594": "Przeczytaj transfery wątków",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
   "f2ba3dc4ffb13c1b": "Zaktualizuj metadane wątku Onicode",
@@ -6698,7 +6914,6 @@
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Gałąź",
-  "ade9e61c4ba82bd0": "Projekt",
   "bbb46141e6b2842e": "ID lub link",
   "b6696b946a92478c": [["name"], " (konfiguracja, po zakończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
@@ -8696,7 +8911,6 @@
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
-  "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
@@ -10910,6 +11124,9 @@
   "2d951e0612bc14d6": "Kopiuj link",
   "880d3e6e7ff86899": "Adres strony, którą otworzyła przeglądarka",
   "e52585cdfcf317cf": "Dokończ logowanie",
+  "92f054f38fa2f11d": "Cofnij zapisanie w pamięci",
+  "eb2762ced90b31fa": "Cofnięto",
+  "f510356291976f4f": "Cofnij",
   "64e950d19d0040cd": "Nie udało się wyrenderować diagramu.",
   "d10c9348f818220f": "Nie udało się wczytać modułu renderowania diagramów.",
   "a257fdaf5b8d5def": "Rozwiń diagram",
@@ -18727,6 +18944,42 @@
   "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
   "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
   "5528dc2da8d80128": "Sekret",
+  "d9c879efbd5f1fa0": "Przed nadpisaniem przez agenta",
+  "8acac05ee01f8915": "Przed edycją",
+  "08785b4c59814337": "Przed usunięciem",
+  "8c58981aef178b97": "Przed przywróceniem",
+  "935d7f5eefbe0952": "Przed importem",
+  "4d833dde8892fc5e": "Przed potwierdzeniem",
+  "3a3ae2f4f40d974f": "Nie udało się wczytać pamięci",
+  "d3b85641a996d7ab": ["Otwórz usuniętą notatkę ", ["title"]],
+  "02af1840fb9dcf29": ["Otwórz notatkę ", ["title"]],
+  "62f2db47f10293ca": "Porządkuj pamięć co noc",
+  "8aee23987f89a680": "Nowa notatka",
+  "75de69a1c43caf92": ["Usunąć ", ["title"], " na zawsze?"],
+  "a9a2220a7676e90e": "Brak połączonego środowiska",
+  "2e22fea5e4c74f16": "Połącz środowisko, aby zobaczyć notatki zapisane przez jego agentów.",
+  "a363437c94a97dae": "Agenci zapisują tu notatki, które widzą późniejsze wątki, u każdego dostawcy. Notatki z pamięci Claude Code i Codex są tu kopiowane, a ich własna pamięć pozostaje wyłączona w wątkach Onicode.",
+  "90567527ce7fbc9e": "Przechowywane w",
+  "e807fee27e5cd426": "Nowa notatka",
+  "9c8054771608b879": "Brak notatek",
+  "efa663ebbd38bdfd": "Agenci dodają notatki, gdy poznają Twoje preferencje i ten kod.",
+  "d6c8fad26b565faa": "Usunięte",
+  "115c69de3202f664": "Otwórz",
+  "9b0060a7582bddfe": "Potwierdzona",
+  "15b1f19d9811729d": "Porządkuj pamięć co noc",
+  "f5a8f0b8f2297b72": "Zaplanowane zadanie o 4:00 scala zduplikowane notatki oraz poprawia lub usuwa nieaktualne, korzystając z domyślnego modelu projektu.",
+  "3ac8ed47fe50bd34": "Tytuł",
+  "35dfd187a3f73c68": "Rodzaj",
+  "6c95f544aeab1b7c": "Jedna linia, którą każdy wątek widzi w swoim indeksie pamięci.",
+  "16062ac4bcd9ab9e": "Notatka",
+  "1634284963571239": "Historia",
+  "4fc630d6b2bf647f": "Przywróć",
+  "aba29e77e52bca46": "Usuń",
+  "9f339ffdddca80ac": "Cofnij potwierdzenie",
+  "672e5e7b00d63e8d": "Przenieś do instrukcji",
+  "4e3fc0fd5484575f": "Dodaj notatkę",
+  "e6c1109fa39e2f8d": "Usuń na zawsze",
+  "1914cc84f43d91eb": "Notatka i wszystkie jej wcześniejsze wersje zostaną usunięte. Tego nie można cofnąć.",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
   "77ed3a8ee4c895f3": ["Przenieś ", ["name"], " wyżej"],
   "efea9381e4240de0": ["Przenieś ", ["name"], " niżej"],
@@ -22268,6 +22521,10 @@
   "59dec694d3e79544": "1password sejf poświadczenia klucz api",
   "1530004d22f67c92": "Dodaj dostawcę sekretów",
   "f1d6eafab620f7a8": "nowy 1password sejf op cli konto",
+  "32649709cb8bbe90": "notatki zapamiętaj agenci zapisane preferencje uwagi opinie claude code codex pamięć import",
+  "5a17fb9548c7e5bf": "Usunięte notatki z pamięci",
+  "915fb035d2bbc10b": "przywróć wersja historia cofnij usuń na zawsze wyczyść",
+  "9a4d81660c8f61be": "konsoliduj scal duplikaty nieaktualne notatki zaplanowane zadanie",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
   "bdf0ae3b21ae39bf": "przywróć otwórz ponownie usunięte historia projekty",
   "848e3a957d60d93d": "Nadaj hostowi etykietę.",
@@ -23553,7 +23810,6 @@
   "e5f0a740f34abf81": "otwórz uruchomienie",
   "b64bad46b0393fcc": "czytaj uruchomienie",
   "8779da9f65deb1b4": "filtruj",
-  "115c69de3202f664": "Otwórz",
   "a7cada74ffde72c4": [
     [
       "count",

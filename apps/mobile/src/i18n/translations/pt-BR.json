@@ -1449,6 +1449,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Salvou ", ["count"], " nota de memória"],
+        "other": ["Salvou ", ["count"], " notas de memória"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou salvar ", ["count"], " nota de memória"],
+        "other": ["Tentou salvar ", ["count"], " notas de memória"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualizou ", ["count"], " nota de memória"],
+        "other": ["Atualizou ", ["count"], " notas de memória"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou atualizar ", ["count"], " nota de memória"],
+        "other": ["Tentou atualizar ", ["count"], " notas de memória"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu ", ["count"], " nota de memória"],
+        "other": ["Excluiu ", ["count"], " notas de memória"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir ", ["count"], " nota de memória"],
+        "other": ["Tentou excluir ", ["count"], " notas de memória"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leu a memória ", ["count"], " vez"],
+        "other": ["Leu a memória ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou ler a memória ", ["count"], " vez"],
+        "other": ["Tentou ler a memória ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou na memória ", ["count"], " vez"],
+        "other": ["Pesquisou na memória ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar na memória ", ["count"], " vez"],
+        "other": ["Tentou pesquisar na memória ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3337,6 +3437,25 @@
       {
         "one": ["Conectado como ", ["account"], " · ", ["count"], " projeto vinculado"],
         "other": ["Conectado como ", ["account"], " · ", ["count"], " projetos vinculados"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "Sobre você",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Projeto",
+  "6e35f9ef9bf19209": "Referência",
+  "48ef7e3e2ce338d9": "Salva por um agente",
+  "0d948f5e30d3ee93": "Escrita por você",
+  "c999fb26bb4191ae": "Importada do Claude Code",
+  "c293190e82375800": "Importada do Codex",
+  "b80b9f86f2172c46": "Todos os projetos",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Memória salva",
+        "other": [["count"], " notas de memória salvas"]
       }
     ]
   ],
@@ -5310,6 +5429,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Salvou uma nota de memória",
+        "declined": "Recusou-se a salvar uma nota de memória",
+        "failed": "Falha ao salvar uma nota de memória",
+        "inProgress": "Salvando uma nota de memória",
+        "other": "Salvando uma nota de memória",
+        "stopped": "Parou de salvar uma nota de memória"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Atualizou uma nota de memória",
+        "declined": "Recusou-se a atualizar uma nota de memória",
+        "failed": "Falha ao atualizar uma nota de memória",
+        "inProgress": "Atualizando uma nota de memória",
+        "other": "Atualizando uma nota de memória",
+        "stopped": "Parou de atualizar uma nota de memória"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Excluiu uma nota de memória",
+        "declined": "Recusou-se a excluir uma nota de memória",
+        "failed": "Falha ao excluir uma nota de memória",
+        "inProgress": "Excluindo uma nota de memória",
+        "other": "Excluindo uma nota de memória",
+        "stopped": "Parou de excluir uma nota de memória"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leu notas de memória",
+        "declined": "Recusou-se a ler notas de memória",
+        "failed": "Falha ao ler notas de memória",
+        "inProgress": "Lendo notas de memória",
+        "other": "Lendo notas de memória",
+        "stopped": "Parou de ler notas de memória"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pesquisou na memória",
+        "declined": "Recusou-se a pesquisar na memória",
+        "failed": "Falha ao pesquisar na memória",
+        "inProgress": "Pesquisando na memória",
+        "other": "Pesquisando na memória",
+        "stopped": "Parou de pesquisar na memória"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5878,6 +6067,11 @@
   "7f749da297b2a09d": "Fazer fork desta thread",
   "f1e708f4bc1674c2": "Mesclar o contexto da thread",
   "b8f026420851a65e": "Pesquisar o conteúdo das threads",
+  "a69f80f44f598ba5": "Salvar uma nota de memória",
+  "cc6a7e99a6d47faa": "Atualizar uma nota de memória",
+  "e16de98947e66a35": "Excluir uma nota de memória",
+  "68901b749b37e906": "Ler notas de memória",
+  "926cd2a9f18c0e54": "Pesquisar na memória",
   "5f92fd5ae0997594": "Ler transferências de threads",
   "51dba0dc3fafe4af": "Organizar uma thread",
   "f2ba3dc4ffb13c1b": "Atualizar os metadados da thread do Onicode",
@@ -5913,7 +6107,6 @@
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Projeto",
   "bbb46141e6b2842e": "ID ou link",
   "b6696b946a92478c": [["name"], " (setup, ao concluir)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -6072,6 +6265,8 @@
   "c9fdb65e43b1029c": "Voz",
   "16da8b4d8924a6a2": "Chat",
   "c1d65ff684515b18": "Tarefas agendadas",
+  "9a7160012020a576": "Memória",
+  "7993f585e987a780": "Nota de memória",
   "323911d52a848a99": "Nova tarefa agendada",
   "e16a5f04ad34bea6": "Editar tarefa agendada",
   "53bd5713144c647c": "Branch base",
@@ -7752,7 +7947,6 @@
     ]
   ],
   "c4664e872a13bbbb": "Filtrar threads por ambiente",
-  "b80b9f86f2172c46": "Todos os projetos",
   "52df2c66071357de": "Filtrar threads por projeto",
   "e0b74d6b4e32d3af": "Redefinir filtros de threads",
   "b4ccae094c938f64": "Thread concluída",
@@ -8013,6 +8207,7 @@
   "c0a2d58ea50122a3": "O rastreador recusou.",
   "255cee0e782b345c": "Nova thread em…",
   "03bc8a7318d5c286": "Gerenciar ambientes",
+  "7ea34b669956ae45": "Memória",
   "6c6f3fe0e66aed59": "Uso",
   "9a9813c9ac981d18": "Fazer a triagem de um problema",
   "6c4164f24180e0ec": ["Em ", ["environment"]],
@@ -10035,6 +10230,54 @@
   "10de548c96c85de5": "Tecla Return",
   "06cd6b2977eca575": "Vale para o editor de mensagens quando um teclado físico está conectado.",
   "2d305326dda2e5da": "Padrão do sistema",
+  "4a2528bddfc4b083": "A solicitação falhou.",
+  "0487a7e8af9d650d": "Conecte um ambiente para ver a memória dele.",
+  "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
+  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
+  "5d7f88cff012483f": "Nenhuma memória ainda",
+  "7af52b7d61296d03": "Os agentes salvam notas conforme aprendem suas preferências e este código. Você também pode escrever uma.",
+  "8aee23987f89a680": "Nova nota",
+  "62f2db47f10293ca": "Organizar a memória toda noite",
+  "733dc90a22ce8d01": "Toda noite um agente mescla notas duplicadas e corrige ou remove as que não valem mais.",
+  "a223179a7330b897": "Não foi possível alterar a organização noturna",
+  "5d235619409bedd6": ["Excluídas · ", ["scope"]],
+  "15164e861c8feaa6": "Abra uma nota excluída para restaurá-la ou excluí-la para sempre.",
+  "a204db1afdee729c": "Confirmada",
+  "836ea91e7a814dae": "Não foi possível salvar a nota",
+  "2502094cd1639ed2": "Não foi possível restaurar a nota",
+  "24a80b5b89852823": "Excluída",
+  "bfc2ae6dff306097": "Nota",
+  "b8280dcc9dac7ca8": "Título",
+  "d6a09e7ed0fbbb2d": "Uma linha que diz a um agente quando esta nota importa",
+  "e73eb069acce4b24": "Conteúdo",
+  "6345fa1e1439b60a": "Tipo",
+  "8de89493e87a4ccf": "Salvar",
+  "c2d37b90e23fefb5": "Remover confirmação",
+  "423bf0fb5c489b8d": "Confirmar",
+  "6cafcd9986235640": "Marque que você verificou esta nota.",
+  "e49303776b6dd93a": "Não foi possível alterar a nota",
+  "aefa7d0bde5653ce": "Mover para instruções",
+  "7005fbeac81412bf": "Todas as threads deste ambiente passam a segui-la, e a nota sai da memória.",
+  "7ae360fdb8f890d2": "Todas as threads deste projeto passam a segui-la, e a nota sai da memória.",
+  "775c5b060cbd7631": "Mover para instruções?",
+  "3351e445fcd08158": "A nota vira uma instrução e sai da memória. Você pode restaurá-la em Excluídas.",
+  "c9403ff5411abf38": "Não foi possível mover a nota",
+  "bc4488f7d4ceab77": "Você pode restaurá-la depois.",
+  "f5f5efe1b07459b8": "Não foi possível excluir a nota",
+  "38cff4f1fa314e4a": "Restaurar",
+  "1d9d3be050cc4702": "Excluir para sempre",
+  "65ee336724282cd6": "Excluir esta nota para sempre?",
+  "b08be70619de48a5": "A nota e todo o histórico dela serão removidos. Isso não pode ser desfeito.",
+  "297f415036fbc412": "Histórico",
+  "e9b744743c641bd0": "Restaurar uma versão mantém a atual no histórico.",
+  "01924a7ad03745c7": "Restaurar esta versão?",
+  "9885179d7635238b": "Antes de salvar",
+  "8acac05ee01f8915": "Antes de uma edição",
+  "08785b4c59814337": "Antes de ser excluída",
+  "8c58981aef178b97": "Antes de uma restauração",
+  "935d7f5eefbe0952": "Antes de uma importação",
+  "33c571062ac792b6": "Antes da confirmação",
+  "bc522c452692b25b": "Os agentes salvam aqui notas que as threads seguintes leem, em qualquer provedor. As memórias do Claude Code e do Codex são importadas.",
   "594e7e2af13a8e52": "Os celulares mostram as quatro primeiras seções ativadas; as barras laterais dos tablets Android mostram todas as seções ativadas. As seções restantes aparecem no topo de Configurações. As seções ocultas aparecem só aqui. Configurações sempre fica por último. Salvo neste dispositivo.",
   "e4ae57e5f7524e2b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
   "55e1dbf06069a49a": "Ordem das abas",
@@ -10226,7 +10469,6 @@
   "0b1a5063ffd91314": "Valores, separados por vírgula",
   "3bcdb4aa83c99ebf": "Valor",
   "ef53234e7822c472": "Conecte um ambiente para ver e criar tarefas agendadas.",
-  "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
   "a4a6198c6841fb28": "Salvando tarefa",
   "2b79cc41a1d0bc6a": "Aguarde a tarefa terminar de salvar antes de sair.",
   "1019f7f4e0084b01": "Descartar alterações?",
@@ -10824,6 +11066,12 @@
   "d1b6ae22b856c2b1": "agendamento",
   "2a2660f4ff5ab85f": "recorrente",
   "ce60d0ef054940d7": "webhook",
+  "9e09d40ef2078af9": "memória",
+  "e2c5367975b6d66a": "notas",
+  "6ab640953ec841de": "lembrar",
+  "b578fd49a3473c8f": "memória do Claude",
+  "625d0c64fab3ba4e": "memória do Codex",
+  "848bb77045c67e7a": "organizar memória",
   "820956969bef9b61": "projeto",
   "e893a8622cbc024f": "visão geral",
   "92163b55f329fb76": "checkouts",
@@ -10962,7 +11210,6 @@
   "06f2a471c549be90": "Esta rota de terminal precisa de uma thread e um workspace ativos.",
   "1a7617a039b685ae": ["Fechar o terminal \"", ["label"], "\"?"],
   "6d38a02add68cecc": "Isso encerra o processo em execução e apaga o histórico dele.",
-  "423bf0fb5c489b8d": "Confirmar",
   "52b7ac343f4aa5c7": "Não foi possível fechar o terminal",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
   "b3fa1369256921f6": "Terminal indisponível",
@@ -11269,6 +11516,9 @@
   "22061afc7cad5f74": "Endereço da página que o navegador abriu",
   "08ace06c89b1257e": "Concluir login",
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
+  "92f054f38fa2f11d": "Desfazer salvamento na memória",
+  "eb2762ced90b31fa": "Desfeito",
+  "f510356291976f4f": "Desfazer",
   "84b2622c626d0b01": "Trabalho de subagentes",
   "91d4bb5c268624f3": "Atualizar",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
@@ -13157,7 +13407,6 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Rastreadores de issues · ", ["environment"]],
   "a7c420e54506ca34": "Rastreadores de issues",
-  "4a2528bddfc4b083": "A solicitação falhou.",
   "0fa47bab705b125d": "Salvo. Digite um novo valor para substituí-lo",
   "dfee3fb99d0ae924": "Criar um",
   "c692c133fd042255": "Desconectar",

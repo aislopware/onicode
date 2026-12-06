@@ -1457,6 +1457,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " note de mémoire enregistrée"],
+        "other": ["", ["count"], " notes de mémoire enregistrées"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’enregistrer ", ["count"], " note de mémoire"],
+        "other": ["Tentative d’enregistrer ", ["count"], " notes de mémoire"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " note de mémoire mise à jour"],
+        "other": ["", ["count"], " notes de mémoire mises à jour"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de mettre à jour ", ["count"], " note de mémoire"],
+        "other": ["Tentative de mettre à jour ", ["count"], " notes de mémoire"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " note de mémoire supprimée"],
+        "other": ["", ["count"], " notes de mémoire supprimées"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer ", ["count"], " note de mémoire"],
+        "other": ["Tentative de supprimer ", ["count"], " notes de mémoire"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mémoire lue ", ["count"], " fois"],
+        "other": ["Mémoire lue ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de la mémoire ", ["count"], " fois"],
+        "other": ["Tentative de lecture de la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Recherche dans la mémoire ", ["count"], " fois"],
+        "other": ["Recherche dans la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche dans la mémoire ", ["count"], " fois"],
+        "other": ["Tentative de recherche dans la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3360,6 +3460,25 @@
       {
         "one": ["Connecté en tant que ", ["account"], " · ", ["count"], " projet associé"],
         "other": ["Connecté en tant que ", ["account"], " · ", ["count"], " projets associés"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "À propos de vous",
+  "29150f26a842d812": "Retours",
+  "ade9e61c4ba82bd0": "Projet",
+  "6e35f9ef9bf19209": "Référence",
+  "48ef7e3e2ce338d9": "Enregistrée par un agent",
+  "0d948f5e30d3ee93": "Rédigée par vous",
+  "c999fb26bb4191ae": "Importée depuis Claude Code",
+  "c293190e82375800": "Importée depuis Codex",
+  "b80b9f86f2172c46": "Tous les projets",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Note de mémoire enregistrée",
+        "other": ["", ["count"], " notes de mémoire enregistrées"]
       }
     ]
   ],
@@ -5321,6 +5440,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Note de mémoire enregistrée",
+        "declined": "Refus d’enregistrer une note de mémoire",
+        "failed": "Impossible d’enregistrer une note de mémoire",
+        "inProgress": "Enregistrement d’une note de mémoire",
+        "other": "Enregistrement d’une note de mémoire",
+        "stopped": "Arrêt de l’enregistrement d’une note de mémoire"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Note de mémoire mise à jour",
+        "declined": "Refus de mettre à jour une note de mémoire",
+        "failed": "Impossible de mettre à jour une note de mémoire",
+        "inProgress": "Mise à jour d’une note de mémoire",
+        "other": "Mise à jour d’une note de mémoire",
+        "stopped": "Arrêt de la mise à jour d’une note de mémoire"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Note de mémoire supprimée",
+        "declined": "Refus de supprimer une note de mémoire",
+        "failed": "Impossible de supprimer une note de mémoire",
+        "inProgress": "Suppression d’une note de mémoire",
+        "other": "Suppression d’une note de mémoire",
+        "stopped": "Arrêt de la suppression d’une note de mémoire"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notes de mémoire lues",
+        "declined": "Refus de lire les notes de mémoire",
+        "failed": "Impossible de lire les notes de mémoire",
+        "inProgress": "Lecture des notes de mémoire",
+        "other": "Lecture des notes de mémoire",
+        "stopped": "Arrêt de la lecture des notes de mémoire"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Recherche dans la mémoire effectuée",
+        "declined": "Refus de rechercher dans la mémoire",
+        "failed": "Impossible de rechercher dans la mémoire",
+        "inProgress": "Recherche dans la mémoire",
+        "other": "Recherche dans la mémoire",
+        "stopped": "Arrêt de la recherche dans la mémoire"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5889,6 +6078,11 @@
   "7f749da297b2a09d": "Forker ce fil",
   "f1e708f4bc1674c2": "Fusionner le contexte du fil",
   "b8f026420851a65e": "Rechercher dans le contenu des fils",
+  "a69f80f44f598ba5": "Enregistrer une note de mémoire",
+  "cc6a7e99a6d47faa": "Mettre à jour une note de mémoire",
+  "e16de98947e66a35": "Supprimer une note de mémoire",
+  "68901b749b37e906": "Lire les notes de mémoire",
+  "926cd2a9f18c0e54": "Rechercher dans la mémoire",
   "5f92fd5ae0997594": "Lire les transferts de fil",
   "51dba0dc3fafe4af": "Organiser un fil",
   "f2ba3dc4ffb13c1b": "Mettre à jour les métadonnées d’un fil Onicode",
@@ -5924,7 +6118,6 @@
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branche",
-  "ade9e61c4ba82bd0": "Projet",
   "bbb46141e6b2842e": "ID ou lien",
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
@@ -7874,7 +8067,6 @@
   "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "c09ae2eda0c0bdb5": "Cette connexion ne peut pas modifier un ou plusieurs des fils sélectionnés.",
-  "b80b9f86f2172c46": "Tous les projets",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
@@ -9897,6 +10089,9 @@
   "2d951e0612bc14d6": "Copier le lien",
   "880d3e6e7ff86899": "Adresse de la page ouverte par votre navigateur",
   "e52585cdfcf317cf": "Terminer la connexion",
+  "92f054f38fa2f11d": "Annuler l’enregistrement en mémoire",
+  "eb2762ced90b31fa": "Annulé",
+  "f510356291976f4f": "Annuler",
   "64e950d19d0040cd": "Impossible d’afficher le diagramme.",
   "d10c9348f818220f": "Le moteur de rendu des diagrammes n’a pas pu se charger.",
   "a257fdaf5b8d5def": "Agrandir le diagramme",
@@ -17288,6 +17483,42 @@
   "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
   "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
   "5528dc2da8d80128": "Secret",
+  "d9c879efbd5f1fa0": "Avant qu’un agent ne l’écrase",
+  "8acac05ee01f8915": "Avant une modification",
+  "08785b4c59814337": "Avant sa suppression",
+  "8c58981aef178b97": "Avant une restauration",
+  "935d7f5eefbe0952": "Avant une importation",
+  "4d833dde8892fc5e": "Avant sa confirmation",
+  "3a3ae2f4f40d974f": "Impossible de charger la mémoire",
+  "d3b85641a996d7ab": ["Ouvrir la note supprimée ", ["title"]],
+  "02af1840fb9dcf29": ["Ouvrir la note ", ["title"]],
+  "62f2db47f10293ca": "Ranger la mémoire chaque nuit",
+  "8aee23987f89a680": "Nouvelle note",
+  "75de69a1c43caf92": ["Supprimer ", ["title"], " définitivement ?"],
+  "a9a2220a7676e90e": "Aucun environnement connecté",
+  "2e22fea5e4c74f16": "Connectez un environnement pour voir les notes enregistrées par ses agents.",
+  "a363437c94a97dae": "Les agents enregistrent ici des notes que voient les fils suivants, quel que soit le fournisseur. Les notes de la mémoire de Claude Code et Codex sont copiées ici, et leur propre mémoire reste désactivée dans les fils Onicode.",
+  "90567527ce7fbc9e": "Stocké dans",
+  "e807fee27e5cd426": "Nouvelle note",
+  "9c8054771608b879": "Aucune note pour l’instant",
+  "efa663ebbd38bdfd": "Les agents ajoutent des notes à mesure qu’ils découvrent vos préférences et ce code.",
+  "d6c8fad26b565faa": "Supprimées",
+  "115c69de3202f664": "Ouvrir",
+  "9b0060a7582bddfe": "Confirmée",
+  "15b1f19d9811729d": "Ranger la mémoire chaque nuit",
+  "f5a8f0b8f2297b72": "Une tâche planifiée à 4:00 fusionne les notes en double et corrige ou supprime celles qui sont obsolètes, avec le modèle par défaut du projet.",
+  "3ac8ed47fe50bd34": "Titre",
+  "35dfd187a3f73c68": "Type",
+  "6c95f544aeab1b7c": "La ligne que chaque fil voit dans son index de mémoire.",
+  "16062ac4bcd9ab9e": "Note",
+  "1634284963571239": "Historique",
+  "4fc630d6b2bf647f": "Restaurer",
+  "aba29e77e52bca46": "Supprimer",
+  "9f339ffdddca80ac": "Annuler la confirmation",
+  "672e5e7b00d63e8d": "Déplacer vers les instructions",
+  "4e3fc0fd5484575f": "Ajouter une note",
+  "e6c1109fa39e2f8d": "Supprimer définitivement",
+  "1914cc84f43d91eb": "La note et toutes ses versions antérieures seront supprimées. Cette action est irréversible.",
   "cf6dd5eb5d624b4b": "Microphones, par ordre de préférence",
   "77ed3a8ee4c895f3": ["Monter ", ["name"]],
   "efea9381e4240de0": ["Descendre ", ["name"]],
@@ -20768,6 +20999,10 @@
   "59dec694d3e79544": "1password coffre identifiants clé d’api",
   "1530004d22f67c92": "Ajouter un fournisseur de secrets",
   "f1d6eafab620f7a8": "nouveau coffre 1password op cli compte",
+  "32649709cb8bbe90": "notes mémoriser agents enregistrées préférences retours claude code codex mémoire importer",
+  "5a17fb9548c7e5bf": "Notes de mémoire supprimées",
+  "915fb035d2bbc10b": "restaurer révision historique annuler supprimer définitivement purger",
+  "9a4d81660c8f61be": "consolider fusionner doublons obsolètes notes tâche planifiée",
   "3ef2f40a87c9dfca": "Fils archivés",
   "bdf0ae3b21ae39bf": "restaurer rouvrir supprimés historique projets",
   "848e3a957d60d93d": "Donnez un libellé à l’hôte.",
@@ -21921,7 +22156,6 @@
   "e5f0a740f34abf81": "ouvrir l'exécution",
   "b64bad46b0393fcc": "lire l'exécution",
   "8779da9f65deb1b4": "filtrer",
-  "115c69de3202f664": "Ouvrir",
   "a7cada74ffde72c4": [
     [
       "count",
