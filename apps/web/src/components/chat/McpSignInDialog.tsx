@@ -89,7 +89,8 @@ export function useMcpSignInDialog(options: {
       setSignIn({ phase: "ready", url: result.value });
     }
   };
-  const finish = async (url: string, callback = callbackUrl.trim()) => {
+  const finish = async (url: string, received?: string) => {
+    const callback = (received ?? callbackUrl).trim();
     if (callback.length === 0) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });

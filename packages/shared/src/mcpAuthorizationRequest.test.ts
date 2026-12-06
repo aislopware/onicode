@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - a free loopback port for the round trip.
+// @effect-diagnostics globalFetch:off - the browser's side of the redirect, as plain HTTP.
 import * as NodeNet from "node:net";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import { receiveLoopbackAuthCallback } from "./loopbackAuthCallback.ts";
 import { mcpAuthorizationRequest, mcpCallbackUrl } from "./mcpAuthorizationRequest.ts";
