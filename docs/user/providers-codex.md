@@ -132,7 +132,7 @@ for command and file approvals.
 ## MCP servers
 
 Codex threads get MCP servers from Onicode only: Onicode copies the servers in Codex's
-`config.toml` into its own list once and turns them off in the threads' sessions, without changing
+`config.toml` into its own list and turns them off in the threads' sessions, without changing
 the file. See [MCP servers](./tools.md) for signing in to them.
 
 ## Use the OpenAI Chrome extension
