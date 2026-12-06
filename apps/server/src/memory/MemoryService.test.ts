@@ -17,15 +17,14 @@ import * as Path from "effect/Path";
 
 import { InstructionsWriter, type InstructionsScope } from "./InstructionsWriter.ts";
 import { MemoryProjects } from "./MemoryProjects.ts";
+import { type MemoryAgent, MemoryService } from "./MemoryService.ts";
 import {
-  type MemoryAgent,
-  MemoryService,
-  memoryWriteRefusal,
   make as makeMemoryService,
+  memoryWriteRefusal,
   scoreNote,
   screenNoteText,
   WRITES_PER_TURN,
-} from "./MemoryService.ts";
+} from "./MemoryServiceLive.ts";
 import { GLOBAL_SCOPE, MemoryStore, make as makeStore, repoScope } from "./MemoryStore.ts";
 
 const projectId = ProjectId.make("project-1");
