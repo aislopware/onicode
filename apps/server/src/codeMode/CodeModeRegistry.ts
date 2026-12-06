@@ -115,6 +115,32 @@ export const make = Effect.fn("CodeModeRegistry.make")(function* <R>(
 const T = BUILT_IN_TOOLKITS;
 const rows = CODE_MODE_OP_ROWS;
 
+/** One handler adapter per built-in toolkit that has ops; device tools run through `device.*`. */
+const builtInRuns = {
+  attachment: BuiltInOpRun.makeRuns(T.attachment, rows),
+  environment: BuiltInOpRun.makeRuns(T.environment, rows),
+  htmlRender: BuiltInOpRun.makeRuns(T.htmlRender, rows),
+  htmlPreview: BuiltInOpRun.makeRuns(T.htmlPreview, rows),
+  issues: BuiltInOpRun.makeRuns(T.issues, rows),
+  memory: BuiltInOpRun.makeRuns(T.memory, rows),
+  message: BuiltInOpRun.makeRuns(T.message, rows),
+  orchestrator: BuiltInOpRun.makeRuns(T.orchestrator, rows),
+  previewStandard: BuiltInOpRun.makeRuns(T.previewStandard, rows),
+  previewSnapshot: BuiltInOpRun.makeRuns(T.previewSnapshot, rows),
+  previewControls: BuiltInOpRun.makeRuns(T.previewControls, rows),
+  project: BuiltInOpRun.makeRuns(T.project, rows),
+  pullRequests: BuiltInOpRun.makeRuns(T.pullRequests, rows),
+  skills: BuiltInOpRun.makeRuns(T.skills, rows),
+  theme: BuiltInOpRun.makeRuns(T.theme, rows),
+  thread: BuiltInOpRun.makeRuns(T.thread, rows),
+  worktree: BuiltInOpRun.makeRuns(T.worktree, rows),
+} satisfies Partial<Record<keyof typeof BUILT_IN_TOOLKITS, unknown>>;
+
+/** The built-in toolkits whose tools `layer` turns into op runs. */
+export const RUN_TOOLKITS = Object.keys(builtInRuns) as ReadonlyArray<
+  keyof typeof BUILT_IN_TOOLKITS
+>;
+
 /**
  * Sources: one handler adapter per built-in toolkit, then the non-MCP op modules. Handlers and
  * deps are the constants `McpHttpServer` provides, so one layer graph builds each once.
@@ -123,21 +149,7 @@ export const layer = Layer.effect(
   CodeModeRegistry,
   make(
     Effect.all([
-      BuiltInOpRun.makeRuns(T.attachment, rows),
-      BuiltInOpRun.makeRuns(T.environment, rows),
-      BuiltInOpRun.makeRuns(T.htmlRender, rows),
-      BuiltInOpRun.makeRuns(T.htmlPreview, rows),
-      BuiltInOpRun.makeRuns(T.issues, rows),
-      BuiltInOpRun.makeRuns(T.message, rows),
-      BuiltInOpRun.makeRuns(T.orchestrator, rows),
-      BuiltInOpRun.makeRuns(T.previewStandard, rows),
-      BuiltInOpRun.makeRuns(T.previewSnapshot, rows),
-      BuiltInOpRun.makeRuns(T.previewControls, rows),
-      BuiltInOpRun.makeRuns(T.project, rows),
-      BuiltInOpRun.makeRuns(T.pullRequests, rows),
-      BuiltInOpRun.makeRuns(T.theme, rows),
-      BuiltInOpRun.makeRuns(T.thread, rows),
-      BuiltInOpRun.makeRuns(T.worktree, rows),
+      ...Object.values(builtInRuns),
       OniFsOps.makeRuns,
       OniAttachmentOps.makeRuns,
       MediaOps.makeRuns,
