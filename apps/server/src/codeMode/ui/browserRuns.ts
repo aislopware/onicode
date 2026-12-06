@@ -6,6 +6,7 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
 import * as BrowserUseService from "../../browserUse/BrowserUseService.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import type * as CodeModeMedia from "../CodeModeMedia.ts";
@@ -94,22 +95,38 @@ export const makeRuns = Effect.gen(function* () {
   const lanes = yield* CodeModeLanes.CodeModeLanes;
   const browserUse = yield* BrowserUseService.BrowserUseService;
   const sessions = yield* McpProviderSessions.McpProviderSessions;
+  const registry = yield* McpSessionRegistry.McpSessionRegistry;
   // obu drives a browser on this host, so ControlOrMeta follows this host's platform.
   const controlOrMeta = (yield* HostProcess.Platform) === "darwin" ? "Meta" : "Control";
   const driverContext = yield* Effect.context<
     CodeModeMedia.CodeModeMedia | HubPolicy.HubPolicy | CodeModeLanes.CodeModeLanes
   >();
 
-  const browserOf = (ctx: ExecContext) =>
-    sessions
-      .read(ctx.threadId)
-      .pipe(
-        Effect.flatMap((entry) =>
-          entry?.browserUse === undefined
-            ? Effect.fail(browserOff)
-            : Effect.succeed(entry.browserUse),
-        ),
-      );
+  /**
+   * The thread's browser and the credential its session runs as: the live provider session's, or
+   * the exec's own once that ended, since a background exec outlives it.
+   */
+  const browserOf = Effect.fn("BrowserRuns.browserOf")(function* (ctx: ExecContext) {
+    const live = yield* sessions.read(ctx.threadId);
+    const browser = live === undefined ? ctx.browserUse : live.browserUse;
+    if (browser === undefined) return yield* browserOff;
+    if (
+      live === undefined ||
+      browser.target !== "panel" ||
+      live.providerSessionId === ctx.scope.thread.providerSessionId
+    ) {
+      return { ...browser, scope: ctx.scope };
+    }
+    // The panel's bridge holds one credential per thread: an exec launched under an older one
+    // runs as the live one, or each would take the bridge back and end the other's session.
+    const scope = yield* registry.resolve(live.authorizationHeader.replace(/^Bearer\s+/, ""));
+    if (scope === undefined || scope.thread.threadId !== ctx.threadId) {
+      return yield* oniError("unavailable", "The thread's browser session is changing; retry.", {
+        reason: "browser_closed",
+      });
+    }
+    return { ...browser, scope };
+  });
 
   /** `body` with the exec's driver over the thread's `obu data` session. */
   const withDriver = <A>(
@@ -118,8 +135,7 @@ export const makeRuns = Effect.gen(function* () {
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const target = yield* browserOf(ctx);
-        const client = yield* browserUse.dataSession({ scope: ctx.scope, ...target });
+        const client = yield* browserUse.dataSession(yield* browserOf(ctx));
         const driver = yield* BrowserDriver.make(ctx, client).pipe(Effect.provide(driverContext));
         return yield* body(driver);
       }),
@@ -357,23 +373,38 @@ export const makeRuns = Effect.gen(function* () {
       ),
   } satisfies OpRuns;
 
-  const obuArgs = (args: unknown) =>
-    ((args as { readonly args: ReadonlyArray<unknown> }).args[0] ?? {}) as Readonly<
-      Record<string, unknown>
-    >;
+  type ObuInput<K extends keyof typeof OBU_INPUTS> = Input<(typeof OBU_INPUTS)[K]>;
+  const obuArgs = (input: { readonly args: ReadonlyArray<unknown> }) =>
+    (input.args[0] ?? {}) as Readonly<Record<string, unknown>>;
 
+  /** obu's tools on the page's tab; writes take its lane as page actions do. */
   const obuRuns = {
-    "browser.obu.see": (ctx, args) => withDriver(ctx, (driver) => driver.obu.see(obuArgs(args))),
-    "browser.obu.state": (ctx, args) =>
-      withDriver(ctx, (driver) => driver.obu.state(obuArgs(args))),
-    "browser.obu.setState": (ctx, args) =>
-      withDriver(ctx, (driver) => driver.obu.setState(obuArgs(args))),
-    "browser.obu.vision": (ctx, args) =>
-      withDriver(ctx, (driver) => driver.obu.vision(obuArgs(args))),
-    "browser.obu.evaluate": (ctx, args) =>
-      withDriver(ctx, (driver) =>
-        driver.obu.evaluate((args as Input<typeof OBU_INPUTS.evaluate>).args[0]),
-      ),
+    "browser.obu.see": (ctx, args) => {
+      const input = args as ObuInput<"see">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.see(tab, obuArgs(input)), {
+        lane: false,
+      });
+    },
+    "browser.obu.state": (ctx, args) => {
+      const input = args as ObuInput<"state">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.state(tab, obuArgs(input)), {
+        lane: false,
+      });
+    },
+    "browser.obu.vision": (ctx, args) => {
+      const input = args as ObuInput<"vision">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.vision(tab, obuArgs(input)), {
+        lane: false,
+      });
+    },
+    "browser.obu.setState": (ctx, args) => {
+      const input = args as ObuInput<"setState">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.setState(tab, obuArgs(input)));
+    },
+    "browser.obu.evaluate": (ctx, args) => {
+      const input = args as ObuInput<"evaluate">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.evaluate(tab, input.args[0]));
+    },
   } satisfies OpRuns;
 
   return {

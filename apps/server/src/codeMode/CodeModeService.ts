@@ -238,6 +238,7 @@ const make = Effect.gen(function* () {
       );
     const snapshot = yield* instance.snapshot.getSnapshot;
     const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, shell.activeRunId);
+    const browserUse = (yield* sessions.read(thread.threadId))?.browserUse;
     return {
       provider,
       providerInstanceId: thread.providerInstanceId,
@@ -253,6 +254,7 @@ const make = Effect.gen(function* () {
         extraRoots: policy.workspace?.extraRoots ?? [],
         policy,
         scope,
+        ...(browserUse === undefined ? {} : { browserUse }),
       },
     } satisfies Entry;
   });

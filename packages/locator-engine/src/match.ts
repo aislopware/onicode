@@ -79,6 +79,8 @@ export interface NodeView<N, S extends object = never> {
 /** What one evaluation notes beside its matches. */
 export interface EvaluateNote {
   ambiguousFrame?: AmbiguousFrame;
+  /** A `contentFrame()` step met a frame the matcher cannot enter. */
+  crossOriginFrame?: true;
 }
 
 const QUERY_KINDS = new Set<Step<StepsExpr>["k"]>([
@@ -336,6 +338,7 @@ const enterFrame = <N, S extends object>(
     if (entered === undefined && entry.kind !== "detached") entered = entry;
   }
   if (matches.length > 1) note.ambiguousFrame ??= { step, total: matches.length };
+  if (entered?.kind === "cross-origin") note.crossOriginFrame = true;
   return entered?.kind === "document" ? entered.document : undefined;
 };
 
@@ -550,6 +553,7 @@ export const makeObservation = (input: {
   readonly truncated?: true;
   readonly degraded?: string;
   readonly ambiguousFrame?: AmbiguousFrame;
+  readonly crossOriginFrame?: true;
 }): FullObservation => ({
   rev: observationRev(input),
   total: input.total,
@@ -558,4 +562,5 @@ export const makeObservation = (input: {
   ...(input.truncated === undefined ? {} : { truncated: input.truncated }),
   ...(input.degraded === undefined ? {} : { degraded: input.degraded }),
   ...(input.ambiguousFrame === undefined ? {} : { ambiguousFrame: input.ambiguousFrame }),
+  ...(input.crossOriginFrame === undefined ? {} : { crossOriginFrame: input.crossOriginFrame }),
 });

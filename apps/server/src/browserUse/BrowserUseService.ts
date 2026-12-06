@@ -10,6 +10,7 @@ import {
 import type { McpStdioServer } from "@onicode/provider-core/server/mcpSession";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
+import { compareSemverVersions } from "@onicode/shared/semver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -35,6 +36,8 @@ export class BrowserUseService extends Context.Service<
   {
     /** Installs obu when it is missing. False when it cannot run on this machine. */
     readonly ready: Effect.Effect<boolean>;
+    /** The pinned obu has `obu data`, so code mode can drive the browser through `browser.*`. */
+    readonly dataMode: boolean;
     /** The `browser` MCP server for one thread's provider session. Call after `ready`. */
     readonly mcpServer: (input: {
       readonly scope: McpInvocationContext.McpThreadInvocationScope;
@@ -312,7 +315,14 @@ export const make = Effect.gen(function* () {
     return { driverVersion: driver.version, install } satisfies BrowserUseStatus;
   }).pipe(Effect.withSpan("BrowserUseService.status"));
 
-  return BrowserUseService.of({ ready, mcpServer, dataSession, endSession, status });
+  return BrowserUseService.of({
+    ready,
+    dataMode: compareSemverVersions(driver.version, BrowserUseDriver.DATA_MODE_SINCE) >= 0,
+    mcpServer,
+    dataSession,
+    endSession,
+    status,
+  });
 });
 
 export const layer = Layer.effect(BrowserUseService, make);

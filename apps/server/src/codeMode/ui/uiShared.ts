@@ -1,11 +1,22 @@
 import type { ExpectPredicate, WaitOptions as EngineWait } from "@onicode/locator-engine/engine";
 import { ScriptLocatorExpr, TextMatch } from "@onicode/locator-engine/expression";
+import { compileRegex } from "@onicode/locator-engine/text";
 import * as Schema from "effect/Schema";
 
 import type { UiHandleClass, UiHandleMethod } from "../UiSurfaceSpec.ts";
 
 /** A script's text argument: a string, or a RegExp the prelude sent as `{ re, flags }`. */
-export const TextMatchInput = Schema.Union([Schema.String, TextMatch]);
+/** A pattern the engine compiles with `new RegExp`, checked here so a bad one is the script's error. */
+const compiles = Schema.makeFilter<TextMatch>((m) => {
+  if (!("re" in m)) return true;
+  try {
+    compileRegex(m);
+    return true;
+  } catch (error) {
+    return `invalid regular expression /${m.re}/${m.flags}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+});
+export const TextMatchInput = Schema.Union([Schema.String, TextMatch.check(compiles)]);
 export type TextMatchInput = typeof TextMatchInput.Type;
 
 export const toTextMatch = (input: TextMatchInput): TextMatch =>

@@ -14,6 +14,7 @@ import * as LocatorEngine from "@onicode/locator-engine/engine";
 import {
   type AriaRole,
   type LocatorExpr,
+  NotToggled,
   Observation,
   Refusal,
   type RootRef,
@@ -225,7 +226,6 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set<Refusal["code"]>([
   "MOVING",
   "DISABLED",
   "NOT_EDITABLE",
-  "NOT_TOGGLED",
   "OUTSIDE_VIEWPORT",
 ]);
 const isRefusalCode = (code: string | undefined): code is Refusal["code"] =>
@@ -244,6 +244,9 @@ const refusalOr = (error: ObuDataCallError): Refusal | OniError =>
           : { detail: error.data.by ?? error.data.detail }),
       })
     : upstream(error);
+
+const performError = (error: ObuDataCallError): Refusal | NotToggled | OniError =>
+  error.data.code === "NOT_TOGGLED" ? new NotToggled({ dispatched: "unknown" }) : refusalOr(error);
 
 const stepsOnly = (expr: LocatorExpr | StepsExpr): StepsExpr => ({
   steps: expr.steps.map((step): Step<StepsExpr> => {
@@ -296,7 +299,7 @@ const obuDataDriver = (client: ObuDataClient): UiDriver => ({
         )
       : client
           .call("perform", { h, action, args: args ?? {} })
-          .pipe(Effect.mapError(refusalOr), Effect.as({})),
+          .pipe(Effect.mapError(performError), Effect.as({})),
   read: (h, what) =>
     client.call("read", { h, what }).pipe(
       Effect.mapError(refusalOr),

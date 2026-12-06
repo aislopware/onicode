@@ -637,7 +637,7 @@ describe("DesktopDriver", () => {
   });
 
   it.effect(
-    "checks with a readback of the same row, refusing NOT_TOGGLED when it did not flip",
+    "checks with a readback of the same row, failing NotToggled when it did not flip",
     () => {
       let flips = true;
       let checked = false;
@@ -662,10 +662,10 @@ describe("DesktopDriver", () => {
         yield* second.driver.perform(box, second.h, "check", undefined);
         expect(writes(fake)).toHaveLength(1);
         flips = false;
-        const refusal = yield* second.driver
+        const failure = yield* second.driver
           .perform(box, second.h, "uncheck", undefined)
           .pipe(Effect.flip);
-        expect(refusal).toMatchObject({ _tag: "Refusal", code: "NOT_TOGGLED" });
+        expect(failure).toMatchObject({ _tag: "NotToggled", dispatched: "yes" });
       }).pipe(Effect.provide(layer(fake)));
     },
   );

@@ -56,13 +56,25 @@ export const ROOT_INPUTS = {
   info: rootInput(Schema.Tuple([])),
 } as const;
 
+/** obu's tools on one page: `page.obu`, or `browser.obu` for the active tab. */
 export const OBU_INPUTS = {
-  see: rootInput(Schema.Tuple([Opt(ObuArgs)])),
-  state: rootInput(Schema.Tuple([ObuArgs])),
-  setState: rootInput(Schema.Tuple([ObuArgs])),
-  vision: rootInput(Schema.Tuple([Opt(ObuArgs)])),
-  evaluate: rootInput(Schema.Tuple([Schema.String])),
+  see: pageInput(Schema.Tuple([Opt(ObuArgs)])),
+  state: pageInput(Schema.Tuple([ObuArgs])),
+  setState: pageInput(Schema.Tuple([ObuArgs])),
+  vision: pageInput(Schema.Tuple([Opt(ObuArgs)])),
+  evaluate: pageInput(Schema.Tuple([Schema.String])),
 } as const;
+
+/** Ops whose results carry nothing the page wrote: a tab id, or nothing at all. */
+const NO_PAGE_CONTENT: ReadonlySet<string> = new Set([
+  "browser.newPage",
+  "browser.page.close",
+  "browser.page.setDialogPolicy",
+  "browser.page.keyboard.press",
+  "browser.page.keyboard.type",
+  "browser.page.keyboard.down",
+  "browser.page.keyboard.up",
+]);
 
 const row = (
   op: string,
@@ -74,8 +86,9 @@ const row = (
   tool: op,
   server: "browser",
   access,
-  // Page content is third party's: every read is a taint source (canon 50 R5).
-  ...(access === "read" ? { taintSource: true } : {}),
+  // Page content is third party's (canon 50 R5): every op that returns some is a taint source,
+  // writes too (a navigation's title, a dialog's message, `evaluate`'s value).
+  ...(NO_PAGE_CONTENT.has(op) ? {} : { taintSource: true }),
   directOnly: false,
   directEquivalent,
   inputSchema,
@@ -158,6 +171,7 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
       ...opMethods("read", "browser.page", ["url", "title", "screenshot"]),
       { name: "lastDialog", kind: "local" },
       { name: "keyboard", kind: "builder", returns: "BrowserKeyboard", getter: true },
+      { name: "obu", kind: "builder", returns: "BrowserObu", getter: true },
       ...builders(LOCATOR_BUILDERS, "BrowserLocator"),
     ],
   },
@@ -191,8 +205,8 @@ const browser$ = {
       if (tab !== undefined && typeof tab !== "string") throw new TypeErrorC("browser.page takes a tab id.");
       return { root: tab === undefined ? { kind: "page", pin: uiPin() } : { kind: "page", pin: uiPin(), tab } };
     }
-    if (key === "BrowserRoot.obu") return {};
-    if (key === "BrowserPage.keyboard") return { root: state.root };
+    if (key === "BrowserRoot.obu") return { root: { kind: "page", pin: uiPin() } };
+    if (key === "BrowserPage.keyboard" || key === "BrowserPage.obu") return { root: state.root };
     if (key === "BrowserLocator.contentFrame") return uiLocatorFrom(state.expr, [{ k: "frame" }]);
     if (owner === "BrowserPage") {
       return { expr: { surface: "browser", root: state.root, steps: uiQuery(name, args) } };
@@ -233,7 +247,7 @@ const BROWSER_TYPINGS = `/**
  * whitespace is collapsed, \`exact: true\` matches the whole string, a RegExp is tested as is. Text matches hidden
  * elements too; actions wait for one visible, enabled, stable match that receives the click.
  * Same-origin iframes are reached through \`locator.contentFrame()\`; cross-origin ones match nothing, so use
- * \`browser.obu.*\` there.
+ * \`page.obu.*\` there.
  */
 declare const browser: {
   /** The active tab when \`tab\` is omitted, bound at the page's first call for the whole script. */
@@ -244,23 +258,26 @@ declare const browser: {
   tabs(): Promise<Array<{ id: string; url: string; title: string; active: boolean }>>;
   /** Which browser this is, and what that means for the task. */
   info(): Promise<{ target: "panel" | "isolated" | "personal"; note: string | null }>;
-  /** obu's own tools, for what locators do not cover (reading a whole page, cross-origin frames, cookies, storage). */
-  obu: {
-    /** obu \`see\` without \`url\`, \`block\` or \`clear\`. */
-    see(args?: Record<string, unknown>): Promise<ObuResult>;
-    /** obu \`vision\` without \`url\` or \`path\`; the screenshot comes back in \`images\`. */
-    vision(args?: Record<string, unknown>): Promise<ObuResult>;
-    /** obu \`state\` reads: \`op\` "cookies", "ls", "ss", or "block" without \`classes\`/\`clear\`. */
-    state(args: { op: "cookies" | "ls" | "ss" | "block" } & Record<string, unknown>): Promise<ObuResult>;
-    /** obu \`state\` writes: set-cookie, del-cookie, set-ls, set-ss, rm-ls, rm-ss, clear-ls, clear-ss, or block with \`classes\`/\`clear\`. */
-    setState(args: { op: string } & Record<string, unknown>): Promise<ObuResult>;
-    /**
-     * Runs JavaScript in the page and returns its JSON value: \`null\` for undefined; \`{ data, note }\` when obu adds a
-     * note; \`{ artifact, bytes, next_offset }\` past 8,000 bytes, which \`browser.obu.see({ artifact })\` pages.
-     */
-    evaluate(code: string): Promise<unknown>;
-  };
+  /** \`page.obu\` for the active tab, as \`browser.page()\` picks it. A tab from \`newPage()\` takes its own \`page.obu\`. */
+  readonly obu: Obu;
 };
+
+/** obu's own tools on one page, for what locators do not cover (reading a whole page, cross-origin frames, cookies, storage). */
+interface Obu {
+  /** obu \`see\` without \`url\`, \`block\` or \`clear\`. */
+  see(args?: Record<string, unknown>): Promise<ObuResult>;
+  /** obu \`vision\` without \`url\` or \`path\`; the screenshot comes back in \`images\`. */
+  vision(args?: Record<string, unknown>): Promise<ObuResult>;
+  /** obu \`state\` reads: \`op\` "cookies", "ls", "ss", or "block" without \`classes\`/\`clear\`. */
+  state(args: { op: "cookies" | "ls" | "ss" | "block" } & Record<string, unknown>): Promise<ObuResult>;
+  /** obu \`state\` writes: set-cookie, del-cookie, set-ls, set-ss, rm-ls, rm-ss, clear-ls, clear-ss, or block with \`classes\`/\`clear\`. */
+  setState(args: { op: string } & Record<string, unknown>): Promise<ObuResult>;
+  /**
+   * Runs JavaScript in the page and returns its JSON value: \`null\` for undefined; \`{ data, note }\` when obu adds a
+   * note; \`{ artifact, bytes, next_offset }\` past 8,000 bytes, which \`see({ artifact })\` on the same page pages.
+   */
+  evaluate(code: string): Promise<unknown>;
+}
 
 interface ObuResult { text: string; images: ImageRef[] }
 
@@ -277,6 +294,8 @@ interface Page {
   setDialogPolicy(policy: { accept: boolean; promptText?: string }): Promise<void>;
   /** The last dialog an action or navigation on this page reported, or null. */
   lastDialog(): { type: string; message: string } | null;
+  /** obu's own tools on this page. */
+  readonly obu: Obu;
   readonly keyboard: {
     /** A key or chord, such as "Enter" or "Control+A", to whatever has focus. */
     press(key: string): Promise<void>;

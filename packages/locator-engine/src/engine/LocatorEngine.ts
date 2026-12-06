@@ -8,6 +8,7 @@ import {
   type FullObservation,
   isUnchanged,
   type LocatorExpr,
+  type NotToggled,
   type RefusalCode,
   type Surface,
   type TextMatch,
@@ -119,7 +120,6 @@ const REFUSAL_WHY: Record<RefusalCode, string> = {
   MOVING: "moving",
   DISABLED: "disabled",
   NOT_EDITABLE: "not_editable",
-  NOT_TOGGLED: "not_toggled",
   OUTSIDE_VIEWPORT: "outside_viewport",
 };
 
@@ -185,6 +185,26 @@ const strictViolation = (expr: LocatorExpr, observation: FullObservation): OniEr
   );
 };
 
+/** Terminal, as Playwright's "Clicking the checkbox did not change its state". */
+const notToggled = (
+  expr: LocatorExpr,
+  action: UiAction,
+  failure: NotToggled,
+  observation: FullObservation,
+): OniError =>
+  oniError(
+    "conflict",
+    `${describeExpr(expr)}: the click for ${action} was sent, but the checked state did not change. It was not clicked again; check the control's state before retrying.`,
+    {
+      reason: "NOT_ACTIONABLE",
+      data: {
+        why: "not_toggled",
+        dispatched: failure.dispatched,
+        candidates: candidatesOf(observation.nodes),
+      },
+    },
+  );
+
 const badLocator = (expr: LocatorExpr, why: string): OniError =>
   oniError("invalid_arguments", `${describeExpr(expr)}: ${why}`, { reason: "bad_locator" });
 
@@ -205,13 +225,21 @@ const remainingUntil = Effect.fnUntraced(function* (deadline: number) {
   return deadline - (yield* Clock.currentTimeMillis);
 });
 
+const CROSS_ORIGIN_HINT =
+  "contentFrame() reached a cross-origin frame, which locators cannot enter; use page.obu.* (see, evaluate) on its page.";
+
 const notFound = Effect.fnUntraced(function* (driver: UiDriver, expr: LocatorExpr) {
   const last = yield* driver.observe(expr, { waitMs: 0, nearest: true });
   const nearest = isUnchanged(last) ? [] : (last.nearest ?? []);
-  return yield* oniError("not_found", `${describeExpr(expr)} matched no element.`, {
-    reason: "LOCATOR_NOT_FOUND",
-    data: { nearest },
-  });
+  const crossOrigin = !isUnchanged(last) && last.crossOriginFrame === true;
+  return yield* oniError(
+    "not_found",
+    `${describeExpr(expr)} matched no element.${crossOrigin ? ` ${CROSS_ORIGIN_HINT}` : ""}`,
+    {
+      reason: "LOCATOR_NOT_FOUND",
+      data: { nearest, ...(crossOrigin ? { hint: CROSS_ORIGIN_HINT } : {}) },
+    },
+  );
 });
 
 const textMatches = (m: TextMatch, value: string, mode: "full" | "contain" | "value") => {
@@ -380,7 +408,10 @@ export const make = LocatorEngine.of({
         }
         const outcome = yield* driver.perform(expr, node?.h, action, args).pipe(
           Effect.map((result) => ({ _tag: "Done" as const, result })),
-          Effect.catchTags({ Refusal: (refusal) => Effect.succeed(refusal) }),
+          Effect.catchTags({
+            Refusal: (refusal) => Effect.succeed(refusal),
+            NotToggled: (failure) => Effect.fail(notToggled(expr, action, failure, observation)),
+          }),
         );
         if (outcome._tag === "Done") return outcome.result.readback;
         lastWhy = REFUSAL_WHY[outcome.code];

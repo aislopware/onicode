@@ -206,6 +206,7 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(ClaudeRuleCache)({ get: () => [], managedOnly: () => false }),
     Layer.mock(McpProviderSessions)({
+      read: () => Effect.undefined,
       liveSessionMode: () => Effect.succeed(options.liveMode),
       recordRunCodeImages: (_threadId, key, images) =>
         Effect.sync(() => recorded.push({ key, images })),

@@ -1,6 +1,7 @@
 import type { ExecId, RunId, ThreadId } from "@onicode/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import type { RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
+import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcpSession";
 
 import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import type { Manifest } from "./CodeModeManifestAnalyser.ts";
@@ -50,6 +51,8 @@ export interface ExecContext {
   readonly admitted: ReadonlySet<string>;
   /** Captured at entry; inner calls run under it plus `codeExec`. */
   readonly scope: McpThreadInvocationScope;
+  /** The thread's code-mode browser at entry, for `browser.*` once its provider session ended. */
+  readonly browserUse?: McpProviderSessionConfig["browserUse"];
   /** The consumed grant; absent on the grant-less path. */
   readonly grant?:
     | Pick<RunCodeGrant, "source" | "approvedPushDigests" | "dispositions">

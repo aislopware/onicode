@@ -2,6 +2,7 @@ import { type ImageRef, type OniError, oniError } from "@onicode/contracts";
 import type { UiDriver } from "@onicode/locator-engine/driver";
 import {
   type LocatorExpr,
+  NotToggled,
   Observation,
   Refusal,
   type RootRef,
@@ -42,7 +43,6 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set<Refusal["code"]>([
   "MOVING",
   "DISABLED",
   "NOT_EDITABLE",
-  "NOT_TOGGLED",
   "OUTSIDE_VIEWPORT",
 ]);
 
@@ -71,7 +71,8 @@ const mapObuError = (error: ObuDataError): OniError => {
           });
     case "BAD_ARGUMENT":
       return oniError("invalid_arguments", error.message, { reason: "unsupported_argument" });
-    case "BAD_MATCHER":
+    // The page could not run the locator: unparsable CSS, or contentFrame() on no frame.
+    case "BAD_LOCATOR":
       return oniError("invalid_arguments", error.message, { reason: "bad_locator" });
   }
   if (error.status === 429) return rateLimited(error);
@@ -84,15 +85,22 @@ const mapObuError = (error: ObuDataError): OniError => {
   });
 };
 
+const detailOf = (error: ObuDataError) => {
+  const detail = error.by ?? error.detail;
+  return detail === undefined ? {} : { detail };
+};
+
 /** A refusal dispatched nothing; anything else is the script's error. */
-const mapPerformError = (error: ObuDataError): Refusal | OniError =>
+const mapRefusal = (error: ObuDataError): Refusal | OniError =>
   REFUSAL_CODES.has(error.code) && error.dispatched === "no"
-    ? new Refusal({
-        code: error.code as Refusal["code"],
-        dispatched: "no",
-        ...((error.by ?? error.detail) === undefined ? {} : { detail: error.by ?? error.detail }),
-      })
+    ? new Refusal({ code: error.code as Refusal["code"], dispatched: "no", ...detailOf(error) })
     : mapObuError(error);
+
+/** `NOT_TOGGLED` follows a click obu sent, so it is never a refusal. */
+const mapPerformError = (error: ObuDataError): Refusal | NotToggled | OniError =>
+  error.code === "NOT_TOGGLED"
+    ? new NotToggled({ dispatched: "unknown", ...detailOf(error) })
+    : mapRefusal(error);
 
 const unsupported = (message: string) =>
   oniError("invalid_arguments", message, { reason: "unsupported_argument" });
@@ -272,7 +280,7 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
             format: target.format,
             ...(target.quality === undefined ? {} : { quality: target.quality }),
           })
-          .pipe(Effect.mapError(mapPerformError));
+          .pipe(Effect.mapError(mapRefusal));
         return yield* media.ingestFile(slot);
       }),
     );
@@ -354,7 +362,7 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
         client
           .call("read", { ...(observedTab === undefined ? {} : { tab: observedTab }), h, what })
           .pipe(
-            Effect.mapError(mapPerformError),
+            Effect.mapError(mapRefusal),
             Effect.flatMap(decoded("read", decodeRead)),
             Effect.map((result) => result.value),
           ),
@@ -468,8 +476,8 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
 
   const closeTab = (id: string) => send("tabs.close", { id }).pipe(Effect.asVoid);
 
-  const obuCall = (tool: "see" | "state" | "vision" | "act", args: ObuArgs) =>
-    send("obu.call", { tool, args }).pipe(
+  const obuCall = (tab: string, tool: "see" | "state" | "vision" | "act", args: ObuArgs) =>
+    send("obu.call", { tab, tool, args }).pipe(
       Effect.flatMap(decoded("obu.call", decodeObuCall)),
       Effect.flatMap((result) => {
         const text = result.content
@@ -495,27 +503,27 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
       (image) => media.ingestBytes(ctx, Buffer.from(image.data, "base64"), image.mimeType),
     );
 
-  const withInlineImages = (tool: "see" | "state", args: ObuArgs) =>
-    obuCall(tool, args).pipe(
+  const withInlineImages = (tab: string, tool: "see" | "state", args: ObuArgs) =>
+    obuCall(tab, tool, args).pipe(
       Effect.flatMap(({ text, content }) =>
         inlineImages(content).pipe(Effect.map((images): ObuToolResult => ({ text, images }))),
       ),
     );
 
   const obu = {
-    see: Effect.fn("BrowserDriver.obu.see")(function* (args: ObuArgs) {
+    see: Effect.fn("BrowserDriver.obu.see")(function* (tab: string, args: ObuArgs) {
       yield* refuseKeys("see", args, SEE_REFUSED);
-      return yield* withInlineImages("see", args);
+      return yield* withInlineImages(tab, "see", args);
     }),
-    state: Effect.fn("BrowserDriver.obu.state")(function* (args: ObuArgs) {
+    state: Effect.fn("BrowserDriver.obu.state")(function* (tab: string, args: ObuArgs) {
       yield* checkState(args);
-      return yield* withInlineImages("state", args);
+      return yield* withInlineImages(tab, "state", args);
     }),
-    setState: Effect.fn("BrowserDriver.obu.setState")(function* (args: ObuArgs) {
+    setState: Effect.fn("BrowserDriver.obu.setState")(function* (tab: string, args: ObuArgs) {
       yield* checkSetState(args);
-      return yield* withInlineImages("state", args);
+      return yield* withInlineImages(tab, "state", args);
     }),
-    vision: Effect.fn("BrowserDriver.obu.vision")(function* (args: ObuArgs) {
+    vision: Effect.fn("BrowserDriver.obu.vision")(function* (tab: string, args: ObuArgs) {
       yield* refuseKeys("vision", args, VISION_REFUSED);
       const format = args.format ?? "png";
       if (typeof format !== "string" || !VISION_FORMATS.has(format))
@@ -523,14 +531,14 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const slot = yield* media.allocateSlot(ctx, format as "png" | "jpeg" | "webp");
-          const { text } = yield* obuCall("vision", { ...args, path: slot.path });
+          const { text } = yield* obuCall(tab, "vision", { ...args, path: slot.path });
           const image = yield* media.ingestFile(slot);
           return { text, images: [image] } satisfies ObuToolResult;
         }),
       );
     }),
-    evaluate: Effect.fn("BrowserDriver.obu.evaluate")(function* (code: string) {
-      const { text } = yield* obuCall("act", { action: "eval", js: code, format: "json" });
+    evaluate: Effect.fn("BrowserDriver.obu.evaluate")(function* (tab: string, code: string) {
+      const { text } = yield* obuCall(tab, "act", { action: "eval", js: code, format: "json" });
       const trimmed = text.trim();
       if (trimmed === "" || trimmed === "undefined") return null;
       const parsed = decodeJson(trimmed);

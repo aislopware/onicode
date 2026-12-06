@@ -21,8 +21,9 @@ describe("code mode withholding", () => {
     ["device_open", true],
     ["device_screenshot", true],
     ["device_close", true],
-    // Uncovered groups until their surface ops ship.
-    ["preview_open", false],
+    // Covered by oni.preview.* ops since 3.2.
+    ["preview_open", true],
+    ["preview_recording_stop", true],
     ["run_code", false],
   ])("%s withheld from a code-mode thread: %s", (tool, withheld) => {
     expect(isWithheldForCodeMode(CODE_MODE, tool)).toBe(withheld);

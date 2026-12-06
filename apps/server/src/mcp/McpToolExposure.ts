@@ -30,14 +30,6 @@ const DRIVEN_PAGE_TOOLS: ReadonlySet<string> = new Set([
 const isWithheldForThread = (capabilities: ReadonlySet<string>, tool: string) =>
   capabilities.has("preview-driver") && DRIVEN_PAGE_TOOLS.has(tool);
 
-type CodeModeUncoveredGroup = "preview";
-
-/** Groups whose direct tools stay listed beside `run_code` until their surface ops ship. */
-const CODE_MODE_UNCOVERED_GROUPS: ReadonlySet<CodeModeUncoveredGroup> = new Set(["preview"]);
-
-const groupOf = (tool: string): CodeModeUncoveredGroup | undefined =>
-  tool.startsWith("preview_") ? "preview" : undefined;
-
 const CODE_MODE_DIRECT_ONLY_TOOLS: ReadonlySet<string> = new Set(
   CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly).map((op) => op.tool),
 );
@@ -46,12 +38,10 @@ const CODE_MODE_DIRECT_ONLY_TOOLS: ReadonlySet<string> = new Set(
  * Direct tools a code-mode thread reaches through `run_code` instead. Static per provider session
  * (the capability is fixed for one), so it holds on a stable list too.
  */
-export const isWithheldForCodeMode = (capabilities: ReadonlySet<string>, tool: string) => {
-  if (!capabilities.has("code-mode") || !CODE_MODE_COVERED_TOOLS.has(tool)) return false;
-  if (CODE_MODE_DIRECT_ONLY_TOOLS.has(tool)) return false;
-  const group = groupOf(tool);
-  return group === undefined || !CODE_MODE_UNCOVERED_GROUPS.has(group);
-};
+export const isWithheldForCodeMode = (capabilities: ReadonlySet<string>, tool: string) =>
+  capabilities.has("code-mode") &&
+  CODE_MODE_COVERED_TOOLS.has(tool) &&
+  !CODE_MODE_DIRECT_ONLY_TOOLS.has(tool);
 
 /** Direct tools only: a code-mode op is never withheld for being covered by code mode. */
 export const isWithheld = (capabilities: ReadonlySet<string>, tool: string) =>

@@ -5,9 +5,12 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import { locatorBundle } from "@onicode/locator-engine/bundle";
+import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
@@ -121,8 +124,23 @@ const rpcError = (error: {
   });
 };
 
-const keyString = (key: ObuDataKey) =>
-  JSON.stringify([key.threadId, key.target, key.port, key.panelSession]);
+/** The RcMap key: one child per `id`, and the spec it starts with travels along. */
+class ClientKey implements Equal.Equal {
+  readonly id: string;
+  readonly key: ObuDataKey;
+  readonly spec: ObuLaunchSpec;
+  constructor(key: ObuDataKey, spec: ObuLaunchSpec) {
+    this.key = key;
+    this.spec = spec;
+    this.id = JSON.stringify([key.threadId, key.target, key.port, key.panelSession]);
+  }
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof ClientKey && that.id === this.id;
+  }
+  [Hash.symbol](): number {
+    return Hash.string(this.id);
+  }
+}
 
 interface LiveClient extends ObuDataClient {
   readonly closed: () => boolean;
@@ -130,13 +148,20 @@ interface LiveClient extends ObuDataClient {
 
 const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const specs = new Map<string, ObuLaunchSpec>();
-  const heldByThread = new Map<ThreadId, string>();
+  // The thread's live child; each spawn sets its own entry and its finalizer drops only that one.
+  const heldByThread = new Map<ThreadId, { readonly key: ClientKey; readonly owner: object }>();
+  const threadLocks = yield* KeyedLock.make<ThreadId>();
   const encoder = new TextEncoder();
 
-  const spawnClient = Effect.fn("ObuDataSessions.spawn")(function* (key: string) {
-    const spec = specs.get(key);
-    if (spec === undefined) return yield* Effect.die(new Error("obu data spec missing"));
+  const spawnClient = Effect.fn("ObuDataSessions.spawn")(function* (clientKey: ClientKey) {
+    const { key, spec } = clientKey;
+    const owner = {};
+    heldByThread.set(key.threadId, { key: clientKey, owner });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (heldByThread.get(key.threadId)?.owner === owner) heldByThread.delete(key.threadId);
+      }),
+    );
     const child = yield* spawner
       .spawn(
         ChildProcess.make(spec.command, [...spec.args], {
@@ -245,31 +270,37 @@ const make = Effect.gen(function* () {
 
   const clients = yield* RcMap.make({ lookup: spawnClient, idleTimeToLive: IDLE_TTL });
 
+  // One thread's acquires and releases run one at a time, each until its child has started.
   const acquire: ObuDataSessions["Service"]["acquire"] = Effect.fn("ObuDataSessions.acquire")(
     function* (key, spec) {
-      const id = keyString(key);
-      const held = heldByThread.get(key.threadId);
-      if (held !== undefined && held !== id) {
-        specs.delete(held);
-        yield* RcMap.invalidate(clients, held);
-      }
-      heldByThread.set(key.threadId, id);
-      specs.set(id, spec);
-      const client = yield* RcMap.get(clients, id);
-      if (!client.closed()) return client;
-      // The child exited since it was cached: start a new one.
-      yield* RcMap.invalidate(clients, id);
-      return yield* RcMap.get(clients, id);
+      const wanted = new ClientKey(key, spec);
+      return yield* threadLocks.withLock(
+        key.threadId,
+        Effect.gen(function* () {
+          const held = heldByThread.get(key.threadId);
+          if (held !== undefined && held.key.id !== wanted.id)
+            yield* RcMap.invalidate(clients, held.key);
+          const client = yield* RcMap.get(clients, wanted);
+          if (!client.closed()) return client;
+          // The child exited since it was cached: start a new one.
+          yield* RcMap.invalidate(clients, wanted);
+          return yield* RcMap.get(clients, wanted);
+        }),
+      );
     },
   );
 
   const release: ObuDataSessions["Service"]["release"] = Effect.fn("ObuDataSessions.release")(
     function* (threadId) {
-      const held = heldByThread.get(threadId);
-      if (held === undefined) return;
-      heldByThread.delete(threadId);
-      specs.delete(held);
-      yield* RcMap.invalidate(clients, held);
+      yield* threadLocks.withLock(
+        threadId,
+        Effect.suspend(() => {
+          const held = heldByThread.get(threadId);
+          if (held === undefined) return Effect.void;
+          heldByThread.delete(threadId);
+          return RcMap.invalidate(clients, held.key);
+        }),
+      );
     },
   );
 

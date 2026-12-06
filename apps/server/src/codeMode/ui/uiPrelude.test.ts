@@ -132,6 +132,58 @@ describe("browser prelude", () => {
     }),
   );
 
+  it.effect(
+    "page.obu sends its page's root, and browser.obu a root of its own on the active tab",
+    () =>
+      Effect.gen(function* () {
+        const roots: Array<unknown> = [];
+        const record: OpSpec["run"] = (_ctx, input) =>
+          Effect.sync(() => {
+            roots.push((input as { readonly root: unknown }).root);
+            return null;
+          });
+        const ops = [
+          browserOp("browser.obu.see", record),
+          browserOp("browser.obu.evaluate", record),
+        ];
+        yield* Effect.gen(function* () {
+          yield* runScript(`
+          await browser.page("tab-9").obu.see();
+          await browser.obu.evaluate("1");
+        `);
+          const [tabRoot, activeRoot] = roots as ReadonlyArray<Record<string, unknown>>;
+          assert.deepInclude(tabRoot, { kind: "page", tab: "tab-9" });
+          assert.strictEqual(activeRoot?.kind, "page");
+          assert.notProperty(activeRoot, "tab");
+          assert.notStrictEqual(activeRoot?.pin, tabRoot?.pin);
+        }).pipe(Effect.provide(layerFor(ops)));
+      }),
+  );
+
+  it.effect("a text match whose pattern does not compile fails its decode, before any run", () =>
+    Effect.gen(function* () {
+      const ran: Array<string> = [];
+      const record = (op: string) =>
+        browserOp(op, () => Effect.sync(() => ran.push(op)).pipe(Effect.as(null)));
+      const ops = [record("browser.expect.toHaveText"), record("browser.locator.selectOption")];
+      yield* Effect.gen(function* () {
+        const result = yield* runScript(`
+          const p = browser.page();
+          const reasons = [];
+          for (const attempt of [
+            () => expect(p.getByRole("status")).toHaveText({ re: "[", flags: "" }),
+            () => p.getByRole("combobox").selectOption(["a", { re: "a", flags: "zz" }]),
+          ]) {
+            try { await attempt(); } catch (error) { reasons.push(error.reason); }
+          }
+          return reasons;
+        `);
+        assert.deepEqual(result.value, ["decode_failed", "decode_failed"]);
+        assert.deepEqual(ran, []);
+      }).pipe(Effect.provide(layerFor(ops)));
+    }),
+  );
+
   it.effect("lastDialog() is the page's last reported dialog, and op results drop it", () =>
     Effect.gen(function* () {
       const ops = [
