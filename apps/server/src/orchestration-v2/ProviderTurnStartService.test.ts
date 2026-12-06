@@ -93,6 +93,13 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import { InstructionsService } from "../instructions/InstructionsService.ts";
+
+// The user saved no instructions.
+const noInstructions: Partial<InstructionsService["Service"]> = {
+  planDelivery: () => Effect.succeed({ plan: { type: "none" }, standing: "" }),
+  mayDeliver: () => Effect.succeed(false),
+};
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -189,6 +196,7 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(InstructionsService)(noInstructions),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
@@ -767,6 +775,7 @@ function makeLocalCommandHarness(input: {
   readonly missingProviderSession?: boolean;
   readonly recoveryReadFailure?: string;
   readonly runsAsNativeCommand?: ProviderAdapter.ProviderAdapterV2SessionRuntime["runsAsNativeCommand"];
+  readonly instructions?: Partial<InstructionsService["Service"]>;
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
     readonly turnStatus: "running" | "completed" | "interrupted";
@@ -1462,44 +1471,51 @@ function makeLocalCommandHarness(input: {
   const open = vi.fn(() =>
     input.sideChat !== undefined
       ? Effect.succeed(sideChatSession as never)
-      : input.interruptOpen === true
-        ? Effect.interrupt
-        : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
-          ? Effect.succeed(resumeFallbackSession as never)
-          : "ensureThreadFailure" in input
-            ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
-            : "openFailure" in input
-              ? Effect.sync(() => {
-                  if (input.interruptRunBeforeOpenFailure === true) interruptRun();
-                }).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new ProviderSessionManager.ProviderSessionOpenError({
-                        instanceId: newInstanceId,
-                        providerSessionId,
-                        cause: input.openFailure,
-                      }),
+      : input.instructions !== undefined
+        ? Effect.succeed({
+            ...sideChatSession,
+            ...(input.runsAsNativeCommand === undefined
+              ? {}
+              : { runsAsNativeCommand: input.runsAsNativeCommand }),
+          } as never)
+        : input.interruptOpen === true
+          ? Effect.interrupt
+          : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
+            ? Effect.succeed(resumeFallbackSession as never)
+            : "ensureThreadFailure" in input
+              ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
+              : "openFailure" in input
+                ? Effect.sync(() => {
+                    if (input.interruptRunBeforeOpenFailure === true) interruptRun();
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ProviderSessionManager.ProviderSessionOpenError({
+                          instanceId: newInstanceId,
+                          providerSessionId,
+                          cause: input.openFailure,
+                        }),
+                      ),
                     ),
-                  ),
-                )
-              : input.failReadsAfterRunning === true || input.previousTurn !== undefined
-                ? Effect.succeed({
-                    driver: providerThread.driver,
-                    providerSession,
-                    ensureThread: () => Effect.succeed(providerThread),
-                    resumeThread: () => Effect.succeed(projection.providerThreads[0]),
-                    ...(input.runsAsNativeCommand === undefined
-                      ? {}
-                      : { runsAsNativeCommand: input.runsAsNativeCommand }),
-                  } as never)
-                : Effect.die("A local command must not open a native session."),
+                  )
+                : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+                  ? Effect.succeed({
+                      driver: providerThread.driver,
+                      providerSession,
+                      ensureThread: () => Effect.succeed(providerThread),
+                      resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                      ...(input.runsAsNativeCommand === undefined
+                        ? {}
+                        : { runsAsNativeCommand: input.runsAsNativeCommand }),
+                    } as never)
+                  : Effect.die("A local command must not open a native session."),
   );
   const startRootRun = vi.fn<
     (
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.instructions !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1525,7 +1541,7 @@ function makeLocalCommandHarness(input: {
   );
   const tryHandlePromptCommand = vi.fn(() =>
     input.logoutFailure === undefined
-      ? Effect.succeed(true)
+      ? Effect.succeed(input.instructions === undefined)
       : Effect.fail(
           new ProviderSetupError({
             instanceId: oldInstanceId,
@@ -1667,6 +1683,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(InstructionsService)(input.instructions ?? noInstructions),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -3161,6 +3178,43 @@ effectIt.effect.each([
           delivery: { nativeThreadId: "side-chat-native", status: "inline" },
         },
       ]);
+    }),
+);
+
+effectIt.effect.each([
+  { case: "a prompt", nativeCommand: false },
+  { case: "a native command", nativeCommand: true },
+] as const)(
+  "puts the user's instructions before $case only when it has a prompt",
+  ({ nativeCommand }) =>
+    Effect.gen(function* () {
+      const block = '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>';
+      const planDelivery = vi.fn(() =>
+        Effect.succeed({ plan: { type: "send" as const, block, hash: "hash-1" }, standing: block }),
+      );
+      const recordDelivery = vi.fn(() => Effect.void);
+      const harness = makeLocalCommandHarness({
+        text: nativeCommand ? "/review" : "fix the bug",
+        instructions: { planDelivery, recordDelivery, mayDeliver: () => Effect.succeed(true) },
+        ...(nativeCommand ? { runsAsNativeCommand: () => true } : {}),
+      });
+
+      yield* harness.start;
+
+      const [turn] = harness.startTurn.mock.calls.map(([input]) => input);
+      if (nativeCommand) {
+        expect(planDelivery).not.toHaveBeenCalled();
+        expect(turn?.message.text).toBe("/review");
+        expect(turn?.userInstructions).toBeUndefined();
+        expect(recordDelivery).not.toHaveBeenCalled();
+        return;
+      }
+      expect(turn?.message.text).toBe(withInlineContext(block, "fix the bug"));
+      expect(turn?.inlineContextLength).toBe(withInlineContext(block, "").length);
+      expect(turn?.userInstructions).toBe(block);
+      expect(recordDelivery).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: "run-native-account-command", hash: "hash-1" }),
+      );
     }),
 );
 

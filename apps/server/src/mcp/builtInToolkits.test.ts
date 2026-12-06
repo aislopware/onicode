@@ -21,6 +21,8 @@ const HINTS: Readonly<Record<string, string>> = {
   oni_environment_preferences_update: "-D-",
   oni_mcp_servers_read: "R--",
   oni_mcp_server_update: "-D-",
+  oni_instructions_read: "R--",
+  oni_instructions_propose: "---",
   html_render: "R--",
   html_preview: "R-I",
   list_issues: "R-I",

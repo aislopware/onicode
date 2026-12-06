@@ -1911,10 +1911,40 @@ layer("ProviderEventIngestorV2", (it) => {
         },
       });
 
+      // A provider's echo of the prompt shows the user's words, not the instructions before them.
+      const promptEvents = yield* ingestor.normalize({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: rootEvent.threadId,
+        event: {
+          type: "message.updated",
+          driver: CODEX_DRIVER,
+          message: {
+            createdBy: "user",
+            creationSource: "provider",
+            id: MessageId.make("message:subagent-prompt"),
+            threadId: childThreadId,
+            runId: null,
+            nodeId: childRootNodeId,
+            role: "user",
+            text: '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>\n\nUser message:\ninspect package',
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      });
+
       assert.equal(threadEvents[0]?.type, "thread.created");
       assert.equal(threadEvents[0]?.threadId, childThreadId);
       assert.equal(messageEvents[0]?.type, "message.updated");
       assert.equal(messageEvents[0]?.threadId, childThreadId);
+      const prompt = promptEvents[0];
+      assert.equal(
+        prompt?.type === "message.updated" ? prompt.payload.text : undefined,
+        "inspect package",
+      );
     }),
   );
 

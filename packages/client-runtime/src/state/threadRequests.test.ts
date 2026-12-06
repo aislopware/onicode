@@ -167,6 +167,12 @@ describe("a push hooks approval", () => {
       },
     ],
   };
+  const proposal = {
+    scope: "environment" as const,
+    patch: "@@ -1,1 +1,1 @@\n-Use npm.\n+Use pnpm.",
+    addedLines: 1,
+    removedLines: 1,
+  };
   const pending = (
     item:
       | { readonly pushHooks: typeof pushHooks }
@@ -174,7 +180,8 @@ describe("a push hooks approval", () => {
       | {
           readonly codeMode: typeof codeMode;
           readonly pushHooksByCwd: Record<string, typeof pushHooks>;
-        },
+        }
+      | { readonly appName: string; readonly instructionsProposal: typeof proposal },
   ) =>
     derivePendingThreadRequests({
       runtimeRequests: [{ ...projection.runtimeRequests[0]!, kind: "mcp-elicitation" }],
@@ -219,6 +226,10 @@ describe("a push hooks approval", () => {
     const script = pending({ codeMode, pushHooksByCwd: { "/work/app": pushHooks } });
     expect(script.codeMode).toEqual(codeMode);
     expect(script.pushHooksByCwd).toEqual({ "/work/app": pushHooks });
+
+    const instructions = pending({ appName: "Onicode", instructionsProposal: proposal });
+    expect(instructions.instructionsProposal).toEqual(proposal);
+    expect(other).not.toHaveProperty("instructionsProposal");
   });
 
   it("names a script card's thread allow in the client's language", () => {

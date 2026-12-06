@@ -1637,6 +1637,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deine Anweisungen ", ["count"], "-mal gelesen"],
+        "other": ["Deine Anweisungen ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuchte ", ["count"], "-mal, deine Anweisungen zu lesen"],
+        "other": ["Versuchte ", ["count"], "-mal, deine Anweisungen zu lesen"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Hat ", ["count"], " Änderung der Anweisungen vorgeschlagen"],
+        "other": ["Hat ", ["count"], " Änderungen der Anweisungen vorgeschlagen"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuchte, ", ["count"], " Änderung der Anweisungen vorzuschlagen"],
+        "other": ["Versuchte, ", ["count"], " Änderungen der Anweisungen vorzuschlagen"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -7403,6 +7443,34 @@
     },
     " nach der Installation nicht gefunden wird, füge den globalen bin-Ordner von npm zu deinem PATH hinzu."
   ],
+  "9df697d5f989cd8f": "Dieses Projekt",
+  "78500714446f375d": "Nur die Threads dieses Projekts erhalten diese, nach den Anweisungen für alle Projekte.",
+  "b80b9f86f2172c46": "Alle Projekte",
+  "207af5d8c4904224": "Jeder Agent in dieser Umgebung erhält diese.",
+  "d4b3fe97dd0501a8": "Anweisungen",
+  "39c570115eb5207a": "Jeder Agent liest diese zu Beginn jeder Unterhaltung. Die Anweisungen eines Projekts gelten nur für seine Threads.",
+  "39e696dc33641184": "In Einstellungen öffnen",
+  "65ab45fb2398cc8e": "Zum Beispiel: Antworte auf Deutsch. Führe die Tests aus, bevor du eine Änderung als fertig bezeichnest.",
+  "25d403274b6e8ce8": [
+    "Diese sind größer als ",
+    ["limit"],
+    ". Jede Unterhaltung beginnt mit ihnen, lange Anweisungen lassen Agenten also weniger Platz. Gespeichert werden sie trotzdem."
+  ],
+  "47bd511e04659938": "Dieses Projekt gibt es in dieser Umgebung nicht mehr.",
+  "e16ab9bcf037d0a9": "Die Anweisungen konnten nicht gespeichert werden.",
+  "f9a95ee71ea88664": ["Die Anweisungen konnten nicht gespeichert werden: ", ["reason"]],
+  "6244ed3fc910c112": "Leerer Text entfernt beim Speichern diese Anweisungen.",
+  "b45cc45ac8e82bfa": [["size"], " von ", ["limit"]],
+  "544a010097ad5c2e": "Verbinde dich mit dieser Umgebung, um ihre Anweisungen zu sehen.",
+  "41a4266bb89b19d4": "Der Server dieser Umgebung speichert keine Anweisungen. Aktualisiere Onicode dort, um sie zu nutzen.",
+  "b216bd06475d1aab": "Dieser Verbindung fehlt die Berechtigung, Anbieter in dieser Umgebung zu verwalten, die Anweisungen benötigen.",
+  "5a0125dd9241cdec": "Wird geladen…",
+  "160021de94ea8b62": "An anderer Stelle geändert",
+  "7e3060b27cf30b35": "Diese Anweisungen wurden nach dem Öffnen in einem anderen Fenster oder von einem Agenten gespeichert.",
+  "fb4c6375ea9bde2a": "Gespeicherte Version laden",
+  "96bc365df6a3a917": "Meine behalten",
+  "6db9d84e612c31c1": "Zurücksetzen",
+  "9eb2dbf6073def42": "Speichern",
   "ba27e7c4e7a7e907": "Tastenkürzel-Datei kann nicht geöffnet werden",
   "36c667ef3056f8c7": "Unbekannter Fehler beim Öffnen der Datei.",
   "72a2da9567734e5e": [
@@ -7820,7 +7888,6 @@
   "a7e2554c47b04d38": "Ansicht löschen",
   "5b0640ce2505c260": "Speichere deine Suche, Filter und Sortierung auf diesem Gerät.",
   "4231c1d78f9753b8": "Name der Ansicht",
-  "9eb2dbf6073def42": "Speichern",
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " nicht aktualisiert"],
@@ -7879,7 +7946,6 @@
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
-  "b80b9f86f2172c46": "Alle Projekte",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
@@ -9763,6 +9829,7 @@
   "39aaa5d9fd739713": "Radieren",
   "ad422c0ee1a91555": "Strichfarbe",
   "e1f48e1e3fde408a": "Die Zeichnung konnte nicht gespeichert werden. Versuche es erneut oder brich ab.",
+  "9725875d7621b5d0": "Die Änderung ist zu lang, um sie vollständig anzuzeigen. Genehmigen speichert sie ganz.",
   "a6acbdd310cb0a6e": "Einen Rechner mit dieser Umgebung verknüpfen",
   "3b9e74970ae903b3": [["target"], " mit dieser Umgebung verknüpfen"],
   "6f9afd26b0a99540": "Rechner wählen…",
@@ -10027,7 +10094,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Arbeit der Subagenten",
   "4740c38b2edd194d": "Nur lesen. Diese Subagenten können keine Nachrichten annehmen.",
-  "5a0125dd9241cdec": "Wird geladen…",
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "893bb44a7b9c9094": "Aktualisieren",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
@@ -11273,6 +11339,10 @@
   "65f3b974446a77d7": "Link kopieren",
   "46f3ce2313cc1fbf": "Mit Thread verknüpfen",
   "3891abbe6d922b98": "Verknüpfung mit Thread lösen",
+  "01f7169b86ed1667": "Genehmigung einer Änderung der Anweisungen",
+  "ea6a64217f2fb0bd": "Deine Anweisungen für alle Projekte ändern?",
+  "c9f15a6f9487ea85": "Deine Anweisungen für dieses Projekt ändern?",
+  "96ad8d373d792abd": ["Deine Anweisungen für ", ["project"], " ändern?"],
   "c1a07f59c7c5db2e": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Speichern.",
   "bd992b8d589981a8": "Beaufsichtigt",
   "112aa42155af0019": "Vor Befehlen und Dateiänderungen nachfragen.",
@@ -11392,6 +11462,7 @@
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
+  "83227f5c789f79cd": "Die Anweisungen bearbeiten, die jeder Agent erhält",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "cdba0f49a3696806": "Eine neue Sitzung starten; frühere Nachrichten bleiben sichtbar",
@@ -16742,6 +16813,11 @@
     },
     "-Verlauf. Threads, die schon in Onicode sind, werden nicht erneut importiert."
   ],
+  "1ddbcfc3e59c2adf": "Jeder Agent liest diese zu Beginn jeder Unterhaltung. Die Anweisungen eines Projekts gelten nur für seine Threads.",
+  "f9198308ef879e9b": "Jeder Agent in dieser Umgebung erhält diese. Um welche für ein einzelnes Projekt hinzuzufügen, wähle es oben aus.",
+  "ec5c1debfef9ea43": "Verbinde eine Umgebung, um ihre Anweisungen zu bearbeiten.",
+  "37ff7903cc84529a": "Die Anweisungen für alle Projekte in dieser Umgebung gelten hier auch.",
+  "15a8e8d183758970": "Anweisungen für alle Projekte bearbeiten",
   "552e844450a93349": "Es sind keine Browser-Profildaten zum Löschen verfügbar.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Hell",
@@ -20649,6 +20725,7 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
+  "8a01d5665b359dab": "Regeln Vorlieben benutzerdefinierte Anweisungen Richtlinien jeder Agent Projekt Unterhaltung",
   "b5d75a73f2c6d897": "automatisierungen zeitplan intervall einmalig webhook url zustellungen signatur filter",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",

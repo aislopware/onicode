@@ -1629,6 +1629,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leu suas instruções ", ["count"], " vez"],
+        "other": ["Leu suas instruções ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou ler suas instruções ", ["count"], " vez"],
+        "other": ["Tentou ler suas instruções ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Propôs ", ["count"], " alteração nas instruções"],
+        "other": ["Propôs ", ["count"], " alterações nas instruções"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou propor ", ["count"], " alteração nas instruções"],
+        "other": ["Tentou propor ", ["count"], " alterações nas instruções"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -6057,6 +6097,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Provedores",
+  "0e41d5b23fff4d46": "Instruções",
   "bc8eac5a8919c85d": "Manutenção",
   "09c824c2dfe2fb8c": "Notificações",
   "b9048fe222bb7936": "Sobre",
@@ -10018,6 +10059,30 @@
     },
     " ao enviar."
   ],
+  "70a988e9bec70b85": ["Todos os projetos em ", ["environment"]],
+  "9df697d5f989cd8f": "Este projeto",
+  "d7fce5b9621fc978": [["project"], " em ", ["environment"]],
+  "1019f7f4e0084b01": "Descartar alterações?",
+  "93ba9bd4e6aea7c1": "Suas alterações não salvas serão perdidas.",
+  "30276660969a337e": "Continuar editando",
+  "a96c8598ac960564": "Descartar alterações",
+  "cf657da872245260": "Conecte-se a este ambiente para editar as instruções dele.",
+  "3df28e6504fad0c4": "Use o filtro acima para selecionar um ambiente conectado.",
+  "12737a56f0a88470": "Atualize o Onicode neste ambiente para salvar instruções.",
+  "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
+  "1ef3260ec65cdb2a": "Esta conexão não pode alterar as instruções deste ambiente.",
+  "2b81b746b5fc7a6b": "Não foi possível salvar as instruções",
+  "e7387aa504b8b9bb": "Nenhuma instrução ainda",
+  "144fddc5fe0818fa": "Reverter",
+  "3d08b7fe94691c69": [
+    "Instruções acima de ",
+    ["limit"],
+    " ocupam o contexto do agente. Elas são salvas mesmo assim."
+  ],
+  "0f93db0c5f2c1e27": "Recarregar",
+  "a37b2009443dec49": "Os agentes recebem estas instruções quando uma conversa começa. As instruções de um projeto se somam às de todos os projetos.",
+  "dfed3855773ac92f": "Salvar um texto vazio remove estas instruções.",
+  "2620b7ebf2aed41a": "Estas instruções mudaram em outro lugar desde que você começou a editar. Recarregue para vê-las; suas alterações aqui serão descartadas.",
   "6ed1f6ebea9e3f63": "Enviar mensagem",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -10229,10 +10294,6 @@
   "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
   "a4a6198c6841fb28": "Salvando tarefa",
   "2b79cc41a1d0bc6a": "Aguarde a tarefa terminar de salvar antes de sair.",
-  "1019f7f4e0084b01": "Descartar alterações?",
-  "93ba9bd4e6aea7c1": "Suas alterações não salvas serão perdidas.",
-  "30276660969a337e": "Continuar editando",
-  "a96c8598ac960564": "Descartar alterações",
   "ca125bcb6f054c11": "Conecte um ambiente para criar uma tarefa agendada.",
   "6736b8861264ef69": "Nenhum ambiente corresponde aos filtros atuais. Altere os filtros para criar uma tarefa.",
   "823ef8049b83077e": "Webhooks não estão disponíveis aqui",
@@ -10390,8 +10451,6 @@
   "edb858c509e59378": "Parágrafos concluídos",
   "4049cded13bd35e9": "Mostra cada parágrafo ou bloco de código assim que é concluído.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
-  "3df28e6504fad0c4": "Use o filtro acima para selecionar um ambiente conectado.",
   "8a0d63098b57730b": "Workspace padrão",
   "87116d3aa4641da2": "Permissões padrão",
   "6e01051c277edcf0": "Streaming de respostas",
@@ -10865,6 +10924,12 @@
   "d29aa6295b2ed960": "entrar",
   "d84e696bb1658803": "login",
   "7575ab5ac39016f6": "autenticação",
+  "19a2e237d7cffa73": "instruções personalizadas",
+  "4abbde60e08e8901": "prompt do sistema",
+  "bce46c5d2f9cb531": "regras",
+  "9e09d40ef2078af9": "memória",
+  "c1332aef599fdc59": "diretrizes",
+  "dd9c2f6d86913b7e": "instruções do projeto",
   "4dea9f4f2a3499b3": "pull requests",
   "71f9ecae9e2b676f": "coautores",
   "0be5e0749250664d": "créditos de agentes",
@@ -11424,6 +11489,9 @@
   "47e42d183b693f86": "Permitir uma vez",
   "24f078c46b1fd531": "Permitir na sessão",
   "92c2bd8b839ab9ac": "Recusar",
+  "f1af5b87387f910b": "Alterar suas instruções para todos os projetos",
+  "d5a4d5d896778dd5": "Alterar suas instruções para este projeto",
+  "e22cfbd396abe8ce": ["Alterar suas instruções para ", ["project"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -11440,6 +11508,8 @@
   "a5060e6a344b5097": "O processo do provedor desta solicitação não está mais disponível. Interrompa ou reinicie a execução para continuar.",
   "72eea7fa7943b0d7": "Esta conexão não pode responder a aprovações.",
   "d01a61c25f20ed3f": "Mostrar o script inteiro",
+  "e98acfc466549a7d": "Mostrar a alteração inteira",
+  "2905aa74f09351bf": "A alteração é longa demais para ser mostrada por inteiro.",
   "87b0fa38f9b4a6f9": "Parar",
   "6f4adb92c63e4dd7": [
     [
@@ -12423,6 +12493,7 @@
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
   "1569c234ac53787a": "Iniciar uma sessão nova",
+  "2f7ea894caa78255": "Editar as instruções que os agentes recebem",
   "1dababaacd5f2de7": "Os pull requests não estão disponíveis para este projeto.",
   "3717efdd489cbb21": "Só é possível salvar ou compartilhar arquivos, não pastas.",
   "4c363d865e9f082e": "Escolha um projeto",

@@ -1962,6 +1962,54 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odczytano Twoje instrukcje ", ["count"], " razy"],
+        "many": ["Odczytano Twoje instrukcje ", ["count"], " razy"],
+        "one": ["Odczytano Twoje instrukcje ", ["count"], " raz"],
+        "other": ["Odczytano Twoje instrukcje ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano odczytać Twoje instrukcje ", ["count"], " razy"],
+        "many": ["Próbowano odczytać Twoje instrukcje ", ["count"], " razy"],
+        "one": ["Próbowano odczytać Twoje instrukcje ", ["count"], " raz"],
+        "other": ["Próbowano odczytać Twoje instrukcje ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaproponowano ", ["count"], " zmiany instrukcji"],
+        "many": ["Zaproponowano ", ["count"], " zmian instrukcji"],
+        "one": ["Zaproponowano ", ["count"], " zmianę instrukcji"],
+        "other": ["Zaproponowano ", ["count"], " zmiany instrukcji"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zaproponować ", ["count"], " zmiany instrukcji"],
+        "many": ["Próbowano zaproponować ", ["count"], " zmian instrukcji"],
+        "one": ["Próbowano zaproponować ", ["count"], " zmianę instrukcji"],
+        "other": ["Próbowano zaproponować ", ["count"], " zmiany instrukcji"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -8194,6 +8242,34 @@
     },
     " nie zostanie znalezione po instalacji, dodaj globalny folder bin npm do zmiennej PATH."
   ],
+  "9df697d5f989cd8f": "Ten projekt",
+  "78500714446f375d": "Otrzymują je tylko wątki tego projektu, po instrukcjach dla wszystkich projektów.",
+  "b80b9f86f2172c46": "Wszystkie projekty",
+  "207af5d8c4904224": "Otrzymuje je każdy agent w tym środowisku.",
+  "d4b3fe97dd0501a8": "Instrukcje",
+  "39c570115eb5207a": "Każdy agent czyta je na początku każdej rozmowy. Instrukcje projektu dotyczą tylko jego wątków.",
+  "39e696dc33641184": "Otwórz w ustawieniach",
+  "65ab45fb2398cc8e": "Na przykład: Odpowiadaj po polsku. Uruchom testy, zanim uznasz zmianę za gotową.",
+  "25d403274b6e8ce8": [
+    "Przekraczają ",
+    ["limit"],
+    ". Każda rozmowa zaczyna się od nich, więc długie instrukcje zostawiają agentom mniej miejsca. I tak zostaną zapisane."
+  ],
+  "47bd511e04659938": "Ten projekt nie istnieje już w tym środowisku.",
+  "e16ab9bcf037d0a9": "Nie udało się zapisać instrukcji.",
+  "f9a95ee71ea88664": ["Nie udało się zapisać instrukcji: ", ["reason"]],
+  "6244ed3fc910c112": "Zapisanie pustego tekstu usunie te instrukcje.",
+  "b45cc45ac8e82bfa": [["size"], " z ", ["limit"]],
+  "544a010097ad5c2e": "Połącz się z tym środowiskiem, aby zobaczyć jego instrukcje.",
+  "41a4266bb89b19d4": "Serwer tego środowiska nie przechowuje instrukcji. Zaktualizuj na nim Onicode, aby z nich korzystać.",
+  "b216bd06475d1aab": "To połączenie nie ma uprawnień do zarządzania dostawcami w tym środowisku, których wymagają instrukcje.",
+  "5a0125dd9241cdec": "Wczytywanie…",
+  "160021de94ea8b62": "Zmieniono w innym miejscu",
+  "7e3060b27cf30b35": "Te instrukcje zostały zapisane w innym oknie lub przez agenta po tym, jak je otworzyłeś.",
+  "fb4c6375ea9bde2a": "Wczytaj zapisaną wersję",
+  "96bc365df6a3a917": "Zachowaj moją",
+  "6db9d84e612c31c1": "Przywróć",
+  "9eb2dbf6073def42": "Zapisz",
   "ba27e7c4e7a7e907": "Nie udało się otworzyć pliku skrótów klawiszowych",
   "36c667ef3056f8c7": "Nieznany błąd podczas otwierania pliku.",
   "72a2da9567734e5e": [
@@ -8637,7 +8713,6 @@
   "a7e2554c47b04d38": "Usuń widok",
   "5b0640ce2505c260": "Zapisz swoje wyszukiwanie, filtry i kolejność sortowania na tym urządzeniu.",
   "4231c1d78f9753b8": "Nazwa widoku",
-  "9eb2dbf6073def42": "Zapisz",
   "bff2cac3aec08574": "Pobieranie…",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " niezaktualizowany"],
@@ -8696,7 +8771,6 @@
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
-  "b80b9f86f2172c46": "Wszystkie projekty",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
@@ -10760,6 +10834,7 @@
   "39aaa5d9fd739713": "Gumka",
   "ad422c0ee1a91555": "Kolor linii",
   "e1f48e1e3fde408a": "Nie udało się zapisać rysunku. Spróbuj ponownie lub anuluj.",
+  "9725875d7621b5d0": "Zmiana jest zbyt długa, by pokazać ją w całości. Zatwierdzenie zapisze ją całą.",
   "a6acbdd310cb0a6e": "Powiąż komputer z tym środowiskiem",
   "3b9e74970ae903b3": ["Powiąż ", ["target"], " z tym środowiskiem"],
   "6f9afd26b0a99540": "Wybierz komputer…",
@@ -11026,7 +11101,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Praca subagenta",
   "4740c38b2edd194d": "Tylko do odczytu. Te subagenty nie mogą przyjmować wiadomości.",
-  "5a0125dd9241cdec": "Wczytywanie…",
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "893bb44a7b9c9094": "Odśwież",
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są widoczne.",
@@ -12269,6 +12343,10 @@
   "65f3b974446a77d7": "Skopiuj link",
   "46f3ce2313cc1fbf": "Powiąż z wątkiem",
   "3891abbe6d922b98": "Odwiąż od wątku",
+  "01f7169b86ed1667": "Zatwierdzenie zmiany instrukcji",
+  "ea6a64217f2fb0bd": "Zmienić Twoje instrukcje dla wszystkich projektów?",
+  "c9f15a6f9487ea85": "Zmienić Twoje instrukcje dla tego projektu?",
+  "96ad8d373d792abd": ["Zmienić Twoje instrukcje dla ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Ponów albo usuń nieudane przesyłania przed zapisaniem.",
   "bd992b8d589981a8": "Nadzorowany",
   "112aa42155af0019": "Pytaj przed poleceniami i zmianami plików.",
@@ -12399,6 +12477,7 @@
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
+  "83227f5c789f79cd": "Edytuj instrukcje, które otrzymuje każdy agent",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "cdba0f49a3696806": "Rozpocznij nową sesję; wcześniejsze wiadomości pozostają widoczne",
@@ -18199,6 +18278,11 @@
     },
     ". Wątki, które już są w Onicode, nie zostaną zaimportowane ponownie."
   ],
+  "1ddbcfc3e59c2adf": "Każdy agent czyta je na początku każdej rozmowy. Instrukcje projektu dotyczą tylko jego wątków.",
+  "f9198308ef879e9b": "Otrzymuje je każdy agent w tym środowisku. Aby dodać instrukcje dla jednego projektu, wybierz go powyżej.",
+  "ec5c1debfef9ea43": "Połącz środowisko, aby edytować jego instrukcje.",
+  "37ff7903cc84529a": "Instrukcje dla wszystkich projektów w tym środowisku obowiązują także tutaj.",
+  "15a8e8d183758970": "Edytuj instrukcje dla wszystkich projektów",
   "552e844450a93349": "Brak danych profilu przeglądarki do wyczyszczenia.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Jasny",
@@ -22208,6 +22292,7 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "8a01d5665b359dab": "reguły preferencje własne instrukcje wytyczne każdy agent projekt rozmowa",
   "b5d75a73f2c6d897": "automatyzacje harmonogram interwał jednorazowo webhook url dostarczenia podpis filtry",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",

@@ -19,6 +19,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { InstructionsProposalDetails } from "./InstructionsProposalDetails";
+import { instructionsProposalQuestion } from "./instructionsProposalCopy";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
@@ -39,7 +41,14 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
-      {approval.codeMode ? (
+      {approval.instructionsProposal ? (
+        <>
+          <p className="mb-1">
+            {messages(instructionsProposalQuestion(approval.instructionsProposal))}
+          </p>
+          <InstructionsProposalDetails card={approval.instructionsProposal} />
+        </>
+      ) : approval.codeMode ? (
         <>
           <p className="mb-1">{messages(CODE_MODE_APPROVAL_QUESTION)}</p>
           <CodeModeApprovalDetails card={approval.codeMode} />

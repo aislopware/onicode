@@ -1,0 +1,208 @@
+import { assert, it } from "@effect/vitest";
+import {
+  INSTRUCTIONS_WARN_BYTES,
+  type OrchestrationV2ProviderThread,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { TestClock } from "effect/testing";
+
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as AgentInstructions from "../persistence/AgentInstructions.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as InstructionsService from "./InstructionsService.ts";
+
+const layer = it.layer(
+  InstructionsService.layer.pipe(
+    Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  ),
+);
+
+const threadId = ThreadId.make("thread:instructions");
+
+const seedProject = (projectId: ProjectId, title: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at
+      ) VALUES (${projectId}, ${title}, ${`/work/${projectId}`}, '[]', '2026-12-01', '2026-12-01', NULL)
+    `,
+  );
+
+const seedRun = (input: {
+  readonly runId: string;
+  readonly ordinal: number;
+  readonly status?: string;
+  readonly freshContext?: boolean;
+  readonly started?: boolean;
+}) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, payload_json
+      ) VALUES (
+        ${input.runId}, ${threadId}, ${input.ordinal}, 'claude', 'provider-thread:main',
+        ${input.status ?? "completed"}, '2026-12-01',
+        ${JSON.stringify({
+          ...(input.started === false ? {} : { startedAt: "2026-12-01T00:00:00.000Z" }),
+          ...(input.freshContext ? { freshContext: true } : {}),
+        })}
+      )
+    `,
+  );
+
+const providerThread = {
+  id: ProviderThreadId.make("provider-thread:main"),
+  nativeThreadRef: { nativeId: "native-1" },
+} as OrchestrationV2ProviderThread;
+
+layer("InstructionsService", (it) => {
+  it.effect("saves, reads, trims and removes each scope; a stale save conflicts", () =>
+    Effect.gen(function* () {
+      const service = yield* InstructionsService.InstructionsService;
+      const projectId = ProjectId.make("project:saves");
+      yield* seedProject(projectId, "Saves");
+
+      const missing = yield* service
+        .read({ projectId: ProjectId.make("project:missing") })
+        .pipe(Effect.flip);
+      assert.strictEqual(missing.reason, "project_not_found");
+
+      const first = yield* service.write({
+        scope: { type: "environment" },
+        text: "Use pnpm.\n\n  ",
+        expectedUpdatedAt: null,
+      });
+      assert.strictEqual(first.entry.text, "Use pnpm.");
+      yield* service.write({ scope: { type: "project", projectId }, text: "Ship small PRs." });
+      const read = yield* service.read({ projectId });
+      assert.deepEqual(
+        [read.environment.text, read.project?.text, read.warnBytes],
+        ["Use pnpm.", "Ship small PRs.", INSTRUCTIONS_WARN_BYTES],
+      );
+
+      // A second tab still holding the first save's time loses to the newer one.
+      yield* TestClock.adjust("1 second");
+      yield* service.write({ scope: { type: "environment" }, text: "Use bun." });
+      const stale = yield* service
+        .write({
+          scope: { type: "environment" },
+          text: "Use npm.",
+          expectedUpdatedAt: first.entry.updatedAt,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(stale.reason, "conflict");
+
+      const removed = yield* service.write({ scope: { type: "project", projectId }, text: " \n" });
+      assert.deepEqual([removed.entry.text, removed.entry.updatedAt], ["", null]);
+    }),
+  );
+
+  it.effect("warns about oversized text but saves it", () =>
+    Effect.gen(function* () {
+      const service = yield* InstructionsService.InstructionsService;
+      const saved = yield* service.write({
+        scope: { type: "environment" },
+        text: "x".repeat(INSTRUCTIONS_WARN_BYTES + 1),
+      });
+      assert.isTrue(saved.oversized);
+      assert.strictEqual(saved.entry.bytes, INSTRUCTIONS_WARN_BYTES + 1);
+      yield* service.write({ scope: { type: "environment" }, text: "" });
+    }),
+  );
+
+  it.effect("appends a paragraph once", () =>
+    Effect.gen(function* () {
+      const service = yield* InstructionsService.InstructionsService;
+      const projectId = ProjectId.make("project:append");
+      yield* seedProject(projectId, "Append");
+      const scope = { type: "project" as const, projectId };
+      yield* service.append({ scope, text: "Use pnpm." });
+      yield* service.append({ scope, text: "  Run lint before commits.  " });
+      const again = yield* service.append({ scope, text: "Use pnpm." });
+      assert.strictEqual(again.entry.text, "Use pnpm.\n\nRun lint before commits.");
+    }),
+  );
+
+  it.effect("resolves the environment and project text with the project's title", () =>
+    Effect.gen(function* () {
+      const service = yield* InstructionsService.InstructionsService;
+      const projectId = ProjectId.make("project:resolve");
+      yield* seedProject(projectId, "Resolver");
+      assert.isNull(yield* service.resolve({ projectId }));
+      yield* service.write({ scope: { type: "environment" }, text: "Use pnpm." });
+      yield* service.write({ scope: { type: "project", projectId }, text: "Be brief." });
+      assert.strictEqual(
+        (yield* service.resolve({ projectId }))?.body,
+        "## Environment\nUse pnpm.\n\n## Project: Resolver\nBe brief.",
+      );
+      assert.strictEqual(
+        (yield* service.resolve({ projectId: null }))?.body,
+        "## Environment\nUse pnpm.",
+      );
+      yield* service.write({ scope: { type: "environment" }, text: "" });
+    }),
+  );
+
+  it.effect("re-sends after compaction, /clear and rollback, and not otherwise", () =>
+    Effect.gen(function* () {
+      const service = yield* InstructionsService.InstructionsService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* service.write({ scope: { type: "environment" }, text: "Use pnpm." });
+      const plan = () => service.planDelivery({ projectId: null, providerThread });
+
+      const first = yield* plan();
+      assert.strictEqual(first.plan.type, "send");
+      assert.include(first.standing, "Use pnpm.");
+
+      yield* seedRun({ runId: "run:1", ordinal: 1 });
+      yield* service.recordDelivery({
+        threadId,
+        runId: RunId.make("run:1"),
+        providerThread,
+        hash: first.plan.type === "send" ? first.plan.hash : "",
+      });
+      assert.strictEqual((yield* plan()).plan.type, "none");
+
+      // A compaction in a later run drops the block from context.
+      yield* seedRun({ runId: "run:2", ordinal: 2 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, provider_thread_id, ordinal, type, status, updated_at, payload_json
+        ) VALUES ('item:compact', ${threadId}, 'run:2', 'provider-thread:main', 1, 'compaction', 'completed', '2026-12-01', '{}')
+      `;
+      assert.strictEqual((yield* plan()).plan.type, "send");
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:compact'`;
+      assert.strictEqual((yield* plan()).plan.type, "none");
+
+      // A fresh-context run that never started does not clear; one that started does.
+      yield* seedRun({ runId: "run:3", ordinal: 3, freshContext: true, started: false });
+      assert.strictEqual((yield* plan()).plan.type, "none");
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'run:3'`;
+      yield* seedRun({ runId: "run:3", ordinal: 3, freshContext: true });
+      assert.strictEqual((yield* plan()).plan.type, "send");
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'run:3'`;
+
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = 'run:1'`;
+      assert.strictEqual((yield* plan()).plan.type, "send");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'run:1'`;
+
+      // Removing the text revokes it in the conversation that saw it, once.
+      yield* service.write({ scope: { type: "environment" }, text: "" });
+      const revoked = yield* plan();
+      assert.deepEqual([revoked.plan.type, revoked.standing], ["send", ""]);
+      assert.isTrue(yield* service.mayDeliver({ threadId, projectId: null }));
+      assert.isFalse(
+        yield* service.mayDeliver({ threadId: ThreadId.make("thread:other"), projectId: null }),
+      );
+    }),
+  );
+});

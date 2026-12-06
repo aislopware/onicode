@@ -158,6 +158,8 @@ export function buildComposerSlashCommandItems(
     /** The server starts fresh sessions here, so the provider's `/clear` stays hidden even without Onicode's. */
     readonly freshSessionSupported?: boolean;
     readonly offersSideChat?: boolean;
+    /** `/instructions` opens the instructions page for the thread's project. */
+    readonly offersInstructions?: boolean;
     /** Onicode's `/context` and `/mcp` views replace the provider's text output. */
     readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
@@ -202,6 +204,15 @@ export function buildComposerSlashCommandItems(
       command: "clear",
       label: "/clear",
       description: resolve(msg("Start a fresh session")),
+    });
+  }
+  if (input.offersInstructions && "instructions".includes(query)) {
+    items.push({
+      id: "cmd:instructions",
+      type: "slash-command",
+      command: "instructions",
+      label: "/instructions",
+      description: resolve(msg("Edit the instructions agents get")),
     });
   }
   const sessionViews = input.providerSessionViews ?? [];
@@ -327,6 +338,7 @@ export function useComposerCommandMenu({
   offersSideChat = false,
   providerSessionViews = NO_PROVIDER_SESSION_VIEWS,
   onProviderSessionView,
+  onOpenInstructions,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -358,6 +370,8 @@ export function useComposerCommandMenu({
   readonly offersSideChat?: boolean;
   readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
   readonly onProviderSessionView?: (view: ProviderSessionView) => void;
+  /** `/instructions` opens them; absent where this app cannot edit them. */
+  readonly onOpenInstructions?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -497,6 +511,7 @@ export function useComposerCommandMenu({
           offersFreshSession: onFreshSession !== undefined,
           freshSessionSupported,
           offersSideChat,
+          offersInstructions: onOpenInstructions !== undefined,
           providerSessionViews: onProviderSessionView ? providerSessionViews : undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
@@ -789,6 +804,10 @@ export function useComposerCommandMenu({
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
       clearTriggerThen(onFreshSession);
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "instructions" && onOpenInstructions) {
+      clearTriggerThen(onOpenInstructions);
       return;
     }
     if (

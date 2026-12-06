@@ -70,6 +70,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 ### Projects, automation, and customization
 
 - [Settings and project overrides](./project-settings.md): how settings inherit, pinning and archiving projects, worktrees, scheduled tasks, and webhooks.
+- [Instructions](./instructions.md): standing rules every agent gets, for the whole environment or one project, and agent-suggested changes you approve.
 - [Project file (`onicode.json`)](./onicode-json.md): checked-in project actions and worktree defaults.
 - [Projects with several repositories](./multi-repo-projects.md): folders with several repositories, outside folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md): durable multi-stage workflows (Labs) with schedules, webhooks, and approvals.

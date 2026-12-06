@@ -1645,6 +1645,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Vos instructions lues ", ["count"], " fois"],
+        "other": ["Vos instructions lues ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de vos instructions ", ["count"], " fois"],
+        "other": ["Tentatives de lecture de vos instructions ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modification des instructions proposée"],
+        "other": [["count"], " modifications des instructions proposées"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de proposer ", ["count"], " modification des instructions"],
+        "other": ["Tentative de proposer ", ["count"], " modifications des instructions"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -6072,6 +6112,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Fournisseurs",
+  "0e41d5b23fff4d46": "Instructions",
   "bc8eac5a8919c85d": "Maintenance",
   "09c824c2dfe2fb8c": "Notifications",
   "b9048fe222bb7936": "À propos",
@@ -10029,6 +10070,30 @@
     },
     " pendant l’envoi."
   ],
+  "70a988e9bec70b85": ["Tous les projets sur ", ["environment"]],
+  "9df697d5f989cd8f": "Ce projet",
+  "d7fce5b9621fc978": [["project"], " sur ", ["environment"]],
+  "1019f7f4e0084b01": "Abandonner les modifications ?",
+  "93ba9bd4e6aea7c1": "Vos modifications non enregistrées seront perdues.",
+  "30276660969a337e": "Continuer la modification",
+  "a96c8598ac960564": "Abandonner les modifications",
+  "cf657da872245260": "Connectez-vous à cet environnement pour modifier ses instructions.",
+  "3df28e6504fad0c4": "Utilisez le filtre ci-dessus pour sélectionner un environnement connecté.",
+  "12737a56f0a88470": "Mettez à jour Onicode sur cet environnement pour enregistrer des instructions.",
+  "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
+  "1ef3260ec65cdb2a": "Cette connexion ne peut pas modifier les instructions de cet environnement.",
+  "2b81b746b5fc7a6b": "Impossible d’enregistrer les instructions",
+  "e7387aa504b8b9bb": "Aucune instruction pour l’instant",
+  "144fddc5fe0818fa": "Annuler les modifications",
+  "3d08b7fe94691c69": [
+    "Au-delà de ",
+    ["limit"],
+    ", les instructions encombrent le contexte de l’agent. Elles sont tout de même enregistrées."
+  ],
+  "0f93db0c5f2c1e27": "Recharger",
+  "a37b2009443dec49": "Les agents reçoivent ces instructions au début d’une conversation. Les instructions d’un projet s’ajoutent à celles de tous les projets.",
+  "dfed3855773ac92f": "Enregistrer un texte vide supprime ces instructions.",
+  "2620b7ebf2aed41a": "Ces instructions ont été modifiées ailleurs depuis que vous avez commencé. Rechargez pour les voir ; vos modifications ici seront abandonnées.",
   "6ed1f6ebea9e3f63": "Envoyer le message",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -10244,10 +10309,6 @@
   "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
   "a4a6198c6841fb28": "Enregistrement de la tâche",
   "2b79cc41a1d0bc6a": "Attendez la fin de l’enregistrement de la tâche avant de quitter.",
-  "1019f7f4e0084b01": "Abandonner les modifications ?",
-  "93ba9bd4e6aea7c1": "Vos modifications non enregistrées seront perdues.",
-  "30276660969a337e": "Continuer la modification",
-  "a96c8598ac960564": "Abandonner les modifications",
   "ca125bcb6f054c11": "Connectez un environnement pour créer une tâche planifiée.",
   "6736b8861264ef69": "Aucun environnement ne correspond aux filtres actuels. Modifiez les filtres pour créer une tâche.",
   "823ef8049b83077e": "Les webhooks ne sont pas disponibles ici",
@@ -10408,8 +10469,6 @@
   "edb858c509e59378": "Paragraphes terminés",
   "4049cded13bd35e9": "Affiche chaque paragraphe ou bloc de code dès qu’il est complet.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
-  "3df28e6504fad0c4": "Utilisez le filtre ci-dessus pour sélectionner un environnement connecté.",
   "8a0d63098b57730b": "Espace de travail par défaut",
   "87116d3aa4641da2": "Autorisations par défaut",
   "6e01051c277edcf0": "Affichage progressif des réponses",
@@ -10879,6 +10938,12 @@
   "d29aa6295b2ed960": "se connecter",
   "d84e696bb1658803": "identifiant",
   "7575ab5ac39016f6": "authentification",
+  "19a2e237d7cffa73": "instructions personnalisées",
+  "4abbde60e08e8901": "prompt système",
+  "bce46c5d2f9cb531": "règles",
+  "9e09d40ef2078af9": "mémoire",
+  "c1332aef599fdc59": "consignes",
+  "dd9c2f6d86913b7e": "instructions du projet",
   "4dea9f4f2a3499b3": "pull requests",
   "71f9ecae9e2b676f": "co-auteurs",
   "0be5e0749250664d": "crédits d’agent",
@@ -11442,6 +11507,9 @@
   "47e42d183b693f86": "Autoriser une fois",
   "24f078c46b1fd531": "Autoriser pour la session",
   "92c2bd8b839ab9ac": "Refuser",
+  "f1af5b87387f910b": "Modifier vos instructions pour tous les projets",
+  "d5a4d5d896778dd5": "Modifier vos instructions pour ce projet",
+  "e22cfbd396abe8ce": ["Modifier vos instructions pour ", ["project"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -11458,6 +11526,8 @@
   "a5060e6a344b5097": "Le processus du fournisseur pour cette demande n’est plus disponible. Interrompez ou redémarrez l’exécution pour continuer.",
   "72eea7fa7943b0d7": "Cette connexion ne peut pas répondre aux approbations.",
   "d01a61c25f20ed3f": "Afficher tout le script",
+  "e98acfc466549a7d": "Afficher toute la modification",
+  "2905aa74f09351bf": "La modification est trop longue pour être affichée en entier.",
   "87b0fa38f9b4a6f9": "Arrêter",
   "6f4adb92c63e4dd7": [
     [
@@ -12444,6 +12514,7 @@
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "1569c234ac53787a": "Démarrer une nouvelle session",
+  "2f7ea894caa78255": "Modifier les instructions données aux agents",
   "1dababaacd5f2de7": "Les pull requests ne sont pas disponibles pour ce projet.",
   "3717efdd489cbb21": "Seuls les fichiers peuvent être enregistrés ou partagés, pas les dossiers.",
   "4c363d865e9f082e": "Choisir un projet",

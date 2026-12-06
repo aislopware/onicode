@@ -13115,6 +13115,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             prompt: command.prompt,
             appName: command.appName,
             options: command.options,
+            ...(command.instructionsProposal === undefined
+              ? {}
+              : { instructionsProposal: command.instructionsProposal }),
           },
         });
         return;

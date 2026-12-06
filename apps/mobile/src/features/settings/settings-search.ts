@@ -162,6 +162,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
+  SettingsInstructions: [
+    msg({ context: "settings search keyword" })`custom instructions`,
+    msg({ context: "settings search keyword" })`system prompt`,
+    msg({ context: "settings search keyword" })`rules`,
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`guidelines`,
+    msg({ context: "settings search keyword" })`project instructions`,
+    "AGENTS.md",
+    "CLAUDE.md",
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,

@@ -32,6 +32,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
@@ -57,6 +58,7 @@ const layerServices = Layer.mergeAll(
   ProjectStore.layer,
   IdAllocator.layer,
   ThreadCommandExecutor.layer,
+  AgentInstructions.layer,
   Layer.mock(TerminalManager.TerminalManager)({ list: Effect.succeed([]) }),
   Layer.succeed(WorkspacePaths.WorkspacePaths, {
     normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
@@ -467,6 +469,10 @@ it.effect("deletes a project without force once its imported threads were delete
         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL, NULL
       )
     `;
+    yield* sql`
+      INSERT INTO agent_instructions (scope_key, text, updated_at)
+      VALUES (${`project:${projectId}`}, 'Use pnpm.', '2026-01-01T00:00:00.000Z')
+    `;
     yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
 
     yield* Effect.gen(function* () {
@@ -521,6 +527,8 @@ it.effect("deletes a project without force once its imported threads were delete
       });
       assert.isNotNull(deleted.deletedAt);
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+      const instructions = yield* sql`SELECT scope_key FROM agent_instructions`;
+      assert.deepEqual(instructions, []);
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );

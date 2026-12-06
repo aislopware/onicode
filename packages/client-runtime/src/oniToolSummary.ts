@@ -1561,6 +1561,52 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "instructions-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read your instructions ${{ count }} time`,
+                other: part`Read your instructions ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read your instructions ${{ count }} time`,
+                other: part`Tried to read your instructions ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "instructions-propose": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Proposed ${{ count }} instructions change`,
+                other: part`Proposed ${{ count }} instructions changes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to propose ${{ count }} instructions change`,
+                other: part`Tried to propose ${{ count }} instructions changes`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "theme-read": {
       const count = selected.length;
       label = done

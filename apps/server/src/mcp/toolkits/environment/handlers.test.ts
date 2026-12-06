@@ -20,6 +20,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../../../instructions/InstructionsService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -517,3 +519,88 @@ it.effect(
     );
   },
 );
+
+const layerInstructions = (
+  propose: InstructionsProposals.InstructionsProposals["Service"]["propose"],
+  read: InstructionsService.InstructionsService["Service"]["read"] = () =>
+    Effect.die("read not mocked"),
+) =>
+  McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerEnvironment({ getThreadShell: () => Effect.succeed(liveThreadShell(threadId)) }),
+        Layer.mock(InstructionsService.InstructionsService)({ read }),
+        Layer.mock(InstructionsProposals.InstructionsProposals)({ propose }),
+      ),
+    ),
+  );
+
+it.effect("oni_instructions_read defaults to the calling thread's project", () => {
+  const reads: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(reads).toEqual([{ projectId: "project:mcp-test" }]);
+    expect(result.at(-1)?.result).toEqual({
+      environment: { text: "Use pnpm.", updatedAt: "2026-12-01", bytes: 9 },
+      project: { projectId: "project:mcp-test", text: "", updatedAt: null, bytes: 0 },
+      warnBytes: 32_768,
+    });
+  }).pipe(
+    Effect.provide(
+      layerInstructions(
+        () => Effect.die("propose not expected"),
+        (input) =>
+          Effect.sync(() => {
+            reads.push(input);
+            return {
+              environment: {
+                scope: { type: "environment" as const },
+                text: "Use pnpm.",
+                updatedAt: "2026-12-01",
+                bytes: 9,
+              },
+              project: {
+                scope: { type: "project" as const, projectId: ProjectId.make("project:mcp-test") },
+                text: "",
+                updatedAt: null,
+                bytes: 0,
+              },
+              warnBytes: 32_768,
+            };
+          }),
+      ),
+    ),
+  );
+});
+
+it.effect("oni_instructions_propose asks on the calling thread's live run", () => {
+  const proposals: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_propose", { scope: "project", text: "Use pnpm." })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(proposals).toEqual([
+      {
+        threadId,
+        runId: "run:mcp-test",
+        scope: { type: "project", projectId: "project:mcp-test" },
+        text: "Use pnpm.",
+        reason: undefined,
+      },
+    ]);
+    expect(result.at(-1)?.result).toEqual({ status: "declined", bytes: 0, oversized: false });
+  }).pipe(
+    Effect.provide(
+      layerInstructions((input) =>
+        Effect.sync(() => {
+          proposals.push(input);
+          return { status: "declined" as const, bytes: 0, oversized: false };
+        }),
+      ),
+    ),
+  );
+});

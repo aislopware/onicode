@@ -1629,6 +1629,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leyó tus instrucciones ", ["count"], " vez"],
+        "other": ["Leyó tus instrucciones ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó leer tus instrucciones ", ["count"], " vez"],
+        "other": ["Intentó leer tus instrucciones ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Propuso ", ["count"], " cambio en las instrucciones"],
+        "other": ["Propuso ", ["count"], " cambios en las instrucciones"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó proponer ", ["count"], " cambio en las instrucciones"],
+        "other": ["Intentó proponer ", ["count"], " cambios en las instrucciones"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -6061,6 +6101,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Experimentos",
   "c77fb2068a5a56ec": "Proveedores",
+  "0e41d5b23fff4d46": "Instrucciones",
   "bc8eac5a8919c85d": "Mantenimiento",
   "09c824c2dfe2fb8c": "Notificaciones",
   "b9048fe222bb7936": "Acerca de",
@@ -10017,6 +10058,30 @@
     },
     " al enviar."
   ],
+  "70a988e9bec70b85": ["Todos los proyectos en ", ["environment"]],
+  "9df697d5f989cd8f": "Este proyecto",
+  "d7fce5b9621fc978": [["project"], " en ", ["environment"]],
+  "1019f7f4e0084b01": "¿Descartar los cambios?",
+  "93ba9bd4e6aea7c1": "Se perderán los cambios sin guardar.",
+  "30276660969a337e": "Seguir editando",
+  "a96c8598ac960564": "Descartar cambios",
+  "cf657da872245260": "Conéctate a este entorno para editar sus instrucciones.",
+  "3df28e6504fad0c4": "Usa el filtro de arriba para seleccionar un entorno conectado.",
+  "12737a56f0a88470": "Actualiza Onicode en este entorno para guardar instrucciones.",
+  "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
+  "1ef3260ec65cdb2a": "Esta conexión no puede cambiar las instrucciones de este entorno.",
+  "2b81b746b5fc7a6b": "No se pudieron guardar las instrucciones",
+  "e7387aa504b8b9bb": "Aún no hay instrucciones",
+  "144fddc5fe0818fa": "Revertir",
+  "3d08b7fe94691c69": [
+    "Las instrucciones de más de ",
+    ["limit"],
+    " ocupan el contexto del agente. Se guardan igualmente."
+  ],
+  "0f93db0c5f2c1e27": "Recargar",
+  "a37b2009443dec49": "Los agentes reciben estas instrucciones cuando empieza una conversación. Las instrucciones de un proyecto se suman a las de todos los proyectos.",
+  "dfed3855773ac92f": "Guardar un texto vacío elimina estas instrucciones.",
+  "2620b7ebf2aed41a": "Estas instrucciones cambiaron en otro lugar desde que empezaste a editar. Recarga para verlas; tus cambios aquí se descartan.",
   "6ed1f6ebea9e3f63": "Enviar mensaje",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -10228,10 +10293,6 @@
   "88811154ed734369": "Ningún entorno coincide con estos filtros. Cambia el filtro de arriba.",
   "a4a6198c6841fb28": "Guardando tarea",
   "2b79cc41a1d0bc6a": "Espera a que la tarea termine de guardarse antes de salir.",
-  "1019f7f4e0084b01": "¿Descartar los cambios?",
-  "93ba9bd4e6aea7c1": "Se perderán los cambios sin guardar.",
-  "30276660969a337e": "Seguir editando",
-  "a96c8598ac960564": "Descartar cambios",
   "ca125bcb6f054c11": "Conecta un entorno para crear una tarea programada.",
   "6736b8861264ef69": "Ningún entorno coincide con los filtros actuales. Cambia los filtros para crear una tarea.",
   "823ef8049b83077e": "Los webhooks no están disponibles aquí",
@@ -10392,8 +10453,6 @@
   "edb858c509e59378": "Párrafos terminados",
   "4049cded13bd35e9": "Muestra cada párrafo o bloque de código cuando está completo.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
-  "3df28e6504fad0c4": "Usa el filtro de arriba para seleccionar un entorno conectado.",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "87116d3aa4641da2": "Permisos predeterminados",
   "6e01051c277edcf0": "Streaming de respuestas",
@@ -10867,6 +10926,12 @@
   "d29aa6295b2ed960": "iniciar sesión",
   "d84e696bb1658803": "login",
   "7575ab5ac39016f6": "autenticación",
+  "19a2e237d7cffa73": "instrucciones personalizadas",
+  "4abbde60e08e8901": "prompt del sistema",
+  "bce46c5d2f9cb531": "reglas",
+  "9e09d40ef2078af9": "memoria",
+  "c1332aef599fdc59": "pautas",
+  "dd9c2f6d86913b7e": "instrucciones del proyecto",
   "4dea9f4f2a3499b3": "pull requests",
   "71f9ecae9e2b676f": "coautores",
   "0be5e0749250664d": "créditos de agentes",
@@ -11425,6 +11490,9 @@
   "47e42d183b693f86": "Permitir una vez",
   "24f078c46b1fd531": "Permitir en la sesión",
   "92c2bd8b839ab9ac": "Rechazar",
+  "f1af5b87387f910b": "Cambiar tus instrucciones para todos los proyectos",
+  "d5a4d5d896778dd5": "Cambiar tus instrucciones para este proyecto",
+  "e22cfbd396abe8ce": ["Cambiar tus instrucciones para ", ["project"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -11441,6 +11509,8 @@
   "a5060e6a344b5097": "El proceso del proveedor de esta solicitud ya no está disponible. Interrumpe o reinicia la ejecución para continuar.",
   "72eea7fa7943b0d7": "Esta conexión no puede responder a aprobaciones.",
   "d01a61c25f20ed3f": "Mostrar el script completo",
+  "e98acfc466549a7d": "Mostrar el cambio completo",
+  "2905aa74f09351bf": "El cambio es demasiado largo para mostrarlo completo.",
   "87b0fa38f9b4a6f9": "Detener",
   "6f4adb92c63e4dd7": [
     [
@@ -12428,6 +12498,7 @@
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "1569c234ac53787a": "Iniciar una sesión nueva",
+  "2f7ea894caa78255": "Editar las instrucciones que reciben los agentes",
   "1dababaacd5f2de7": "Las pull requests no están disponibles para este proyecto.",
   "3717efdd489cbb21": "Solo se pueden guardar o compartir archivos, no carpetas.",
   "4c363d865e9f082e": "Elige un proyecto",

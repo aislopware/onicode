@@ -1645,6 +1645,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A lu vos instructions ", ["count"], " fois"],
+        "other": ["A lu vos instructions ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de lire vos instructions ", ["count"], " fois"],
+        "other": ["A tenté de lire vos instructions ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A proposé ", ["count"], " modification des instructions"],
+        "other": ["A proposé ", ["count"], " modifications des instructions"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de proposer ", ["count"], " modification des instructions"],
+        "other": ["A tenté de proposer ", ["count"], " modifications des instructions"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -7391,6 +7431,34 @@
     },
     " est introuvable après l'installation, ajoutez le dossier bin global de npm à votre PATH."
   ],
+  "9df697d5f989cd8f": "Ce projet",
+  "78500714446f375d": "Seules les conversations de ce projet les reçoivent, après les instructions pour tous les projets.",
+  "b80b9f86f2172c46": "Tous les projets",
+  "207af5d8c4904224": "Chaque agent de cet environnement les reçoit.",
+  "d4b3fe97dd0501a8": "Instructions",
+  "39c570115eb5207a": "Chaque agent les lit au début de chaque conversation. Les instructions d’un projet ne s’appliquent qu’à ses conversations.",
+  "39e696dc33641184": "Ouvrir dans les paramètres",
+  "65ab45fb2398cc8e": "Par exemple : Réponds en français. Lance les tests avant de dire qu’une modification est terminée.",
+  "25d403274b6e8ce8": [
+    "Elles dépassent ",
+    ["limit"],
+    ". Chaque conversation commence par elles, donc des instructions longues laissent moins de place aux agents. Elles sont tout de même enregistrées."
+  ],
+  "47bd511e04659938": "Ce projet n’existe plus dans cet environnement.",
+  "e16ab9bcf037d0a9": "Impossible d’enregistrer les instructions.",
+  "f9a95ee71ea88664": ["Impossible d’enregistrer les instructions : ", ["reason"]],
+  "6244ed3fc910c112": "Enregistrer un texte vide supprime ces instructions.",
+  "b45cc45ac8e82bfa": [["size"], " sur ", ["limit"]],
+  "544a010097ad5c2e": "Connectez-vous à cet environnement pour voir ses instructions.",
+  "41a4266bb89b19d4": "Le serveur de cet environnement ne conserve pas d’instructions. Mettez Onicode à jour sur celui-ci pour les utiliser.",
+  "b216bd06475d1aab": "Cette connexion n’a pas l’autorisation de gérer les fournisseurs dans cet environnement, ce que requièrent les instructions.",
+  "5a0125dd9241cdec": "Chargement…",
+  "160021de94ea8b62": "Modifiées ailleurs",
+  "7e3060b27cf30b35": "Ces instructions ont été enregistrées depuis une autre fenêtre ou par un agent après que vous les avez ouvertes.",
+  "fb4c6375ea9bde2a": "Charger la version enregistrée",
+  "96bc365df6a3a917": "Garder la mienne",
+  "6db9d84e612c31c1": "Rétablir",
+  "9eb2dbf6073def42": "Enregistrer",
   "ba27e7c4e7a7e907": "Impossible d’ouvrir le fichier des raccourcis clavier",
   "36c667ef3056f8c7": "Erreur inconnue à l’ouverture du fichier.",
   "72a2da9567734e5e": [
@@ -7815,7 +7883,6 @@
   "a7e2554c47b04d38": "Supprimer la vue",
   "5b0640ce2505c260": "Enregistrez votre recherche, vos filtres et votre ordre de tri sur cet appareil.",
   "4231c1d78f9753b8": "Nom de la vue",
-  "9eb2dbf6073def42": "Enregistrer",
   "bff2cac3aec08574": "Téléchargement…",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " non mis à jour"],
@@ -7874,7 +7941,6 @@
   "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "c09ae2eda0c0bdb5": "Cette connexion ne peut pas modifier un ou plusieurs des fils sélectionnés.",
-  "b80b9f86f2172c46": "Tous les projets",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
@@ -9748,6 +9814,7 @@
   "39aaa5d9fd739713": "Effacer",
   "ad422c0ee1a91555": "Couleur du trait",
   "e1f48e1e3fde408a": "Le dessin n'a pas pu être enregistré. Réessayez ou annulez.",
+  "9725875d7621b5d0": "La modification est trop longue pour être affichée en entier. L’approuver l’enregistre en totalité.",
   "a6acbdd310cb0a6e": "Associer une machine à cet environnement",
   "3b9e74970ae903b3": ["Associer ", ["target"], " à cet environnement"],
   "6f9afd26b0a99540": "Choisir une machine…",
@@ -10011,7 +10078,6 @@
   "c2c58c0234355f79": "Sous-agent",
   "d567966a45ff32be": "Travail des sous-agents",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
-  "5a0125dd9241cdec": "Chargement…",
   "292cccd1075abd6e": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
   "893bb44a7b9c9094": "Actualiser",
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
@@ -11229,6 +11295,10 @@
   "65f3b974446a77d7": "Copier le lien",
   "46f3ce2313cc1fbf": "Associer au fil",
   "3891abbe6d922b98": "Dissocier du fil",
+  "01f7169b86ed1667": "Approbation d’une modification des instructions",
+  "ea6a64217f2fb0bd": "Modifier vos instructions pour tous les projets ?",
+  "c9f15a6f9487ea85": "Modifier vos instructions pour ce projet ?",
+  "96ad8d373d792abd": ["Modifier vos instructions pour ", ["project"], " ?"],
   "c1a07f59c7c5db2e": "Relancez ou retirez les envois en échec avant d’enregistrer.",
   "bd992b8d589981a8": "Supervisé",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
@@ -11353,6 +11423,7 @@
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
+  "83227f5c789f79cd": "Modifier les instructions que reçoit chaque agent",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "cdba0f49a3696806": "Démarrer une nouvelle session ; les messages précédents restent visibles",
@@ -16763,6 +16834,11 @@
     },
     ". Les fils déjà présents dans Onicode ne sont pas réimportés."
   ],
+  "1ddbcfc3e59c2adf": "Chaque agent les lit au début de chaque conversation. Les instructions d’un projet ne s’appliquent qu’à ses conversations.",
+  "f9198308ef879e9b": "Chaque agent de cet environnement les reçoit. Pour en ajouter à un seul projet, choisissez-le ci-dessus.",
+  "ec5c1debfef9ea43": "Connectez un environnement pour modifier ses instructions.",
+  "37ff7903cc84529a": "Les instructions pour tous les projets de cet environnement s’appliquent aussi ici.",
+  "15a8e8d183758970": "Modifier les instructions pour tous les projets",
   "552e844450a93349": "Aucune donnée de profil de navigateur à effacer.",
   "80015361e96c9fa9": "Système",
   "a5e20701f9d2dcdd": "Clair",
@@ -20708,6 +20784,7 @@
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
+  "8a01d5665b359dab": "règles préférences instructions personnalisées consignes chaque agent projet conversation",
   "b5d75a73f2c6d897": "automatisations planification intervalle une fois webhook url livraisons signature filtres",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
   "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",

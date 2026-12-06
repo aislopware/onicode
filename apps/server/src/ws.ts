@@ -21,6 +21,7 @@ import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import { CodeModeStateStore } from "./codeMode/CodeModeStateStore.ts";
+import { InstructionsService } from "./instructions/InstructionsService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1602,6 +1603,7 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const scriptState = yield* CodeModeStateStore;
+      const instructions = yield* InstructionsService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const directorySearch = yield* DirectorySearch.DirectorySearch;
@@ -2990,6 +2992,8 @@ export const layerWsRpc = (
             ),
             Effect.as({}),
           ),
+        [WS_METHODS.instructionsRead]: (input) => instructions.read(input),
+        [WS_METHODS.instructionsWrite]: (input) => instructions.write(input),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {

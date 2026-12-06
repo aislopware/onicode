@@ -1637,6 +1637,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deine Anweisungen ", ["count"], "-mal gelesen"],
+        "other": ["Deine Anweisungen ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deine Anweisungen ", ["count"], "-mal zu lesen versucht"],
+        "other": ["Deine Anweisungen ", ["count"], "-mal zu lesen versucht"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung der Anweisungen vorgeschlagen"],
+        "other": [["count"], " Änderungen der Anweisungen vorgeschlagen"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung der Anweisungen vorzuschlagen versucht"],
+        "other": [["count"], " Änderungen der Anweisungen vorzuschlagen versucht"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -6092,6 +6132,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Anbieter",
+  "0e41d5b23fff4d46": "Anweisungen",
   "bc8eac5a8919c85d": "Wartung",
   "09c824c2dfe2fb8c": "Benachrichtigungen",
   "b9048fe222bb7936": "Info",
@@ -9999,6 +10040,30 @@
     },
     " gedrückt."
   ],
+  "70a988e9bec70b85": ["Jedes Projekt auf ", ["environment"]],
+  "9df697d5f989cd8f": "Dieses Projekt",
+  "d7fce5b9621fc978": [["project"], " auf ", ["environment"]],
+  "1019f7f4e0084b01": "Änderungen verwerfen?",
+  "93ba9bd4e6aea7c1": "Deine nicht gespeicherten Änderungen gehen verloren.",
+  "30276660969a337e": "Weiter bearbeiten",
+  "a96c8598ac960564": "Änderungen verwerfen",
+  "cf657da872245260": "Verbinde dich mit dieser Umgebung, um ihre Anweisungen zu bearbeiten.",
+  "3df28e6504fad0c4": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
+  "12737a56f0a88470": "Aktualisiere Onicode in dieser Umgebung, um Anweisungen zu speichern.",
+  "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
+  "1ef3260ec65cdb2a": "Diese Verbindung kann die Anweisungen in dieser Umgebung nicht ändern.",
+  "2b81b746b5fc7a6b": "Anweisungen konnten nicht gespeichert werden",
+  "e7387aa504b8b9bb": "Noch keine Anweisungen",
+  "144fddc5fe0818fa": "Verwerfen",
+  "3d08b7fe94691c69": [
+    "Anweisungen über ",
+    ["limit"],
+    " füllen den Kontext des Agenten. Sie werden trotzdem gespeichert."
+  ],
+  "0f93db0c5f2c1e27": "Neu laden",
+  "a37b2009443dec49": "Agenten erhalten diese Anweisungen zu Beginn einer Unterhaltung. Die Anweisungen eines Projekts ergänzen die für alle Projekte.",
+  "dfed3855773ac92f": "Wenn du einen leeren Text speicherst, werden diese Anweisungen entfernt.",
+  "2620b7ebf2aed41a": "Diese Anweisungen wurden anderswo geändert, seit du mit dem Bearbeiten begonnen hast. Lade neu, um sie zu sehen; deine Änderungen hier werden verworfen.",
   "6ed1f6ebea9e3f63": "Nachricht senden",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -10214,10 +10279,6 @@
   "88811154ed734369": "Keine Umgebungen entsprechen diesen Filtern. Ändere den Filter oben.",
   "a4a6198c6841fb28": "Aufgabe wird gespeichert",
   "2b79cc41a1d0bc6a": "Warte, bis die Aufgabe gespeichert ist, bevor du die Ansicht verlässt.",
-  "1019f7f4e0084b01": "Änderungen verwerfen?",
-  "93ba9bd4e6aea7c1": "Deine nicht gespeicherten Änderungen gehen verloren.",
-  "30276660969a337e": "Weiter bearbeiten",
-  "a96c8598ac960564": "Änderungen verwerfen",
   "ca125bcb6f054c11": "Verbinde eine Umgebung, um eine geplante Aufgabe zu erstellen.",
   "6736b8861264ef69": "Keine Umgebungen entsprechen den aktuellen Filtern. Ändere die Filter, um eine Aufgabe zu erstellen.",
   "823ef8049b83077e": "Webhooks sind hier nicht verfügbar",
@@ -10378,8 +10439,6 @@
   "edb858c509e59378": "Fertige Absätze",
   "4049cded13bd35e9": "Jeden Absatz oder Codeblock anzeigen, sobald er vollständig ist.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
-  "3df28e6504fad0c4": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",
   "87116d3aa4641da2": "Standardberechtigungen",
   "6e01051c277edcf0": "Antwort-Streaming",
@@ -10854,6 +10913,12 @@
   "d29aa6295b2ed960": "anmelden",
   "d84e696bb1658803": "login",
   "7575ab5ac39016f6": "authentifizierung",
+  "19a2e237d7cffa73": "benutzerdefinierte Anweisungen",
+  "4abbde60e08e8901": "Systemprompt",
+  "bce46c5d2f9cb531": "Regeln",
+  "9e09d40ef2078af9": "Gedächtnis",
+  "c1332aef599fdc59": "Richtlinien",
+  "dd9c2f6d86913b7e": "Projektanweisungen",
   "4dea9f4f2a3499b3": "pull requests",
   "71f9ecae9e2b676f": "co-autoren",
   "0be5e0749250664d": "agenten-credits",
@@ -11418,6 +11483,9 @@
   "47e42d183b693f86": "Einmal erlauben",
   "24f078c46b1fd531": "Für die Sitzung erlauben",
   "92c2bd8b839ab9ac": "Ablehnen",
+  "f1af5b87387f910b": "Deine Anweisungen für alle Projekte ändern",
+  "d5a4d5d896778dd5": "Deine Anweisungen für dieses Projekt ändern",
+  "e22cfbd396abe8ce": ["Deine Anweisungen für ", ["project"], " ändern"],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -11434,6 +11502,8 @@
   "a5060e6a344b5097": "Der Anbieterprozess für diese Anfrage ist nicht mehr verfügbar. Unterbrich den Lauf oder starte ihn neu, um fortzufahren.",
   "72eea7fa7943b0d7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
   "d01a61c25f20ed3f": "Ganzes Skript anzeigen",
+  "e98acfc466549a7d": "Ganze Änderung anzeigen",
+  "2905aa74f09351bf": "Die Änderung ist zu lang, um sie vollständig anzuzeigen.",
   "87b0fa38f9b4a6f9": "Stoppen",
   "6f4adb92c63e4dd7": [
     [
@@ -12438,6 +12508,7 @@
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "1569c234ac53787a": "Neue Sitzung starten",
+  "2f7ea894caa78255": "Die Anweisungen für Agenten bearbeiten",
   "1dababaacd5f2de7": "Pull Requests sind für dieses Projekt nicht verfügbar.",
   "3717efdd489cbb21": "Nur Dateien können gespeichert oder geteilt werden, keine Ordner.",
   "4c363d865e9f082e": "Projekt auswählen",

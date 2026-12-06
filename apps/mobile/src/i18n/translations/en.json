@@ -1609,6 +1609,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read your instructions ", ["count"], " time"],
+        "other": ["Read your instructions ", ["count"], " times"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read your instructions ", ["count"], " time"],
+        "other": ["Tried to read your instructions ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Proposed ", ["count"], " instructions change"],
+        "other": ["Proposed ", ["count"], " instructions changes"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to propose ", ["count"], " instructions change"],
+        "other": ["Tried to propose ", ["count"], " instructions changes"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -5959,6 +5999,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Providers",
+  "0e41d5b23fff4d46": "Instructions",
   "bc8eac5a8919c85d": "Maintenance",
   "09c824c2dfe2fb8c": "Notifications",
   "b9048fe222bb7936": "About",
@@ -9869,6 +9910,30 @@
     },
     " while sending."
   ],
+  "70a988e9bec70b85": ["Every project on ", ["environment"]],
+  "9df697d5f989cd8f": "This project",
+  "d7fce5b9621fc978": [["project"], " on ", ["environment"]],
+  "1019f7f4e0084b01": "Discard changes?",
+  "93ba9bd4e6aea7c1": "Your unsaved changes will be lost.",
+  "30276660969a337e": "Keep editing",
+  "a96c8598ac960564": "Discard changes",
+  "cf657da872245260": "Connect to this environment to edit its instructions.",
+  "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
+  "12737a56f0a88470": "Update Onicode on this environment to keep instructions.",
+  "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
+  "1ef3260ec65cdb2a": "This connection cannot change instructions on this environment.",
+  "2b81b746b5fc7a6b": "Could not save instructions",
+  "e7387aa504b8b9bb": "No instructions yet",
+  "144fddc5fe0818fa": "Revert",
+  "3d08b7fe94691c69": [
+    "Instructions over ",
+    ["limit"],
+    " crowd the agent's context. They still save."
+  ],
+  "0f93db0c5f2c1e27": "Reload",
+  "a37b2009443dec49": "Agents get these instructions when a conversation starts. A project's instructions add to the ones for every project.",
+  "dfed3855773ac92f": "Saving an empty text removes these instructions.",
+  "2620b7ebf2aed41a": "These instructions changed somewhere else since you started editing. Reload to see them; your edits here are discarded.",
   "6ed1f6ebea9e3f63": "Send message",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -10070,10 +10135,6 @@
   "88811154ed734369": "No environments match these filters. Change the filter above.",
   "a4a6198c6841fb28": "Saving task",
   "2b79cc41a1d0bc6a": "Wait for the task to finish saving before leaving.",
-  "1019f7f4e0084b01": "Discard changes?",
-  "93ba9bd4e6aea7c1": "Your unsaved changes will be lost.",
-  "30276660969a337e": "Keep editing",
-  "a96c8598ac960564": "Discard changes",
   "ca125bcb6f054c11": "Connect an environment to create a scheduled task.",
   "6736b8861264ef69": "No environments match the current filters. Change the filters to create a task.",
   "823ef8049b83077e": "Webhooks are not available here",
@@ -10231,8 +10292,6 @@
   "edb858c509e59378": "Finished paragraphs",
   "4049cded13bd35e9": "Show each paragraph or code block as it completes.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
-  "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
   "8a0d63098b57730b": "Default workspace",
   "87116d3aa4641da2": "Default permissions",
   "6e01051c277edcf0": "Response streaming",
@@ -10697,6 +10756,12 @@
   "d29aa6295b2ed960": "sign in",
   "d84e696bb1658803": "login",
   "7575ab5ac39016f6": "auth",
+  "19a2e237d7cffa73": "custom instructions",
+  "4abbde60e08e8901": "system prompt",
+  "bce46c5d2f9cb531": "rules",
+  "9e09d40ef2078af9": "memory",
+  "c1332aef599fdc59": "guidelines",
+  "dd9c2f6d86913b7e": "project instructions",
   "4dea9f4f2a3499b3": "pull requests",
   "71f9ecae9e2b676f": "co-authors",
   "0be5e0749250664d": "agent credits",
@@ -11252,6 +11317,9 @@
   "47e42d183b693f86": "Allow once",
   "24f078c46b1fd531": "Allow session",
   "92c2bd8b839ab9ac": "Decline",
+  "f1af5b87387f910b": "Change your instructions for every project",
+  "d5a4d5d896778dd5": "Change your instructions for this project",
+  "e22cfbd396abe8ce": ["Change your instructions for ", ["project"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -11268,6 +11336,8 @@
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
   "d01a61c25f20ed3f": "Show the whole script",
+  "e98acfc466549a7d": "Show the whole change",
+  "2905aa74f09351bf": "The change is too long to show in full.",
   "87b0fa38f9b4a6f9": "Stop",
   "6f4adb92c63e4dd7": [
     [
@@ -12236,6 +12306,7 @@
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "1569c234ac53787a": "Start a fresh session",
+  "2f7ea894caa78255": "Edit the instructions agents get",
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
   "3717efdd489cbb21": "Only files can be saved or shared, not folders.",
   "4c363d865e9f082e": "Choose a project",
