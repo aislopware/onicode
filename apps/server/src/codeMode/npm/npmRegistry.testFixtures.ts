@@ -9,7 +9,9 @@ import type { SafeHttpTransport } from "../SafeHttpFetch.ts";
 export type TarEntry =
   | { readonly path: string; readonly text: string; readonly type?: "file" }
   | { readonly path: string; readonly type: "symlink" | "hardlink"; readonly target: string }
-  | { readonly path: string; readonly type: "pax-file"; readonly text: string };
+  | { readonly path: string; readonly type: "pax-file"; readonly text: string }
+  /** A directory whose pax header claims this `size`. */
+  | { readonly path: string; readonly type: "pax-dir"; readonly paxSize: string };
 
 const BLOCK = 512;
 
@@ -44,14 +46,14 @@ export const npmTarball = (entries: ReadonlyArray<TarEntry>): Uint8Array => {
       blocks.push(header(full, 0, entry.type === "symlink" ? "2" : "1", entry.target));
       continue;
     }
+    if (entry.type === "pax-dir") {
+      const pax = paxRecord(`size=${entry.paxSize}`);
+      blocks.push(header("PaxHeader", pax.length, "x"), pad(pax), header(`${full}/`, 0, "5"));
+      continue;
+    }
     const data = Buffer.from(entry.text);
     if (entry.type === "pax-file") {
-      const record = ` path=${full}\n`;
-      let length = record.length + 1;
-      while (String(length).length + record.length !== length) {
-        length = String(length).length + record.length;
-      }
-      const pax = Buffer.from(`${length}${record}`);
+      const pax = paxRecord(`path=${full}`);
       blocks.push(header("PaxHeader", pax.length, "x"), pad(pax));
       blocks.push(header("short-name-ignored", data.length, "0"), pad(data));
       continue;
@@ -60,6 +62,16 @@ export const npmTarball = (entries: ReadonlyArray<TarEntry>): Uint8Array => {
   }
   blocks.push(Buffer.alloc(BLOCK * 2));
   return new Uint8Array(NodeZlib.gzipSync(Buffer.concat(blocks)));
+};
+
+/** One pax record, `"<len> <key>=<value>\n"`, its length counting itself. */
+const paxRecord = (keyValue: string) => {
+  const record = ` ${keyValue}\n`;
+  let length = record.length + 1;
+  while (String(length).length + record.length !== length) {
+    length = String(length).length + record.length;
+  }
+  return Buffer.from(`${length}${record}`);
 };
 
 const sri = (bytes: Uint8Array) =>

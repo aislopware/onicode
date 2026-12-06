@@ -128,6 +128,10 @@ export const readNpmTarball = (
         const records = paxRecords(data);
         pendingPath = records.get("path");
         const paxSize = records.get("size");
+        // Digits only: a negative size would move the offset back and loop forever.
+        if (paxSize !== undefined && !/^\d+$/.test(paxSize)) {
+          return { _tag: "Corrupt", message: "bad pax size" };
+        }
         pendingSize = paxSize === undefined ? undefined : Number.parseInt(paxSize, 10);
         if (pendingSize !== undefined && !Number.isSafeInteger(pendingSize)) {
           return { _tag: "Corrupt", message: "bad pax size" };
