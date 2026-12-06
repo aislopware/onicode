@@ -96,8 +96,18 @@ export const cuaToolClass = (name: string): CuaClass | undefined =>
 
 /** Keys cua writes host files to wherever it is told; only Onicode's own driver sets them. */
 const CUA_HOST_WRITE_KEYS: ReadonlyArray<string> = ["screenshot_out_file", "debug_image_out"];
-/** Code mode sets the cua session per thread, so a script never names one. */
+/** Code mode sets the cua session per thread, so a script never names one, at any depth. */
 const CUA_SESSION_KEY = "session";
+/**
+ * Arguments only Onicode's settings set, fixed for a script: `prompt` raises macOS permission
+ * dialogs, and the direct-capture probe it gates can too.
+ */
+export const CUA_FIXED_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  check_permissions: { prompt: false },
+};
+const CUA_FIXED_STRIPPED: Readonly<Record<string, ReadonlySet<string>>> = {
+  check_permissions: new Set(["prompt", "probe_direct_capture"]),
+};
 /** Keys cua reads host files from; their values go through HubPolicy.confineRead. */
 export const CUA_HOST_READ_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
   clipboard_write: ["file_path", "image_path"],
@@ -121,16 +131,22 @@ export type CuaTable = Readonly<Record<CuaOs, ReadonlyArray<CuaTool>>>;
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Drops `keys` from every object schema's properties, nested ones included. */
 const stripSchemaKeys = (schema: unknown, keys: ReadonlySet<string>): unknown => {
+  if (Array.isArray(schema)) return schema.map((item) => stripSchemaKeys(item, keys));
   if (!isRecord(schema)) return schema;
   const properties = schema["properties"];
   const required = schema["required"];
   return {
-    ...schema,
+    ...Object.fromEntries(
+      Object.entries(schema).map(([key, value]) => [key, stripSchemaKeys(value, keys)]),
+    ),
     ...(isRecord(properties)
       ? {
           properties: Object.fromEntries(
-            Object.entries(properties).filter(([key]) => !keys.has(key)),
+            Object.entries(properties)
+              .filter(([key]) => !keys.has(key))
+              .map(([key, value]) => [key, stripSchemaKeys(value, keys)]),
           ),
         }
       : {}),
@@ -141,6 +157,10 @@ const stripSchemaKeys = (schema: unknown, keys: ReadonlySet<string>): unknown =>
 };
 
 const STRIPPED_KEYS: ReadonlySet<string> = new Set([...CUA_HOST_WRITE_KEYS, CUA_SESSION_KEY]);
+const strippedKeysOf = (tool: string): ReadonlySet<string> => {
+  const fixed = CUA_FIXED_STRIPPED[tool];
+  return fixed === undefined ? STRIPPED_KEYS : new Set([...STRIPPED_KEYS, ...fixed]);
+};
 
 /**
  * The offered tools per OS, from the pinned version's specs. Throws on a tool no class names and
@@ -168,7 +188,7 @@ export const computeCuaTable = (specs: Readonly<Record<CuaOs, ReadonlyArray<CuaT
                 name: tool.name,
                 access,
                 description: tool.description,
-                inputSchema: stripSchemaKeys(tool.input_schema, STRIPPED_KEYS),
+                inputSchema: stripSchemaKeys(tool.input_schema, strippedKeysOf(tool.name)),
               },
             ]
           : [];
@@ -201,19 +221,22 @@ export const cuaToolsTypings = (tools: ReadonlyArray<CuaTool>) =>
 
 export type CuaArgumentRefusal = { readonly key: string; readonly message: string };
 
-/** The first host-path key cua would write a file to, at any depth of a script's arguments. */
-export const findHostWriteKey = (value: unknown): string | undefined => {
+/**
+ * The first key a script may not pass at any depth: a host path cua would write a file to, or a
+ * cua session, which would drive another thread's cursor and element tokens.
+ */
+export const findRefusedKey = (value: unknown): string | undefined => {
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findHostWriteKey(item);
+      const found = findRefusedKey(item);
       if (found !== undefined) return found;
     }
     return undefined;
   }
   if (!isRecord(value)) return undefined;
   for (const [key, item] of Object.entries(value)) {
-    if (CUA_HOST_WRITE_KEYS.includes(key)) return key;
-    const found = findHostWriteKey(item);
+    if (CUA_HOST_WRITE_KEYS.includes(key) || key === CUA_SESSION_KEY) return key;
+    const found = findRefusedKey(item);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -241,7 +264,8 @@ const runStepTool = (step: unknown): string | null | { readonly ambiguous: true 
 
 /**
  * Checks a `run_steps` call before it reaches cua: every named step tool is an offered tool of
- * this OS's table, and none nests another batch or reads a host file outside HubPolicy.
+ * this OS's table, and none nests another batch, reads a host file outside HubPolicy or takes a
+ * fixed argument.
  */
 export const checkRunSteps = (
   args: { readonly steps: ReadonlyArray<unknown> },
@@ -256,7 +280,12 @@ export const checkRunSteps = (
         key: `steps[${index}]`,
         message: `run_steps step ${index} names no single tool.`,
       };
-    if (!offered.has(tool) || tool === "run_steps" || CUA_HOST_READ_KEYS[tool] !== undefined)
+    if (
+      !offered.has(tool) ||
+      tool === "run_steps" ||
+      CUA_HOST_READ_KEYS[tool] !== undefined ||
+      CUA_FIXED_ARGS[tool] !== undefined
+    )
       return {
         key: `steps[${index}]`,
         message:

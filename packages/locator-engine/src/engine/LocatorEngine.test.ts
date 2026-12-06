@@ -322,13 +322,18 @@ describe("LocatorEngine.act", () => {
       }),
   );
 
-  it.effect("never dispatches device press Enter on a node that is not editable", () =>
-    Effect.gen(function* () {
-      const { driver, state } = fakeDriver({ observations: [seen([node({ editable: false })])] });
-      const error = yield* errorOf(engine.act(driver, exprOn("device"), "press", "Enter"));
-      expect(error.data).toMatchObject({ why: "not_editable" });
-      expect(state.performCalls).toHaveLength(0);
-    }),
+  it.effect.each([
+    ["the key", "Enter"],
+    ["a script's arguments", ["Return", { timeout: 1000 }]],
+  ] as const)(
+    "never dispatches device press Enter on a node that is not editable, given %s",
+    ([, args]) =>
+      Effect.gen(function* () {
+        const { driver, state } = fakeDriver({ observations: [seen([node({ editable: false })])] });
+        const error = yield* errorOf(engine.act(driver, exprOn("device"), "press", args));
+        expect(error.data).toMatchObject({ why: "not_editable" });
+        expect(state.performCalls).toHaveLength(0);
+      }),
   );
 
   it.effect("refuses a device action outside the viewport before dispatch", () =>
@@ -389,6 +394,11 @@ describe("LocatorEngine.act", () => {
       "a css step off the browser",
       { ...exprOn("device"), steps: [{ k: "css", selector: "button" }] },
       '"css" locators work in the browser only',
+    ],
+    [
+      "getByTestId on the desktop",
+      { ...exprOn("desktop"), steps: [{ k: "testId", m: { s: "save" } }] },
+      "getByTestId does not work on the desktop: apps report no element identifiers there; use getByRole or getByLabel",
     ],
     [
       "contentFrame() off the browser",
@@ -542,6 +552,36 @@ describe("LocatorEngine.read", () => {
       const twice = fakeDriver({ observations: [seen([node()])], reads: ["stale"] });
       const error = yield* errorOf(engine.read(twice.driver, exprOn("browser"), "textContent"));
       expect(error).toMatchObject({ code: "unavailable", reason: "node_unstable" });
+    }),
+  );
+
+  it.effect("reads a display-only node from the observation, and never acts on it", () =>
+    Effect.gen(function* () {
+      const { h: _h, ...shown } = node({ role: "", name: "Total: 42", text: "Total: 42" });
+      const label = fakeDriver({
+        observations: [seen([shown])],
+        reads: [{ value: "Save" }],
+      });
+      const desktop = exprOn("desktop");
+      expect(yield* engine.read(label.driver, desktop, "textContent")).toBe("Total: 42");
+      expect(yield* engine.read(label.driver, desktop, "innerText")).toBe("Total: 42");
+      expect(yield* engine.read(label.driver, desktop, "boundingBox")).toEqual({
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+      });
+      expect(label.state.readCalls).toEqual([]);
+      const mixed = fakeDriver({
+        observations: [seen([node({ h: "e:1" }), shown])],
+        reads: [{ value: "Save" }],
+      });
+      expect(yield* engine.read(mixed.driver, desktop, "allTextContents")).toEqual([
+        "Save",
+        "Total: 42",
+      ]);
+      const error = yield* errorOf(engine.act(label.driver, desktop, "click", undefined));
+      expect(error.data).toMatchObject({ why: "not_addressable" });
     }),
   );
 

@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -153,6 +154,7 @@ const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(layerDeviceServiceMock),
+  Layer.provide(HubExecControl.layer),
   Layer.provide(layerProjectsMock),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-device-toolkit-test-" })),
   Layer.provide(NodeServices.layer),
@@ -278,6 +280,7 @@ it.effect("rejects unavailable agent access before booting or opening a device",
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(layerUnavailable),
+        Layer.provide(HubExecControl.layer),
         Layer.provide(layerProjectsMock),
         Layer.provide(
           ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-device-toolkit-test-" }),
@@ -330,6 +333,7 @@ it.effect("device_open reports a failed host's setup error instead of no devices
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(layerFailed),
+        Layer.provide(HubExecControl.layer),
         Layer.provide(layerProjectsMock),
         Layer.provide(
           ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-device-toolkit-test-" }),
@@ -406,6 +410,7 @@ describe("device targeting across hosts", () => {
     shell: (
       id: ThreadId,
     ) => OrchestrationV2ThreadShell | null = McpToolAccessTestkit.liveThreadShell,
+    scripting: ReadonlyArray<ThreadId> = [],
   ) => {
     const opened: Array<{ hostId: string; deviceId: string }> = [];
     const closed: Array<{ hostId?: string | undefined; deviceId?: string | undefined }> = [];
@@ -478,6 +483,11 @@ describe("device targeting across hosts", () => {
             }),
           ),
           Layer.provide(layerDevices),
+          Layer.provide(
+            Layer.mock(HubExecControl.HubExecControl)({
+              hasActiveExec: (id) => Effect.succeed(scripting.includes(id)),
+            }),
+          ),
           Layer.provide(layerProjectsMock),
           Layer.provide(
             ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-device-toolkit-test-" }),
@@ -538,6 +548,7 @@ describe("device targeting across hosts", () => {
       const gone = ThreadId.make("thread-deleted");
       const running = ThreadId.make("thread-running");
       const waking = ThreadId.make("thread-waking");
+      const scripting = ThreadId.make("thread-scripting");
       const released: Array<string> = [];
       return run(
         [],
@@ -548,13 +559,13 @@ describe("device targeting across hosts", () => {
             expect(released).toEqual([idle, gone]);
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
-              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
+              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking), 'Watch prices' (thread-scripting) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
             );
           }),
         {
           agentClaims: (opened) =>
             Effect.succeed(
-              [idle, gone, running, waking].map((holder) => ({
+              [idle, gone, running, waking, scripting].map((holder) => ({
                 ...session(opened.hostId, opened.deviceId, "ios"),
                 threadId: holder,
               })),
@@ -590,7 +601,15 @@ describe("device targeting across hosts", () => {
                       { kind: "background_task" as const, taskId: "claude-scheduled-wakeup" },
                     ],
                   }
-                : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
+                : id === scripting
+                  ? {
+                      ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+                      status: "idle" as const,
+                      title: "Watch prices",
+                      // Its turn ended, but a script it moved to the background still drives the device.
+                    }
+                  : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
+        [scripting],
       );
     },
   );

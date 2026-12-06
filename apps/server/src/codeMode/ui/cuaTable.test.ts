@@ -14,7 +14,7 @@ import {
   computeCuaTable,
   cuaToolClass,
   cuaToolsTypings,
-  findHostWriteKey,
+  findRefusedKey,
   runStepsCallCost,
   withoutHints,
   withoutSharingIndicators,
@@ -169,16 +169,18 @@ describe("cua table", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it("removes host-path keys and the session from schemas and typings", () => {
+  it("removes host-path keys, sessions and permission prompts from schemas and typings", () => {
     for (const os of CUA_OSES) {
       const serialized = JSON.stringify(CUA_TABLE[os].map((tool) => tool.inputSchema));
       // As property keys; include_screenshot's description still mentions the file option.
       expect(serialized).not.toContain('"screenshot_out_file":');
       expect(serialized).not.toContain('"debug_image_out":');
-      for (const tool of CUA_TABLE[os])
-        expect(
-          Object.keys((tool.inputSchema as { properties?: object }).properties ?? {}),
-        ).not.toContain("session");
+      // At any depth: a parallel_mouse_drag drag carries its own cursor session.
+      expect(serialized).not.toContain('"session":');
+      const permissions = CUA_TABLE[os].find((tool) => tool.name === "check_permissions")!;
+      expect(
+        Object.keys((permissions.inputSchema as { properties?: object }).properties ?? {}),
+      ).toEqual([]);
       const typings = cuaToolsTypings(CUA_TABLE[os]);
       expect(typings).not.toContain('"screenshot_out_file":');
       expect(typings).not.toContain('"debug_image_out":');
@@ -207,9 +209,12 @@ describe("cua table", () => {
       { steps: [{ click: {} }, { get_window_state: { screenshot_out_file: "/x" } }] },
       "screenshot_out_file",
     ],
+    ["a top-level session", { pid: 1, session: "other" }, "session"],
+    ["a step's own session", { steps: [{ click: { pid: 1, session: "other" } }] }, "session"],
+    ["a drag's cursor session", { drags: [{ path: [], session: "other" }] }, "session"],
     ["nowhere", { steps: [{ tool: "click", args: { element_token: "s1:2" } }] }, undefined],
-  ])("finds a host write key in %s", (_where, args, key) => {
-    expect(findHostWriteKey(args)).toBe(key);
+  ])("finds a refused key in %s", (_where, args, key) => {
+    expect(findRefusedKey(args)).toBe(key);
   });
 
   it.each([
@@ -220,6 +225,7 @@ describe("cua table", () => {
     ["cua's screenshot pseudo-step", [{ click: {} }, { screenshot: {} }], "steps[1]"],
     ["a nested batch", [{ run_steps: { steps: [] } }], "steps[0]"],
     ["a host-file read", [{ clipboard_write: { file_path: "/etc/hosts" } }], "steps[0]"],
+    ["a permission check, which can prompt", [{ check_permissions: {} }], "steps[0]"],
     ["two tool keys", [{ click: {}, type_text: {} }], "steps[0]"],
   ])("checks run_steps steps: %s", (_what, steps, refusedAt) => {
     expect(checkRunSteps({ steps }, CUA_TABLE.macos)?.key).toBe(refusedAt);

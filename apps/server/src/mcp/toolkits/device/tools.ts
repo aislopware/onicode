@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../../config.ts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as HubExecControl from "../../../codeMode/HubExecControl.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -61,6 +62,8 @@ const DeviceOpenTool = Tool.make("device_open", {
     ServerConfig.ServerConfig,
     // The thread's project can name the Expo project a cloud device runs under.
     ProjectService.ProjectService,
+    // A thread whose background script drives the device keeps its claim.
+    HubExecControl.HubExecControl,
   ],
 })
   .annotate(Tool.Title, "Open device")

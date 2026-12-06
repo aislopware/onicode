@@ -177,6 +177,15 @@ const make = Effect.gen(function* () {
         Effect.flatMap(toSnapshot),
       );
 
+    const insideOf = (snapshot: Snapshot | undefined) => (node: UiNode) => {
+      const viewport = snapshot?.viewport;
+      if (viewport === undefined || node.box === undefined) return true;
+      const [x, y, w, h] = node.box;
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      return cx >= 0 && cy >= 0 && cx <= viewport.width && cy <= viewport.height;
+    };
+
     const locate = (snapshot: Snapshot, expr: LocatorExpr, nearest: boolean) => {
       const found = locateInTree(snapshot.view, expr, {
         surface: "device",
@@ -185,16 +194,9 @@ const make = Effect.gen(function* () {
       });
       if ("invalid" in found)
         return Effect.fail(oniError("invalid_arguments", found.invalid, { reason: "bad_locator" }));
-      return Effect.succeed({ ...found, rev: `${found.rev}:${snapshot.salt}` });
-    };
-
-    const insideOf = (snapshot: Snapshot | undefined) => (node: UiNode) => {
-      const viewport = snapshot?.viewport;
-      if (viewport === undefined || node.box === undefined) return true;
-      const [x, y, w, h] = node.box;
-      const cx = x + w / 2;
-      const cy = y + h / 2;
-      return cx >= 0 && cy >= 0 && cx <= viewport.width && cy <= viewport.height;
+      // `rev` leaves out `box`; a match scrolling into view must still wake an outside_viewport wait.
+      const inside = found.nodes.map((node) => (insideOf(snapshot)(node) ? "1" : "0")).join("");
+      return Effect.succeed({ ...found, rev: `${found.rev}:${snapshot.salt}:${inside}` });
     };
 
     const observe: UiDriver["observe"] = Effect.fn("DeviceDriver.observe")(

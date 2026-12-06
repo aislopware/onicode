@@ -16,7 +16,8 @@ import {
   checkRunSteps,
   type CuaAccess,
   desktopPlatformOf,
-  findHostWriteKey,
+  CUA_FIXED_ARGS,
+  findRefusedKey,
   withoutHints,
   withoutSharingIndicators,
 } from "./cuaTable.ts";
@@ -138,12 +139,23 @@ export const makeRuns = Effect.gen(function* () {
     tool: string,
     args: Args,
   ) {
-    const hostKey = findHostWriteKey(args);
-    if (hostKey !== undefined)
+    const refusedKey = findRefusedKey(args);
+    if (refusedKey === "session")
       return yield* unsupportedArgument(
-        `${hostKey} writes a host file, which code mode does not offer.`,
+        "session is not an argument in code mode: each thread has its own cua session.",
+      );
+    if (refusedKey !== undefined)
+      return yield* unsupportedArgument(
+        `${refusedKey} writes a host file, which code mode does not offer.`,
         "images come back as references; pass image(ref) to show one",
       );
+    const fixed = CUA_FIXED_ARGS[tool] ?? {};
+    for (const [key, value] of Object.entries(fixed))
+      if (args[key] !== undefined && args[key] !== value)
+        return yield* unsupportedArgument(
+          `${tool} takes ${key}: ${String(value)} in code mode.`,
+          "ask the user to grant permissions in Onicode's Settings → Devices → Computer",
+        );
     if (tool === "run_steps") {
       const refusal = checkRunSteps(
         args as { readonly steps: ReadonlyArray<unknown> },
@@ -151,7 +163,7 @@ export const makeRuns = Effect.gen(function* () {
       );
       if (refusal !== undefined) return yield* unsupportedArgument(refusal.message);
     }
-    const confined: Record<string, unknown> = { ...args };
+    const confined: Record<string, unknown> = { ...args, ...fixed };
     for (const key of CUA_HOST_READ_KEYS[tool] ?? []) {
       const path = args[key];
       if (typeof path === "string") confined[key] = yield* policy.confineRead(ctx, path);

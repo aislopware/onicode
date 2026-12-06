@@ -131,10 +131,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("ComputerServic
       yield* grant(false);
 
       const first = yield* endpoint;
+      // Code mode's calls keep it: a restart per call would drop every thread's cua client.
+      const kept = yield* Effect.all([
+        service.daemonEndpoint,
+        service.daemonEndpoint,
+        service.daemonEndpoint,
+      ]);
+      expect(kept.map((daemon) => daemon.endpoint)).toEqual([first, first, first]);
+      expect(kept[0]?.permissions).toEqual({ accessibility: true, screenRecording: false });
       expect((yield* service.status).daemon).toMatchObject({
         permissions: { accessibility: true, screenRecording: false },
       });
       yield* grant(true);
+      expect((yield* service.daemonEndpoint).permissions).toMatchObject({ screenRecording: false });
 
       expect((yield* service.status).daemon).toMatchObject({
         permissions: { accessibility: true, screenRecording: true },

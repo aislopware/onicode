@@ -14,6 +14,7 @@ import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as HubExecControl from "../../../codeMode/HubExecControl.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -226,24 +227,29 @@ export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
  * run ends. Releases the claims of threads that are no longer running and returns the rest, which
  * may still be using it.
  */
-const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
+export const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   readonly threadId: ThreadId;
   readonly hostId: DeviceHostId;
   readonly deviceId: DeviceId;
 }) {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const execs = yield* HubExecControl.HubExecControl;
   const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
     let holder: string | undefined;
     // Read once the device lifecycle lock is held, so a holder that resumed while the release
     // queued for the lock keeps its session. An unreadable thread is treated as running.
-    const idle = threads.getThreadShell(claim.threadId).pipe(
-      Effect.option,
-      Effect.map((shell) => {
+    const idle = Effect.all([
+      threads.getThreadShell(claim.threadId).pipe(Effect.option),
+      // A script left running in the background outlives its turn and may be driving the device.
+      execs.hasActiveExec(claim.threadId),
+    ]).pipe(
+      Effect.map(([shell, scripting]) => {
         const thread = Option.getOrUndefined(shell);
         holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
         return (
+          !scripting &&
           Option.isSome(shell) &&
           (!thread ||
             // Work the thread resumes after keeps the device; a dev server left running does not.

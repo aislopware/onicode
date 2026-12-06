@@ -14,6 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../../package.json" with { type: "json" };
 import { ComputerService, DRIVER_ENVIRONMENT } from "../../computer/ComputerService.ts";
+import { HubExecControl } from "../HubExecControl.ts";
 import type { CuaAccess } from "./cuaTable.ts";
 
 export interface CuaCall {
@@ -58,6 +59,7 @@ const isConnectionLoss = (error: McpClientError.McpClientError) =>
 
 const make = Effect.gen(function* () {
   const computer = yield* ComputerService;
+  const execs = yield* HubExecControl;
   const digest = yield* Digest.Digest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const generations = new Map<ThreadId, number>();
@@ -74,7 +76,16 @@ const make = Effect.gen(function* () {
     labels.set(threadId, label);
     return label;
   });
-  const seen = new Map<ThreadId, { readonly execId: ExecId; readonly generation: number }>();
+  /** The daemon generation each live exec last read from. */
+  const seen = new Map<ExecId, { readonly threadId: ThreadId; readonly generation: number }>();
+  yield* execs.events.pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if (event._tag === "ExecEnded") seen.delete(event.execId);
+      }),
+    ),
+    Effect.forkScoped,
+  );
 
   const endpoint = computer.daemonEndpoint.pipe(
     Effect.mapError((error) => oniError("unavailable", error.message)),
@@ -181,24 +192,26 @@ const make = Effect.gen(function* () {
         "cua-driver needs Accessibility and Screen Recording permission on this Mac.",
         {
           reason: "host_authorization",
-          hint: "grant them in System Settings → Privacy & Security",
+          // The daemon keeps the grants it started with; that settings page starts a new one.
+          hint: "grant them in System Settings → Privacy & Security, then open Onicode's Settings → Devices → Computer so the driver picks them up",
         },
       );
-    const previous = seen.get(input.threadId);
-    seen.set(input.threadId, { execId: input.execId, generation: daemon.generation });
+    // A refused write leaves the exec on the old generation: only a read re-arms it.
+    const previous = seen.get(input.execId);
     if (
       input.access === "write" &&
-      previous?.execId === input.execId &&
+      previous !== undefined &&
       previous.generation < daemon.generation
     )
       return yield* restarted("since this script's last call", { dispatched: "no" });
+    seen.set(input.execId, { threadId: input.threadId, generation: daemon.generation });
     return yield* attempt(input, daemon.generation).pipe(
       Effect.catchTags({ McpClientError: (error) => recover(input, daemon.generation, error) }),
     );
   });
 
   const close = Effect.fn("CuaSessions.close")(function* (threadId: ThreadId) {
-    seen.delete(threadId);
+    for (const [execId, entry] of seen) if (entry.threadId === threadId) seen.delete(execId);
     labels.delete(threadId);
     yield* RcMap.invalidate(clients, threadId);
   });

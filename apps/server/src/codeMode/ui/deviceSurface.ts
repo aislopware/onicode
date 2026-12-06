@@ -58,9 +58,57 @@ export const DEVICE_INPUTS = {
 const noArgs = rootInput(Schema.Tuple([Opt(On)]));
 const withArgs = <S extends Schema.Top>(schema: S) => rootInput(Schema.Tuple([schema, Opt(On)]));
 
+/**
+ * Each command's own fields only. The SDK merges call options over its client config, so an open
+ * record would let a script pass `daemonBaseUrl`, `daemonAuthToken`, `session` or `udid` and
+ * rebind the call; decode refuses any other key.
+ */
+const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
+const Settle = {
+  settle: Opt(Schema.Boolean),
+  settleQuietMs: Opt(Schema.Finite),
+  timeoutMs: Opt(Schema.Finite),
+};
+const AppsArgs = Schema.Struct({ appsFilter: Opt(Schema.Literals(["user-installed", "all"])) });
+const AlertArgs = Schema.Struct({
+  action: Opt(Schema.Literals(["get", "accept", "dismiss", "wait"])),
+  timeoutMs: Opt(Schema.Finite),
+});
+const SettingsArgs = Schema.Struct({
+  setting: Schema.String,
+  state: Opt(Schema.String),
+  app: Opt(Schema.String),
+  latitude: Opt(Schema.Finite),
+  longitude: Opt(Schema.Finite),
+});
+const PermissionArgs = Schema.Struct({
+  state: Schema.Literals(["grant", "deny", "reset"]),
+  permission: Schema.String,
+  mode: Opt(Schema.Literals(["full", "limited"])),
+  app: Opt(Schema.String),
+});
+const SwipeArgs = Schema.Struct({
+  from: Point,
+  to: Point,
+  count: Opt(Schema.Int),
+  pauseMs: Opt(Schema.Finite),
+  pattern: Opt(Schema.Literals(["one-way", "ping-pong"])),
+  ...Settle,
+});
+const PinchArgs = Schema.Struct({
+  scale: Schema.Finite,
+  x: Opt(Schema.Finite),
+  y: Opt(Schema.Finite),
+  ...Settle,
+});
+const LongPressArgs = Schema.Union([
+  Schema.Struct({ x: Schema.Finite, y: Schema.Finite, durationMs: Opt(Schema.Finite), ...Settle }),
+  Schema.Struct({ selector: Schema.String, durationMs: Opt(Schema.Finite), ...Settle }),
+]);
+
 /** The `device.command` table (spec-ui §3.4): an explicit list, never `client.command[name]`. */
 export const DEVICE_COMMANDS = {
-  apps: { access: "read", input: rootInput(Schema.Tuple([Opt(Args), Opt(On)])) },
+  apps: { access: "read", input: rootInput(Schema.Tuple([Opt(AppsArgs), Opt(On)])) },
   appState: { access: "read", input: noArgs },
   clipboardRead: { access: "read", input: noArgs },
   logs: {
@@ -77,16 +125,16 @@ export const DEVICE_COMMANDS = {
       }),
     ),
   },
-  alert: { access: "write", input: withArgs(Args) },
+  alert: { access: "write", input: withArgs(AlertArgs) },
   deepLink: {
     access: "write",
     input: withArgs(Schema.Struct({ url: Schema.String, app: Opt(Schema.String) })),
   },
-  settings: { access: "write", input: withArgs(Args) },
-  permission: { access: "write", input: withArgs(Args) },
-  swipe: { access: "write", input: withArgs(Args) },
-  pinch: { access: "write", input: withArgs(Args) },
-  longPress: { access: "write", input: withArgs(Args) },
+  settings: { access: "write", input: withArgs(SettingsArgs) },
+  permission: { access: "write", input: withArgs(PermissionArgs) },
+  swipe: { access: "write", input: withArgs(SwipeArgs) },
+  pinch: { access: "write", input: withArgs(PinchArgs) },
+  longPress: { access: "write", input: withArgs(LongPressArgs) },
   back: { access: "write", input: noArgs },
   home: { access: "write", input: noArgs },
   rotate: {
@@ -243,8 +291,12 @@ const DEVICE_TYPINGS = `/**
 declare const device: {
   /** Hosts, their devices, and the devices this thread has open. */
   list(): Promise<{ hosts: unknown[]; hostStatuses: Record<string, unknown>; devices: DeviceSummary[]; open: DeviceOn[] }>;
-  /** Opens (and boots) a device for this thread: by id, or the booted one of \`platform\` on the host. */
-  open(options?: { deviceId?: string; platform?: "ios" | "android"; hostId?: string }): Promise<{ device: DeviceSummary }>;
+  /**
+   * Opens (and boots) a device for this thread: by id, or the booted one of \`platform\` on the host.
+   * \`holders\` names other threads that still have it open and may be driving it; their writes and
+   * yours can then fail DEVICE_IN_USE.
+   */
+  open(options?: { deviceId?: string; platform?: "ios" | "android"; hostId?: string }): Promise<{ device: DeviceSummary; holders: string[] }>;
   /** Launches an app by bundle id or package name. Locators fail app_not_launched until one runs. */
   launch(appId: string, on?: DeviceOn): Promise<void>;
   /** Closes the device for this thread; \`shutdown\` also stops the simulator or emulator. */
@@ -255,20 +307,22 @@ declare const device: {
   screen(on?: DeviceOn): Screen;
   /** agent-device commands locators do not cover. */
   command: {
-    apps(args?: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
+    apps(args?: { appsFilter?: "user-installed" | "all" }, on?: DeviceOn): Promise<unknown>;
     appState(on?: DeviceOn): Promise<unknown>;
     clipboardRead(on?: DeviceOn): Promise<unknown>;
     clipboardWrite(args: { text: string }, on?: DeviceOn): Promise<unknown>;
     logs(args: { action: "path" | "doctor" }, on?: DeviceOn): Promise<unknown>;
     logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string }, on?: DeviceOn): Promise<unknown>;
-    alert(args: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
+    alert(args: { action?: "get" | "accept" | "dismiss" | "wait"; timeoutMs?: number }, on?: DeviceOn): Promise<unknown>;
     /** Opens a URL; with \`app\`, in that app. */
     deepLink(args: { url: string; app?: string }, on?: DeviceOn): Promise<unknown>;
-    settings(args: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
-    permission(args: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
-    swipe(args: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
-    pinch(args: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
-    longPress(args: Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
+    /** An agent-device setting such as { setting: "wifi", state: "off" }; a readable one without \`state\` reads it. */
+    settings(args: { setting: string; state?: string; app?: string; latitude?: number; longitude?: number }, on?: DeviceOn): Promise<unknown>;
+    /** \`permission\` such as "camera", "photos" or "location"; \`mode\` only for moded targets. */
+    permission(args: { state: "grant" | "deny" | "reset"; permission: string; mode?: "full" | "limited"; app?: string }, on?: DeviceOn): Promise<unknown>;
+    swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<unknown>;
+    pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<unknown>;
+    longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<unknown>;
     back(on?: DeviceOn): Promise<unknown>;
     home(on?: DeviceOn): Promise<unknown>;
     rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<unknown>;
@@ -276,6 +330,8 @@ declare const device: {
 };
 
 interface DeviceOn { deviceId?: string; hostId?: string }
+/** Opt-in: wait for the UI to go quiet after the gesture. */
+interface Settle { settle?: boolean; settleQuietMs?: number; timeoutMs?: number }
 interface DeviceSummary { id: string; hostId: string; platform: "ios" | "android"; name: string; booted: boolean }
 
 interface Screen {
@@ -284,8 +340,6 @@ interface Screen {
   getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByAltText(text: string | RegExp, options?: { exact?: boolean }): Locator;
-  getByTitle(text: string | RegExp, options?: { exact?: boolean }): Locator;
   /** The accessibility identifier (iOS) or resource id without its package (Android). */
   getByTestId(id: string | RegExp): Locator;
 }

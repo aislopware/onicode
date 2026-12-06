@@ -4,7 +4,7 @@ import type { AriaRole, StepsExpr } from "../expression.ts";
 import { evaluate } from "../match.ts";
 import { makeTreeView, type TreeNode } from "../tree/view.ts";
 import snapshots from "./__fixtures__/cua-snapshots.json" with { type: "json" };
-import { joinTrees, projectCuaWindow, type CuaWindowRead } from "./desktop.ts";
+import { joinTrees, projectCuaWindow, type CuaElement, type CuaWindowRead } from "./desktop.ts";
 
 const read = (snapshotId: string): CuaWindowRead => {
   const found = snapshots.find((snapshot) => snapshot.snapshot_id === snapshotId);
@@ -83,6 +83,59 @@ describe("desktop role tables", () => {
     expect(joined[second]).toMatchObject({ role: "dialog" });
     expect(joined.slice(second + 1).every((node) => node.parent >= second)).toBe(true);
     expect(matches(joined, role("textbox", "Workspace"))).toHaveLength(1);
+  });
+
+  it("reads a checkable's state from its value; selected only without one, and as a tab's own", () => {
+    // cua puts `selected: false` on every macOS row (see the fixtures); AXValue is a checkbox's state.
+    const row = (
+      index: number,
+      fields: Pick<CuaElement, "role" | "label" | "selected"> & Partial<CuaElement>,
+    ): CuaElement => ({
+      element_index: index,
+      element_token: `s1:${index}`,
+      depth: 1,
+      parent_index: 0,
+      enabled: true,
+      frame: { x: 0, y: index * 20, w: 100, h: 20 },
+      ...fields,
+    });
+    const nodes = projectCuaWindow(
+      {
+        elements: [
+          { element_index: 0, depth: 0, role: "AXWindow", frame: { x: 0, y: 0, w: 400, h: 400 } },
+          row(1, { role: "AXCheckBox", label: "Wrap", selected: false, value: "1" }),
+          row(2, { role: "AXCheckBox", label: "Ruler", selected: true, value: "0" }),
+          row(3, {
+            role: "AXCheckBox",
+            subrole: "AXSwitch",
+            label: "Sync",
+            selected: false,
+            value: "1",
+          }),
+          row(4, { role: "AXRadioButton", label: "Plain", selected: false, value: "1" }),
+          row(5, { role: "AXCheckBox", label: "Legacy", selected: true }),
+          row(6, {
+            role: "AXRadioButton",
+            subrole: "AXTabButton",
+            label: "Tab",
+            selected: true,
+            value: "1",
+          }),
+        ],
+      },
+      { platform: "macos", scope: "window" },
+    );
+    expect(nodes.slice(1)).toMatchObject([
+      { role: "checkbox", name: "Wrap", checked: true },
+      { role: "checkbox", name: "Ruler", checked: false },
+      { role: "switch", name: "Sync", checked: true },
+      { role: "radio", name: "Plain", checked: true },
+      { role: "checkbox", name: "Legacy", checked: true },
+      { role: "tab", name: "Tab", selected: true },
+    ]);
+    expect(
+      matches(nodes, { steps: [{ k: "role", role: "checkbox", checked: true }] }),
+    ).toHaveLength(2);
   });
 
   it("maps Windows and Linux rows by their tables", () => {

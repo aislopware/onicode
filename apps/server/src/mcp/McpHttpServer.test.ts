@@ -68,6 +68,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as CodeModeLayer from "../codeMode/codeModeLayer.ts";
 import { permissiveHubPolicyLayer, testExecContext } from "../codeMode/codeModeTestkit.ts";
@@ -273,6 +274,7 @@ it.effect.each([
         McpHttpServer.layerDeviceToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(HubExecControl.layer),
           Layer.provide(
             Layer.mock(DeviceService.DeviceService)({
               locateSession: () => Effect.succeedNone,
@@ -2773,6 +2775,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(HubExecControl.layer),
         Layer.provide(
           Layer.mock(DeviceService.DeviceService)({
             locateSession: () => Effect.succeedNone,

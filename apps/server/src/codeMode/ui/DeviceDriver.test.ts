@@ -294,6 +294,19 @@ describe("DeviceDriver", () => {
     }).pipe(Effect.provide(layer(f)));
   });
 
+  it.effect("wakes a wait when the match moves into the viewport", () => {
+    const below = screen(1, [{ ref: "e1", type: "Button", label: "Far", y: 2000 }]);
+    const shown = screen(1, [{ ref: "e1", type: "Button", label: "Far", y: 300 }]);
+    let current = below;
+    const f = fake(() => ({ ok: true, data: current }));
+    return Effect.gen(function* () {
+      const { d, observation } = yield* observeOne(button("Far"));
+      current = shown;
+      const moved = yield* d.observe(button("Far"), { sinceRev: observation.rev, waitMs: 0 });
+      expect(moved).toMatchObject({ total: 1, nodes: [{ name: "Far" }] });
+    }).pipe(Effect.provide(layer(f)));
+  });
+
   it.effect("scrollUntilVisible stops on the first pass that shows the target", () => {
     const below = screen(1, [{ ref: "e1", type: "Button", label: "Far", y: 2000 }]);
     const shown = screen(2, [{ ref: "e1", type: "Button", label: "Far", y: 300 }]);
@@ -323,11 +336,14 @@ describe("DeviceDriver", () => {
     );
     return Effect.gen(function* () {
       const { d, h } = yield* observeOne(button("Far"));
+      // A script's arguments: [options].
       const error = yield* d
-        .perform(button("Far"), h, "scrollUntilVisible", { maxPasses: 2 })
+        .perform(button("Far"), h, "scrollUntilVisible", [{ direction: "up", maxPasses: 2 }])
         .pipe(Effect.flip);
       expect(error).toMatchObject({ reason: "NOT_ACTIONABLE", data: { why: "outside_viewport" } });
-      expect(f.requests.filter((request) => request.command === "batch")).toHaveLength(2);
+      const batches = f.requests.filter((request) => request.command === "batch");
+      expect(batches).toHaveLength(2);
+      expect(steps(batches[0]!)[0]).toMatchObject({ command: "scroll", positionals: ["up"] });
       const node = {
         role: "button",
         name: "Far",

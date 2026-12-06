@@ -52,23 +52,7 @@ export const CUA_TABLE: CuaTable = {
       access: "read",
       description:
         "Report TCC permission status for Accessibility and Screen Recording. By default also raises the system permission dialogs for any missing grants — Apple's request APIs are no-ops when the grant is already active, so this is safe to call repeatedly. Pass {\"prompt\": false} for a purely read-only status check.\n\nReturns: `accessibility` + `screen_recording` (booleans from the TCC preflight APIs), `screen_recording_capturable` (a live ScreenCaptureKit probe when `prompt` is true; null on read-only calls), `direct_capture_status` (`ready`, `unavailable`, `timed_out`, `probe_failed`, `blocked_by_screen_recording`, or `not_checked`), `direct_capture_error` (a structured timeout/probe failure when applicable), `direct_capture_verification` (validated source, UTC time, and bundle identity from an explicit grant probe), and `source` (which TCC identity the booleans reflect: the CuaDriver daemon vs the launching terminal/IDE). macOS attributes grants to the responsible process, so a standalone call from a terminal reports the terminal's grants, not the driver's. The prompt-capable ScreenCaptureKit probe never runs when `prompt` is false. Pass `probe_direct_capture:false` with `prompt:true` to register/request only the two required TCC grants before separately explaining Tahoe's direct-capture consent. How to get them granted: `get_guide({topic:\"permissions\"})`.",
-      inputSchema: {
-        additionalProperties: false,
-        properties: {
-          probe_direct_capture: {
-            description:
-              "When prompting and Screen Recording is granted, also run the live ScreenCaptureKit probe that may raise Tahoe's direct-capture consent. Default true. Set false for a staged Accessibility/Screen Recording request.",
-            type: "boolean",
-          },
-          prompt: {
-            default: false,
-            description:
-              "Raise the system permission prompts for missing grants. Default false; only a trusted host setup route may set true.",
-            type: "boolean",
-          },
-        },
-        type: "object",
-      },
+      inputSchema: { additionalProperties: false, properties: {}, type: "object" },
     },
     {
       name: "click",
@@ -1449,17 +1433,7 @@ export const CUA_TABLE: CuaTable = {
       access: "read",
       description:
         'Check required permissions for cua-driver-rs on Windows. How to get them granted: `get_guide({topic:"permissions"})`.',
-      inputSchema: {
-        additionalProperties: false,
-        properties: {
-          prompt: {
-            description:
-              "Accepted and ignored: Windows has no permission prompts, so the call only reports state.",
-            type: "boolean",
-          },
-        },
-        type: "object",
-      },
+      inputSchema: { additionalProperties: false, properties: {}, type: "object" },
     },
     {
       name: "click",
@@ -2849,17 +2823,7 @@ export const CUA_TABLE: CuaTable = {
       access: "read",
       description:
         'Check required permissions for cua-driver-rs on Linux. How to get them granted: `get_guide({topic:"permissions"})`.',
-      inputSchema: {
-        additionalProperties: false,
-        properties: {
-          prompt: {
-            description:
-              "Accepted and ignored: Linux has no permission prompts, so the call only reports state.",
-            type: "boolean",
-          },
-        },
-        type: "object",
-      },
+      inputSchema: { additionalProperties: false, properties: {}, type: "object" },
     },
     {
       name: "click",
@@ -3765,10 +3729,6 @@ export const CUA_TABLE: CuaTable = {
                   minimum: 2,
                   type: "integer",
                 },
-                session: {
-                  description: "Session/cursor id; also keys the virtual master pointer.",
-                  type: "string",
-                },
                 steps: {
                   description:
                     "Motion sub-steps along the whole path. Default: scaled to path length.",
@@ -3794,7 +3754,7 @@ export const CUA_TABLE: CuaTable = {
                   type: "number",
                 },
               },
-              required: ["session", "window_id"],
+              required: ["window_id"],
               type: "object",
             },
             minItems: 2,

@@ -636,8 +636,38 @@ const make = Effect.gen(function* () {
       if (answer.failed && !notApplied) return yield* cuaError("set_value", answer.result);
       if (!notApplied) return;
       yield* act(expr, "click", h, {});
-      yield* act(expr, "hotkey", h, { keys: [platform === "macos" ? "cmd" : "ctrl", "a"] });
-      yield* act(expr, "type_text", h, { text });
+      // The click committed (and may have bumped the tree revision): what follows takes a fresh
+      // token, and a failure past this point is not a refusal the engine may retry from the top.
+      yield* Effect.gen(function* () {
+        const found = yield* observeNow(expr);
+        const fresh = found.total === 1 ? found.nodes[0]?.h : undefined;
+        if (fresh === undefined)
+          return yield* oniError("upstream_error", "The field changed after it was clicked.", {
+            tool: "click",
+          });
+        yield* act(expr, "hotkey", fresh, { keys: [platform === "macos" ? "cmd" : "ctrl", "a"] });
+        yield* act(expr, "type_text", fresh, { text });
+      }).pipe(
+        Effect.mapError((error) => {
+          if (isRefusal(error)) {
+            const driverCode = error.detail ?? error.code;
+            return oniError(
+              "upstream_error",
+              `cua-driver refused to finish the fill (${driverCode}).`,
+              {
+                data: { driverCode, dispatched: "unknown" },
+              },
+            );
+          }
+          const data = typeof error.data === "object" && error.data !== null ? error.data : {};
+          return oniError(error.code, error.message, {
+            ...(error.reason === undefined ? {} : { reason: error.reason }),
+            ...(error.tool === undefined ? {} : { tool: error.tool }),
+            ...(error.hint === undefined ? {} : { hint: error.hint }),
+            data: { ...data, dispatched: "unknown" },
+          });
+        }),
+      );
     });
 
     const scrollAncestor = (h: string) => {
