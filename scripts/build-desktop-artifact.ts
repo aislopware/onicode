@@ -2644,6 +2644,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
             "**/node_modules/quickjs-wasi/**",
             "**/node_modules/@oxc-parser/**/*.node",
             "**/node_modules/@oxc-transform/**/*.node",
+            "**/node_modules/@rolldown/**/*.node",
             "**/node_modules/@tsrs/**",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
