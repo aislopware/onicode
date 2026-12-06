@@ -10,6 +10,7 @@ import { laneOf } from "../CodeModeInterpreter.ts";
 import * as CodeModeSpills from "../CodeModeSpills.ts";
 import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as CodeModeVmRunner from "../CodeModeVmRunner.ts";
+import { ClaudeRuleCache } from "../../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import { SafeHttpFetch, type SafeFetchInput } from "../SafeHttpFetch.ts";
 import * as FetchOpRuns from "./fetchOpRuns.ts";
 import { FETCH_OPS } from "./fetchOps.ts";
@@ -160,6 +161,31 @@ describe("oni.fetch", () => {
 
   it("runs at most four fetches of one exec at a time", () => {
     for (const op of FETCH_OPS) assert.equal(laneOf(op, {}), "fetches");
+  });
+
+  it.effect("a Claude deny on WebFetch's domain refuses the URL and every hop to it", () => {
+    const net = network(() => Effect.succeed(""));
+    const rules = Layer.mock(ClaudeRuleCache)({
+      managedOnly: () => false,
+      get: () => [
+        { behavior: "deny", rule: "WebFetch(domain:*.internal.example)" },
+        { behavior: "deny", rule: "WebFetch(domain:blocked.example)" },
+      ],
+    });
+    return Effect.gen(function* () {
+      const runs = yield* FetchOpRuns.makeRuns;
+      const anyOrigin = testExecContext("const u = globalThis.u; return await oni.fetch(u);");
+      const refused = yield* runs["oni.fetch.read"](anyOrigin, {
+        url: "https://Blocked.Example/a",
+      }).pipe(Effect.flip);
+      assert.strictEqual(refused.reason, "denied_by_rule");
+      assert.lengthOf(net.requests, 0);
+      yield* runs["oni.fetch.read"](anyOrigin, { url: "https://open.example/" });
+      const admits = net.requests[0]?.admits;
+      assert.isTrue(admits?.(new URL("https://open.example/next")));
+      assert.isFalse(admits?.(new URL("https://blocked.example/")));
+      assert.isFalse(admits?.(new URL("https://ci.internal.example/")));
+    }).pipe(Effect.provide(Layer.merge(layerWith(net), rules)));
   });
 
   it.effect("an origin the manifest did not name is refused before any request", () => {

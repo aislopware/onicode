@@ -78,12 +78,36 @@ const claudeRuleMatches = (rule: Pick<ClaudeRule, "rule" | "notInEffect">, name:
     : false;
 };
 
+const isFetchOp = (op: DispositionOp) => op.op === FETCH_READ_OP || op.op === FETCH_WRITE_OP;
+
+/**
+ * Canon 42: `oni.fetch` stands in for Claude's own `WebFetch` and `curl`, so a bare rule on either
+ * tool reaches it, as does a `WebFetch(domain:…)` rule on the origin's host.
+ */
+export const fetchRuleCovers = (
+  rule: Pick<ClaudeRule, "rule" | "notInEffect">,
+  origin: string | undefined,
+) => {
+  if (rule.notInEffect === true) return false;
+  if (rule.rule === "WebFetch" || rule.rule === "Bash") return true;
+  const domain = /^WebFetch\(domain:(.+)\)$/.exec(rule.rule)?.[1];
+  if (domain === undefined || origin === undefined || !URL.canParse(origin)) return false;
+  return globMatches(domain.toLowerCase(), new URL(origin).hostname);
+};
+
 const ruleNameOf = (op: DispositionOp) => op.directEquivalent ?? `mcp__${op.server}__${op.tool}`;
 
 const isBareRuleName = (name: string) => !name.startsWith("mcp__");
 
-const ruleMatchesOp = (rule: ClaudeRule, op: DispositionOp, behavior: "deny" | "ask") => {
+const ruleMatchesOp = (
+  rule: ClaudeRule,
+  op: DispositionOp,
+  behavior: "deny" | "ask",
+  origin?: string,
+) => {
   if (rule.notInEffect === true) return false;
+  // An origin-less row's host is known only at call time, where the fetch run refuses it.
+  if (isFetchOp(op) && fetchRuleCovers(rule, origin)) return true;
   const name = ruleNameOf(op);
   if (!isBareRuleName(name)) {
     return claudeRuleMatches(rule, name) || claudeRuleMatches(rule, RUN_CODE_RULE_NAME);
@@ -118,10 +142,16 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
     // Row 3
     if (code && input.rules === "unreadable") return askOrDeny;
     // Rows 4–5
-    if (rules.some((rule) => rule.behavior === "deny" && ruleMatchesOp(rule, op, "deny"))) {
+    if (
+      rules.some(
+        (rule) => rule.behavior === "deny" && ruleMatchesOp(rule, op, "deny", input.origin),
+      )
+    ) {
       return "deny";
     }
-    if (rules.some((rule) => rule.behavior === "ask" && ruleMatchesOp(rule, op, "ask"))) {
+    if (
+      rules.some((rule) => rule.behavior === "ask" && ruleMatchesOp(rule, op, "ask", input.origin))
+    ) {
       return askOrDeny;
     }
   }

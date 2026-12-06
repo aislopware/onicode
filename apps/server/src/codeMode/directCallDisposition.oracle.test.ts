@@ -153,7 +153,8 @@ const AGY_DIRECT_OPS: ReadonlyArray<OpKey> = ["onicodeRead", "onicodeWrite", "to
 
 /**
  * Which ops each rule reaches, for deny and for ask, written out instead of derived; `allow` is
- * the upstream ops an allow rule lets run (only the user's own server rules count).
+ * the upstream ops an allow rule lets run (only the user's own server rules count), and `origins`
+ * limits a domain rule to the fetch rows of those origins.
  */
 const RULE_POOL: Record<
   string,
@@ -161,6 +162,7 @@ const RULE_POOL: Record<
     readonly deny: ReadonlyArray<OpKey>;
     readonly ask: ReadonlyArray<OpKey>;
     readonly allow?: ReadonlyArray<OpKey>;
+    readonly origins?: ReadonlyArray<string>;
   }
 > = (() => {
   // Anything matching `mcp__onicode__run_code` reaches every op but the bare stand-ins.
@@ -180,6 +182,8 @@ const RULE_POOL: Record<
   ];
   const every = Object.keys(OPS) as ReadonlyArray<OpKey>;
   const linear: ReadonlyArray<OpKey> = ["upstreamRead", "upstreamWrite"];
+  // Canon 42: oni.fetch stands in for WebFetch and curl.
+  const fetches: ReadonlyArray<OpKey> = ["fetchRead", "fetchWrite"];
   return {
     "mcp__onicode__*": { deny: mcpNamed, ask: mcpNamed },
     mcp__onicode: { deny: mcpNamed, ask: mcpNamed },
@@ -202,7 +206,14 @@ const RULE_POOL: Record<
     "Edit(src/**)": { deny: [], ask: ["fsWrite"] },
     Read: { deny: ["fsRead"], ask: ["fsRead"] },
     "Read(.env)": { deny: [], ask: ["fsRead"] },
-    Bash: { deny: [], ask: [] },
+    Bash: { deny: fetches, ask: fetches },
+    "Bash(curl:*)": { deny: [], ask: [] },
+    WebFetch: { deny: fetches, ask: fetches },
+    "WebFetch(domain:example.com)": {
+      deny: fetches,
+      ask: fetches,
+      origins: ["https://example.com"],
+    },
   };
 })();
 const RULE_NAMES = Object.keys(RULE_POOL);
@@ -384,7 +395,9 @@ const reference = (plan: Plan): Expected => {
     const covers = (behavior: "deny" | "ask") =>
       live.some(
         (rule) =>
-          rule.behavior === behavior && RULE_POOL[rule.name]![behavior].includes(history.op),
+          rule.behavior === behavior &&
+          RULE_POOL[rule.name]![behavior].includes(history.op) &&
+          (RULE_POOL[rule.name]!.origins?.includes(ORIGINS[history.origin] ?? "") ?? true),
       );
     if (covers("deny")) return at("rule-deny", "deny");
     if (covers("ask")) return at("rule-ask", askOrDeny);
@@ -583,6 +596,21 @@ oracleProperty({
         codeOp: "fsWrite",
         writesEnabled: true,
         runtimeMode: "auto",
+      }),
+      constructed("a WebFetch domain deny on the fetch's origin", ["rule-deny"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "fetchRead",
+        claudeMode: "bypassPermissions",
+        origin: 3,
+        rules: [
+          {
+            behavior: "deny",
+            name: "WebFetch(domain:example.com)",
+            notInEffect: false,
+            session: false,
+          },
+        ],
       }),
       constructed("remote fetch in Claude default", ["fetch-off-loopback"], {
         provider: "claude",
@@ -1088,6 +1116,28 @@ describe("directCallDisposition canon rows", () => {
     expect(upstream("a__b", ["a"])).toBe("ask");
     // Both normalise to the prefix `mcp__my_srv__`.
     expect(upstream("my srv", ["my_srv"])).toBe("ask");
+  });
+
+  it.each([
+    ["WebFetch", "deny"],
+    ["Bash", "deny"],
+    ["Bash(curl:*)", "allow"],
+    ["WebFetch(domain:other.example)", "allow"],
+  ] as const)("canon 42: a deny on %s gives a fetch under bypass %s", (rule, expected) => {
+    for (const op of [OPS.fetchRead, OPS.fetchWrite]) {
+      expect(
+        directCallDisposition({
+          caller: "code",
+          provider: "claude",
+          policy: { runtimeMode: "full-access", interactionMode: "default" },
+          liveMode: "bypassPermissions",
+          rules: [{ behavior: "deny", rule }],
+          writesEnabled: true,
+          op,
+          origin: "https://example.com",
+        }),
+      ).toBe(expected);
+    }
   });
 
   it("a user's deny on another server's tool denies no script", () => {
