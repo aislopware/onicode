@@ -46,7 +46,8 @@ A script with a call the agent may never make does not run, and the agent is tol
 On providers other than Claude and Antigravity, the thread's permission mode alone decides, and
 the provider's own approval prompts don't apply to scripts. Scripts that only read run. Scripts
 that change something run under **Full access** and **Auto**, ask on the card under the approval
-modes (**Auto-accept edits** lets file edits through), and are refused in **Plan** mode.
+modes (**Auto-accept edits** lets file edits through), and are refused in **Plan** mode. A card
+nobody answers within an hour expires, and the script doesn't run.
 
 ## Background scripts
 

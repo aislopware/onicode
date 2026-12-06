@@ -40,6 +40,8 @@ interface Launched {
   /** Ends the exec with "done". */
   readonly finish: Effect.Effect<void>;
   readonly admitted: Deferred.Deferred<void>;
+  /** Completes once the exec's questions before its VM are answered. */
+  readonly vmStarted: Deferred.Deferred<void>;
 }
 
 const launch = Effect.fnUntraced(function* (
@@ -50,6 +52,8 @@ const launch = Effect.fnUntraced(function* (
     readonly runId?: RunId;
     readonly scheduledTaskId?: string;
     readonly onWaiting?: (waiting: boolean) => Effect.Effect<void>;
+    /** A question the exec waits on before its VM starts, as a tier-2 script card. */
+    readonly askFirst?: Deferred.Deferred<void>;
   } = {},
 ) {
   counter += 1;
@@ -57,6 +61,7 @@ const launch = Effect.fnUntraced(function* (
   const cells = makeCells({ background: options.background === true, capabilities: CODE_MODE });
   const release = yield* Deferred.make<void>();
   const admitted = yield* Deferred.make<void>();
+  const vmStarted = yield* Deferred.make<void>();
   const join = yield* hub.launch(
     {
       execId,
@@ -69,7 +74,14 @@ const launch = Effect.fnUntraced(function* (
       threadClosed: Effect.undefined,
       onWaiting: options.onWaiting,
     },
-    Deferred.await(release).pipe(Effect.as("done")),
+    (options.askFirst === undefined
+      ? Effect.void
+      : hub.askBeforeVm(execId, Deferred.await(options.askFirst))
+    ).pipe(
+      Effect.andThen(Deferred.succeed(vmStarted, undefined)),
+      Effect.andThen(Deferred.await(release)),
+      Effect.as("done"),
+    ),
   );
   return {
     execId,
@@ -77,6 +89,7 @@ const launch = Effect.fnUntraced(function* (
     join,
     finish: Deferred.succeed(release, undefined).pipe(Effect.asVoid),
     admitted,
+    vmStarted,
   } satisfies Launched;
 });
 
@@ -145,6 +158,47 @@ describe("HubExecControl", () => {
         yield* second.join;
         yield* Deferred.await(queued.admitted);
         assert.strictEqual(yield* hub.phase(queued.execId), "running");
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
+
+  it.effect(
+    "a deadline detach still waiting on a card before its VM holds no memory until it is answered",
+    () =>
+      Effect.gen(function* () {
+        const { hub, scope } = yield* setup;
+        const detachOnDeadline = (exec: Launched) =>
+          Effect.gen(function* () {
+            const detaching = yield* hub.detach(exec.execId, "deadline").pipe(Effect.forkChild);
+            yield* hub.detachRequested(exec.execId);
+            yield* hub.completeDetach(exec.execId);
+            yield* Fiber.join(detaching);
+          });
+        const answers = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const shown = yield* Queue.unbounded<boolean>();
+        const onWaiting = (waiting: boolean) => Queue.offer(shown, waiting).pipe(Effect.asVoid);
+        const carded = [
+          yield* launch(hub, { askFirst: answers[0]!, onWaiting }),
+          yield* launch(hub, { askFirst: answers[1]!, onWaiting }),
+        ];
+        // Both cards are up before the watchdog's detach.
+        assert.deepEqual([yield* Queue.take(shown), yield* Queue.take(shown)], [true, true]);
+        for (const exec of carded) yield* detachOnDeadline(exec);
+        // Two unanswered cards leave the whole background half to other scripts.
+        const first = yield* launch(hub, { background: true, threadId: threadB });
+        const second = yield* launch(hub, { background: true, threadId: threadB });
+        assert.strictEqual(yield* hub.phase(first.execId), "running");
+        assert.strictEqual(yield* hub.phase(second.execId), "running");
+        // An answered card's VM runs and holds its memory, past the half like any deadline detach.
+        yield* Deferred.succeed(answers[0]!, undefined);
+        yield* Deferred.await(carded[0]!.vmStarted);
+        yield* first.finish;
+        yield* first.join;
+        const queued = yield* launch(hub, { background: true, threadId: threadB });
+        assert.strictEqual(yield* hub.phase(queued.execId), "queued");
+        yield* carded[0]!.finish;
+        yield* carded[0]!.join;
+        yield* Deferred.await(queued.admitted);
         yield* Scope.close(scope, Exit.void);
       }),
   );

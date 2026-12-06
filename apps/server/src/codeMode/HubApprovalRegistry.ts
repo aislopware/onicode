@@ -52,7 +52,12 @@ export interface HubScriptAsk {
     readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>> | undefined;
     readonly extraOptions?: ReadonlyArray<ProviderApprovalOption> | undefined;
   };
+  /** Unanswered by then, the card expires and the answer is `expired`. */
+  readonly timeout: Duration.Input;
 }
+
+/** A script card's answer, or `expired` when nobody answered in time. */
+export type ScriptCardAnswer = ProviderApprovalDecision | "expired";
 
 /** No "Always allow": the card answers one request of one script. */
 const OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
@@ -183,7 +188,7 @@ export class HubApprovalRegistry extends Context.Service<
     /** One card at a time per exec; resolves to what the upstream gets back. */
     readonly ask: (input: HubInputAsk) => Effect.Effect<McpSchema.McpInputResponse, OniError>;
     /** Shows a tier-2 script's card before it runs and waits for the person's decision. */
-    readonly askScript: (input: HubScriptAsk) => Effect.Effect<ProviderApprovalDecision, OniError>;
+    readonly askScript: (input: HubScriptAsk) => Effect.Effect<ScriptCardAnswer, OniError>;
     /** False when no script waits on the request, as after a restart. */
     readonly respond: (input: {
       readonly requestId: RuntimeRequestId;
@@ -345,11 +350,19 @@ const make = Effect.gen(function* () {
       Effect.uninterruptible,
     );
     // The exec waiting on it closes it when interrupted, whether or not its end does too.
-    return yield* Deferred.await(card.answer).pipe(
+    const answer = yield* Deferred.await(card.answer).pipe(
+      Effect.timeoutOption(input.timeout),
       Effect.onInterrupt(() =>
         pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
       ),
     );
+    if (Option.isSome(answer)) return answer.value;
+    if (pending.delete(requestId)) {
+      yield* close(card, "expired");
+      return "expired" as const;
+    }
+    // Answered as the time ran out: the answer stands.
+    return yield* Deferred.await(card.answer);
   });
 
   const respond = Effect.fn("HubApprovalRegistry.respond")(function* (input: {

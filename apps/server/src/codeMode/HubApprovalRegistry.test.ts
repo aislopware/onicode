@@ -135,7 +135,7 @@ describe("HubApprovalRegistry", () => {
     ),
   );
 
-  it.effect("a tier-2 script card carries the script, answers once and closes on interrupt", () =>
+  it.effect("a tier-2 script card carries the script, answers once, closes on interrupt and expires", () =>
     withRegistry(
       (cards) =>
         Effect.gen(function* () {
@@ -151,7 +151,7 @@ describe("HubApprovalRegistry", () => {
             ],
           };
           const askScript = HubApprovalRegistry.HubApprovalRegistry.use((registry) =>
-            registry.askScript({ execId, threadId, runId, card }),
+            registry.askScript({ execId, threadId, runId, card, timeout: "60 minutes" }),
           );
           const answered = yield* askScript.pipe(Effect.forkChild);
           const shown = yield* Queue.take(cards);
@@ -174,6 +174,15 @@ describe("HubApprovalRegistry", () => {
           const closed = yield* Queue.take(cards);
           assert.deepEqual([closed.requestId, closed.status], [open.requestId, "cancelled"]);
           assert.isFalse(yield* respond(open.requestId, "accept"));
+
+          // Nobody answers: the card expires like Onicode's other cards, and nothing runs.
+          const unanswered = yield* askScript.pipe(Effect.forkChild);
+          const waiting = yield* Queue.take(cards);
+          yield* TestClock.adjust("60 minutes");
+          assert.strictEqual(yield* Fiber.join(unanswered), "expired");
+          const expired = yield* Queue.take(cards);
+          assert.deepEqual([expired.requestId, expired.status], [waiting.requestId, "expired"]);
+          assert.isFalse(yield* respond(waiting.requestId, "accept"));
         }),
       { hub: true },
     ),

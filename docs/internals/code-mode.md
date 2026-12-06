@@ -33,7 +33,10 @@ otherwise the person is asked twice.
 
 A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients
 drop a tool call at about 60 s, and a detached exec's result wakes the thread instead. Its script
-card waits inside the exec, so the 45 s include the wait and an approval after it still runs.
+card waits inside the exec, so the 45 s include the wait and an approval after it still runs. A
+card nobody answers expires after an hour, and until it is answered the detached exec holds a
+background slot but none of the background memory half (`HubExecControl.askBeforeVm`): its VM has
+not started, and unanswered cards would otherwise starve every queued background script.
 
 ## `run_code` is never in Claude's allow list
 
