@@ -81,6 +81,8 @@ const isProtectedRelative = (raw: ReadonlyArray<string>) => {
   );
 };
 const CASE_INSENSITIVE_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(["darwin", "win32"]);
+/** Linux's own limit; past it a write fails `ELOOP`, so nothing could land. */
+const SYMLINK_HOPS_MAX = 40;
 /** Server state a script never reads, beside what client file reads already refuse. */
 const STATE_FILES: ReadonlySet<string> = new Set(["settings.json", "environment-id"]);
 
@@ -168,22 +170,47 @@ const make = Effect.gen(function* () {
   const roots = codeModeRoots(config.stateDir);
   const home = NodeOS.homedir();
 
-  /** Realpath of the nearest existing ancestor, plus the rest: a missing file still confines. */
-  const realPath = (value: string): Effect.Effect<string> =>
+  /**
+   * Where a path lands: the realpath of the nearest existing ancestor, plus the rest, so a missing
+   * file still confines. A dangling symlink on the way is followed, as a write through it would.
+   */
+  const realPath = (value: string): Effect.Effect<string, OniError> =>
     Effect.promise(async () => {
-      const missing: Array<string> = [];
-      let current = value;
-      for (;;) {
-        try {
-          return path.join(await NodeFSP.realpath(current), ...missing.reverse());
-        } catch {
-          const parent = path.dirname(current);
-          if (parent === current) return value;
-          missing.push(path.basename(current));
-          current = parent;
+      let pending = value;
+      for (let hops = 0; hops <= SYMLINK_HOPS_MAX; hops++) {
+        const missing: Array<string> = [];
+        let current = pending;
+        let link: string | undefined;
+        for (;;) {
+          try {
+            return path.join(await NodeFSP.realpath(current), ...missing.toReversed());
+          } catch {
+            link = await NodeFSP.readlink(current).catch(() => undefined);
+            if (link !== undefined) break;
+            const parent = path.dirname(current);
+            if (parent === current) return value;
+            missing.push(path.basename(current));
+            current = parent;
+          }
         }
+        // The link exists, so its directory does: `..` in the target starts from its real path.
+        const directory = await NodeFSP.realpath(path.dirname(current)).catch(() =>
+          path.dirname(current),
+        );
+        pending = path.join(path.resolve(directory, link), ...missing.toReversed());
       }
-    });
+      return undefined;
+    }).pipe(
+      Effect.flatMap((resolved) =>
+        resolved === undefined
+          ? Effect.fail(
+              oniError("permission_denied", `${value} goes through a symlink loop.`, {
+                reason: "outside_roots",
+              }),
+            )
+          : Effect.succeed(resolved),
+      ),
+    );
 
   /** Every segment folded; a drive's colon stays. */
   const foldPath = (value: string) =>

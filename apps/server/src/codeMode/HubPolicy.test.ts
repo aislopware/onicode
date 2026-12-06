@@ -355,6 +355,22 @@ describe("HubPolicy.confineWrite", () => {
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(path.join(repo, "src"), { recursive: true });
           await NodeFSP.symlink("/etc", path.join(repo, "etc-link"));
+          // Dangling links: a write follows them and creates their target.
+          await NodeFSP.symlink(".mcp.json", path.join(repo, "notes.md"));
+          await NodeFSP.symlink(
+            path.join(repo, ".claude", "settings.local.json"),
+            path.join(repo, "todo.md"),
+          );
+          await NodeFSP.symlink(path.join(root, "outside.txt"), path.join(repo, "out.md"));
+          await NodeFSP.symlink("chain-b", path.join(repo, "chain-a"));
+          await NodeFSP.symlink(path.join(root, "chained.txt"), path.join(repo, "chain-b"));
+          await NodeFSP.symlink(path.join(root, "missing-dir"), path.join(repo, "dir-link"));
+          await NodeFSP.mkdir(path.join(repo, "src", "deep"));
+          await NodeFSP.symlink(path.join(repo, "src", "deep"), path.join(repo, "up"));
+          // `..` resolves from the link's real directory, `src/deep`, not from `up`.
+          await NodeFSP.symlink("../../.mcp.json", path.join(repo, "src", "deep", "rel"));
+          await NodeFSP.symlink("loop-b", path.join(repo, "loop-a"));
+          await NodeFSP.symlink("loop-a", path.join(repo, "loop-b"));
         });
         yield* git.execute({ operation: "test.init", cwd: repo, args: ["init", "-q"] });
         yield* git.execute({
@@ -399,6 +415,13 @@ describe("HubPolicy.confineWrite", () => {
           [".husky:stream/pre-push", "protected_path"],
           [".Claude/Notes.md", "allowed"],
           ["etc-link/hosts", "outside_roots"],
+          ["notes.md", "protected_path"],
+          ["todo.md", "protected_path"],
+          ["out.md", "outside_roots"],
+          ["chain-a", "outside_roots"],
+          ["dir-link/new.txt", "outside_roots"],
+          ["up/rel", "protected_path"],
+          ["loop-a", "outside_roots"],
           [path.join(own.spills, "x.json"), "read_only_root"],
           [path.join(own.mcpDocs, "index.d.ts"), "read_only_root"],
           [path.join(stateDir, "settings.json"), "server_internal_path"],
