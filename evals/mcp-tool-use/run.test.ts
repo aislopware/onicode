@@ -47,6 +47,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
+import { isTypingsRead, typingsRead } from "./docsShell.ts";
 import { splitPrompt } from "./claudeCli.ts";
 import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
@@ -473,6 +474,19 @@ it("runs a run_code script against the host and returns Onicode's envelope", asy
     'oni.tasks.status {"taskId":"task-1"}',
     'oni.tasks.cancel {"taskId":"task-2"}',
   ]);
+  // Onicode's type-check runs first: a script it rejects makes no calls.
+  const rejected = JSON.parse(
+    await executeRunCode(
+      { code: "await oni.tasks.cancel({ task: 'x' })" },
+      {
+        ...host,
+        typeCheck: async () => ({ code: "invalid_arguments", reason: "type_error", message: "no" }),
+      },
+    ),
+  ) as Record<string, unknown>;
+  assert.deepInclude(rejected, { ok: false });
+  assert.deepInclude(rejected.error as object, { reason: "type_error" });
+  assert.notInclude(ops.join("\n"), '"task":"x"');
 });
 
 it.effect("records the Onicode tools an unmocked run_code script calls", () =>
@@ -505,6 +519,34 @@ it.effect("records the Onicode tools an unmocked run_code script calls", () =>
     assert.isEmpty(takeScriptCalls(sample, 4));
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
+it("answers shell reads of the typings from the real files and nothing else", () => {
+  const root = "/home/user/.onicode/userdata/code-mode-docs/h";
+  const files = { "oni.threads.d.ts": "export interface Thread {\n  id: string;\n}\n" };
+  for (const [command, allowed] of [
+    [`cat ${root}/oni.threads.d.ts`, true],
+    [`cd ${root} && grep -n -A2 "interface" oni.threads.d.ts | head -c 200`, true],
+    [`sed -n 2,3p ${root}/oni.threads.d.ts`, true],
+    [`ls ${root}`, true],
+    [`cat ${root}/oni.threads.d.ts > /tmp/x`, false],
+    [`cat ${root}/../../settings.json`, false],
+    [`cat ${root}/oni.threads.d.ts /home/user/app/src/a.ts`, false],
+    [`grep -n id oni.threads.d.ts ${root}`, true],
+    [`cat oni.threads.d.ts; ls ${root}`, false],
+    [`sed -i 's/a/b/' ${root}/oni.threads.d.ts`, false],
+    [`rm ${root}/oni.threads.d.ts`, false],
+    [`cat $(echo ${root}/oni.threads.d.ts)`, false],
+    ["cat /home/user/app/src/a.ts", false],
+  ] as const)
+    assert.equal(isTypingsRead(command, root), allowed, command);
+  assert.deepEqual(typingsRead(`sed -n 2p ${root}/oni.threads.d.ts`, root, files), {
+    output: "  id: string;\n",
+    exitCode: 0,
+  });
+  const missing = typingsRead(`cat ${root}/nope.d.ts`, root, files);
+  assert.include(missing?.output, `${root}/nope.d.ts`);
+  assert.notEqual(missing?.exitCode, 0);
+});
 
 it("maps case paths into a CLI sandbox and back", () => {
   const sandbox = makeSandbox();

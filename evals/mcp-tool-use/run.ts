@@ -53,6 +53,8 @@ import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSc
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
+import { typingsRead } from "./docsShell.ts";
+import { typeCheckScript } from "./scriptTypeCheck.ts";
 import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
 import * as Contracts from "@onicode/contracts";
 import {
@@ -2382,6 +2384,11 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
 ) {
   const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
   let output = typeof command === "string" ? cannedOutput(sample, command) : undefined;
+  if (output === undefined && typeof command === "string" && sample.testCase.setup.codeMode) {
+    const read = typingsRead(command, CODE_MODE_DOCS_DIR, codeModeDocs.files);
+    if (read !== undefined)
+      output = read.exitCode === 0 ? read.output : `Exit code ${read.exitCode}\n${read.output}`;
+  }
   if (output === undefined && config.runner !== "api") {
     const body = shellRequest(sample, call, config.shellModel);
     const response = yield* Effect.promise(() => claudeCliShellModel(body, cliShellConfigDir()));
@@ -2578,6 +2585,17 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       executeRunCode(input, {
         op: (op, args) =>
           runPromise(answerScriptOp(sample, config, `${call.id}_op${ops.count++}`, op, args)),
+        typeCheck: async (code) => {
+          const error = await typeCheckScript(code);
+          return error === undefined
+            ? undefined
+            : {
+                code: error.code,
+                message: error.message,
+                ...(error.reason === undefined ? {} : { reason: error.reason }),
+                ...(error.tool === undefined ? {} : { tool: error.tool }),
+              };
+        },
       }),
     );
     return toolResult(call.id, envelope);

@@ -23,6 +23,8 @@ export type OpOutcome =
 
 export interface RunCodeHost {
   readonly op: (op: string, input: unknown) => Promise<OpOutcome>;
+  /** Onicode's pre-run type-check; a script it rejects never runs. */
+  readonly typeCheck?: (code: string) => Promise<ScriptError | undefined>;
 }
 
 const MAX_OPS = 64;
@@ -97,6 +99,8 @@ export const executeRunCode = async (input: unknown, host: RunCodeHost): Promise
   } catch (cause) {
     return JSON.stringify({ execId, ...compileError(String((cause as Error).message ?? cause)) });
   }
+  const rejected = await host.typeCheck?.(source);
+  if (rejected !== undefined) return JSON.stringify({ ok: false, execId, error: rejected });
   const pending: Array<{ path: string; json: string; resolve: (json: string) => void }> = [];
   const context = NodeVM.createContext(
     {
