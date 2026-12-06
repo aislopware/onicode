@@ -109,6 +109,7 @@ const setup = (options: Setup = {}) => {
   const cards: Array<HubScriptAsk> = [];
   const asked = Deferred.makeUnsafe<void>();
   let pushes = 0;
+  let checks = 0;
   const execRecords: Array<string> = [];
   const ended = Deferred.makeUnsafe<CodeExecRecorder.CodeExecEnd>();
   const recorder = Layer.succeed(
@@ -262,6 +263,7 @@ const setup = (options: Setup = {}) => {
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
       check: () =>
         Effect.suspend(() => {
+          checks += 1;
           if (options.stopDuringCheck === true) active = false;
           return Effect.andThen(
             options.duringCheck?.current ?? Effect.void,
@@ -277,6 +279,7 @@ const setup = (options: Setup = {}) => {
     cards,
     asked,
     pushes: () => pushes,
+    checks: () => checks,
     execRecords,
     ended,
     commits,
@@ -613,7 +616,7 @@ describe("CodeModeService.run", () => {
       assert.deepStrictEqual(approvedMetrics.named("code_mode.run.result_bytes"), [
         { provider: "codex", spilled: false },
       ]);
-      assert.strictEqual(approved.pushes(), 1);
+      assert.deepEqual([approved.pushes(), approved.checks()], [1, 1]);
       assert.strictEqual(approved.cards[0]?.card.codeMode?.script, WRITE);
       assert.deepEqual(
         approved.cards[0]?.card.codeMode?.manifest.map((entry) => entry.disposition),
@@ -642,7 +645,8 @@ describe("CodeModeService.run", () => {
           reason: "declined",
         },
       ]);
-      assert.strictEqual(declined.pushes(), 0);
+      // Nothing is fetched or checked for a script the person turned down.
+      assert.deepEqual([declined.pushes(), declined.checks()], [0, 0]);
 
       const plan = setup({
         driver: "codex",

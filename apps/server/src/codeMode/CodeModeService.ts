@@ -777,26 +777,31 @@ const make = Effect.gen(function* () {
         : grant === undefined || approvedPushDigests === undefined
           ? undefined
           : { source: grant.source, approvedPushDigests, dispositions: grant.dispositions };
-    const loaded =
-      prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
     const { hydration, built } = prepared;
-    yield* typeCheck.check({
-      code: built.check,
-      wrapped: true,
-      sourceMap: built.checkLineMap,
-      extraDts: [
-        ...stateTypings({
-          hydratedNames: hydration.values.map((value) => value.name),
-          declarationNames: hydration.declarations.map((declaration) => declaration.name),
-          dtsFiles: loaded?.dtsFiles,
-          untyped: loaded?.untyped,
-        }),
-        // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
-        ...(Option.isSome(upstreamTypings)
-          ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
-          : []),
-      ],
+    const loadAndCheck = Effect.gen(function* () {
+      const loaded =
+        prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
+      yield* typeCheck.check({
+        code: built.check,
+        wrapped: true,
+        sourceMap: built.checkLineMap,
+        extraDts: [
+          ...stateTypings({
+            hydratedNames: hydration.values.map((value) => value.name),
+            declarationNames: hydration.declarations.map((declaration) => declaration.name),
+            dtsFiles: loaded?.dtsFiles,
+            untyped: loaded?.untyped,
+          }),
+          // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
+          ...(Option.isSome(upstreamTypings)
+            ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
+            : []),
+        ],
+      });
+      return loaded;
     });
+    // Tier 2 asks inside the exec, so its packages download only once approved, under the detach.
+    const checked = generic === undefined ? yield* loadAndCheck : undefined;
     // Prepared calls run concurrently: one approval runs one script, and a withdrawn one none.
     if (
       grant !== undefined &&
@@ -856,6 +861,7 @@ const make = Effect.gen(function* () {
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
       exec: Effect.gen(function* () {
         if (generic?.ask !== undefined) yield* generic.ask;
+        const loaded = generic === undefined ? checked : yield* loadAndCheck;
         // Read when the VM starts: a card answered after a detach runs against the background wall.
         return yield* workers.exec({
           ctx,
