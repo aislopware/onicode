@@ -165,8 +165,8 @@ const normalizeServerSettings = (
     Effect.map(normalizeProviderInstances),
     Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
-    // Code mode is always on; an old client's Labs switch reads it and springs back.
-    Effect.map((next) => ({ ...next, codeMode: true })),
+    // Code mode and the MCP gateway are always on; old clients' Labs switches read them and spring back.
+    Effect.map((next) => ({ ...next, codeMode: true, mcpGatewayEnabled: true })),
     Effect.mapError(
       (cause) =>
         new ServerSettingsError({
@@ -1223,7 +1223,7 @@ const make = Effect.gen(function* () {
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
-    settings = { ...settings, codeMode: true };
+    settings = { ...settings, codeMode: true, mcpGatewayEnabled: true };
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);

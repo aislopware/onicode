@@ -270,6 +270,86 @@ describe("AntigravityAdapterV2 flavor", () => {
   });
 });
 
+describe("AntigravityAdapterV2 reads outside the thread's folders", () => {
+  const threadId = ThreadId.make("thread-antigravity-reads");
+  const readOf = (path: string): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: { toolCallId: "call-read", title: "Read", kind: "read", locations: [{ path }] },
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "always", name: "Allow always", kind: "allow_always" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  });
+
+  it.effect(
+    "follow the mode, ask in Plan, approve only the named paths and refuse one that can't resolve",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-reads-state-" });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-reads-cwd-" });
+        const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-reads-other-" });
+        yield* fs.writeFileString(path.join(elsewhere, "notes.txt"), "notes");
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-test"),
+          random: undefined as never,
+          fileSystem: undefined as never,
+          path: undefined as never,
+          host: { paths: { stateDir, attachmentsDir: path.join(stateDir, "attachments") } } as never,
+          selfInvocation: undefined as never,
+          makeRuntime: () => Effect.die("not spawned in this test"),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const decide = (
+          request: EffectAcpSchema.RequestPermissionRequest,
+          policy: {
+            readonly runtimeMode: "auto" | "approval-required";
+            readonly interactionMode: "default" | "plan";
+            readonly cwd?: string;
+          },
+        ) =>
+          flavor.onicodePermission!({ threadId, policy: { cwd, ...policy }, request }).pipe(
+            Effect.map((decision) => decision?._tag),
+          );
+        const outside = readOf(path.join(elsewhere, "notes.txt"));
+
+        assert.isTrue(flavor.claimsPermission?.(outside));
+        // An approval covers the paths it names, not every later read.
+        assert.deepEqual(
+          flavor.answerablePermissionOptions?.(outside).map((option) => option.kind),
+          ["allow_once", "reject_once"],
+        );
+        assert.equal(
+          yield* decide(outside, { runtimeMode: "auto", interactionMode: "default" }),
+          "Allow",
+        );
+        assert.equal(
+          yield* decide(outside, { runtimeMode: "auto", interactionMode: "plan" }),
+          "Ask",
+        );
+        // A relative path is the session folder's.
+        assert.equal(
+          yield* decide(readOf("notes.txt"), {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: elsewhere,
+          }),
+          "Allow",
+        );
+        assert.equal(
+          yield* decide(readOf(path.join(elsewhere, "notes.txt", "inside")), {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+          "Deny",
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)", () => {
   const threadId = ThreadId.make("thread-antigravity-push-hooks");
   const policy = {

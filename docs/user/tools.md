@@ -111,12 +111,6 @@ Set `"enabled": false` on a server to switch it off without removing it. The nam
 Onicode's own `computer` or `browser` server replaces one of yours with that name. On OpenCode 2.x
 both run side by side.
 
-Antigravity loads every server's tools at the start of a session and keeps only as many as fit its
-tool budget, so a large server can lose tools. Its Gemini models also refuse a turn when one tool
-definition is malformed. When that happens, the turn fails with Gemini's message, and Antigravity
-runs without your servers in that thread until its tools change. Switch the server with the bad tool
-off with `"enabled": false`; the others come back the next time Antigravity starts for the thread.
-
 ## Skills
 
 Switch skills on and off in **Settings → Skills**; see [Skills](./skills.md). In the file,
@@ -150,6 +144,7 @@ hides.
 
 ## Per thread
 
-Ask an agent to switch a server or skill on or off for one thread. The switch takes effect in the
-thread's next agent session. It can't change while that thread is working, so an agent can't switch
-its own thread's tools mid-turn.
+Ask an agent to switch a server or skill on or off for one thread. A server switch takes effect at
+once, even while the thread is working. A skill switch takes effect in the thread's next agent
+session and can't change while that thread is working, so an agent can't switch its own thread's
+skills mid-turn.

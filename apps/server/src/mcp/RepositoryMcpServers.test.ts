@@ -35,6 +35,7 @@ it("parses Claude Code's .mcp.json and refuses what Onicode can't run", () => {
         remote: { type: "http", url: "https://mcp.example.com", headers: { A: "b" } },
         legacy: { type: "sse", url: "https://mcp.example.com/sse" },
         broken: { command: 3 },
+        blank: { command: "node", env: { " ": "x" } },
       },
     }),
   );
@@ -62,6 +63,8 @@ it("parses Claude Code's .mcp.json and refuses what Onicode can't run", () => {
       },
       { name: "legacy", transport: undefined, unsupported: "sse" },
       { name: "broken", transport: undefined, unsupported: "invalid" },
+      // Settings would drop a server with a blank variable name on save.
+      { name: "blank", transport: undefined, unsupported: "invalid" },
     ],
   );
   assert.isUndefined(RepositoryMcpServers.parseRepositoryMcpJson("{"));
@@ -118,16 +121,26 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
     yield* writeMcpJson(root, {
       docs: { type: "http", url: "https://docs.example.com/mcp" },
       "my server": { command: "npx", args: ["-y", "srv"] },
+      "my-server": { command: "other-srv" },
+      Team__Notes_: { command: "notes" },
     });
     const suggested = yield* repository.list(projectId, root, "user");
     assert.deepEqual(
       suggested.servers.map(({ name, savedAs, state }) => ({ name, savedAs, state })),
       [
         { name: "docs", savedAs: "docs", state: "suggested" },
-        { name: "my server", savedAs: "my-server", state: "suggested" },
+        // The file's own valid name keeps it; the other entry gets another.
+        { name: "my server", savedAs: "my-server-2", state: "suggested" },
+        { name: "my-server", savedAs: "my-server", state: "suggested" },
+        { name: "Team__Notes_", savedAs: "team_notes", state: "suggested" },
       ],
     );
-    assert.deepEqual(yield* repository.names(root), ["docs", "my server"]);
+    assert.deepEqual(yield* repository.names(root), [
+      "docs",
+      "my server",
+      "my-server",
+      "Team__Notes_",
+    ]);
 
     const docs = suggested.servers[0]!;
     const stale = yield* repository

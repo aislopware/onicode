@@ -10200,6 +10200,8 @@
   "c63367a3f37ae0e3": ["De confianza hasta ahora: ", ["command"]],
   "df7e55da5034d4f9": ["Define ", ["variables"], "."],
   "e5fc02de6ff4b95a": "Ejecuta un archivo de este proyecto, que puede cambiar sin que cambie la entrada, así que solo lo inician los hilos con acceso total.",
+  "54f3a624f0a375d7": "Reemplaza en este proyecto el servidor del entorno con ese nombre.",
+  "640858763f3ff12c": "Reemplaza el servidor propio de este proyecto con ese nombre.",
   "6fed05f1682e3448": "Los agentes de este proyecto pueden iniciarlo tal como lo tiene ahora el archivo. Onicode guarda esta copia y vuelve a preguntar si el archivo cambia.",
   "66b960fd52a84f15": "Confiar",
   "9c96880dc0b1e666": ["¿Dejar de confiar en ", ["server"], "?"],

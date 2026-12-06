@@ -10122,6 +10122,8 @@
   "c63367a3f37ae0e3": ["Betrodd hittills: ", ["command"]],
   "df7e55da5034d4f9": ["Anger ", ["variables"], "."],
   "e5fc02de6ff4b95a": "Den kör en fil i det här projektet, som kan ändras utan att posten ändras, så bara trådar med full åtkomst startar den.",
+  "54f3a624f0a375d7": "Den ersätter miljöns server med det namnet i det här projektet.",
+  "640858763f3ff12c": "Den ersätter projektets egen server med det namnet.",
   "6fed05f1682e3448": "Agenter i det här projektet kan starta den som filen beskriver den nu. Onicode behåller den här kopian och frågar igen om filen ändras.",
   "66b960fd52a84f15": "Lita på",
   "9c96880dc0b1e666": ["Sluta lita på ", ["server"], "?"],

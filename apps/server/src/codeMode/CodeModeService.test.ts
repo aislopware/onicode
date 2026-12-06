@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { McpSchema } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -83,8 +84,8 @@ interface Setup {
   readonly driver?: "claudeAgent" | "antigravity" | "codex";
   readonly runtimeMode?: "full-access" | "approval-required" | "auto" | "auto-accept-edits";
   readonly interactionMode?: "default" | "plan";
-  /** What the person answers on Onicode's own card for a tier-2 script. */
-  readonly scriptAnswer?: "accept" | "decline";
+  /** What the person answers on Onicode's own card for a tier-2 script, or when they do. */
+  readonly scriptAnswer?: "accept" | "decline" | Deferred.Deferred<"accept" | "decline">;
   readonly liveMode?: string;
   readonly activeRun?: boolean;
   /** The memory notes each exec saved. */
@@ -106,6 +107,7 @@ interface Setup {
 const setup = (options: Setup = {}) => {
   const recorded: Array<unknown> = [];
   const cards: Array<HubScriptAsk> = [];
+  const asked = Deferred.makeUnsafe<void>();
   let pushes = 0;
   const execRecords: Array<string> = [];
   const ended = Deferred.makeUnsafe<CodeExecRecorder.CodeExecEnd>();
@@ -250,9 +252,11 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(HubApprovalRegistry)({
       askScript: (input) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           cards.push(input);
-          return options.scriptAnswer ?? "cancel";
+          yield* Deferred.succeed(asked, undefined);
+          const answer = options.scriptAnswer ?? "cancel";
+          return typeof answer === "string" ? answer : yield* Deferred.await(answer);
         }),
     }),
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
@@ -271,6 +275,7 @@ const setup = (options: Setup = {}) => {
     layer,
     recorded,
     cards,
+    asked,
     pushes: () => pushes,
     execRecords,
     ended,
@@ -635,6 +640,43 @@ describe("CodeModeService.run", () => {
       const denied = errorOf(yield* run(WRITE, scope).pipe(Effect.provide(plan.layer)));
       assert.strictEqual(denied?.code, "permission_denied");
       assert.deepEqual([plan.cards.length, plan.pushes()], [0, 0]);
+    }),
+  );
+
+  it.effect("tier 2 detaches at 45 s, card wait included, and runs a script approved after", () =>
+    Effect.gen(function* () {
+      const scope = scopeWith(["code-mode"], "codex");
+      const started = yield* Deferred.make<void>();
+      const slow = setup({
+        driver: "codex",
+        read: Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.sleep("20 seconds")),
+          Effect.as({ title: "T" }),
+        ),
+      });
+      const replied = yield* run(READ, scope).pipe(Effect.provide(slow.layer), Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("20 seconds");
+      const envelope = yield* Fiber.join(replied);
+      assert.deepEqual([envelope.detached, envelope.text], [undefined, '{\n  "title": "T"\n}']);
+
+      const answer = yield* Deferred.make<"accept" | "decline">();
+      const late = setup({
+        driver: "codex",
+        runtimeMode: "approval-required",
+        scriptAnswer: answer,
+      });
+      yield* Effect.gen(function* () {
+        const WRITE = `return await oni.pullRequests.create({ title: "t", body: "b" });`;
+        const detached = yield* run(WRITE, scope).pipe(Effect.forkChild);
+        yield* Deferred.await(late.asked);
+        yield* TestClock.adjust("45 seconds");
+        const reply = yield* Fiber.join(detached);
+        assert.deepEqual([reply.ok, reply.detached, late.pushes()], [true, true, 0]);
+        yield* Deferred.succeed(answer, "accept");
+        const end = yield* Deferred.await(late.ended);
+        assert.deepEqual([end.status, late.pushes()], ["completed", 1]);
+      }).pipe(Effect.provide(late.layer));
     }),
   );
 

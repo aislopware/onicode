@@ -10056,6 +10056,8 @@
   "c63367a3f37ae0e3": ["Trusted until now: ", ["command"]],
   "df7e55da5034d4f9": ["Sets ", ["variables"], "."],
   "e5fc02de6ff4b95a": "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
+  "54f3a624f0a375d7": "It replaces the environment's server of that name in this project.",
+  "640858763f3ff12c": "It replaces this project's own server of that name.",
   "6fed05f1682e3448": "Agents in this project can start it as the file has it now. Onicode keeps this copy and asks again if the file changes.",
   "66b960fd52a84f15": "Trust",
   "9c96880dc0b1e666": ["Stop trusting ", ["server"], "?"],

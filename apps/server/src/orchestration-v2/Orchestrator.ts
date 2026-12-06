@@ -6881,7 +6881,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
-    if (toolOverridesChanged && !skillOverridesChanged) {
+    // Leaving or entering Full access starts or stops repository servers that run a workspace file.
+    const runtimeModeChanged =
+      command.type === "thread.runtime-mode.set" && command.runtimeMode !== thread.runtimeMode;
+    if ((toolOverridesChanged && !skillOverridesChanged) || runtimeModeChanged) {
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {

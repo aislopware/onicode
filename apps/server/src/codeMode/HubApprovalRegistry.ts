@@ -341,7 +341,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.uninterruptible,
     );
-    // No exec runs yet, so no exec end closes the card: the call's own end does.
+    // The exec waiting on it closes it when interrupted, whether or not its end does too.
     return yield* Deferred.await(card.answer).pipe(
       Effect.onInterrupt(() =>
         pending.delete(requestId) ? close(card, "cancelled") : Effect.void,

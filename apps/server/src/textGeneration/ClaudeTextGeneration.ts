@@ -39,6 +39,7 @@ import {
 import {
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
+  withoutOnicodeEntrypoint,
 } from "../provider/Drivers/ClaudeHome.ts";
 import {
   CLAUDE_ATTACHMENT_MAX_BYTES,
@@ -162,6 +163,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     catalog: ClaudeModelCatalog,
     cwd: string,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
+  /** A Console login, known only from the probe, keeps the SDK's entrypoint as turns do. */
+  usesApiCredentials: Effect.Effect<boolean> = Effect.succeed(false),
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -279,9 +282,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     const settingsCwd = investigate?.projectCwd ?? workingDirectory;
     const configDir = claudeEnvironment.CLAUDE_CONFIG_DIR?.trim();
     // The CLI would resolve a relative config dir in the folder it runs in.
-    const runEnvironment = configDir
+    const configuredEnvironment = configDir
       ? { ...claudeEnvironment, CLAUDE_CONFIG_DIR: path.resolve(settingsCwd, configDir) }
       : claudeEnvironment;
+    const runEnvironment = (yield* usesApiCredentials)
+      ? withoutOnicodeEntrypoint(configuredEnvironment)
+      : configuredEnvironment;
     const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, settingsCwd);
     const resolvedModelSelection = {
       ...modelSelection,

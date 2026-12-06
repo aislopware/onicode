@@ -744,13 +744,32 @@ export const layerWithOptions = (
             tools.onicodeSkills,
           );
         },
-        Effect.orElseSucceed((): McpProviderSessionTools | undefined => undefined),
+        // Unable to tell which servers run a workspace file, it holds back every stdio one.
+        (effect, threadId, _providerInstanceId, tools) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Left the thread's stdio MCP servers out: its tool policy failed.", {
+                threadId,
+                cause,
+              }).pipe(
+                Effect.as(
+                  agentTools(
+                    tools.servers.filter((server) => server.transport.type !== "stdio"),
+                    tools.disabledSkills,
+                    tools.leftOut,
+                    agentToolExtras(tools),
+                    tools.onicodeSkills,
+                  ),
+                ),
+              ),
+            ),
+          ),
       );
       const agentAccessSettings = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
         agentAccessSettingsBase(threadId, providerInstanceId).pipe(
           Effect.flatMap((access) =>
             sessionToolPolicy(threadId, providerInstanceId, access.tools).pipe(
-              Effect.map((tools) => ({ ...access, tools: tools ?? access.tools })),
+              Effect.map((tools) => ({ ...access, tools })),
             ),
           ),
         );

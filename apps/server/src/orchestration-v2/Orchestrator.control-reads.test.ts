@@ -533,6 +533,19 @@ it.effect(
       const unchanged = CommandId.make("tool-overrides:unchanged");
       yield* setOverrides(unchanged, serversAndSkills);
       assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+
+      // Leaving Full access re-reads the pool's servers: some start only in Full access threads.
+      const lowered = CommandId.make("tool-overrides:lowered");
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: lowered,
+        threadId,
+        runtimeMode: "auto",
+      });
+      assert.deepEqual(
+        (yield* outbox.listByCommandId(lowered)).map((effect) => effect.request),
+        [{ type: "provider-session.refresh-mcp-servers" }],
+      );
     }).pipe(Effect.provide(layerTest)),
 );
 

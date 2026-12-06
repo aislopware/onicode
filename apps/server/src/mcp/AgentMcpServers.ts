@@ -31,6 +31,8 @@ export interface FoundMcpServer {
   readonly disabled: boolean;
   /** The folder of the one project the server applies to. */
   readonly project?: string;
+  /** A user server's project folders that switch it off. */
+  readonly disabledIn?: ReadonlyArray<string>;
 }
 
 const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
@@ -140,11 +142,27 @@ function parseMcpServersJson(text: string, keep = false): ReadonlyArray<FoundMcp
 export function parseClaudeJson(text: string, keep = false): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseJsonc(text);
   if (!isRecord(file)) return [];
-  const projects = isRecord(file.projects) ? Object.entries(file.projects) : [];
+  const projects = (isRecord(file.projects) ? Object.entries(file.projects) : []).flatMap(
+    ([folder, project]) => (isRecord(project) ? [{ folder, project }] : []),
+  );
+  // Claude switches a server off in one project by name, in that project's entry.
+  const off = (project: Record<string, unknown>) =>
+    new Set(
+      Array.isArray(project.disabledMcpServers)
+        ? project.disabledMcpServers.filter((name) => typeof name === "string")
+        : [],
+    );
   return [
-    ...jsonServers(file.mcpServers, keep),
-    ...projects.flatMap(([folder, project]) =>
-      isRecord(project) ? jsonServers(project.mcpServers, keep, folder) : [],
+    ...jsonServers(file.mcpServers, keep).map((server) => {
+      const disabledIn = projects
+        .filter(({ project }) => off(project).has(server.name))
+        .map(({ folder }) => folder);
+      return disabledIn.length === 0 ? server : { ...server, disabledIn };
+    }),
+    ...projects.flatMap(({ folder, project }) =>
+      jsonServers(project.mcpServers, keep, folder).map((server) =>
+        off(project).has(server.name) ? { ...server, disabled: true } : server,
+      ),
     ),
   ];
 }
@@ -343,7 +361,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       try: () => config.parse(text.value),
       catch: () => "unreadable" as const,
     }).pipe(Effect.orElseSucceed(() => []));
-    for (const { project, disabled, ...server } of servers) {
+    for (const { project, disabled, disabledIn: _disabledIn, ...server } of servers) {
       const source: AgentMcpServerSource = {
         agent: config.agent,
         driver: config.driver,

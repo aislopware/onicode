@@ -180,7 +180,7 @@ const threadConfiguration = Schema.Struct({
 const ThreadConfigureTool = Tool.make("oni_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, modes, MCP server and skill switches, and code mode's script state. Set its provider, model, and options with `modelSelection`. `toolOverrides` switches servers and skills by name from its next session; not while it works. `revokeServerAllows` takes back the user's \"Allow in this thread\" for those servers; `clearScriptState` deletes what its scripts saved. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, modes, MCP server and skill switches, and code mode's script state. Set its provider, model, and options with `modelSelection`. `toolOverrides` switches servers by name at once; skills from its next session, and not while it works. `revokeServerAllows` takes back the user's \"Allow in this thread\" for those servers; `clearScriptState` deletes what its scripts saved. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),

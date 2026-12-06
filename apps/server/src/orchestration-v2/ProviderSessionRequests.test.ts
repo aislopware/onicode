@@ -169,7 +169,7 @@ describe("ProviderSessionRequests", () => {
     }),
   );
 
-  it.effect("lists a server Onicode left out of the session, with the variables it needs", () =>
+  it.effect("lists servers Onicode left out of the session, and why", () =>
     Effect.gen(function* () {
       const connected = { name: "docs", status: "connected" as const, tools: [] };
       const { servers } = yield* Effect.flatMap(
@@ -191,6 +191,7 @@ describe("ProviderSessionRequests", () => {
                 disabledSkills: [],
                 fingerprint: "",
                 leftOut: [{ name: "linear", missingVariables: ["LINEAR_TOKEN"] }],
+                fullAccessOnly: ["repo-tools"],
               },
             },
           }),
@@ -204,6 +205,14 @@ describe("ProviderSessionRequests", () => {
           error: "Not started: set LINEAR_TOKEN where Onicode runs.",
           tools: [],
           missingVariables: ["LINEAR_TOKEN"],
+        },
+        {
+          name: "repo-tools",
+          status: "disabled",
+          error:
+            "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
+          tools: [],
+          fullAccessOnly: true,
         },
       ]);
     }),

@@ -7,11 +7,12 @@ import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import type { RepositoryMcpServer } from "@onicode/contracts";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -25,6 +26,20 @@ export function ProjectMcpServersSection(props: {
   readonly member: EnvironmentProject;
   readonly title: string;
 }) {
+  const { presentation } = useEnvironmentPresentation(props.member.environmentId);
+  const canTrust = useAtomValue(
+    serverEnvironment.trustRepositoryMcpServer.permissionAtom(props.member.environmentId),
+  );
+  // Reading the file needs the same permission, and a server that answers it.
+  const supported =
+    presentation?.serverConfig?.environment.capabilities.repositoryMcpServers === true;
+  return canTrust && supported ? <RepositoryMcpServers {...props} /> : null;
+}
+
+function RepositoryMcpServers(props: {
+  readonly member: EnvironmentProject;
+  readonly title: string;
+}) {
   const { member } = props;
   const gt = useGT();
   const query = useEnvironmentQuery(
@@ -32,9 +47,6 @@ export function ProjectMcpServersSection(props: {
       environmentId: member.environmentId,
       input: { projectId: member.id },
     }),
-  );
-  const canTrust = useAtomValue(
-    serverEnvironment.trustRepositoryMcpServer.permissionAtom(member.environmentId),
   );
   const trust = useAtomCommand(serverEnvironment.trustRepositoryMcpServer, {
     reportFailure: false,
@@ -80,6 +92,11 @@ export function ProjectMcpServersSection(props: {
         server.runsWorkspaceFile
           ? gt`It runs a file in this project, which can change without the entry changing, so only Full access threads start it.`
           : undefined,
+        server.replaces === "environment"
+          ? gt`It replaces the environment's server of that name in this project.`
+          : server.replaces === "project"
+            ? gt`It replaces this project's own server of that name.`
+            : undefined,
         gt`Agents in this project can start it as the file has it now. Onicode keeps this copy and asks again if the file changes.`,
       ]
         .filter((line) => line !== undefined)
@@ -118,17 +135,12 @@ export function ProjectMcpServersSection(props: {
       footer={gt`Servers this project's .mcp.json names. Onicode starts none of them until you trust it, and asks again when the file changes.`}
     >
       {query.data.servers.map((server) => {
-        const action =
-          !canTrust || server.unsupported !== undefined
-            ? undefined
-            : server.state === "trusted"
-              ? {
-                  label: gt`Stop trusting`,
-                  a11y: gt`Stop trusting ${{ server: server.name }}`,
-                  onPress: () => untrust(server),
-                  danger: true,
-                }
-              : {
+        // A pinned copy keeps running whatever the file now says, so it can always be untrusted.
+        const actions = [
+          ...(server.state === "trusted" || server.unsupported !== undefined
+            ? []
+            : [
+                {
                   label:
                     server.state === "changed"
                       ? gt({ context: "verb, reviews a changed MCP server" })`Review`
@@ -139,7 +151,19 @@ export function ProjectMcpServersSection(props: {
                       : gt`Trust ${{ server: server.name }}`,
                   onPress: () => review(server),
                   danger: false,
-                };
+                },
+              ]),
+          ...(server.state === "suggested"
+            ? []
+            : [
+                {
+                  label: gt`Stop trusting`,
+                  a11y: gt`Stop trusting ${{ server: server.name }}`,
+                  onPress: () => untrust(server),
+                  danger: true,
+                },
+              ]),
+        ];
         return (
           <ListRowLayout
             key={server.name}
@@ -157,24 +181,29 @@ export function ProjectMcpServersSection(props: {
               </Text>
             }
             accessory={
-              action === undefined ? undefined : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={action.a11y}
-                  disabled={busy}
-                  onPress={action.onPress}
-                  className="rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
-                >
-                  <Text
-                    className={
-                      action.danger
-                        ? "font-oni-medium text-xs text-danger-foreground"
-                        : "font-oni-medium text-xs text-foreground"
-                    }
-                  >
-                    {action.label}
-                  </Text>
-                </Pressable>
+              actions.length === 0 ? undefined : (
+                <View className="flex-row gap-1.5">
+                  {actions.map((action) => (
+                    <Pressable
+                      key={action.a11y}
+                      accessibilityRole="button"
+                      accessibilityLabel={action.a11y}
+                      disabled={busy}
+                      onPress={action.onPress}
+                      className="rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+                    >
+                      <Text
+                        className={
+                          action.danger
+                            ? "font-oni-medium text-xs text-danger-foreground"
+                            : "font-oni-medium text-xs text-foreground"
+                        }
+                      >
+                        {action.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               )
             }
           />

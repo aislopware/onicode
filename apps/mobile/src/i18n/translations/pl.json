@@ -11312,6 +11312,8 @@
   "c63367a3f37ae0e3": ["Dotąd zaufany: ", ["command"]],
   "df7e55da5034d4f9": ["Ustawia ", ["variables"], "."],
   "e5fc02de6ff4b95a": "Uruchamia plik w tym projekcie, który może się zmienić bez zmiany wpisu, więc uruchamiają go tylko wątki z pełnym dostępem.",
+  "54f3a624f0a375d7": "W tym projekcie zastępuje serwer środowiska o tej nazwie.",
+  "640858763f3ff12c": "Zastępuje własny serwer tego projektu o tej nazwie.",
   "6fed05f1682e3448": "Agenci w tym projekcie mogą go uruchomić tak, jak opisuje go teraz plik. Onicode zachowa tę kopię i zapyta ponownie, jeśli plik się zmieni.",
   "66b960fd52a84f15": "Zaufaj",
   "9c96880dc0b1e666": ["Cofnąć zaufanie do ", ["server"], "?"],

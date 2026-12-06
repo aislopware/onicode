@@ -41,6 +41,7 @@ export const receiveMcpOAuthCallback = DesktopIpc.makeIpcMethod({
         return receiveLoopbackAuthCallback(request, {
           callbackUrl: (value) => mcpCallbackUrl(value, request),
           portInUse: "The sign-in's callback port is in use on this computer.",
+          openWhenPortInUse: true,
           openBrowser: (url) => runPromise(shell.openExternal(url)),
           signal,
         });
