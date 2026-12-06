@@ -63,7 +63,7 @@ settings when an update is available. Onicode checks Google's CLI release channe
 update checks are enabled. Installing or reinstalling also checks that channel. Updates keep
 your profile and existing runtime available if the new release fails validation.
 
-Onicode needs Antigravity 1.5.1 or newer and recommends 1.5.22 or newer. Sessions do not
+Onicode needs Antigravity 1.5.25 or newer. Sessions do not
 start on an older runtime: update the managed runtime here, or update the executable
 a custom binary path or `PATH` points at. You may need to sign in again after
 updating from a runtime older than 1.5. Threads already running finish with their

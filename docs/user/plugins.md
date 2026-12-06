@@ -41,7 +41,8 @@ are not fetched, and a plugin with links that point outside its own folder is re
 | Language servers, output styles, monitors, programs on `PATH` | Yes                 | No                                              | No                       | No              |
 
 A plugin's MCP servers join the environment's other servers, so agents reach them through code mode.
-Its rules go into every thread's instructions after your own, so yours win when they disagree.
+Its rules go into every thread's instructions before your own, marked lowest precedence, so yours win
+when they disagree.
 
 ## Updates
 
