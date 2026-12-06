@@ -55,10 +55,7 @@ import { isHeadSha } from "@onicode/shared/git";
 import { THEME_GUIDE } from "@onicode/shared/themeCss";
 import { formatThreadLink } from "@onicode/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
-import {
-  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
-} from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { outputInstructions } from "../../apps/server/src/orchestration-v2/runOutput.ts";
@@ -644,11 +641,7 @@ const forgeToolNames = new Set(
 );
 /** Onicode's text for an arm: `raw` drops the PR linking block that names Onicode's PR tools. */
 const forArm = (value: string, arm: Arm | undefined) =>
-  arm === "raw"
-    ? value
-        .replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "")
-        .replace(`\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`, "")
-    : value;
+  arm === "raw" ? value.replace(`\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleOnicode = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
@@ -748,7 +741,7 @@ const oniContextReport = (model: Model) => {
   const descriptions = oniTools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
   const schemas = JSON.stringify(oniTools).length;
   return [
-    `- Onicode context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, { browser: true, device: true })) : oniSystemAppend(model)).length)}`,
+    `- Onicode context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model })) : oniSystemAppend(model)).length)}`,
     `tool descriptions ${size(descriptions)}`,
     `full tool schemas ${size(schemas)} across ${oniTools.length} tools.`,
   ].join(", ");
@@ -956,10 +949,7 @@ const buildCodexBase = (
         ]
       : [kept];
   });
-  const context = buildCodexAdditionalContext(
-    { model: options.model, reasoningEffort: effort },
-    { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
-  );
+  const context = buildCodexAdditionalContext({ model: options.model, reasoningEffort: effort });
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
       message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),

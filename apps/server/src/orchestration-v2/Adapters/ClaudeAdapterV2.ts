@@ -700,7 +700,6 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
     supportsBackgroundWait: true,
-    supportsCodeMode: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -3141,7 +3140,6 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-          codeMode: input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] !== undefined,
         }) +
           (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
             ? ""
