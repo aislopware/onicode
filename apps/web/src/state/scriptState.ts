@@ -8,8 +8,12 @@ import { Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
+import { environmentThreadShells } from "./threads";
 
-export const scriptStateEnvironment = createScriptStateEnvironmentAtoms(connectionAtomRuntime);
+export const scriptStateEnvironment = createScriptStateEnvironmentAtoms(
+  connectionAtomRuntime,
+  environmentThreadShells.threadShellAtom,
+);
 
 /** Whether `environmentId` saves script state and this client may clear it. */
 export const canClearScriptStateAtom = Atom.family((environmentId: EnvironmentId) =>

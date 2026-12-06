@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
+import { offersScriptState } from "@onicode/client-runtime/state/scriptState";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentServerConfig } from "@onicode/client-runtime/connection";
 import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -23,10 +23,6 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS } from "./threadDetailsPanelStyles";
 
-// State outlives the Labs switch, so the panel follows the server's support, not the setting.
-const keepsScriptState = (config: EnvironmentServerConfig | undefined) =>
-  config?.environment.capabilities.codeMode === true;
-
 /**
  * What the thread's scripts saved for later runs and the MCP servers they may call unasked, with
  * the ways to drop them. The allows show here for every provider, not just those with `/mcp`.
@@ -38,7 +34,7 @@ export function ThreadScriptStatePanel(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const supported = useServerConfig(props.environmentId, keepsScriptState);
+  const supported = useServerConfig(props.environmentId, offersScriptState);
   const canClear = useAtomValue(scriptStateEnvironment.clear.permissionAtom(props.environmentId));
   const { data } = useEnvironmentQuery(
     supported

@@ -7,8 +7,12 @@ import type { EnvironmentId } from "@onicode/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentServerConfigsAtom } from "./server";
+import { environmentThreadShells } from "./threads";
 
-export const scriptStateEnvironment = createScriptStateEnvironmentAtoms(connectionAtomRuntime);
+export const scriptStateEnvironment = createScriptStateEnvironmentAtoms(
+  connectionAtomRuntime,
+  environmentThreadShells.threadShellAtom,
+);
 
 /** Whether `environmentId` saves script state, so its threads have some to show. */
 export function useOffersScriptState(environmentId: EnvironmentId | null): boolean {
