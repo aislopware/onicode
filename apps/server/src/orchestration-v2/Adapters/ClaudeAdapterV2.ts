@@ -259,6 +259,7 @@ import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  hasClaudeManagedMcpConfig,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
@@ -2925,6 +2926,9 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  readonly strictMcpConfig?: true;
+  /** The user turned the servers of their claude.ai account off. */
+  readonly claudeAiMcpServers?: false;
   /** The thread's Onicode MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -3091,13 +3095,15 @@ export function makeClaudeQueryOptions(input: {
     ...(input.environment === undefined
       ? {}
       : {
-          env:
-            input.mcpServers === undefined
-              ? input.environment
-              : // Drops the /loop skill, which drives the scheduling tools disallowed above.
-                { ...input.environment, CLAUDE_CODE_DISABLE_CRON: "1" },
+          env: {
+            ...input.environment,
+            // Drops the /loop skill, which drives the scheduling tools disallowed above.
+            ...(input.mcpServers === undefined ? {} : { CLAUDE_CODE_DISABLE_CRON: "1" }),
+            ...(input.claudeAiMcpServers === false ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
+          },
         }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -3265,16 +3271,22 @@ export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
+  /** managed-mcp.json is present: it already excludes other config and forbids the strict flag. */
+  readonly managedMcpConfig?: boolean;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
+  /** The user chose Onicode's servers only: Claude's own config and claude.ai's stay out. */
+  readonly strictMcpConfig?: true;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+  const onicodeOnly = tools.nativeMcp === "onicode-only";
+  const repositoryServers = tools.repositoryMcpServerNames ?? [];
   const stdioServers = McpProviderSession.stdioMcpServers(session);
   // A user server never takes the name of Onicode's own, even one code mode leaves out.
   const owned = new Set(McpProviderSession.ownedStdioServerNames(session));
@@ -3314,16 +3326,26 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_ONI_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    ...(tools.disabledSkills.length === 0
+    ...(onicodeOnly && input.managedMcpConfig !== true ? { strictMcpConfig: true as const } : {}),
+    ...(tools.disabledSkills.length === 0 && repositoryServers.length === 0 && !onicodeOnly
       ? {}
       : {
-          // The flag-settings layer outranks the user's and project's
-          // settings files, so an "off" here hides the skill from both the
-          // model and the slash menu whatever those files say.
+          // The flag-settings layer outranks the user's and project's settings files.
           sdkSettings: {
-            skillOverrides: Object.fromEntries(
-              tools.disabledSkills.map((name) => [name, "off" as const]),
-            ),
+            // An "off" hides the skill from both the model and the slash menu.
+            ...(tools.disabledSkills.length === 0
+              ? {}
+              : {
+                  skillOverrides: Object.fromEntries(
+                    tools.disabledSkills.map((name) => [name, "off" as const]),
+                  ),
+                }),
+            // A repository's .mcp.json reaches the agent only once the user trusts it in Onicode.
+            ...(repositoryServers.length === 0
+              ? {}
+              : { disabledMcpjsonServers: [...repositoryServers] }),
+            // A user's settings.json env outranks the process env, so this rides in both.
+            ...(onicodeOnly ? { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } } : {}),
           },
         }),
   };
@@ -4383,11 +4405,21 @@ function withThreadSkillSettings(
           deny: [...(launch.permissions.deny ?? []), ...(thread.permissions.deny ?? [])],
           ask: [...(launch.permissions.ask ?? []), ...(thread.permissions.ask ?? [])],
         };
+  const disabledMcpjsonServers = [
+    ...new Set([
+      ...(launch.disabledMcpjsonServers ?? []),
+      ...(thread.disabledMcpjsonServers ?? []),
+    ]),
+  ];
   return {
     ...launch,
     ...thread,
     skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
     ...(permissions === undefined ? {} : { permissions }),
+    ...(launch.env === undefined || thread.env === undefined
+      ? {}
+      : { env: { ...launch.env, ...thread.env } }),
+    ...(disabledMcpjsonServers.length === 0 ? {} : { disabledMcpjsonServers }),
   };
 }
 
@@ -4552,6 +4584,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    readonly strictMcpConfig?: true;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
@@ -4567,6 +4600,7 @@ export function claudeEffectiveQueryPolicyKey(
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
+    strictMcpConfig: mcpOverrides.strictMcpConfig,
   });
 }
 
@@ -15653,8 +15687,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          const managedMcpConfig =
+            mcpSession?.tools?.nativeMcp === "onicode-only" &&
+            (yield* hasClaudeManagedMcpConfig().pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(HostProcess.Platform, hostPlatform),
+            ));
           const baseMcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
+            managedMcpConfig,
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
             ...(queryPolicy.allowedTools === undefined
@@ -15947,6 +15988,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
+            ...(mcpOverrides.strictMcpConfig === undefined
+              ? {}
+              : { strictMcpConfig: mcpOverrides.strictMcpConfig }),
+            ...(mcpSession?.tools?.nativeMcp === "onicode-only"
+              ? { claudeAiMcpServers: false as const }
+              : {}),
             deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined

@@ -869,7 +869,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
-  it("adds the user's servers and skill switches next to onicode, and reopens when they change", () => {
+  it("adds the user's servers, skill switches and native MCP policy, and reopens when they change", () => {
     const threadId = ThreadId.make("thread-claude-user-tools");
     const mcpSession: McpProviderSession.McpProviderSessionConfig = {
       ...mcpSessionFor(threadId),
@@ -945,6 +945,51 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       }),
     );
     assert.notEqual(clearedKey, initialKey);
+
+    // Onicode-only keeps Claude's own and claude.ai's servers out; a repository's never auto-start.
+    const onicodeOnlySession = {
+      ...mcpSession,
+      tools: {
+        servers: [],
+        disabledSkills: [],
+        fingerprint: "b",
+        nativeMcp: "onicode-only" as const,
+        repositoryMcpServerNames: ["docs"],
+      },
+    };
+    const onicodeOnly = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: onicodeOnlySession,
+      readOnlySandbox: false,
+    });
+    assert.equal(onicodeOnly.strictMcpConfig, true);
+    assert.deepEqual(onicodeOnly.sdkSettings, {
+      disabledMcpjsonServers: ["docs"],
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    });
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, onicodeOnly),
+      clearedKey,
+    );
+    // managed-mcp.json forbids the strict flag and already keeps other config out.
+    const managed = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: onicodeOnlySession,
+      readOnlySandbox: false,
+      managedMcpConfig: true,
+    });
+    assert.isUndefined(managed.strictMcpConfig);
+    assert.deepEqual(managed.sdkSettings, onicodeOnly.sdkSettings);
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native",
+      resume: false,
+      cwd: "/workspace",
+      environment: { PATH: "/bin" },
+      strictMcpConfig: true,
+      claudeAiMcpServers: false,
+    });
+    assert.equal(options.strictMcpConfig, true);
+    assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.equal(options.env?.PATH, "/bin");
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
