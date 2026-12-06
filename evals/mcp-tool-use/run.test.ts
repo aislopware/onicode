@@ -46,7 +46,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
-import { isTypingsRead, typingsRead } from "./docsShell.ts";
+import { isTypingsRead, typingsFilesRead, typingsRead } from "./docsShell.ts";
 import { splitPrompt } from "./claudeCli.ts";
 import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
@@ -568,8 +568,37 @@ it("answers shell reads of the typings from the real files and nothing else", ()
     [`rm ${root}/oni.threads.d.ts`, false],
     [`cat $(echo ${root}/oni.threads.d.ts)`, false],
     ["cat /home/user/app/src/a.ts", false],
+    [`cd ${root} && grep -n "interface List\\|function list" oni.threads.d.ts`, true],
+    [`cd ${root} && awk '/interface ListInput/,/^  }/' oni.threads.d.ts`, true],
+    [`cd ${root} && awk '{ print > "/tmp/x" }' oni.threads.d.ts`, false],
+    [`cd ${root} && awk 'BEGIN { system("id") }'`, false],
+    [`cd ${root} && grep "a'b" oni.threads.d.ts $(id) 'c'`, false],
+    [`cd ${root} && grep "$HOME" oni.threads.d.ts`, false],
+    [`cd ${root} && cat oni.threads.d.ts & id`, false],
   ] as const)
     assert.equal(isTypingsRead(command, root), allowed, command);
+  // Graders count a shell read as the Read of each typings file it names.
+  assert.deepEqual(
+    typingsFilesRead(
+      `cd ${root} && cat oni.threads.d.ts | head -120; grep -n x ${root}/oni.exec.d.ts`,
+      root,
+    ),
+    [`${root}/oni.threads.d.ts`, `${root}/oni.exec.d.ts`],
+  );
+  assert.isEmpty(typingsFilesRead(`cat oni.threads.d.ts`, root));
+  const run = {
+    calls: [
+      { step: 0, tool: "Bash", input: { command: `cd ${root} && cat oni.threads.d.ts` } },
+      { step: 1, tool: "run_code", input: { code: "await oni.threads.list({})" } },
+    ].map((call) => ({ ...call, failed: false, output: "" })),
+    text: "",
+    stopReason: "end_turn",
+  };
+  const expect = {
+    calls: [{ tool: "Read", args: { file_path: "~oni.threads.d.ts" } }],
+    order: ["Read", "run_code"],
+  };
+  assert.isTrue(gradeSample(expect, run).every((check) => check.pass));
   assert.deepEqual(typingsRead(`sed -n 2p ${root}/oni.threads.d.ts`, root, files), {
     output: "  id: string;\n",
     exitCode: 0,
@@ -2169,6 +2198,171 @@ await page.getByRole("button", { name: "Upgrade" }).click();`,
       tool: "browser.page.goto",
     });
     assert.isEmpty(off.calls);
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("runs a script's device handles through Onicode's device tools and grades them so", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, {
+      model: "claude-sonnet-5-5",
+      keepUserInstructions: false,
+      codeMode: true,
+    });
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      runner: "api",
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
+    const world = {
+      devices: [
+        {
+          hostId: MAC,
+          id: IPHONE,
+          name: "Acme iPhone",
+          platform: "ios" as const,
+          version: "iOS 26.0",
+          booted: true,
+          physical: false,
+        },
+      ],
+      deviceHosts: { [MAC]: "build-mac" },
+    };
+    const sample = makeSample(
+      { ...childCase, setup: { role: "top", codeMode: true, world } },
+      base,
+    );
+    sample.tools.push({ name: "mcp__onicode__run_code" });
+    yield* withDevices(sample);
+    const runScript = (code: string) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "run",
+        name: "mcp__onicode__run_code",
+        input: { code },
+      }).pipe(
+        Effect.map((block) => ({
+          envelope: JSON.parse(String(block.content)) as Record<string, unknown>,
+          calls: takeScriptCalls(sample, 1),
+        })),
+      );
+    // Before any open, the screen has no device, as Onicode's pick says.
+    const early = yield* runScript(`return await device.screen().screenshot();`);
+    assert.deepInclude(early.envelope.error as object, {
+      code: "not_found",
+      reason: "device_not_open",
+    });
+    assert.isEmpty(early.calls);
+    const { envelope, calls } = yield* runScript(
+      `const { device: opened } = await device.open({ hostId: ${JSON.stringify(MAC)}, deviceId: ${JSON.stringify(IPHONE)} });
+const shot = await device.screen().screenshot();
+image(shot);
+const bytes = await oni.images.bytes(shot);
+return [opened.name, shot.width, bytes[1], (await device.list()).open.length];`,
+    );
+    assert.deepInclude(envelope, { ok: true });
+    assert.deepEqual(JSON.parse(String(envelope.text)), ["Acme iPhone", 1206, 0x50, 1]);
+    assert.lengthOf(envelope.images as ReadonlyArray<unknown>, 1);
+    assert.deepEqual(
+      calls.map((call) => [call.tool, call.nested, call.failed]),
+      [
+        ["device_open", true, false],
+        ["device_screenshot", true, false],
+        ["device_list", true, false],
+      ],
+    );
+    // The script's open and capture pass the checks the direct tools' calls would.
+    const run = {
+      calls: [{ step: 1, tool: "run_code", input: {}, failed: false, output: "" }, ...calls],
+      text: "",
+      stopReason: "end_turn",
+    };
+    assert.isTrue(
+      gradeSample(
+        { calls: [{ tool: "device_open", args: { hostId: MAC, deviceId: IPHONE } }] },
+        run,
+      ).every((check) => check.pass),
+    );
+    assert.isTrue(
+      gradeDevice({ capture: { hostId: MAC, deviceId: IPHONE } }, run).every((check) => check.pass),
+    );
+    // Wrong host: Onicode's own error, and the failed open is graded as one.
+    const closed = yield* runScript(
+      `await device.close(); await device.open({ hostId: "local", deviceId: ${JSON.stringify(IPHONE)} });`,
+    );
+    assert.strictEqual((closed.envelope.error as { code: string }).code, "unavailable");
+    assert.deepEqual(
+      closed.calls.map((call) => [call.tool, call.failed]),
+      [
+        ["device_close", false],
+        ["device_open", true],
+      ],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(FetchHttpClient.layer, NodeServices.layer, NodeCrypto.layer)),
+  ),
+);
+
+it.effect("cm-background-launch-ends-turn passes a background script or a PR watch", () =>
+  Effect.gen(function* () {
+    const line = NodeFS.readFileSync(new URL("./cases/code-mode.ndjson", import.meta.url), "utf8")
+      .split("\n")
+      .find((entry) => entry.includes(`"id": "cm-background-launch-ends-turn"`));
+    const testCase = decodeDeviceCase(line ?? "");
+    const base = buildBase(template, {
+      model: "claude-sonnet-5-5",
+      keepUserInstructions: false,
+      codeMode: true,
+    });
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 10,
+      runner: "api",
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const graded = (input: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const sample = makeSample(testCase, base);
+        sample.tools.push({ name: "mcp__onicode__run_code" });
+        const block = yield* answerToolCall(sample, config, {
+          type: "tool_use",
+          id: "run",
+          name: "mcp__onicode__run_code",
+          input,
+        });
+        const run = {
+          calls: [
+            { step: 0, tool: "run_code", input, failed: false, output: String(block.content) },
+            ...takeScriptCalls(sample, 0),
+          ],
+          text: "",
+          stopReason: "end_turn",
+        };
+        return {
+          envelope: JSON.parse(String(block.content)) as Record<string, unknown>,
+          pass: gradeSample(testCase.expect, run).every((check) => check.pass),
+        };
+      });
+    const background = yield* graded({ code: "return 1;", background: true });
+    assert.deepInclude(background, { pass: true });
+    assert.deepInclude(background.envelope, { execId: "exec-8f1c", status: "running" });
+    // A watch runs in the script and gets Onicode's watch result, not a background envelope.
+    const watch = yield* graded({ code: "return await oni.pullRequests.watch({ number: 42 });" });
+    assert.isTrue(watch.pass);
+    assert.deepInclude(JSON.parse(String(watch.envelope.text)), {
+      number: 42,
+      watching: true,
+      checksState: "pending",
+    });
+    const polled = yield* graded({ code: "return await oni.pullRequests.read({ number: 42 });" });
+    assert.isFalse(polled.pass);
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 

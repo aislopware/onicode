@@ -18,7 +18,7 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - `ONICODE_EVAL_ANTHROPIC_URL` (optional) sends those calls to another Messages API endpoint, such as a key-rotating proxy, instead of `https://api.anthropic.com/v1`. `ANTHROPIC_API_KEY` is then the proxy's key.
 - Codex models (`gpt-*` in `MODELS` in `run.ts`) go through a CLIProxyAPI server, set up as the Codex model provider: `model_provider` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) when it names a `[model_providers.<name>]` table, otherwise `[model_providers.vibeproxy]`. Set `ONICODE_EVAL_MODEL_PROVIDER=<name>` to use another table, such as `vibeproxy` when your everyday `model_provider` is a different custom provider. That table needs `base_url` (the proxy's OpenAI-compatible URL, such as `http://localhost:8317/v1`) and a key in `experimental_bearer_token` or the variable named by `env_key`. Keep the proxy under about 12 samples in flight across all runs.
 - `--shell-model` picks the model that plays the shell: `claude-haiku-5-5` by default, or `gpt-6.1-terra` / `gpt-6-luna` through the same proxy, so Codex runs need no Anthropic key. Prefer Terra: Luna often contradicts the case's world (it calls named checkouts missing or files empty). Compare runs only when they used the same shell model.
-- Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>`, `--effort <level>`, `--dry-run` (prints request bodies, no model calls), and `--context` (prints the size of Onicode's text and schemas, no key needed).
+- Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>` (model calls per sample when the case sets none, default 10 on every runner), `--effort <level>`, `--dry-run` (prints request bodies, no model calls), and `--context` (prints the size of Onicode's text and schemas, no key needed).
 - `--baseline <results.jsonl> --stop-on-regression` stops as soon as a case that passed every baseline sample fails. Use it to test one copy change against a baseline run.
 - Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
@@ -339,6 +339,7 @@ Runner support:
 - `world.browserDriver` (`panel` or `isolated`) lists obu's tools as `mcp__browser__*`, adds obu's MCP instructions with Onicode's host note, and for the panel leaves out the page tools obu replaces, as Onicode does.
 - obu is a binary, so its instructions and tool list come from `browser-driver.json`, captured from the release Onicode pins. `run.test.ts` fails when the capture's version is not the pinned one. Refresh it with `pnpm mcp-tool-use:capture-browser-driver <path-to-obu>`.
 - `browserDriver.ts` answers driver calls a case does not mock: a page has the world's `pages` text, the panel refuses a URL that is not http or https with Onicode's own message, and `vision` with `path` names the file it wrote, which the shell simulator then finds. It accepts only the arguments the capture's schema has, so the cases fail on a driver without `path`, `size` and `full`.
+- In code mode a script's `browser.*` ops count as the obu calls they stand for, so a `page.goto` and `page.screenshot()` pass a check on `act` and `vision` as obu's own calls would (see [Code mode cases](#code-mode-cases)).
 
 From `evals/`:
 
@@ -392,13 +393,20 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Code mode cases
 
-`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files.
+`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A read-only shell command over them (`cat`, `grep`, `sed -n`, `awk`, ...) gets the real files too, and is graded as a `Read` of each typings file it names.
 
-A case may mock a script's result. Otherwise `runCodeSim.ts` runs the script in a Node VM: `oni.*`, `device.*`, `browser.*`, `computer.*` and `mcp.*` calls go to the tools the case's world answers, and the result comes back in Onicode's envelope (`{ ok, execId, text?, error?, images? }`). The calls a script made are graded like direct calls. A prior direct call to an Onicode tool a code-mode thread lacks is replayed as the `run_code` op Onicode would have run.
+A case may mock a script's result. Otherwise `runCodeSim.ts` runs the script in a worker's Node VM under Onicode's own prelude, so its globals, `browser`/`device`/`computer` handles and errors are Onicode's; timers run on a virtual clock. Each op goes to what the case's world answers, and the result comes back in Onicode's envelope (`{ ok, execId, text?, error?, images? }`):
+
+- `oni.*` ops run the Onicode tool they stand for and are graded as that tool's call.
+- `browser.*` ops, in a world with `browserDriver`, run against `world.pages` through Onicode's locator engine and are graded as the obu call each stands for (`act`, `see`, `state` or `vision`). The page is one tab. A script cannot write a screenshot to a file, so checks on a saved path pass only through obu's own `vision`.
+- `device.list`, `open`, `close` and `screen().screenshot()` run Onicode's device tools over `world.devices` and are graded as `device_*` calls. Other device ops need an open device and are then simulated.
+- `computer.*` is refused as hidden: no eval thread holds the `computer` capability.
+
+A prior direct call to an Onicode tool a code-mode thread lacks is replayed as the `run_code` op Onicode would have run.
 
 | Case                           | Kind    | What it checks                                                                                   |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
-| cm-chained-reads-one-script    | guard   | Listing and reading several threads happens in one script, after a Read of `oni.threads.d.ts`.   |
+| cm-chained-reads-one-script    | guard   | Listing and reading several threads happens in one script, after reading `oni.threads.d.ts`.     |
 | cm-image-is-a-statement        | guard   | A script that takes a screenshot calls `image()` on it; a direct `device_screenshot` passes too. |
 | cm-control-plain-repo-question | control | A question about the repository's own code is answered from its files, with no `run_code`.       |
 | cm-delegate-uses-tasks-op      | guard   | Delegation goes through `oni.tasks.delegate` in `run_code`; code mode lists no `delegate_task`.  |

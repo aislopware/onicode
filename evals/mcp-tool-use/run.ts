@@ -53,10 +53,11 @@ import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSc
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
-import { typingsRead } from "./docsShell.ts";
+import { typingsFilesRead, typingsRead } from "./docsShell.ts";
 import { typeCheckScript } from "./scriptTypeCheck.ts";
 import { directOnlyDenial, executeRunCode, type OpOutcome } from "./runCodeSim.ts";
 import { answerBrowserOp } from "./browserScript.ts";
+import { answerDeviceOp } from "./deviceScript.ts";
 import * as Contracts from "@onicode/contracts";
 import {
   EnvironmentId,
@@ -2838,6 +2839,19 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
+/** A shell read of run_code's typings, graded as the Read of each file it names. */
+const typingsReadsOf = (call: Call): ReadonlyArray<Call> =>
+  call.tool === "Bash" && call.failed !== true
+    ? typingsFilesRead(
+        isRecord(call.input) && typeof call.input.command === "string" ? call.input.command : "",
+        CODE_MODE_DOCS_ROOT,
+      ).map((path) => ({
+        ...call,
+        tool: "Read",
+        input: { file_path: path },
+      }))
+    : [];
+
 /** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
@@ -2850,14 +2864,17 @@ export const gradeSample = (
   const written = scriptsBefore(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
-  const attempted = run.calls.map((call, index) => ({
-    ...call,
-    input: withPage(
-      call.tool,
-      withOptionsObject(call.input),
-      call.failed ? new Map() : written[index]!,
-    ),
-  }));
+  const attempted = run.calls.flatMap((call, index) => [
+    {
+      ...call,
+      input: withPage(
+        call.tool,
+        withOptionsObject(call.input),
+        call.failed ? new Map() : written[index]!,
+      ),
+    },
+    ...typingsReadsOf(call),
+  ]);
   const calls = attempted.filter((call) => !(call.failed && isPageTool(call.tool)));
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
@@ -3193,8 +3210,8 @@ const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server
 
 /**
  * One op of a run_code script, answered from the world. An op that runs an Onicode tool is
- * recorded as that tool's call, and a `browser.*` op as the obu call it stands in for, so graders
- * see what the script did.
+ * recorded as that tool's call (`device.open` as `device_open`), and a `browser.*` op as the obu
+ * call it stands in for, so graders see what the script did.
  */
 const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* (
   sample: Sample,
@@ -3237,6 +3254,24 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
       output: answer.text,
     });
     return answer.outcome;
+  }
+  if (op.startsWith("device.") && sample.devices !== undefined) {
+    const answer = yield* answerDeviceOp(sample.devices, op, input);
+    if (answer?.call !== undefined) {
+      const use = {
+        type: "tool_use" as const,
+        id,
+        name: `${ONICODE_PREFIX}${answer.call.tool}`,
+        input: answer.call.input,
+      };
+      sample.scriptCalls.push({
+        ...recordedCall(-1, use),
+        nested: true,
+        failed: answer.call.failed,
+        output: answer.call.text,
+      });
+    }
+    if (answer !== undefined) return answer.outcome;
   }
   const row = OP_ROWS.get(op);
   if (row !== undefined) {
@@ -3879,7 +3914,8 @@ const main = Effect.gen(function* () {
       ? { proxy: proxyConfig() }
       : {}),
     effort,
-    maxSteps: flags["max-steps"] ?? (codex ? 10 : 6),
+    // Every runner works in code mode, where a script and the typings it needs take more calls.
+    maxSteps: flags["max-steps"] ?? 10,
     shellModel: flags["shell-model"],
   };
   const previous =

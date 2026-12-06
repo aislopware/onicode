@@ -355,7 +355,7 @@ const SHOT_SIZE = /^(\d+)x(\d+)(?:@([\d.]+))?$/i;
 let shots = 0;
 
 /** An ImageRef for a capture of `width` x `height`, as Onicode's media store hands one out. */
-const imageRef = (width: number, height: number, mimeType = "image/png"): ImageRef => {
+export const imageRef = (width: number, height: number, mimeType = "image/png"): ImageRef => {
   shots++;
   return {
     id: `img-eval-${shots}`,

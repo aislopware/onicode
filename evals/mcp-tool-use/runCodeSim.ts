@@ -92,6 +92,19 @@ const attachImage = (ref: unknown) =>
       }
     : undefined;
 
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const SIGNATURES: Readonly<Record<string, ReadonlyArray<number>>> = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff],
+  "image/webp": [0x52, 0x49, 0x46, 0x46],
+};
+/** `oni.images.bytes`: the eval keeps no pixels, so an image's bytes are its format's signature and zeros. */
+const imageBytes = (mimeType: string, size: number) => {
+  const bytes = new Uint8Array(Math.max(size, 16));
+  bytes.set(SIGNATURES[mimeType] ?? []);
+  return bytes;
+};
+
 /**
  * One exec, as Onicode runs each in a worker of its own: whatever the script does (a rejection
  * nothing awaited, a crash) stays in the worker. Gate calls go to the host one message each, and
@@ -219,7 +232,7 @@ export const executeRunCode = async (input: unknown, host: RunCodeHost): Promise
 
   const images: Array<NonNullable<ReturnType<typeof attachImage>>> = [];
   let calls = 0;
-  const answer = async (op: string, json: string): Promise<OpOutcome> => {
+  const answer = async (op: string, json: string): Promise<OpOutcome | Uint8Array> => {
     if (++calls > MAX_OPS) {
       return {
         error: {
@@ -243,6 +256,31 @@ export const executeRunCode = async (input: unknown, host: RunCodeHost): Promise
       }
       images.push(image);
       return { value: null };
+    }
+    if (op === "oni.images.bytes") {
+      const image = attachImage(JSON.parse(json));
+      if (image === undefined) {
+        return {
+          error: {
+            code: "invalid_arguments",
+            reason: "decode_failed",
+            tool: op,
+            message: "oni.images.bytes takes an image reference.",
+          },
+        };
+      }
+      if (image.sizeBytes > MAX_IMAGE_BYTES) {
+        return {
+          error: {
+            code: "result_too_large",
+            reason: "image_too_large",
+            tool: op,
+            message: "oni.images.bytes returns at most 4 MiB.",
+            data: { bytes: image.sizeBytes },
+          },
+        };
+      }
+      return imageBytes(image.mimeType, image.sizeBytes);
     }
     return host.op(op, JSON.parse(json)).catch((cause: unknown) => ({
       error: { code: "internal", tool: op, message: String(cause) },
@@ -268,9 +306,11 @@ export const executeRunCode = async (input: unknown, host: RunCodeHost): Promise
           answering = answering.then(async () => {
             const reply = await answer(message.op, message.json);
             const settled =
-              "value" in reply
-                ? { id: message.id, ok: true, payload: JSON.stringify(reply.value) ?? "null" }
-                : { id: message.id, ok: false, payload: JSON.stringify(reply.error) };
+              reply instanceof Uint8Array
+                ? { id: message.id, ok: true, payload: reply }
+                : "value" in reply
+                  ? { id: message.id, ok: true, payload: JSON.stringify(reply.value) ?? "null" }
+                  : { id: message.id, ok: false, payload: JSON.stringify(reply.error) };
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a worker_threads Worker takes no origin
             worker.postMessage(settled);
           });
