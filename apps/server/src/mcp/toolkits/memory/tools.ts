@@ -78,9 +78,11 @@ const MemorySaveTool = Tool.make("oni_memory_save", {
         "The note. For `feedback` and `project`, add **Why:** and **How to apply:** lines.",
     }),
     name: Schema.optionalKey(
-      MemoryNoteName.annotate({
-        description: "kebab-case file name; derived from the title when omitted.",
-      }),
+      MemoryNoteName.pipe(
+        Schema.annotateEncoded({
+          description: "kebab-case file name; derived from the title when omitted.",
+        }),
+      ),
     ),
     scope: Schema.optionalKey(ScopeChoice),
   }),

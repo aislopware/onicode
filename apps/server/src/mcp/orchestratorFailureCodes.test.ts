@@ -134,6 +134,14 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     [': "orchestration_error",', "orchestration_error"],
     ["Pass exactly one of html or path.", "invalid_request"],
   ],
+  "toolkits/memory/handlers.ts": [
+    ['error.code === "not_found"', "not_found"],
+    ['? "not_found"', "not_found"],
+    ['error.code === "conflict"', "conflict"],
+    ['? "conflict"', "conflict"],
+    ['? "orchestration_error"', "orchestration_error"],
+    [': "invalid_request",', "invalid_request"],
+  ],
   "toolkits/orchestrator/handlers.ts": [
     ['? "orchestration_error"', "orchestration_error"],
     ['? "conflict"', "conflict"],
