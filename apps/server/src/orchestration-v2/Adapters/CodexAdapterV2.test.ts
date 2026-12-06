@@ -3937,7 +3937,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   params: {
                     ...entry.frame["params"],
                     threadSource: "subagent",
-                    config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, "agents.enabled": false },
+                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
                   },
                 },
               }
@@ -3978,8 +3978,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
       });
       assert.deepEqual(threadSources, ["user", "subagent"]);
-      // Only the child, which has delegate_task for a brief that asks for subagents.
-      assert.deepEqual(nativeSubagents, [undefined, false]);
+      // A child keeps Codex's own subagents; only ChatGPT sharing turns them off, at launch.
+      assert.deepEqual(nativeSubagents, [undefined, undefined]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
