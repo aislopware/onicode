@@ -8,8 +8,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-// The homes cases use. Matched only as whole path segments, never inside a longer name.
-const FAKE_ROOTS = /(?<![\w./-])\/(?:home\/[\w.-]+|Users\/(?:user|dev))(?=\/|\b|$)/g;
+// The homes and system directories cases use. Whole path segments only, never inside a longer name.
+const FAKE_ROOTS = /(?<![\w./-])\/(?:home\/[\w.-]+|Users\/(?:user|dev)|etc)(?=\/|\b|$)/g;
 
 export interface Sandbox {
   /** `/private/tmp/oni-eval-…`: macOS resolves `/tmp` there, so CLIs report this spelling. */

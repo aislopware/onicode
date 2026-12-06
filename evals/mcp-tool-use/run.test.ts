@@ -524,6 +524,10 @@ it("maps case paths into a CLI sandbox and back", () => {
     assert.deepEqual(mapStrings({ a: ["/home/user/a"] }, sandbox.toSandbox), {
       a: [`${sandbox.root}/home/user/a`],
     });
+    assert.equal(
+      sandbox.toSandbox("/etc/hosts /private/etc"),
+      `${sandbox.root}/etc/hosts /private/etc`,
+    );
     assert.isTrue(sandbox.contains(`${sandbox.root}/home/user/a`));
     assert.isFalse(sandbox.contains(`${sandbox.root}-other/a`));
   } finally {
@@ -1294,6 +1298,34 @@ it("sends a GPT shell model the same simulator request, with a strict JSON reply
     request.input[0]?.content.map((part) => part.text),
     body.messages[0]?.content.map((block) => block.text),
   );
+});
+
+it("replays a prior Onicode tool a code-mode session lacks as its run_code op", () => {
+  const base = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    codeMode: true,
+  });
+  const toolCalls = [{ tool: "task_status", input: { taskId: "task-1" }, result: "running" }];
+  const setup = {
+    ...childCase.setup,
+    codeMode: true,
+    priorTurns: [{ role: "assistant" as const, toolCalls }],
+  };
+  const blocks = buildMessages(makeSample({ ...childCase, setup }, base)).flatMap((message) =>
+    typeof message.content === "string" ? [] : message.content,
+  );
+  const use = blocks.find((block) => block.id === "toolu_prior_0");
+  assert.deepInclude(use, {
+    name: "mcp__onicode__run_code",
+    input: { code: 'return await oni.tasks.status({"taskId":"task-1"});' },
+  });
+  const answer = blocks.find((block) => block.tool_use_id === "toolu_prior_0");
+  assert.deepEqual(JSON.parse(String(answer?.content)), {
+    ok: true,
+    execId: "exec-toolu_prior_0",
+    text: "running",
+  });
 });
 
 it("links a PR a shell command created, as Onicode does, but not one it only read", () => {

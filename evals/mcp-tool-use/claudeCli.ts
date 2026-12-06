@@ -568,7 +568,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   let lastMessageId: string | undefined;
   let lastTexts: Array<string> = [];
   let step = -1;
-  const run = async () => {
+  const run = () =>
+    consume().catch((cause: unknown) => {
+      // The SDK throws after the max-turns result; the sample ends there and is graded as is.
+      if (stopReason !== "max_steps") throw cause;
+    });
+  const consume = async () => {
     for await (const message of stream as AsyncIterable<SDKMessage>) {
       if (message.type === "assistant" && message.parent_tool_use_id === null) {
         const content = outOfSandbox(message.message.content) as unknown as ReadonlyArray<Block>;

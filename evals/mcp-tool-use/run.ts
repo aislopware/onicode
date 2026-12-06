@@ -1344,6 +1344,12 @@ export const gitStatus = ({ setup }: McpToolUseCase) => {
   ].join("\n");
 };
 
+/** The run_code op a code-mode session calls for an Onicode tool it does not hold directly. */
+const priorOp = (tool: string) =>
+  isDeviceTool(tool)
+    ? `device.${tool.slice("device_".length)}`
+    : CODE_MODE_OP_CATALOGUE.find((entry) => entry.tool === tool)?.op;
+
 const findTool = (base: Base, bare: string) =>
   [...base.nativeTools, ...base.deferred].find((tool) => normalizeToolName(tool.name) === bare) ??
   (base.codex ? { name: bare } : undefined);
@@ -1420,7 +1426,9 @@ export const buildMessages = (sample: Sample) => {
   let nextId = 0;
   for (const turn of priorTurns) {
     const calls = (turn.toolCalls ?? []).map((call) => {
-      const tool = findTool(base, call.tool);
+      const op = findTool(base, call.tool) === undefined ? priorOp(call.tool) : undefined;
+      const runCode = op === undefined ? undefined : findTool(base, "run_code");
+      const tool = runCode ?? findTool(base, call.tool);
       if (tool === undefined) throw new Error(`${testCase.id}: unknown prior tool ${call.tool}.`);
       const builder = isDeviceTool(call.tool)
         ? "withDevices"
@@ -1432,7 +1440,21 @@ export const buildMessages = (sample: Sample) => {
           `${testCase.id}: prior ${call.tool} needs Onicode's result; run ${builder}.`,
         );
       }
-      return { ...call, id: `toolu_prior_${nextId++}`, name: tool.name, tool, prior: call };
+      const args = isRecord(call.input) && Object.keys(call.input).length > 0;
+      const input =
+        op === undefined || runCode === undefined
+          ? call.input
+          : { code: `return await ${op}(${args ? JSON.stringify(call.input) : ""});` };
+      const id = `toolu_prior_${nextId++}`;
+      return {
+        ...call,
+        input,
+        id,
+        name: tool.name,
+        tool,
+        prior: call,
+        scripted: input !== call.input,
+      };
     });
     // Prior Onicode calls load their schemas first, as in a real deferred session.
     const unloaded = [...new Set(calls.map((call) => call.tool))].filter(
@@ -1446,13 +1468,16 @@ export const buildMessages = (sample: Sample) => {
       push("user", loadTools(tools, id, unloaded), text(TOOL_LOADED));
     }
     // One call per step, as most real turns run them.
-    for (const { id, name, input, result, tool, prior } of calls) {
+    for (const { id, name, input, result, tool, prior, scripted } of calls) {
       push("assistant", { type: "tool_use", id, name, input });
       const replayed =
         normalizeToolName(tool.name) === "orchestrator_capabilities"
           ? capabilities(sample, result)
           : (sample.priorResults.get(prior) ?? result);
-      const answer = toolResult(id, replayed);
+      const answer = toolResult(
+        id,
+        scripted ? { ok: true, execId: `exec-${id}`, text: valueText(replayed) } : replayed,
+      );
       push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
     }
     if (turn.text) push(turn.role, text(turn.text));
