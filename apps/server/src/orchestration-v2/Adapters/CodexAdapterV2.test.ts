@@ -3773,6 +3773,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "mcp_servers.onicode": {
               ...oniServer,
               tools: { run_code: { approval_mode: "approve" } },
+              // The direct-only tools stay plain calls, never nested in Codex's Code Mode.
+              omit_tools_from: ["code_mode", "deferred"],
             },
             "mcp_servers.computer": {
               command: "cua-driver",
