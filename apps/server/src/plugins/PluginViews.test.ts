@@ -104,28 +104,34 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
       }),
     );
 
-    it.effect("gives Antigravity one copy for every thread, with a root manifest and no skills", () =>
-      Effect.gen(function* () {
-        const { fs, path, plugin } = yield* installedPlugin();
-        const view = yield* buildPluginView({ plugin, driver: "antigravity", disabledSkills: [] });
-        assert.deepStrictEqual(
-          JSON.parse(yield* fs.readFileString(path.join(view, "plugin.json"))),
-          {
-            name: "kit",
-          },
-        );
-        assert.isTrue(yield* fs.exists(path.join(view, "hooks/hooks.json")));
-        assert.isFalse(yield* fs.exists(path.join(view, "skills")));
-        // A thread's switches never change the shared profile's copy.
-        const off = yield* buildPluginView({
-          plugin,
-          driver: "antigravity",
-          disabledSkills: ["kit:lint", "kit:ship"],
-        });
-        assert.strictEqual(off, view);
-        const codex = yield* buildPluginView({ plugin, driver: "codex", disabledSkills: [] });
-        assert.isTrue(yield* fs.exists(path.join(codex, "skills/ship/SKILL.md")));
-      }),
+    it.effect(
+      "gives Antigravity one copy for every thread, with a root manifest and no skills",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, plugin } = yield* installedPlugin();
+          const view = yield* buildPluginView({
+            plugin,
+            driver: "antigravity",
+            disabledSkills: [],
+          });
+          assert.deepStrictEqual(
+            JSON.parse(yield* fs.readFileString(path.join(view, "plugin.json"))),
+            {
+              name: "kit",
+            },
+          );
+          assert.isTrue(yield* fs.exists(path.join(view, "hooks/hooks.json")));
+          assert.isFalse(yield* fs.exists(path.join(view, "skills")));
+          // A thread's switches never change the shared profile's copy.
+          const off = yield* buildPluginView({
+            plugin,
+            driver: "antigravity",
+            disabledSkills: ["kit:lint", "kit:ship"],
+          });
+          assert.strictEqual(off, view);
+          const codex = yield* buildPluginView({ plugin, driver: "codex", disabledSkills: [] });
+          assert.isTrue(yield* fs.exists(path.join(codex, "skills/ship/SKILL.md")));
+        }),
     );
   });
 

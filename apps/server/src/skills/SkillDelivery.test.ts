@@ -115,25 +115,27 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
     ),
   );
 
-  it.effect("reads the user's listing budget from Claude's settings, highest precedence first", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-claude-listing-" });
-      const user = path.join(home, "config", "settings.json");
-      const project = path.join(home, "repo", ".claude", "settings.json");
-      const local = path.join(home, "repo", ".claude", "settings.local.json");
-      yield* fs.makeDirectory(path.dirname(user), { recursive: true });
-      yield* fs.makeDirectory(path.dirname(project), { recursive: true });
-      // Claude tolerates comments and trailing commas in hand-edited settings.
-      yield* fs.writeFileString(user, '{\n  // mine\n  "skillListingBudgetFraction": 0.04,\n}\n');
-      yield* fs.writeFileString(project, '{ "skillListingBudgetFraction": "high" }');
-      const files = [local, project, user];
-      assert.strictEqual(yield* SkillDelivery.claudeConfiguredListingFraction(files), 0.04);
-      yield* fs.writeFileString(local, '{ "skillListingBudgetFraction": 0.03 }');
-      assert.strictEqual(yield* SkillDelivery.claudeConfiguredListingFraction(files), 0.03);
-      assert.isUndefined(yield* SkillDelivery.claudeConfiguredListingFraction([project]));
-    }),
+  it.effect(
+    "reads the user's listing budget from Claude's settings, highest precedence first",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-claude-listing-" });
+        const user = path.join(home, "config", "settings.json");
+        const project = path.join(home, "repo", ".claude", "settings.json");
+        const local = path.join(home, "repo", ".claude", "settings.local.json");
+        yield* fs.makeDirectory(path.dirname(user), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(project), { recursive: true });
+        // Claude tolerates comments and trailing commas in hand-edited settings.
+        yield* fs.writeFileString(user, '{\n  // mine\n  "skillListingBudgetFraction": 0.04,\n}\n');
+        yield* fs.writeFileString(project, '{ "skillListingBudgetFraction": "high" }');
+        const files = [local, project, user];
+        assert.strictEqual(yield* SkillDelivery.claudeConfiguredListingFraction(files), 0.04);
+        yield* fs.writeFileString(local, '{ "skillListingBudgetFraction": 0.03 }');
+        assert.strictEqual(yield* SkillDelivery.claudeConfiguredListingFraction(files), 0.03);
+        assert.isUndefined(yield* SkillDelivery.claudeConfiguredListingFraction([project]));
+      }),
   );
 
   it.effect("links one folder per name and starts without the last run's views", () => {
