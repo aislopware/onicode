@@ -124,13 +124,22 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
       updatedAt: entry.updatedAt,
     }),
   );
+  const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
   const browser = [
     ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
     ...(yield* codeModeBrowserEntry(threadId)),
+    // Fixed text under a fixed key, so adapters send it once; the index can't name a thread's folder.
+    ...(Option.isSome(typings) && (yield* typings.value.hasServers(threadId))
+      ? [
+          {
+            key: "code_mode_mcp_docs",
+            text: `The typings of your mcp.* servers are index.d.ts and the files it names in ${typings.value.dir(threadId)}.`,
+          },
+        ]
+      : []),
   ];
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
   const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
-  const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
   const changed = Option.isSome(typings) ? yield* typings.value.takeChanges(threadId) : [];
   if (journal === undefined && changed.length === 0) return [...notes, ...browser];
   const updatedAt = DateTime.formatIso(yield* DateTime.now);

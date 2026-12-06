@@ -63,23 +63,23 @@ describe("CodeModeDocs", () => {
     assert.include(files["oni.skills.d.ts"]!, "A thread: `oni.threads.configure`.");
   });
 
-  it("keeps the index within 4,000 characters, with one line per namespace", () => {
+  it("keeps the index within 4,000 characters, with one line per namespace, for a long state path", () => {
     const { files } = CodeModeDocs.buildDocFiles();
-    const index = CodeModeDocs.buildIndex(
-      "/state/code-mode-docs/hash",
-      files,
-      "/state/code-mode-mcp-docs",
-    );
-    // A cut index ends in "…" and loses its last namespaces.
+    const stateDir = `/${"long-home/".repeat(15)}`.slice(0, 150);
+    const index = CodeModeDocs.buildIndex(`${stateDir}/code-mode-docs/0123456789abcdef`, files);
+    // A cut index ends in "…" and loses its last lines.
     assert.isBelow(index.length, CodeModeDocs.CODE_MODE_INDEX_MAX_CHARS);
     assert.notStrictEqual(index.at(-1), "…");
     assert.include(index, "`oni.threads`:");
-    assert.include(index, "- `browser`: page, newPage, tabs, info, obu;");
-    assert.include(index, "/state/code-mode-docs/hash");
+    assert.include(index, "organize.*");
+    assert.include(index, "- `browser`: page, newPage, tabs, info, obu\n");
+    assert.include(index, "- `device`:");
+    assert.include(index, "- `computer`:");
+    assert.include(index, `${stateDir}/code-mode-docs/0123456789abcdef`);
     assert.include(index, "one parallel batch");
     assert.include(index, "`task_status`, means its op (`oni.tasks.status`)");
     assert.include(index, "a direct tool such as `request_secret` has no op");
-    assert.include(index, "under `/state/code-mode-mcp-docs`");
+    assert.notInclude(index, "code-mode-mcp-docs");
   });
 
   it.effect(

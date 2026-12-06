@@ -199,7 +199,9 @@ layer("McpAppModelContext", (it) => {
     }),
   );
 
-  it.effect("adds an interrupted script's journal and changed typings once, after the notes", () =>
+  it.effect(
+    "adds an interrupted script's journal and changed typings once, and names a thread's MCP typings folder while it has servers",
+    () =>
     Effect.gen(function* () {
       yield* runMigrations();
       const store = yield* McpAppModelContext.McpAppModelContext;
@@ -207,10 +209,12 @@ layer("McpAppModelContext", (it) => {
       const runId = RunId.make("run-journal");
       const execId = ExecId.make("exec-journal");
       const changes: Array<string> = [];
+      let served = false;
       const forProvider = McpAppModelContext.forProvider(store, threadId, runId, undefined).pipe(
         Effect.provide(
           Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
             dir: () => "/state/code-mode-mcp-docs/thread-context",
+            hasServers: () => Effect.sync(() => served),
             takeChanges: () => Effect.sync(() => changes.splice(0)),
           }),
         ),
@@ -243,6 +247,12 @@ layer("McpAppModelContext", (it) => {
       changes.push("linear");
       assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
       assert.deepEqual(yield* keys, []);
+
+      served = true;
+      const [docs] = yield* forProvider;
+      assert.equal(docs?.key, "code_mode_mcp_docs");
+      assert.include(docs?.text, "/state/code-mode-mcp-docs/thread-context");
+      assert.deepEqual(yield* keys, ["code_mode_mcp_docs"]);
     }).pipe(Effect.provide(HubExecControl.layer)),
   );
 });
