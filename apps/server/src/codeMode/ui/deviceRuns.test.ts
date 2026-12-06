@@ -238,6 +238,11 @@ const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } 
   rotate: "command.orientation",
 };
 
+const SCROLL_DECODE = Schema.decodeUnknownExit(
+  DEVICE_SURFACE.ops.find((row) => row.op === "device.locator.scrollUntilVisible")!
+    .inputSchema as Schema.Codec<unknown>,
+);
+
 const COMMAND_DECODERS = DEVICE_SURFACE.ops
   .filter((row) => row.op.startsWith("device.command."))
   .map((row) => [row.op, Schema.decodeExit(row.inputSchema as Schema.Codec<unknown>)] as const);
@@ -318,6 +323,17 @@ describe("deviceRuns", () => {
         }),
       ),
   );
+
+  it("scrollUntilVisible takes a direction and a pass count", () => {
+    const expr = { surface: "device", root: { kind: "screen", pin: 1 }, steps: [] };
+    expect(
+      Exit.isSuccess(
+        SCROLL_DECODE({ expr, args: [{ direction: "up", maxPasses: 3, timeout: 0 }] }),
+      ),
+    ).toBe(true);
+    expect(Exit.isFailure(SCROLL_DECODE({ expr, args: [{ direction: "sideways" }] }))).toBe(true);
+    expect(Exit.isFailure(SCROLL_DECODE({ expr, args: [{ maxPasses: 0 }] }))).toBe(true);
+  });
 
   it("logs takes only path and doctor; starting and stopping go through logsControl", () => {
     const logs = DEVICE_SURFACE.ops.find((op) => op.op === "device.command.logs")!;

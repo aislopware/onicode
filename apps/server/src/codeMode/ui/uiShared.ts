@@ -24,6 +24,12 @@ export const PressSequentiallyOptions = Schema.Struct({
   ...Timeout,
   delay: Schema.optionalKey(Schema.Finite),
 });
+/** Device only: the browser and the desktop scroll the node in, like `scrollIntoView`. */
+export const ScrollUntilVisibleOptions = Schema.Struct({
+  ...Timeout,
+  direction: Schema.optionalKey(Schema.Literals(["up", "down", "left", "right"])),
+  maxPasses: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
+});
 export const CheckedOptions = Schema.Struct({
   ...Timeout,
   checked: Schema.optionalKey(Schema.Boolean),
@@ -53,7 +59,7 @@ export const LOCATOR_ACTION_INPUTS = {
   selectOption: locatorInput(Schema.Tuple([SelectValues, Opt(WaitOptions)])),
   setInputFiles: locatorInput(Schema.Tuple([Files, Opt(WaitOptions)])),
   scrollIntoView: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
-  scrollUntilVisible: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
+  scrollUntilVisible: locatorInput(Schema.Tuple([Opt(ScrollUntilVisibleOptions)])),
 } as const;
 
 /** Reads look once (spec-ui §1.5): they take no timeout. */
@@ -406,7 +412,11 @@ interface Locator {
   /** Absolute paths, or paths relative to the working directory, readable under this thread's rules. A label targets its input. */
   setInputFiles(files: string | ReadonlyArray<string>, options?: { timeout?: number }): Promise<void>;
   scrollIntoView(options?: { timeout?: number }): Promise<void>;
-  scrollUntilVisible(options?: { timeout?: number }): Promise<void>;
+  /**
+   * On a device, scrolls \`direction\` (default "down") one pass at a time, at most \`maxPasses\`
+   * (default 12), until the element is on screen; it may not exist before the first pass.
+   */
+  scrollUntilVisible(options?: { direction?: "up" | "down" | "left" | "right"; maxPasses?: number; timeout?: number }): Promise<void>;
 
   /** Reads look once and do not wait: to wait for content, use \`expect\`. */
   textContent(): Promise<string>;

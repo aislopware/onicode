@@ -323,11 +323,14 @@ describe("DeviceDriver", () => {
     );
     return Effect.gen(function* () {
       const { d, h } = yield* observeOne(button("Far"));
+      // A script's arguments: [options].
       const error = yield* d
-        .perform(button("Far"), h, "scrollUntilVisible", { maxPasses: 2 })
+        .perform(button("Far"), h, "scrollUntilVisible", [{ direction: "up", maxPasses: 2 }])
         .pipe(Effect.flip);
       expect(error).toMatchObject({ reason: "NOT_ACTIONABLE", data: { why: "outside_viewport" } });
-      expect(f.requests.filter((request) => request.command === "batch")).toHaveLength(2);
+      const batches = f.requests.filter((request) => request.command === "batch");
+      expect(batches).toHaveLength(2);
+      expect(steps(batches[0]!)[0]).toMatchObject({ command: "scroll", positionals: ["up"] });
       const node = {
         role: "button",
         name: "Far",
