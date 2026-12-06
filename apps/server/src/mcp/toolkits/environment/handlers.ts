@@ -11,6 +11,7 @@ import {
   type McpServerVariable,
   OrchestratorMcpFailure,
   type ProjectId,
+  type ProviderApprovalDecision,
   type RepositoryMcpServerError,
   type SecretRef,
   type ServerSettings,
@@ -454,7 +455,7 @@ const consentRun = Effect.gen(function* () {
 });
 
 const CONSENT_PROMPT_LIMIT = 4_000;
-// Unanswered for this long, the card expires and the plugin change is declined.
+// Unanswered for this long, the card expires and the plugin change does not happen.
 const CONSENT_TIMEOUT = Duration.minutes(60);
 
 const askPluginConsent = Effect.fn("EnvironmentToolkit.askPluginConsent")(function* (
@@ -480,8 +481,12 @@ const askPluginConsent = Effect.fn("EnvironmentToolkit.askPluginConsent")(functi
           new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
       ),
     );
-  return decision === "accept";
+  return decision;
 });
+
+/** A consent card's answer as the review's end: a cancelled card expired or was stopped. */
+const reviewEnd = (decision: ProviderApprovalDecision) =>
+  decision === "cancel" ? ("expired" as const) : ("declined" as const);
 
 /** Settings values with each `secretRef` read once, from the calling thread's project. */
 const pluginConfigValues = Effect.fn("EnvironmentToolkit.pluginConfigValues")(function* (
@@ -767,22 +772,24 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       }
       const inspection = yield* plugins.inspect(resolved).pipe(Effect.mapError(pluginFailure));
       if (inspection.update !== undefined) {
-        yield* plugins.discardStaging(inspection.stagingId);
+        yield* plugins.discardStaging(inspection.stagingId, "abandoned");
         return yield* new OrchestratorMcpFailure({
           code: "conflict",
           message: `${inspection.name} is already installed as ${inspection.id}. Use oni_plugin_update with update: true.`,
         });
       }
-      const approved = yield* askPluginConsent(
+      const answer = yield* askPluginConsent(
         inspection.stagingId,
         pluginInstallConsentPrompt(inspection),
-      ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId)));
-      if (!approved) {
-        yield* plugins.discardStaging(inspection.stagingId);
+      ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
+      if (answer !== "accept") {
+        yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
         return { status: "declined" as const };
       }
       // The card can wait an hour; the caller may no longer be allowed to install.
-      yield* check.pipe(Effect.tapError(() => plugins.discardStaging(inspection.stagingId)));
+      yield* check.pipe(
+        Effect.tapError(() => plugins.discardStaging(inspection.stagingId, "abandoned")),
+      );
       const values = yield* pluginConfigValues(userConfig ?? {}, caller?.projectId);
       const plugin = yield* plugins
         .install({ stagingId: inspection.stagingId, userConfig: values })
@@ -800,17 +807,19 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       if (update === true) {
         const inspection = yield* plugins.checkUpdate(id).pipe(Effect.mapError(pluginFailure));
         if (inspection.update?.changed !== true) {
-          yield* plugins.discardStaging(inspection.stagingId);
+          yield* plugins.discardStaging(inspection.stagingId, "abandoned");
         } else {
-          const approved = yield* askPluginConsent(
+          const answer = yield* askPluginConsent(
             inspection.stagingId,
             pluginInstallConsentPrompt(inspection),
-          ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId)));
-          if (!approved) {
-            yield* plugins.discardStaging(inspection.stagingId);
+          ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
+          if (answer !== "accept") {
+            yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
             return { status: "declined" as const, plugin };
           }
-          yield* check.pipe(Effect.tapError(() => plugins.discardStaging(inspection.stagingId)));
+          yield* check.pipe(
+            Effect.tapError(() => plugins.discardStaging(inspection.stagingId, "abandoned")),
+          );
           plugin = yield* plugins
             .applyUpdate({ id, stagingId: inspection.stagingId })
             .pipe(Effect.mapError(pluginFailure));
@@ -837,11 +846,11 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const plugins = yield* PluginService.PluginService;
       const plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
       // A fresh key per call: a declined card's key would never show a card again.
-      const approved = yield* askPluginConsent(
+      const answer = yield* askPluginConsent(
         `uninstall:${id}:${yield* randomUuidV4}`,
         pluginUninstallConsentPrompt(plugin),
       );
-      if (!approved) return { status: "declined" as const };
+      if (answer !== "accept") return { status: "declined" as const };
       yield* check;
       yield* plugins.uninstall(id).pipe(Effect.mapError(pluginFailure));
       return { status: "uninstalled" as const };

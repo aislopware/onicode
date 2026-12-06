@@ -287,6 +287,10 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
           Effect.gen(function* () {
             const declined = yield* plugins.inspect({ type: "local", path: source });
             yield* plugins.discardStaging(declined.stagingId);
+            const abandoned = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.discardStaging(abandoned.stagingId, "abandoned");
+            const unanswered = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.discardStaging(unanswered.stagingId, "expired");
             const inspection = yield* plugins.inspect({ type: "local", path: source });
             yield* TestClock.adjust(PluginService.PLUGIN_STAGING_TTL_MS + 1);
             const error = yield* Effect.flip(
@@ -298,6 +302,9 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
         assert.deepStrictEqual(metrics.counts, [
           "inspect ok local",
           "install declined local",
+          "inspect ok local",
+          "inspect ok local",
+          "install expired local",
           "inspect ok local",
           "install expired local",
           "install failed staging staging_expired",
