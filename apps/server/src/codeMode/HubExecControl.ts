@@ -599,9 +599,9 @@ const make = Effect.gen(function* () {
 
   return HubExecControl.of({
     launch,
-    phase: Effect.fn("HubExecControl.phase")(function* (execId) {
-      return entries.get(execId)?.phase;
-    }),
+    phase: Effect.fn("HubExecControl.phase")((execId) =>
+      Effect.sync(() => entries.get(execId)?.phase),
+    ),
     stop,
     stopForeground: Effect.fn("HubExecControl.stopForeground")(function* (threadId, cause) {
       yield* stopAll(foregroundOf(threadId), cause);
@@ -625,45 +625,55 @@ const make = Effect.gen(function* () {
       if (entry === undefined) return yield* Effect.never;
       return yield* Deferred.await(entry.detachRequested);
     }),
-    completeDetach: Effect.fn("HubExecControl.completeDetach")(function* (execId) {
-      const entry = entries.get(execId);
-      if (entry !== undefined) Deferred.doneUnsafe(entry.detached, Exit.void);
-    }),
-    recordResult: Effect.fn("HubExecControl.recordResult")(function* (execId, result) {
-      const entry = entries.get(execId);
-      const record = [...ended.values()].flat().find((candidate) => candidate.execId === execId);
-      if (record !== undefined && record.status !== "cancelled") {
-        record.result = result;
-        record.status = result.ok ? "completed" : "failed";
-      }
-      const settled = entry?.settled ?? record?.settled;
-      if (settled !== undefined) Deferred.doneUnsafe(settled, Exit.void);
-    }),
+    completeDetach: Effect.fn("HubExecControl.completeDetach")((execId) =>
+      Effect.sync(() => {
+        const entry = entries.get(execId);
+        if (entry !== undefined) Deferred.doneUnsafe(entry.detached, Exit.void);
+      }),
+    ),
+    recordResult: Effect.fn("HubExecControl.recordResult")((execId, result) =>
+      Effect.sync(() => {
+        const entry = entries.get(execId);
+        const record = [...ended.values()].flat().find((candidate) => candidate.execId === execId);
+        if (record !== undefined && record.status !== "cancelled") {
+          record.result = result;
+          record.status = result.ok ? "completed" : "failed";
+        }
+        const settled = entry?.settled ?? record?.settled;
+        if (settled !== undefined) Deferred.doneUnsafe(settled, Exit.void);
+      }),
+    ),
     status,
-    taintOf: Effect.fn("HubExecControl.taintOf")(function* (threadId: ThreadId, execId: ExecId) {
-      const entry = entries.get(execId);
-      if (entry !== undefined && entry.input.threadId === threadId) {
-        return entry.input.cells.tainted.value ? "tainted" : "unknown";
-      }
-      const record = endedOf(threadId, execId);
-      return record === undefined ? "unknown" : record.tainted ? "tainted" : "clean";
-    }),
+    taintOf: Effect.fn("HubExecControl.taintOf")((threadId: ThreadId, execId: ExecId) =>
+      Effect.sync(() => {
+        const entry = entries.get(execId);
+        if (entry !== undefined && entry.input.threadId === threadId) {
+          return entry.input.cells.tainted.value ? "tainted" : "unknown";
+        }
+        const record = endedOf(threadId, execId);
+        return record === undefined ? "unknown" : record.tainted ? "tainted" : "clean";
+      }),
+    ),
     wait,
     narrow,
-    hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")(function* (threadId) {
-      return foregroundOf(threadId).length > 0;
-    }),
-    hasActiveExec: Effect.fn("HubExecControl.hasActiveExec")(function* (threadId) {
-      return execsOf(threadId).length > 0;
-    }),
-    journal: Effect.fn("HubExecControl.journal")(function* (threadId: ThreadId) {
-      const journal = journals.get(threadId);
-      journals.delete(threadId);
-      return journal;
-    }),
-    clearJournal: Effect.fn("HubExecControl.clearJournal")(function* (threadId: ThreadId) {
-      journals.delete(threadId);
-    }),
+    hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")((threadId) =>
+      Effect.sync(() => foregroundOf(threadId).length > 0),
+    ),
+    hasActiveExec: Effect.fn("HubExecControl.hasActiveExec")((threadId) =>
+      Effect.sync(() => execsOf(threadId).length > 0),
+    ),
+    journal: Effect.fn("HubExecControl.journal")((threadId: ThreadId) =>
+      Effect.sync(() => {
+        const journal = journals.get(threadId);
+        journals.delete(threadId);
+        return journal;
+      }),
+    ),
+    clearJournal: Effect.fn("HubExecControl.clearJournal")((threadId: ThreadId) =>
+      Effect.sync(() => {
+        journals.delete(threadId);
+      }),
+    ),
     waitingOnUser,
     events: Stream.fromPubSub(events),
   });

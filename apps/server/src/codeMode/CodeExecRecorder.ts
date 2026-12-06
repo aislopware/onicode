@@ -339,9 +339,11 @@ const make = Effect.gen(function* () {
     started,
     progress,
     ended,
-    forget: Effect.fn("CodeExecRecorder.forget")(function* (execId: ExecId) {
-      execs.delete(execId);
-    }),
+    forget: Effect.fn("CodeExecRecorder.forget")((execId: ExecId) =>
+      Effect.sync(() => {
+        execs.delete(execId);
+      }),
+    ),
   });
 });
 

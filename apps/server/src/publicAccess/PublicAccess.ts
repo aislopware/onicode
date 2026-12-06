@@ -140,9 +140,11 @@ export const layer = Layer.effect(
         yield* SubscriptionRef.set(ref, next);
       }),
       listenerPort: () => listenerPort,
-      setListenerPort: Effect.fn("PublicAccess.setListenerPort")(function* (port: number | null) {
-        listenerPort = port;
-      }),
+      setListenerPort: Effect.fn("PublicAccess.setListenerPort")((port: number | null) =>
+        Effect.sync(() => {
+          listenerPort = port;
+        }),
+      ),
     });
   }),
 );
