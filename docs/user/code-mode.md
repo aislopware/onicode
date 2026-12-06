@@ -35,12 +35,14 @@ it starts. The card shows:
 - every call it makes, marked **Reads**, **Changes** or **Plans**, with its target; a shield marks
   the calls that asked;
 - values and functions it uses from earlier scripts, and the npm packages it loads;
-- **Untrusted content** when it reads something from outside, such as a web page, and then
-  publishes with a call such as a comment or a push;
+- **Untrusted content** when it reads something someone else wrote, such as a web page, an issue,
+  an MCP tool's answer or another script's result, and then publishes, such as a comment, a push
+  or text it types into a page or app;
 - **Background** when it keeps running after the turn.
 
 **Allow `server` in this thread** on a card lets later scripts in that thread call that MCP server
 without asking. It appears only when allowing the server would leave nothing else to ask about.
+Changing that server's command, URL or settings takes the allow back.
 
 A script with a call the agent may never make does not run, and the agent is told which call.
 

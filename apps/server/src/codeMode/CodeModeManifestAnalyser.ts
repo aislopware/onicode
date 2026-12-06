@@ -11,6 +11,7 @@ import type * as OxcParser from "oxc-parser";
 import type * as OxcTransform from "oxc-transform";
 
 import { canonicalJson, sha256Hex } from "./codeModeHash.ts";
+import { EXEC_READ_OPS } from "./ops/execOps.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
 import {
   UI_SURFACES,
@@ -40,11 +41,23 @@ export interface Manifest {
   readonly pushHeads: ReadonlyArray<PushHead>;
   /** One per distinct `(op, origin)` of the script's `oni.fetch` calls; `origin` when the URL folds. */
   readonly fetches: ReadonlyArray<ManifestFetch>;
+  /**
+   * One per distinct `(op, execId)` of the script's reads of another exec's result; `execId` when
+   * a direct call's first argument folds.
+   */
+  readonly execReads: ReadonlyArray<ManifestExecRead>;
+  /** UI ops with `sinkArgs` that some call site passes data that does not fold to a constant. */
+  readonly dataSinks: ReadonlyArray<string>;
 }
 
 export interface ManifestFetch {
   readonly op: typeof FETCH_READ_OP | typeof FETCH_WRITE_OP;
   readonly origin?: string;
+}
+
+export interface ManifestExecRead {
+  readonly op: string;
+  readonly execId?: string;
 }
 
 /** One line, so script positions map back by a fixed offset. */
@@ -73,6 +86,8 @@ interface HandleRules {
   >;
   /** Class → the wildcard prefixes an escaped handle of it widens to. */
   readonly covers: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Op → the arguments that carry the script's data (`OpMeta.sinkArgs`). */
+  readonly sinkArgs: ReadonlyMap<string, ReadonlyArray<number | string>>;
 }
 
 const handleRulesCache = new WeakMap<ReadonlyArray<UiSurfaceSpec>, HandleRules>();
@@ -144,7 +159,12 @@ const handleRulesOf = (surfaces: ReadonlyArray<UiSurfaceSpec>): HandleRules => {
         .toSorted(),
     );
   }
-  const rules = { roots, classes, covers };
+  const sinkArgs = new Map(
+    surfaces.flatMap((spec) =>
+      spec.ops.flatMap((op) => (op.sinkArgs === undefined ? [] : [[op.op, op.sinkArgs] as const])),
+    ),
+  );
+  const rules = { roots, classes, covers, sinkArgs };
   handleRulesCache.set(surfaces, rules);
   return rules;
 };
@@ -370,6 +390,8 @@ interface Analysis {
     readonly line: number;
   }>;
   readonly fetches: ReadonlyArray<ManifestFetch>;
+  readonly execReads: ReadonlyArray<ManifestExecRead>;
+  readonly dataSinks: ReadonlyArray<string>;
 }
 
 /** `oni.x.read.call` names the same function as `oni.x.read`. */
@@ -430,6 +452,8 @@ const analyseProgram = (
   const wild = new Set<string>();
   const pushHeads = new Map<AstNode, PushHead>();
   const fetches = new Map<string, ManifestFetch>();
+  const execReads = new Map<string, ManifestExecRead>();
+  const dataSinks = new Set<string>();
   const dynamic: Array<{ node: AstNode | undefined; path: string; why: string; line: number }> = [];
   let changed = false;
 
@@ -582,6 +606,84 @@ const analyseProgram = (
   const fold = (node: AstNode | undefined | null) => {
     const value = foldValue(node);
     return value === undefined ? undefined : String(value);
+  };
+  const propertyName = (property: AstNode) => {
+    const keyNode = child(property, "key");
+    if (property.computed === true) return fold(keyNode);
+    return keyNode === undefined
+      ? undefined
+      : (text(keyNode, "name") ?? (typeof keyNode.value === "string" ? keyNode.value : undefined));
+  };
+  /** Data the script wrote into its own text: literals and `const`s of them, however nested. */
+  const isConstant = (raw: AstNode | null | undefined, seen = new Set<AstNode>()): boolean => {
+    if (raw === undefined || raw === null) return true;
+    if (seen.has(raw)) return false;
+    seen.add(raw);
+    const node = unwrap(raw);
+    if (node.type === "Literal" || foldValue(node) !== undefined) return true;
+    switch (node.type) {
+      case "Identifier": {
+        const variable = variableOf.get(node);
+        if (variable === undefined) return text(node, "name") === "undefined";
+        const definition = variable.defs.length === 1 ? variable.defs[0]! : undefined;
+        return (
+          definition !== undefined &&
+          definition.type === "Variable" &&
+          definition.parent?.kind === "const" &&
+          child(definition.node, "id")?.type === "Identifier" &&
+          isConstant(child(definition.node, "init") ?? null, seen)
+        );
+      }
+      case "UnaryExpression":
+        return (
+          ["-", "+", "!"].includes(String(node.operator)) &&
+          isConstant(child(node, "argument"), seen)
+        );
+      case "TemplateLiteral":
+        return children(node, "expressions").every((expression) => isConstant(expression, seen));
+      case "ArrayExpression":
+        return children(node, "elements").every(
+          (element) =>
+            element !== null && element.type !== "SpreadElement" && isConstant(element, seen),
+        );
+      case "ObjectExpression":
+        return children(node, "properties").every((property) => {
+          if (property === null || property.type !== "Property" || property.kind !== "init") {
+            return false;
+          }
+          const name = propertyName(property);
+          return (
+            name !== undefined &&
+            (name !== "__proto__" || property.computed === true) &&
+            isConstant(child(property, "value"), seen)
+          );
+        });
+      default:
+        return false;
+    }
+  };
+  /** Whether a call's data arguments (`OpMeta.sinkArgs`) are all constants; a spread never is. */
+  const constantData = (
+    sinkArgs: ReadonlyArray<number | string>,
+    args: ReadonlyArray<AstNode | null>,
+  ) => {
+    if (args.some((arg) => arg?.type === "SpreadElement")) return false;
+    const first = args[0];
+    const object = first === undefined || first === null ? undefined : unwrap(first);
+    return sinkArgs.every((spec) => {
+      if (typeof spec === "number") return isConstant(args[spec]);
+      if (object === undefined) return true;
+      if (object.type !== "ObjectExpression") return isConstant(object);
+      return children(object, "properties").every((property) => {
+        if (property === null || property.type !== "Property" || property.kind !== "init") {
+          return false;
+        }
+        const name = propertyName(property);
+        if (name === undefined || (name === "__proto__" && property.computed !== true))
+          return false;
+        return name !== spec || isConstant(child(property, "value"));
+      });
+    });
   };
   const memberKey = (member: AstNode) => {
     const property = child(member, "property");
@@ -1308,10 +1410,30 @@ const analyseProgram = (
     const functionKey =
       key !== undefined && FUNCTION_KEYS.has(key) && calleeObject !== undefined ? key : undefined;
     for (const value of calleeValues) {
-      if (isRef(value) && value !== "r:$g") addOne(calls, value.slice(2));
-      // R2: calling an op method emits its op; binding one emits nothing until the bound call.
-      else if (value.startsWith("m:") && functionKey !== "bind") {
-        addOne(calls, value.slice(2, value.indexOf("|")));
+      if (isRef(value) && value !== "r:$g") {
+        addOne(calls, value.slice(2));
+        const read = withoutFunctionKey(value.slice(2));
+        if (EXEC_READ_OPS.has(read)) {
+          // Only a direct call's first argument is the exec id; any other reach is unknown.
+          const direct = value === `r:${read}` && !tagged && args[0]?.type !== "SpreadElement";
+          const execId = direct ? fold(args[0]) : undefined;
+          const key = `${read} ${execId ?? ""}`;
+          if (!execReads.has(key)) {
+            execReads.set(key, execId === undefined ? { op: read } : { op: read, execId });
+          }
+        }
+      } else if (value.startsWith("m:")) {
+        const op = value.slice(2, value.indexOf("|"));
+        const sinkArgs = rules.sinkArgs.get(op);
+        // `.call`, `.apply` and `.bind` move the arguments, so their data is not known here.
+        if (
+          sinkArgs !== undefined &&
+          (functionKey !== undefined || tagged || !constantData(sinkArgs, args))
+        ) {
+          dataSinks.add(op);
+        }
+        // R2: calling an op method emits its op; binding one emits nothing until the bound call.
+        if (functionKey !== "bind") addOne(calls, op);
       } else if (value.startsWith("d:")) escape([value], node);
     }
     // A direct call folds its `head`; `.call`, `.apply`, `.bind` or a tag does not.
@@ -1587,6 +1709,10 @@ const analyseProgram = (
     fetches: [...fetches.values()].toSorted((a, b) =>
       `${a.op} ${a.origin ?? ""}`.localeCompare(`${b.op} ${b.origin ?? ""}`),
     ),
+    execReads: [...execReads.values()].toSorted((a, b) =>
+      `${a.op} ${a.execId ?? ""}`.localeCompare(`${b.op} ${b.execId ?? ""}`),
+    ),
+    dataSinks: [...dataSinks].toSorted(),
   };
 };
 
@@ -1645,6 +1771,8 @@ const manifestOf = (
     lineMap,
     pushHeads: createIsWild ? [...analysis.pushHeads, DYNAMIC_HEAD] : analysis.pushHeads,
     fetches: analysis.fetches,
+    execReads: analysis.execReads,
+    dataSinks: analysis.dataSinks,
   };
 };
 

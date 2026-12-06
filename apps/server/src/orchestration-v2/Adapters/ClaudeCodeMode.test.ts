@@ -178,13 +178,19 @@ describe("claudeRunCodePreToolUse", () => {
     },
     { rules: "unreadable", liveMode: "auto", defers: false },
     { rules: [] as ClaudeRules, liveMode: "default", defers: false },
+    // A native subagent may run under a mode of its own, where the CLI need not ask the classifier.
+    { rules: [] as ClaudeRules, liveMode: "auto", agentId: "agent-1", defers: false },
   ] as const)(
-    "an ask in $liveMode with rules $rules defers to the classifier: $defers",
-    ({ rules, liveMode, defers }) =>
+    "an ask in $liveMode with rules $rules from agent $agentId defers to the classifier: $defers",
+    ({ rules, liveMode, defers, ...rest }) =>
       Effect.gen(function* () {
         const codeMode = yield* makeCodeMode({ current: "Ask" });
         yield* withRules(codeMode, rules);
-        const verdict = yield* ClaudeCodeMode.claudeRunCodePreToolUse(codeMode, call({ liveMode }));
+        const agentId = "agentId" in rest ? rest.agentId : undefined;
+        const verdict = yield* ClaudeCodeMode.claudeRunCodePreToolUse(
+          codeMode,
+          call(agentId === undefined ? { liveMode } : { liveMode, agentId }),
+        );
         const grant = yield* grantFor(codeMode);
         if (defers) {
           assert.deepEqual(ClaudeCodeMode.claudeRunCodeHookOutput(verdict), {});

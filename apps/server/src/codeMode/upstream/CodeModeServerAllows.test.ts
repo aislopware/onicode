@@ -6,6 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as CodeModeServerAllows from "./CodeModeServerAllows.ts";
+import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 
 const layerTest = CodeModeServerAllows.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -49,3 +50,39 @@ it.effect("a failed read is an empty list and a failed write is a tagged error",
     assert.equal(revoked.operation, "revoke");
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("an allow holds for the config it was given under, and a moved config drops it", () => {
+  const running = new Map([["linear", "config-1"]]);
+  return Effect.gen(function* () {
+    const allows = yield* CodeModeServerAllows.CodeModeServerAllows;
+    yield* allows.add(thread, ["linear"]);
+    assert.deepEqual(yield* allows.list(thread), ["linear"]);
+
+    // Repointed under the same name: the allow goes, and stays gone if the config moves back.
+    running.set("linear", "config-2");
+    assert.deepEqual(yield* allows.list(thread), []);
+    running.set("linear", "config-1");
+    assert.deepEqual(yield* allows.list(thread), []);
+
+    yield* allows.add(thread, ["linear"]);
+    running.set("linear", "config-3");
+    yield* allows.add(thread, ["linear"]);
+    assert.deepEqual(yield* allows.list(thread), ["linear"]);
+    // A thread not primed since a restart keeps its allows until it runs the server again.
+    running.clear();
+    assert.deepEqual(yield* allows.list(thread), ["linear"]);
+  }).pipe(
+    Effect.provide(
+      CodeModeServerAllows.layer.pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(
+          Layer.mock(UpstreamMcpPool)({
+            listed: () => new Map(),
+            fingerprint: (threadId, server) =>
+              Effect.sync(() => (threadId === thread ? running.get(server) : undefined)),
+          }),
+        ),
+      ),
+    ),
+  );
+});

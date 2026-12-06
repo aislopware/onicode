@@ -2,7 +2,7 @@ import {
   type CodeModeCard,
   type CodeModeDisposition,
   type CodeModeManifestEntry,
-  type ExecId,
+  ExecId,
   oniError,
   OniError,
   type ProviderApprovalOption,
@@ -41,16 +41,18 @@ import {
   type ClaudeRules,
   directCallDisposition,
   scriptDisposition,
-  withServerAllows,
 } from "./directCallDisposition.ts";
 import {
   applyTaint,
-  FETCH_READ_OP,
-  FETCH_WRITE_OP,
+  isFetchOp,
+  isTaintSink,
   isTaintSource,
+  publishesClass,
   type TaintSummary,
   taintUnrestricted,
 } from "./taint.ts";
+import * as HubExecControl from "./HubExecControl.ts";
+import { EXEC_READ_OPS } from "./ops/execOps.ts";
 import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
 import { UpstreamMcpPool } from "./upstream/UpstreamMcpPool.ts";
 import {
@@ -183,7 +185,8 @@ const manifestRejected = (why: string) =>
     data: { why },
   });
 
-const isFetchOp = (op: string) => op === FETCH_READ_OP || op === FETCH_WRITE_OP;
+const reachedByWild = (manifest: Pick<Manifest, "wild">, op: string) =>
+  manifest.wild.some((wild) => op === wild || op.startsWith(`${wild}.`));
 
 /**
  * One row per op, and for `oni.fetch.*` one per distinct origin its call sites fold to; an op a
@@ -196,19 +199,25 @@ const manifestRows = (
   ops.flatMap((op) => {
     if (!isFetchOp(op.op)) return [{ op }];
     const sites = manifest.fetches.filter((fetch) => fetch.op === op.op);
-    const reachedWild = manifest.wild.some(
-      (wild) => op.op === wild || op.op.startsWith(`${wild}.`),
-    );
     const origins = new Set(sites.map((site) => site.origin));
-    if (reachedWild || origins.size === 0) origins.add(undefined);
+    if (reachedByWild(manifest, op.op) || origins.size === 0) origins.add(undefined);
     return [...origins].map((origin) => (origin === undefined ? { op } : { op, origin }));
   });
 
-/** Whether the script reads untrusted content (§2.5 static sources), whatever the mode. */
-export const manifestReadsUntrusted = (
+/**
+ * The script's §2.5 static sources and sinks over its settled expansion, whatever the mode: a
+ * background exec's live re-check applies the rule to these.
+ */
+export const scriptTaint = (
   manifest: Pick<Manifest, "wild" | "fetches">,
   ops: ReadonlyArray<OpMeta>,
-) => manifestRows(manifest, ops).some(isTaintSource);
+) => {
+  const rows = manifestRows(manifest, ops);
+  return {
+    readsUntrusted: rows.some(isTaintSource),
+    sinks: new Set(rows.filter(isTaintSink).map((row) => row.op.op)),
+  };
+};
 
 /** sha256 of the sorted, unique op names of the expansion: a tool that appears later changes it. */
 export const expansionDigest = (ops: ReadonlyArray<Pick<OpMeta, "op">>) =>
@@ -275,12 +284,6 @@ const judge = (
 ) => {
   const acpBase =
     input.provider === "antigravity" ? acpClientExecuteDisposition(input.policy) : undefined;
-  const rules = withServerAllows({
-    provider: input.provider,
-    rules: input.rules,
-    servers: allowed,
-    managedOnly: input.managedOnly,
-  });
   const rows = manifestRows(manifest, ops).map(({ op, origin }) => ({
     op,
     origin,
@@ -289,7 +292,9 @@ const judge = (
       provider: input.provider,
       policy: input.policy,
       liveMode: input.liveMode,
-      rules,
+      rules: input.rules,
+      serverAllows: allowed,
+      managedOnly: input.managedOnly,
       writesEnabled: input.writesEnabled,
       op,
       ...(origin === undefined ? {} : { origin }),
@@ -359,6 +364,7 @@ export class CodeModeBoundary extends Context.Service<
 
 const make = Effect.gen(function* () {
   const analyser = yield* CodeModeManifestAnalyser.CodeModeManifestAnalyser;
+  const hub = yield* HubExecControl.HubExecControl;
   const pushHooks = yield* CodeModePushHooks;
   const store = yield* CodeModeStateStore;
   const npm = yield* NpmModuleResolver;
@@ -428,13 +434,50 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  /**
+   * Each op's taint in this script (§2.5). An exec read is a source unless every exec its call
+   * sites name ended clean (a running exec may still read untrusted content, a forgotten one is
+   * unknown); a UI write with `sinkArgs` is no sink when every call site passes constant data.
+   */
+  const settleTaint = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    manifest: Manifest,
+    ops: ReadonlyArray<OpMeta>,
+  ) {
+    const clean = new Set<string>();
+    for (const op of ops) {
+      if (!EXEC_READ_OPS.has(op.op) || reachedByWild(manifest, op.op)) continue;
+      const ids = manifest.execReads.filter((site) => site.op === op.op).map((site) => site.execId);
+      if (ids.length === 0 || ids.includes(undefined)) continue;
+      const taints = yield* Effect.forEach(ids, (execId) =>
+        hub.taintOf(threadId, ExecId.make(execId!)),
+      );
+      if (taints.every((taint) => taint === "clean")) clean.add(op.op);
+    }
+    return ops.map((op): OpMeta => {
+      if (clean.has(op.op)) return { ...op, taint: "none" };
+      if (
+        op.sinkArgs !== undefined &&
+        publishesClass(op.taint) &&
+        !reachedByWild(manifest, op.op) &&
+        !manifest.dataSinks.includes(op.op)
+      ) {
+        return { ...op, taint: op.taint === "both" ? "source" : "none" };
+      }
+      return op;
+    });
+  });
+
   /** Upstream `wild` entries become the ops they reach, in `calls`, so a grant names each one. */
   const expand = Effect.fn("CodeMode.expand")(function* (threadId: ThreadId, manifest: Manifest) {
     const upstreamCalls = manifest.calls.filter(isUpstreamName);
     const upstreamWild = manifest.wild.filter(isUpstreamName);
     const local = staticOps(manifest);
     if (upstreamCalls.length === 0 && upstreamWild.length === 0) {
-      return { manifest, ops: local.toSorted(byName) } satisfies Expansion;
+      return {
+        manifest,
+        ops: yield* settleTaint(threadId, manifest, local.toSorted(byName)),
+      } satisfies Expansion;
     }
     const listed = yield* warmUpstream(threadId, upstreamCalls, upstreamWild);
     const thread = upstreamOpMetas(listed);
@@ -452,9 +495,10 @@ const make = Effect.gen(function* () {
       ...new Set([...manifest.calls.filter((call) => !isUpstreamName(call)), ...reached.keys()]),
     ].toSorted();
     const wild = manifest.wild.filter((entry) => !isUpstreamName(entry));
+    const expanded = { ...manifest, calls, wild, digest: analysedDigest(calls, wild) };
     return {
-      manifest: { ...manifest, calls, wild, digest: analysedDigest(calls, wild) },
-      ops: [...local, ...reached.values()].toSorted(byName),
+      manifest: expanded,
+      ops: yield* settleTaint(threadId, expanded, [...local, ...reached.values()].toSorted(byName)),
     } satisfies Expansion;
   });
 

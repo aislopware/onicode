@@ -156,7 +156,11 @@ export const claudeRunCodePreToolUse = Effect.fn("ClaudeCodeMode.preToolUse")(fu
       });
       return { _tag: "Allow" } satisfies ClaudeRunCodeVerdict;
     case "Ask": {
-      if (claudeHookMayDefer({ liveMode: call.liveMode, rules, ops: decision.ops ?? [] })) {
+      // A native subagent may run under its own mode, where the CLI need not ask the classifier.
+      if (
+        call.agentId === undefined &&
+        claudeHookMayDefer({ liveMode: call.liveMode, rules, ops: decision.ops ?? [] })
+      ) {
         yield* codeMode.grants.put({
           ...grantOf(call, decision),
           stage: "provisional",

@@ -18,6 +18,7 @@ import { ThemeToolkit } from "../mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../mcp/toolkits/worktree/tools.ts";
 import type { OpMeta } from "./CodeModeRegistry.ts";
+import type { TaintClass } from "./taint.ts";
 
 /** Every built-in tool a code-mode op can run, by MCP name. */
 export const CODE_MODE_BUILT_IN_TOOLS: Readonly<Record<string, Tool.Any>> = {
@@ -41,6 +42,7 @@ export interface CodeModeOpRowInput {
   readonly op: string;
   readonly tool: string;
   readonly access: OpAccess;
+  readonly taint: TaintClass;
   readonly directOnly?: true;
   readonly directEquivalent?: string;
   /** Arguments a split or multiplexer pins; the built-in run adds them, never the interpreter. */
@@ -58,6 +60,7 @@ export interface CodeModeOpRow {
   readonly tool: string;
   readonly server: "onicode";
   readonly access: OpAccess;
+  readonly taint: TaintClass;
   readonly directOnly: boolean;
   readonly directEquivalent?: string | undefined;
   readonly fixed?: Readonly<Record<string, Schema.Json>> | undefined;
@@ -115,18 +118,21 @@ const withRequiredField = (field: string) => (parameters: Schema.Top) => {
 const read = (
   op: string,
   tool: string,
+  taint: TaintClass,
   extra?: Partial<CodeModeOpRowInput>,
 ): CodeModeOpRowInput => ({
   op,
   tool,
   access: "read",
+  taint,
   ...extra,
 });
 const write = (
   op: string,
   tool: string,
+  taint: TaintClass,
   extra?: Partial<CodeModeOpRowInput>,
-): CodeModeOpRowInput => ({ op, tool, access: "write", ...extra });
+): CodeModeOpRowInput => ({ op, tool, access: "write", taint, ...extra });
 
 const ORGANIZE_ACTIONS = {
   pin: "pin",
@@ -141,202 +147,174 @@ const ORGANIZE_ACTIONS = {
 } as const;
 
 /**
- * One row per MCP-toolkit op. Access starts from each handler's declaration kind (`reads*` →
- * read; `actsAsCaller`, `startsThreads`, `writes*` → write; `either` → one row per side) with the
- * splits of the code-mode spec on top.
+ * One row per MCP-toolkit op: access from the handler's kind (`reads*` read; `actsAsCaller`,
+ * `startsThreads`, `writes*` write; `either` a row per side), plus the spec's splits. Taint (§2.5):
+ * a source returns text a third party or another agent wrote; a sink publishes or prompts an agent.
  */
 const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   // Pull requests and CI
-  write("oni.pullRequests.link", "link_pull_request"),
-  write("oni.pullRequests.linkMany", "link_pull_requests"),
-  write("oni.pullRequests.unlink", "unlink_pull_request"),
-  write("oni.pullRequests.unlinkMany", "unlink_pull_requests"),
-  read("oni.pullRequests.listLinked", "list_thread_pull_requests"),
-  write("oni.pullRequests.watch", "watch_pull_request"),
-  write("oni.pullRequests.unwatch", "unwatch_pull_request"),
-  write("oni.pullRequests.writeGuides", "write_pull_request_guides"),
-  read("oni.pullRequests.readGuide", "read_pull_request_guide"),
-  read("oni.pullRequests.read", "pull_request_read"),
-  read("oni.pullRequests.list", "pull_request_list"),
-  write("oni.pullRequests.create", "pull_request_create"),
-  write("oni.pullRequests.update", "pull_request_update"),
-  write("oni.pullRequests.respond", "pull_request_respond"),
-  write("oni.pullRequests.review", "pull_request_review"),
-  write("oni.pullRequests.merge", "pull_request_merge"),
-  read("oni.ci.logs", "ci_logs"),
-  write("oni.ci.rerun", "ci_rerun"),
+  write("oni.pullRequests.link", "link_pull_request", "none"),
+  write("oni.pullRequests.linkMany", "link_pull_requests", "none"),
+  write("oni.pullRequests.unlink", "unlink_pull_request", "none"),
+  write("oni.pullRequests.unlinkMany", "unlink_pull_requests", "none"),
+  read("oni.pullRequests.listLinked", "list_thread_pull_requests", "source"),
+  write("oni.pullRequests.watch", "watch_pull_request", "none"),
+  write("oni.pullRequests.unwatch", "unwatch_pull_request", "none"),
+  write("oni.pullRequests.writeGuides", "write_pull_request_guides", "none"),
+  read("oni.pullRequests.readGuide", "read_pull_request_guide", "none"),
+  read("oni.pullRequests.read", "pull_request_read", "source"),
+  read("oni.pullRequests.list", "pull_request_list", "source"),
+  write("oni.pullRequests.create", "pull_request_create", "sink"),
+  write("oni.pullRequests.update", "pull_request_update", "sink"),
+  write("oni.pullRequests.respond", "pull_request_respond", "sink"),
+  write("oni.pullRequests.review", "pull_request_review", "sink"),
+  write("oni.pullRequests.merge", "pull_request_merge", "sink"),
+  read("oni.ci.logs", "ci_logs", "source"),
+  write("oni.ci.rerun", "ci_rerun", "none"),
   // Issues
-  read("oni.issues.list", "list_issues"),
-  read("oni.issues.read", "read_issue"),
-  write("oni.issues.create", "create_issue"),
-  write("oni.issues.comment", "comment_on_issue"),
-  write("oni.issues.setState", "set_issue_state"),
-  write("oni.issues.link", "link_issue"),
-  write("oni.issues.unlink", "unlink_issue"),
-  read("oni.issues.listLinked", "list_thread_issues"),
+  read("oni.issues.list", "list_issues", "source"),
+  read("oni.issues.read", "read_issue", "source"),
+  write("oni.issues.create", "create_issue", "sink"),
+  write("oni.issues.comment", "comment_on_issue", "sink"),
+  write("oni.issues.setState", "set_issue_state", "sink"),
+  write("oni.issues.link", "link_issue", "none"),
+  write("oni.issues.unlink", "unlink_issue", "none"),
+  read("oni.issues.listLinked", "list_thread_issues", "source"),
   // Orchestration
-  read("oni.orchestrator.capabilities", "orchestrator_capabilities"),
-  write("oni.tasks.delegate", "delegate_task"),
-  read("oni.tasks.status", "task_status", { fixed: { acknowledge: false } }),
-  write("oni.tasks.acknowledge", "task_status", { fixed: { acknowledge: true } }),
-  write("oni.tasks.cancel", "task_cancel"),
-  read("oni.tasks.backgroundWait", "oni_background_wait", { directOnly: true }),
-  write("oni.workflows.stop", "oni_workflow_stop"),
-  write("oni.workflows.submitOutput", "oni_submit_output"),
-  write("oni.schedules.create", "schedule_task", { omit: ["scheduledTaskId"] }),
-  write("oni.schedules.update", "schedule_task"),
-  read("oni.schedules.list", "list_scheduled_tasks"),
-  write("oni.schedules.delete", "delete_scheduled_task"),
-  write("oni.schedules.runNow", "run_scheduled_task_now"),
-  write("oni.secrets.request", "request_secret", { directOnly: true }),
+  read("oni.orchestrator.capabilities", "orchestrator_capabilities", "none"),
+  write("oni.tasks.delegate", "delegate_task", "sink"),
+  read("oni.tasks.status", "task_status", "source", { fixed: { acknowledge: false } }),
+  write("oni.tasks.acknowledge", "task_status", "source", { fixed: { acknowledge: true } }),
+  write("oni.tasks.cancel", "task_cancel", "none"),
+  read("oni.tasks.backgroundWait", "oni_background_wait", "none", { directOnly: true }),
+  write("oni.workflows.stop", "oni_workflow_stop", "none"),
+  write("oni.workflows.submitOutput", "oni_submit_output", "sink"),
+  write("oni.schedules.create", "schedule_task", "sink", { omit: ["scheduledTaskId"] }),
+  write("oni.schedules.update", "schedule_task", "sink"),
+  read("oni.schedules.list", "list_scheduled_tasks", "none"),
+  write("oni.schedules.delete", "delete_scheduled_task", "none"),
+  write("oni.schedules.runNow", "run_scheduled_task_now", "none"),
+  write("oni.secrets.request", "request_secret", "none", { directOnly: true }),
   // Threads
-  write("oni.threads.createMany", "create_threads"),
-  write("oni.threads.launch", "oni_thread_launch"),
-  write("oni.threads.import", "oni_thread_import"),
-  read("oni.threads.list", "oni_thread_list"),
-  read("oni.threads.search", "oni_thread_search"),
-  read("oni.threads.read", "oni_thread_read", { fixed: { acknowledge: false } }),
-  write("oni.threads.readAndAcknowledge", "oni_thread_read", { fixed: { acknowledge: true } }),
-  write("oni.threads.rename", "oni_thread_update", { fixed: { action: "rename" } }),
-  write("oni.threads.regenerateTitle", "oni_thread_update", {
+  write("oni.threads.createMany", "create_threads", "sink"),
+  write("oni.threads.launch", "oni_thread_launch", "sink"),
+  write("oni.threads.import", "oni_thread_import", "none"),
+  read("oni.threads.list", "oni_thread_list", "none"),
+  read("oni.threads.search", "oni_thread_search", "source"),
+  read("oni.threads.read", "oni_thread_read", "source", { fixed: { acknowledge: false } }),
+  write("oni.threads.readAndAcknowledge", "oni_thread_read", "source", {
+    fixed: { acknowledge: true },
+  }),
+  write("oni.threads.rename", "oni_thread_update", "none", { fixed: { action: "rename" } }),
+  write("oni.threads.regenerateTitle", "oni_thread_update", "none", {
     fixed: { action: "regenerate_title" },
     omit: ["title"],
   }),
-  write("oni.threads.send", "oni_thread_send"),
-  write("oni.threads.sendAttachments", "oni_thread_send_attachments"),
-  read("oni.threads.wait", "oni_thread_wait"),
-  write("oni.threads.interrupt", "oni_thread_interrupt"),
-  write("oni.threads.handoff", "oni_thread_handoff", { directOnly: true }),
-  read("oni.threads.configuration", "oni_thread_configure", {
+  write("oni.threads.send", "oni_thread_send", "sink"),
+  write("oni.threads.sendAttachments", "oni_thread_send_attachments", "sink"),
+  read("oni.threads.wait", "oni_thread_wait", "source"),
+  write("oni.threads.interrupt", "oni_thread_interrupt", "none"),
+  write("oni.threads.handoff", "oni_thread_handoff", "none", { directOnly: true }),
+  read("oni.threads.configuration", "oni_thread_configure", "none", {
     omit: ["modelSelection", "toolOverrides", "revokeServerAllows", "clearScriptState"],
   }),
-  write("oni.threads.configure", "oni_thread_configure"),
-  write("oni.threads.transfer.fork", "oni_thread_transfer", { fixed: { action: "fork" } }),
-  write("oni.threads.transfer.mergeBack", "oni_thread_transfer", {
+  write("oni.threads.configure", "oni_thread_configure", "none"),
+  write("oni.threads.transfer.fork", "oni_thread_transfer", "none", { fixed: { action: "fork" } }),
+  write("oni.threads.transfer.mergeBack", "oni_thread_transfer", "none", {
     fixed: { action: "merge_back" },
   }),
-  read("oni.threads.transfer.status", "oni_thread_transfer", {
+  read("oni.threads.transfer.status", "oni_thread_transfer", "none", {
     fixed: { action: "status" },
     omit: ["sourcePoint", "targetThreadId", "title"],
   }),
   ...Object.entries(ORGANIZE_ACTIONS).map(([method, action]) =>
-    write(`oni.threads.organize.${method}`, "oni_thread_organize", {
+    write(`oni.threads.organize.${method}`, "oni_thread_organize", "none", {
       fixed: { action },
       ...(action === "snooze" ? {} : { omit: ["snoozedUntil"] }),
     }),
   ),
-  read("oni.pendingRequests.list", "oni_pending_request", {
+  read("oni.pendingRequests.list", "oni_pending_request", "source", {
     fixed: { action: "list" },
     omit: ["requestId", "answers"],
   }),
-  read("oni.pendingRequests.read", "oni_pending_request", {
+  read("oni.pendingRequests.read", "oni_pending_request", "source", {
     fixed: { action: "read" },
     omit: ["answers"],
   }),
-  write("oni.pendingRequests.respond", "oni_pending_request", { fixed: { action: "respond" } }),
-  read("oni.queue.list", "oni_queue", {
+  write("oni.pendingRequests.respond", "oni_pending_request", "sink", {
+    fixed: { action: "respond" },
+  }),
+  read("oni.queue.list", "oni_queue", "none", {
     fixed: { action: "list" },
     omit: ["queuedRunId", "text", "beforeRunId", "targetRunId"],
   }),
-  read("oni.queue.read", "oni_queue", {
+  read("oni.queue.read", "oni_queue", "none", {
     fixed: { action: "read" },
     omit: ["text", "beforeRunId", "targetRunId", "cursor", "limit"],
   }),
-  write("oni.queue.edit", "oni_queue", {
+  write("oni.queue.edit", "oni_queue", "sink", {
     fixed: { action: "edit" },
     omit: ["beforeRunId", "targetRunId", "cursor", "limit"],
   }),
-  write("oni.queue.cancel", "oni_queue", {
+  write("oni.queue.cancel", "oni_queue", "none", {
     fixed: { action: "cancel" },
     omit: ["text", "beforeRunId", "targetRunId", "cursor", "limit"],
   }),
-  write("oni.queue.reorder", "oni_queue", {
+  write("oni.queue.reorder", "oni_queue", "none", {
     fixed: { action: "reorder" },
     omit: ["text", "targetRunId", "cursor", "limit"],
   }),
-  write("oni.queue.promoteToSteer", "oni_queue", {
+  write("oni.queue.promoteToSteer", "oni_queue", "none", {
     fixed: { action: "promote_to_steer" },
     omit: ["text", "beforeRunId", "cursor", "limit"],
   }),
   // Attachments
-  write("oni.attachments.prepareUpload", "oni_attachment_prepare_upload"),
-  write("oni.attachments.discard", "oni_attachment_discard"),
+  write("oni.attachments.prepareUpload", "oni_attachment_prepare_upload", "none"),
+  write("oni.attachments.discard", "oni_attachment_discard", "none"),
   // Projects, environment, theme
-  read("oni.projects.list", "oni_project_list"),
-  read("oni.projects.read", "oni_project_read"),
-  write("oni.projects.create", "oni_project_create"),
-  write("oni.projects.update", "oni_project_update"),
-  write("oni.projects.delete", "oni_project_delete"),
-  write("oni.projects.clone", "oni_project_clone"),
-  read("oni.environment.read", "oni_environment_read"),
-  write("oni.environment.updatePreferences", "oni_environment_preferences_update"),
-  read("oni.environment.links", "oni_environment_links"),
-  write("oni.environment.link", "oni_environment_link", { directOnly: true }),
-  write("oni.environment.unlink", "oni_environment_unlink"),
-  read("oni.mcpServers.list", "oni_mcp_servers_read"),
-  write("oni.mcpServers.set", "oni_mcp_server_update", {
+  read("oni.projects.list", "oni_project_list", "none"),
+  read("oni.projects.read", "oni_project_read", "none"),
+  write("oni.projects.create", "oni_project_create", "none"),
+  write("oni.projects.update", "oni_project_update", "none"),
+  write("oni.projects.delete", "oni_project_delete", "none"),
+  write("oni.projects.clone", "oni_project_clone", "none"),
+  read("oni.environment.read", "oni_environment_read", "none"),
+  write("oni.environment.updatePreferences", "oni_environment_preferences_update", "none"),
+  read("oni.environment.links", "oni_environment_links", "none"),
+  write("oni.environment.link", "oni_environment_link", "none", { directOnly: true }),
+  write("oni.environment.unlink", "oni_environment_unlink", "none"),
+  read("oni.mcpServers.list", "oni_mcp_servers_read", "none"),
+  write("oni.mcpServers.set", "oni_mcp_server_update", "none", {
     docsSchema: withRequiredField("server"),
   }),
-  write("oni.mcpServers.remove", "oni_mcp_server_update", { fixed: { server: null } }),
-  read("oni.theme.read", "oni_theme_read", { omitResult: ["guide"] }),
-  write("oni.theme.set", "oni_theme_set"),
+  write("oni.mcpServers.remove", "oni_mcp_server_update", "none", { fixed: { server: null } }),
+  read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
+  write("oni.theme.set", "oni_theme_set", "none"),
   // Worktrees
-  read("oni.worktrees.list", "oni_worktree_list"),
-  read("oni.worktrees.status", "oni_worktree_status"),
-  write("oni.worktrees.handoff", "oni_worktree_handoff", { directOnly: true }),
+  read("oni.worktrees.list", "oni_worktree_list", "none"),
+  read("oni.worktrees.status", "oni_worktree_status", "none"),
+  write("oni.worktrees.handoff", "oni_worktree_handoff", "none", { directOnly: true }),
   // Preview
-  read("oni.preview.list", "oni_preview_list"),
-  write("oni.preview.close", "oni_preview_close"),
-  read("oni.preview.status", "preview_status"),
-  write("oni.preview.open", "preview_open"),
-  write("oni.preview.navigate", "preview_navigate"),
-  write("oni.preview.dialog", "preview_dialog"),
-  write("oni.preview.resize", "preview_resize"),
-  write("oni.preview.setAppearance", "preview_set_appearance"),
-  read("oni.preview.snapshot", "preview_snapshot", { fixed: { save: false } }),
-  write("oni.preview.saveSnapshot", "preview_snapshot", { fixed: { save: true } }),
-  write("oni.preview.act", "preview_act"),
-  write("oni.preview.evaluate", "preview_evaluate"),
-  read("oni.preview.waitFor", "preview_wait_for"),
-  write("oni.preview.startRecording", "preview_recording_start"),
-  write("oni.preview.stopRecording", "preview_recording_stop"),
+  read("oni.preview.list", "oni_preview_list", "none"),
+  write("oni.preview.close", "oni_preview_close", "none"),
+  read("oni.preview.status", "preview_status", "none"),
+  write("oni.preview.open", "preview_open", "none"),
+  write("oni.preview.navigate", "preview_navigate", "none"),
+  write("oni.preview.dialog", "preview_dialog", "none"),
+  write("oni.preview.resize", "preview_resize", "none"),
+  write("oni.preview.setAppearance", "preview_set_appearance", "none"),
+  read("oni.preview.snapshot", "preview_snapshot", "none", { fixed: { save: false } }),
+  write("oni.preview.saveSnapshot", "preview_snapshot", "none", { fixed: { save: true } }),
+  write("oni.preview.act", "preview_act", "none"),
+  write("oni.preview.evaluate", "preview_evaluate", "none"),
+  read("oni.preview.waitFor", "preview_wait_for", "none"),
+  write("oni.preview.startRecording", "preview_recording_start", "none"),
+  write("oni.preview.stopRecording", "preview_recording_stop", "none"),
   // HTML and messages
-  read("oni.html.preview", "html_preview"),
-  write("oni.html.render", "html_render"),
-  write("oni.messages.sendToUser", "send_to_user", { directOnly: true }),
+  read("oni.html.preview", "html_preview", "none"),
+  write("oni.html.render", "html_render", "none"),
+  write("oni.messages.sendToUser", "send_to_user", "none", { directOnly: true }),
 ];
-
-/**
- * Tools whose result is content someone other than the user wrote: a success sets the exec's
- * taint latch. Device, desktop and preview reads show the user's own apps, so they are not here.
- */
-export const CODE_MODE_TAINT_SOURCE_TOOLS: ReadonlySet<string> = new Set([
-  "read_issue",
-  "list_issues",
-  "pull_request_read",
-  "pull_request_list",
-  "ci_logs",
-  "oni_thread_read",
-  "oni_thread_search",
-]);
-
-/** Tools that publish where someone other than the user reads, or start an agent with a prompt. */
-export const CODE_MODE_PUBLISH_SINK_TOOLS: ReadonlySet<string> = new Set([
-  "comment_on_issue",
-  "create_issue",
-  "pull_request_create",
-  "pull_request_update",
-  "pull_request_respond",
-  "pull_request_review",
-  "pull_request_merge",
-  "set_issue_state",
-  "oni_thread_send",
-  "oni_thread_send_attachments",
-  "oni_thread_launch",
-  "create_threads",
-  "delegate_task",
-  "schedule_task",
-]);
 
 /** The JSON side of a docs schema: what the script passes and what the built-in handle accepts. */
 const opInputSchema = (docsSchema: Schema.Top): Schema.Top =>
@@ -354,6 +332,7 @@ const buildRow = (input: CodeModeOpRowInput): CodeModeOpRow => {
     tool: input.tool,
     server: "onicode",
     access: input.access,
+    taint: input.taint,
     directOnly: input.directOnly === true,
     ...(input.directEquivalent === undefined ? {} : { directEquivalent: input.directEquivalent }),
     ...(input.fixed === undefined ? {} : { fixed: input.fixed }),
@@ -377,8 +356,7 @@ export const CODE_MODE_OP_ROW_METAS: ReadonlyArray<OpMeta> = CODE_MODE_OP_ROWS.m
   access: row.access,
   directOnly: row.directOnly,
   ...(row.directEquivalent === undefined ? {} : { directEquivalent: row.directEquivalent }),
-  ...(CODE_MODE_TAINT_SOURCE_TOOLS.has(row.tool) ? { taintSource: true } : {}),
-  ...(CODE_MODE_PUBLISH_SINK_TOOLS.has(row.tool) ? { publishSink: true } : {}),
+  taint: row.taint,
   inputSchema: opInputSchema(row.docsSchema),
 }));
 

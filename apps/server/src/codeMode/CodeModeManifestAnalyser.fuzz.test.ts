@@ -222,6 +222,78 @@ describe("CodeModeManifestAnalyser", () => {
     }
   });
 
+  it("lists the UI writes passed data that is not a constant, and the exec ids reads fold to", () => {
+    const page = "const page = browser.page();\n";
+    const rows: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+      [`${page}await page.goto("https://a.dev/")`, []],
+      [`${page}const url = "https://a.dev/" + 1; await page.goto(\`\${url}?x=\${true}\`)`, []],
+      [`${page}await page.goto(String(1))`, ["browser.page.goto"]],
+      [`${page}const args = ["https://a.dev/"]; await page.goto(...args)`, ["browser.page.goto"]],
+      [`${page}await page.goto.call(page, "https://a.dev/")`, ["browser.page.goto"]],
+      [`${page}await page.keyboard.press("Enter")`, []],
+      [`${page}let key = "a"; await page.keyboard.press(key)`, ["browser.page.keyboard.press"]],
+      [`${page}await page.getByRole("button").click()`, []],
+      [`${page}const name = "Ada"; await page.getByLabel(name).fill(name)`, []],
+      [
+        `${page}const t = await page.title(); await page.getByLabel("q").fill(t)`,
+        ["browser.locator.fill"],
+      ],
+      [`${page}await page.obu.setState({ op: "set-cookie", value: ["a", -1, null] })`, []],
+      [
+        `${page}const v = await page.url(); await page.obu.setState({ op: "set-cookie", value: v })`,
+        ["browser.obu.setState"],
+      ],
+      // A cua tool's targeting keys are not data; its text is.
+      [
+        `const w = await computer.tools.list_windows({}); await computer.tools.type_text({ pid: w.pid, text: "hi" })`,
+        [],
+      ],
+      [
+        `const t = String(1); await computer.tools.type_text({ pid: 1, text: t })`,
+        ["computer.tools.type_text"],
+      ],
+      [`const o = { text: "hi" }; await computer.tools.type_text(o)`, []],
+      [`let o = { text: "hi" }; await computer.tools.type_text(o)`, ["computer.tools.type_text"]],
+      [
+        `const o = { pid: 1 }; await computer.tools.type_text({ ...o, text: "hi" })`,
+        ["computer.tools.type_text"],
+      ],
+      [
+        `await computer.tools.type_text({ __proto__: { text: "hi" } })`,
+        ["computer.tools.type_text"],
+      ],
+      [`await device.command.deepLink({ url: "app://home" })`, []],
+      [
+        `const u = String(1); await device.command.deepLink({ url: u })`,
+        ["device.command.deepLink"],
+      ],
+    ];
+    for (const [code, dataSinks] of rows) {
+      const manifest = analyseScript(code);
+      expect(manifest, code).not.toBeInstanceOf(OniError);
+      expect((manifest as Manifest).dataSinks, code).toEqual(dataSinks);
+    }
+    const reads: ReadonlyArray<readonly [string, Manifest["execReads"]]> = [
+      [`await oni.exec.wait("exec-a")`, [{ op: "oni.exec.wait", execId: "exec-a" }]],
+      [
+        `const id = "exec-" + "b"; await oni.exec.status(id); await oni.exec.callResult(id, 2)`,
+        [
+          { op: "oni.exec.callResult", execId: "exec-b" },
+          { op: "oni.exec.status", execId: "exec-b" },
+        ],
+      ],
+      [`let id = "exec-c"; await oni.exec.stop(id)`, [{ op: "oni.exec.stop" }]],
+      [`await oni.exec.wait.call(null, "exec-a")`, [{ op: "oni.exec.wait" }]],
+      [`const ids = ["exec-a"]; await oni.exec.wait(...ids)`, [{ op: "oni.exec.wait" }]],
+      [`await oni.exec.calls({ execId: "exec-a" })`, []],
+    ];
+    for (const [code, execReads] of reads) {
+      const manifest = analyseScript(code);
+      expect(manifest, code).not.toBeInstanceOf(OniError);
+      expect((manifest as Manifest).execReads, code).toEqual(execReads);
+    }
+  });
+
   it("never throws on mutated scripts, and every manifest is wrapped and rooted", () => {
     const seeds = [
       ...(cases as ReadonlyArray<Fixture>).map((fixture) => fixture.code),

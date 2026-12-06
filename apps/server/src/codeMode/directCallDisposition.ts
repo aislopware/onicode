@@ -1,10 +1,10 @@
 import type { CodeModeDisposition } from "@onicode/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
-import { claudeMcpToolPrefix } from "@onicode/shared/mcpApp";
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import type { OpSpec } from "./CodeModeRegistry.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP, isLoopbackLiteralUrl } from "./taint.ts";
+import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
 export interface ClaudeRule {
   readonly behavior: "allow" | "deny" | "ask";
@@ -34,6 +34,12 @@ export interface DirectCallDispositionInput {
   /** Claude `permission_mode`, agy session mode. */
   readonly liveMode: string;
   readonly rules: ClaudeRules | "unreadable" | "none";
+  /**
+   * Canon 45: the servers the thread allowed, matched by exact name. Claude honours them beside its
+   * own rules, except under `managedOnly`, where only managed rules hold.
+   */
+  readonly serverAllows?: ReadonlyArray<string> | undefined;
+  readonly managedOnly?: boolean | undefined;
   readonly writesEnabled: boolean;
   readonly op: DispositionOp;
   readonly origin?: string | undefined;
@@ -72,12 +78,36 @@ const claudeRuleMatches = (rule: Pick<ClaudeRule, "rule" | "notInEffect">, name:
     : false;
 };
 
+const isFetchOp = (op: DispositionOp) => op.op === FETCH_READ_OP || op.op === FETCH_WRITE_OP;
+
+/**
+ * Canon 42: `oni.fetch` stands in for Claude's own `WebFetch` and `curl`, so a bare rule on either
+ * tool reaches it, as does a `WebFetch(domain:…)` rule on the origin's host.
+ */
+export const fetchRuleCovers = (
+  rule: Pick<ClaudeRule, "rule" | "notInEffect">,
+  origin: string | undefined,
+) => {
+  if (rule.notInEffect === true) return false;
+  if (rule.rule === "WebFetch" || rule.rule === "Bash") return true;
+  const domain = /^WebFetch\(domain:(.+)\)$/.exec(rule.rule)?.[1];
+  if (domain === undefined || origin === undefined || !URL.canParse(origin)) return false;
+  return globMatches(domain.toLowerCase(), new URL(origin).hostname);
+};
+
 const ruleNameOf = (op: DispositionOp) => op.directEquivalent ?? `mcp__${op.server}__${op.tool}`;
 
 const isBareRuleName = (name: string) => !name.startsWith("mcp__");
 
-const ruleMatchesOp = (rule: ClaudeRule, op: DispositionOp, behavior: "deny" | "ask") => {
+const ruleMatchesOp = (
+  rule: ClaudeRule,
+  op: DispositionOp,
+  behavior: "deny" | "ask",
+  origin?: string,
+) => {
   if (rule.notInEffect === true) return false;
+  // An origin-less row's host is known only at call time, where the fetch run refuses it.
+  if (isFetchOp(op) && fetchRuleCovers(rule, origin)) return true;
   const name = ruleNameOf(op);
   if (!isBareRuleName(name)) {
     return claudeRuleMatches(rule, name) || claudeRuleMatches(rule, RUN_CODE_RULE_NAME);
@@ -112,29 +142,42 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
     // Row 3
     if (code && input.rules === "unreadable") return askOrDeny;
     // Rows 4–5
-    if (rules.some((rule) => rule.behavior === "deny" && ruleMatchesOp(rule, op, "deny"))) {
+    if (
+      rules.some(
+        (rule) => rule.behavior === "deny" && ruleMatchesOp(rule, op, "deny", input.origin),
+      )
+    ) {
       return "deny";
     }
-    if (rules.some((rule) => rule.behavior === "ask" && ruleMatchesOp(rule, op, "ask"))) {
+    if (
+      rules.some((rule) => rule.behavior === "ask" && ruleMatchesOp(rule, op, "ask", input.origin))
+    ) {
       return askOrDeny;
     }
   }
   // Row 7 (step 4): a tool of the user's own MCP server gets what its direct call would get.
   if (code && op.server === "upstream") {
     const readOnly = isReadOnlySandbox(policy.sandboxPolicy) || policy.interactionMode === "plan";
-    const allowed = rules.some(
-      (rule) =>
-        rule.behavior === "allow" &&
-        // A session rule is lost on a CLI restart and revocable only inside another answer.
-        rule.source !== "session" &&
-        claudeRuleMatches(rule, ruleNameOf(op)),
-    );
+    const server = parseUpstreamOp(op.op)?.server;
+    const threadAllowed =
+      server !== undefined &&
+      (input.serverAllows ?? []).includes(server) &&
+      !(provider === "claude" && input.managedOnly === true);
+    const allowed =
+      threadAllowed ||
+      rules.some(
+        (rule) =>
+          rule.behavior === "allow" &&
+          // A session rule is lost on a CLI restart and revocable only inside another answer.
+          rule.source !== "session" &&
+          claudeRuleMatches(rule, ruleNameOf(op)),
+      );
     if (provider === "claude") {
       if (op.access === "write" && readOnly) return askOrDeny;
       if (input.liveMode === "bypassPermissions" || allowed) return "allow";
       return input.liveMode === "dontAsk" || never ? "deny" : "ask";
     }
-    // agy: plan and a read-only sandbox ask even for reads (canon 26); `rules` is the server allows.
+    // agy: plan and a read-only sandbox ask even for reads (canon 26).
     if (readOnly) return askOrDeny;
     const base = input.acpBase ?? "ask";
     if (base === "deny") return "deny";
@@ -150,12 +193,13 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return input.liveMode === "dontAsk" || never ? "deny" : "ask";
     }
     if (input.acpBase === "deny") return "deny";
-    if (
-      ["auto-accept-edits", "auto", "full-access"].includes(policy.runtimeMode) &&
-      (policy.approvalPolicy === undefined || never)
-    ) {
-      return "allow";
-    }
+    // An Auto session agy degraded to `default` asks Onicode for its own edits, and Onicode asks.
+    const autoEdits =
+      policy.runtimeMode === "auto"
+        ? input.liveMode === "auto"
+        : ["auto-accept-edits", "full-access"].includes(policy.runtimeMode);
+    if (autoEdits && (policy.approvalPolicy === undefined || never)) return "allow";
+    if (policy.runtimeMode === "auto") return "ask";
     return input.acpBase ?? "ask";
   }
   // Row 7b: oni.fetch stands in for the provider's own curl, so the Onicode pre-allow is not its
@@ -223,28 +267,6 @@ export const claudeHookMayDefer = (input: {
     (rule) => rule.behavior === "allow" && claudeRuleMatches(rule, RUN_CODE_RULE_NAME),
   );
   return !innerAsk && !allowsRunCode;
-};
-
-/**
- * Canon 45: the thread's server allows as the user's own `mcp__<s>__*` allow rules. On agy they are
- * the whole list; on Claude they join the CLI's rules, except under `managedOnly`, where only
- * managed rules hold, and except when the rules could not be read.
- */
-export const withServerAllows = (input: {
-  readonly provider: CodeModeProvider;
-  readonly rules: ClaudeRules | "unreadable" | "none";
-  readonly servers: ReadonlyArray<string>;
-  readonly managedOnly?: boolean | undefined;
-}): ClaudeRules | "unreadable" | "none" => {
-  const allows = input.servers.map((server): ClaudeRule => ({
-    behavior: "allow",
-    rule: `${claudeMcpToolPrefix(server)}*`,
-  }));
-  if (input.provider === "antigravity") return allows.length === 0 ? "none" : allows;
-  if (input.rules === "unreadable" || input.managedOnly === true || allows.length === 0) {
-    return input.rules;
-  }
-  return [...(input.rules === "none" ? [] : input.rules), ...allows];
 };
 
 export const scriptDisposition = (

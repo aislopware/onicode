@@ -1,9 +1,13 @@
 import { oniError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import { ClaudeRuleCache } from "../../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import { PublicAccess } from "../../publicAccess/PublicAccess.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import * as CodeModeSpills from "../CodeModeSpills.ts";
+import { fetchRuleCovers } from "../directCallDisposition.ts";
 import { SafeHttpFetch, type SafeFetchResponse } from "../SafeHttpFetch.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP, isLoopbackLiteralUrl } from "../taint.ts";
 import type { FetchInput } from "./fetchOps.ts";
@@ -44,6 +48,26 @@ const originAdmitted = (ctx: ExecContext, op: string, url: string) => {
 export const makeRuns = Effect.gen(function* () {
   const safe = yield* SafeHttpFetch;
   const spills = yield* CodeModeSpills.CodeModeSpills;
+  const claudeRules = yield* Effect.serviceOption(ClaudeRuleCache);
+  const publicAccess = yield* Effect.serviceOption(PublicAccess);
+  /** Funnel's origin fronts this server from the internet, where the address checks cannot see it. */
+  const funnelOrigin = Option.isNone(publicAccess)
+    ? Effect.succeed(null)
+    : publicAccess.value.origin.pipe(
+        Effect.map((origin) =>
+          origin !== null && URL.canParse(origin) ? new URL(origin).origin : null,
+        ),
+      );
+
+  /** The Claude deny rule on `WebFetch`, `Bash` or the URL's domain that refuses it, if any. */
+  const denyingRule = (ctx: ExecContext, url: string) => {
+    if (ctx.provider !== "claude" || Option.isNone(claudeRules)) return undefined;
+    const rules = claudeRules.value.get(ctx.threadId);
+    // Unreadable rules made the script ask before it ran.
+    if (rules === "unreadable") return undefined;
+    const origin = URL.canParse(url) ? new URL(url).origin : undefined;
+    return rules.find((rule) => rule.behavior === "deny" && fetchRuleCovers(rule, origin));
+  };
 
   const run = (op: typeof FETCH_READ_OP | typeof FETCH_WRITE_OP) =>
     Effect.fn("CodeMode.fetch")(function* (ctx: ExecContext, args: unknown) {
@@ -60,6 +84,22 @@ export const makeRuns = Effect.gen(function* () {
           `${input.url} is not an origin the script was approved for.`,
           { reason: "op_not_in_manifest", tool: op },
         );
+      }
+      const funnel = yield* funnelOrigin;
+      const isFunnel = (url: string) => URL.canParse(url) && new URL(url).origin === funnel;
+      if (isFunnel(input.url)) {
+        return yield* oniError("permission_denied", "Scripts cannot call the Onicode server.", {
+          reason: "fetch_own_server",
+          tool: op,
+        });
+      }
+      const denying = denyingRule(ctx, input.url);
+      if (denying !== undefined) {
+        return yield* oniError("permission_denied", `A Claude deny rule covers ${input.url}.`, {
+          reason: "denied_by_rule",
+          tool: op,
+          data: { rule: denying.rule },
+        });
       }
       const body =
         input.bodyBase64 !== undefined
@@ -78,7 +118,10 @@ export const makeRuns = Effect.gen(function* () {
           file: spills.reserve({ threadId: ctx.threadId, execId: ctx.execId }, "body"),
         },
         // Each redirect hop is admitted as the first URL was.
-        admits: (url) => originAdmitted(ctx, op, url.href),
+        admits: (url) =>
+          originAdmitted(ctx, op, url.href) &&
+          !isFunnel(url.href) &&
+          denyingRule(ctx, url.href) === undefined,
       });
       // Canon 50 R5: a response from anywhere but this machine's loopback taints the exec.
       if (!isLoopbackLiteralUrl(input.url)) ctx.markTainted();

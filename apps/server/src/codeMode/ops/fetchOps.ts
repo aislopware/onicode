@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import type { OpMeta } from "../CodeModeRegistry.ts";
-import { FETCH_READ_OP, FETCH_WRITE_OP } from "../taint.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP, type TaintClass } from "../taint.ts";
 
 /** What the prelude's `oni.fetch(url, init)` sends: a text body, or bytes as base64. */
 export const FetchInput = Schema.Struct({
@@ -13,11 +13,12 @@ export const FetchInput = Schema.Struct({
 });
 export type FetchInput = typeof FetchInput.Type;
 
-const fetchOp = (op: string, access: OpMeta["access"]): OpMeta => ({
+const fetchOp = (op: string, access: OpMeta["access"], taint: TaintClass): OpMeta => ({
   op,
   tool: op,
   server: "onicode",
   access,
+  taint,
   directOnly: false,
   inputSchema: FetchInput,
 });
@@ -28,6 +29,7 @@ const fetchOp = (op: string, access: OpMeta["access"]): OpMeta => ({
  * per call site from its `init`; the prelude picks it per call from the method.
  */
 export const FETCH_OPS: ReadonlyArray<OpMeta> = [
-  fetchOp(FETCH_READ_OP, "read"),
-  fetchOp(FETCH_WRITE_OP, "write"),
+  // A loopback-literal origin is neither (`taint.ts`); a remote answer is someone else's text.
+  fetchOp(FETCH_READ_OP, "read", "source"),
+  fetchOp(FETCH_WRITE_OP, "write", "both"),
 ];

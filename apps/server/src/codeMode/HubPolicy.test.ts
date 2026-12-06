@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { type OniError, ThreadId } from "@onicode/contracts";
+import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -76,6 +77,11 @@ const withWorkspace = <
       ),
       Layer.provideMerge(GitVcsDriver.layer),
       Layer.provideMerge(testLiveThreadLayer(live)),
+      Layer.provideMerge(
+        Layer.mock(McpProviderSessions)({
+          liveSessionMode: () => Effect.sync(() => live.sessionMode),
+        }),
+      ),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "code-mode-policy-state" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -210,6 +216,7 @@ const writeOp = {
   tool: "oni.fs.write",
   server: "onicode",
   access: "write",
+  taint: "none",
   directOnly: false,
   directEquivalent: "Edit",
   inputSchema: Schema.Struct({}),
@@ -355,12 +362,36 @@ describe("HubPolicy.confineWrite", () => {
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(path.join(repo, "src"), { recursive: true });
           await NodeFSP.symlink("/etc", path.join(repo, "etc-link"));
+          // Dangling links: a write follows them and creates their target.
+          await NodeFSP.symlink(".mcp.json", path.join(repo, "notes.md"));
+          await NodeFSP.symlink(
+            path.join(repo, ".claude", "settings.local.json"),
+            path.join(repo, "todo.md"),
+          );
+          await NodeFSP.symlink(path.join(root, "outside.txt"), path.join(repo, "out.md"));
+          await NodeFSP.symlink("chain-b", path.join(repo, "chain-a"));
+          await NodeFSP.symlink(path.join(root, "chained.txt"), path.join(repo, "chain-b"));
+          await NodeFSP.symlink(path.join(root, "missing-dir"), path.join(repo, "dir-link"));
+          await NodeFSP.mkdir(path.join(repo, "src", "deep"));
+          await NodeFSP.symlink(path.join(repo, "src", "deep"), path.join(repo, "up"));
+          // `..` resolves from the link's real directory, `src/deep`, not from `up`.
+          await NodeFSP.symlink("../../.mcp.json", path.join(repo, "src", "deep", "rel"));
+          await NodeFSP.symlink("loop-b", path.join(repo, "loop-a"));
+          await NodeFSP.symlink("loop-a", path.join(repo, "loop-b"));
         });
         yield* git.execute({ operation: "test.init", cwd: repo, args: ["init", "-q"] });
         yield* git.execute({
           operation: "test.hooksPath",
           cwd: repo,
           args: ["config", "core.hooksPath", "tools/hooks"],
+        });
+        const nested = path.join(repo, "vendor", "nested");
+        yield* Effect.promise(() => NodeFSP.mkdir(nested, { recursive: true }));
+        yield* git.execute({ operation: "test.init", cwd: nested, args: ["init", "-q"] });
+        yield* git.execute({
+          operation: "test.hooksPath",
+          cwd: nested,
+          args: ["config", "core.hooksPath", "ci/hooks"],
         });
         const ctx = claudeCtx(repo);
         const own = codeModeThreadDirs(stateDir, testThreadId);
@@ -398,7 +429,32 @@ describe("HubPolicy.confineWrite", () => {
           [".git. /config", "protected_path"],
           [".husky:stream/pre-push", "protected_path"],
           [".Claude/Notes.md", "allowed"],
+          // Claude's own edit tools ask for these too; `.claude`, `.agents`, `.husky` at any depth.
+          [".vscode/tasks.json", "protected_path"],
+          [".idea/workspace.xml", "protected_path"],
+          [".gitmodules", "protected_path"],
+          [".gitconfig", "protected_path"],
+          [".zshrc", "protected_path"],
+          [".bash_profile", "protected_path"],
+          [".ripgreprc", "protected_path"],
+          [".claude.json", "protected_path"],
+          ["pkg/.claude/skills/x/SKILL.md", "protected_path"],
+          ["pkg/.claude/settings.json", "protected_path"],
+          ["pkg/.claude/notes.md", "allowed"],
+          ["pkg/.husky/pre-commit", "protected_path"],
+          ["pkg/.agents/x.md", "protected_path"],
+          ["pkg/.VSCode/settings.json", "protected_path"],
+          ["pkg/.mcp.json", "protected_path"],
+          ["vendor/nested/ci/hooks/pre-push", "protected_path"],
+          ["vendor/nested/ci/other.sh", "allowed"],
           ["etc-link/hosts", "outside_roots"],
+          ["notes.md", "protected_path"],
+          ["todo.md", "protected_path"],
+          ["out.md", "outside_roots"],
+          ["chain-a", "outside_roots"],
+          ["dir-link/new.txt", "outside_roots"],
+          ["up/rel", "protected_path"],
+          ["loop-a", "outside_roots"],
           [path.join(own.spills, "x.json"), "read_only_root"],
           [path.join(own.mcpDocs, "index.d.ts"), "read_only_root"],
           [path.join(stateDir, "settings.json"), "server_internal_path"],
@@ -427,6 +483,7 @@ const sendOp: OpMeta = {
   tool: "oni_thread_send",
   server: "onicode",
   access: "write",
+  taint: "sink",
   directOnly: false,
   inputSchema: Schema.Struct({}),
 };
@@ -434,26 +491,42 @@ const commentOp: OpMeta = {
   ...sendOp,
   op: "oni.issues.comment",
   tool: "comment_on_issue",
-  publishSink: true,
+};
+const gotoOp: OpMeta = {
+  ...sendOp,
+  op: "browser.page.goto",
+  tool: "browser.page.goto",
+  server: "browser",
+  taint: "both",
+  sinkArgs: [0],
 };
 const planSafeOp: OpMeta = {
   ...sendOp,
   op: "oni.exec.stop",
   tool: "oni.exec.stop",
   access: "plan_safe",
+  taint: "source",
 };
-const fetchOp: OpMeta = { ...sendOp, op: FETCH_READ_OP, tool: FETCH_READ_OP, access: "read" };
+const fetchOp: OpMeta = {
+  ...sendOp,
+  op: FETCH_READ_OP,
+  tool: FETCH_READ_OP,
+  access: "read",
+  taint: "source",
+};
 const upstreamWrite: OpMeta = {
   op: "mcp.linear.create_issue",
   tool: "create_issue",
   server: "upstream",
   access: "write",
+  taint: "both",
   directOnly: false,
   directEquivalent: "mcp__linear__create_issue",
   inputSchema: Schema.Struct({}),
 };
 const upstreamRead: OpMeta = {
   ...upstreamWrite,
+  taint: "source",
   op: "mcp.linear.list_issues",
   tool: "list_issues",
   access: "read",
@@ -643,9 +716,11 @@ describe("HubPolicy live re-check (canon 43)", () => {
         ({ root, policy, rules }) =>
           Effect.gen(function* () {
             yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+            // Its navigation passes a constant URL, so the expansion counted only the comment.
             const tainted = {
               ...backgroundCtx(root, provider, provider === "claude" ? launched : undefined),
               readsUntrusted: true,
+              sinks: new Set([commentOp.op]),
             };
             const clean = backgroundCtx(
               root,
@@ -656,12 +731,28 @@ describe("HubPolicy live re-check (canon 43)", () => {
             live.runtimeMode = dropped;
             // A fresh boundary in this mode would ask for the publish, so the launch no longer covers it.
             assert.strictEqual(yield* checkReason(policy, tainted, commentOp), "mode_changed");
+            assert.strictEqual(yield* checkReason(policy, tainted, gotoOp), "allowed");
             assert.strictEqual(yield* checkReason(policy, clean, commentOp), "allowed");
           }),
         live,
       );
     },
   );
+
+  it.effect("an agy file write stops once its Auto session falls back to default", () => {
+    const live = testLiveThread({ runtimeMode: "auto", sessionMode: "auto" });
+    return withWorkspace(
+      ({ root, policy }) =>
+        Effect.gen(function* () {
+          const ctx = backgroundCtx(root, "antigravity", undefined);
+          const args = { path: "notes.md" };
+          assert.strictEqual(yield* checkReason(policy, ctx, writeOp, args), "allowed");
+          live.sessionMode = "default";
+          assert.strictEqual(yield* checkReason(policy, ctx, writeOp, args), "mode_changed");
+        }),
+      live,
+    );
+  });
 
   it.effect("a foreground exec keeps its turn's policy", () => {
     const live = testLiveThread({ interactionMode: "plan", aboveCeiling: true });

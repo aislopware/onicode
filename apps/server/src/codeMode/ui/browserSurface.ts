@@ -7,12 +7,14 @@ import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
+  LOCATOR_ACTION_SINK_ARGS,
   LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   Opt,
   opMethods,
   ScreenshotOptions,
+  uiTaint,
 } from "./uiShared.ts";
 
 export const GotoOptions = Schema.Struct({
@@ -76,19 +78,40 @@ const NO_PAGE_CONTENT: ReadonlySet<string> = new Set([
   "browser.page.keyboard.up",
 ]);
 
+/** Page arguments that reach the page or the network: a URL, a prompt answer, typed keys. */
+const PAGE_SINK_ARGS = {
+  goto: [0],
+  reload: [],
+  goBack: [],
+  goForward: [],
+  close: [],
+  setDialogPolicy: [0],
+} as const satisfies Record<
+  Exclude<keyof typeof PAGE_INPUTS, "url" | "title" | "screenshot">,
+  ReadonlyArray<number>
+>;
+const KEYBOARD_SINK_ARGS = {
+  press: [0],
+  type: [0],
+  down: [0],
+  up: [0],
+} as const satisfies Record<keyof typeof KEYBOARD_INPUTS, ReadonlyArray<number>>;
+
 const row = (
   op: string,
   access: OpMeta["access"],
   directEquivalent: string,
   inputSchema: Schema.Top,
+  sinkArgs: ReadonlyArray<number>,
 ): OpMeta => ({
   op,
   tool: op,
   server: "browser",
   access,
   // Page content is third party's (canon 50 R5): every op that returns some is a taint source,
-  // writes too (a navigation's title, a dialog's message, `evaluate`'s value).
-  ...(NO_PAGE_CONTENT.has(op) ? {} : { taintSource: true }),
+  // writes too (a navigation's title, a dialog's message, `evaluate`'s value). One that carries
+  // the script's data to the page or the network is a sink.
+  ...uiTaint(!NO_PAGE_CONTENT.has(op), sinkArgs),
   directOnly: false,
   directEquivalent,
   inputSchema,
@@ -99,38 +122,39 @@ const SEE = "mcp__browser__see";
 const STATE = "mcp__browser__state";
 const VISION = "mcp__browser__vision";
 
-const entries = <T extends Record<string, Schema.Top>>(table: T) =>
+const entries = <T extends Record<string, unknown>>(table: T) =>
   Object.entries(table) as unknown as ReadonlyArray<
-    readonly [Extract<keyof T, string>, Schema.Top]
+    readonly [Extract<keyof T, string>, T[keyof T]]
   >;
 
 export const BROWSER_OPS: ReadonlyArray<OpMeta> = [
   ...entries(LOCATOR_ACTION_INPUTS).map(([verb, schema]) =>
-    row(`browser.locator.${verb}`, "write", ACT, schema),
+    row(`browser.locator.${verb}`, "write", ACT, schema, LOCATOR_ACTION_SINK_ARGS[verb]),
   ),
   ...entries(LOCATOR_READ_INPUTS).map(([verb, schema]) =>
-    row(`browser.locator.${verb}`, "read", SEE, schema),
+    row(`browser.locator.${verb}`, "read", SEE, schema, []),
   ),
   ...entries(EXPECT_INPUTS).map(([matcher, schema]) =>
-    row(`browser.expect.${matcher}`, "read", SEE, schema),
+    row(`browser.expect.${matcher}`, "read", SEE, schema, []),
   ),
-  ...(["goto", "reload", "goBack", "goForward", "close", "setDialogPolicy"] as const).map((name) =>
-    row(`browser.page.${name}`, "write", ACT, PAGE_INPUTS[name]),
+  ...entries(PAGE_SINK_ARGS).map(([name, sinkArgs]) =>
+    row(`browser.page.${name}`, "write", ACT, PAGE_INPUTS[name], sinkArgs),
   ),
   ...entries(KEYBOARD_INPUTS).map(([name, schema]) =>
-    row(`browser.page.keyboard.${name}`, "write", ACT, schema),
+    row(`browser.page.keyboard.${name}`, "write", ACT, schema, KEYBOARD_SINK_ARGS[name]),
   ),
-  row("browser.newPage", "write", ACT, ROOT_INPUTS.newPage),
-  row("browser.tabs", "read", STATE, ROOT_INPUTS.tabs),
-  row("browser.info", "read", STATE, ROOT_INPUTS.info),
+  row("browser.newPage", "write", ACT, ROOT_INPUTS.newPage, [0]),
+  row("browser.tabs", "read", STATE, ROOT_INPUTS.tabs, []),
+  row("browser.info", "read", STATE, ROOT_INPUTS.info, []),
   ...(["url", "title", "screenshot"] as const).map((name) =>
-    row(`browser.page.${name}`, "read", STATE, PAGE_INPUTS[name]),
+    row(`browser.page.${name}`, "read", STATE, PAGE_INPUTS[name], []),
   ),
-  row("browser.obu.see", "read", SEE, OBU_INPUTS.see),
-  row("browser.obu.vision", "read", VISION, OBU_INPUTS.vision),
-  row("browser.obu.state", "read", STATE, OBU_INPUTS.state),
-  row("browser.obu.setState", "write", STATE, OBU_INPUTS.setState),
-  row("browser.obu.evaluate", "write", ACT, OBU_INPUTS.evaluate),
+  row("browser.obu.see", "read", SEE, OBU_INPUTS.see, []),
+  row("browser.obu.vision", "read", VISION, OBU_INPUTS.vision, []),
+  row("browser.obu.state", "read", STATE, OBU_INPUTS.state, []),
+  // Cookies and storage reach the site on its next request; `evaluate` runs the script's code.
+  row("browser.obu.setState", "write", STATE, OBU_INPUTS.setState, [0]),
+  row("browser.obu.evaluate", "write", ACT, OBU_INPUTS.evaluate, [0]),
 ];
 
 const CONTENT_FRAME: UiHandleMethod = {

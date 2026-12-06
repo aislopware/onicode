@@ -199,6 +199,28 @@ describe("SafeHttpFetch addresses", () => {
     }),
   );
 
+  it.effect("refuses the port Tailscale Serve fronts the server on, at this host's address", () =>
+    Effect.gen(function* () {
+      const net = fakeNet(
+        { "me.tail1234.ts.net": ["100.101.102.103"], localhost: ["127.0.0.1"] },
+        () => ({ body: "dev" }),
+      );
+      const safe = make({
+        resolve: net.resolve,
+        transport: net.transport,
+        ownPorts: () => [4321],
+        ownAddresses: () => ["100.101.102.103"],
+        servePorts: () => [443],
+      });
+      for (const url of ["https://me.tail1234.ts.net/", "https://100.101.102.103/"]) {
+        expect(failureReason(yield* Effect.exit(safe.fetch(get(url))))).toBe("fetch_own_server");
+      }
+      // Serve listens on the tailnet address only: loopback's 443 is another server.
+      const local = yield* safe.fetch(get("https://localhost:443/"));
+      expect(new TextDecoder().decode(local.body)).toBe("dev");
+    }),
+  );
+
   it.effect(
     "refuses a name that rebinds to this host on the server's own port at connect time",
     () =>
@@ -352,6 +374,50 @@ describe("SafeHttpFetch redirects", () => {
         "https://approved.example/start",
         "https://approved.example/next",
       ]);
+    }),
+  );
+
+  it.effect("returns a public 302 into a private or tailnet address unfollowed", () =>
+    Effect.gen(function* () {
+      for (const target of ["https://intranet.test/admin", "https://nas.tailnet.test/"]) {
+        const net = fakeNet(
+          {
+            "a.test": ["93.184.216.34"],
+            "intranet.test": ["10.0.0.5"],
+            "nas.tailnet.test": ["100.70.0.9"],
+          },
+          (url) =>
+            url.hostname === "a.test"
+              ? { status: 302, headers: [["location", target]] }
+              : { body: "inside" },
+        );
+        const response = yield* fetchWith(net).fetch(get("https://a.test/"));
+        expect(response.status).toBe(302);
+        expect(net.connections.map((connection) => connection.url)).toEqual(["https://a.test/"]);
+      }
+      // Inside the network, a hop to another private host is followed.
+      const lan = fakeNet({ "nas.lan": ["192.168.1.5"], "nas2.lan": ["192.168.1.6"] }, (url) =>
+        url.hostname === "nas.lan"
+          ? { status: 302, headers: [["location", "https://nas2.lan/"]] }
+          : { body: "nas2" },
+      );
+      const followed = yield* fetchWith(lan).fetch(get("https://nas.lan/"));
+      expect(new TextDecoder().decode(followed.body)).toBe("nas2");
+    }),
+  );
+
+  it.effect("refuses a public hop's next name that rebinds inside at connect time", () =>
+    Effect.gen(function* () {
+      const net = fakeNet(
+        { "a.test": ["93.184.216.34"], "next.test": [["93.184.216.40"], ["10.0.0.9"]] },
+        (url) =>
+          url.hostname === "a.test"
+            ? { status: 302, headers: [["location", "https://next.test/"]] }
+            : { body: "inside" },
+      );
+      const exit = yield* Effect.exit(fetchWith(net).fetch(get("https://a.test/")));
+      expect(failureReason(exit)).toBe("fetch_blocked_address");
+      expect(net.connections.map((connection) => connection.url)).toEqual(["https://a.test/"]);
     }),
   );
 

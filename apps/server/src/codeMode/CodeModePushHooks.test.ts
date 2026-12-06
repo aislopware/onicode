@@ -20,7 +20,7 @@ import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import * as CodeModePushHooks from "./CodeModePushHooks.ts";
 import { testStateLayer, testThreadId } from "./codeModeTestkit.ts";
 import type { CodeModeDirs } from "./CodeModeDirs.ts";
-import type { HubExecControl } from "./HubExecControl.ts";
+import * as HubExecControl from "./HubExecControl.ts";
 
 const OWN = "/workspace/repo";
 const SIBLING = "/workspace/sibling";
@@ -61,7 +61,11 @@ const layerFor = (options: {
   return {
     resolved,
     layer: Layer.mergeAll(
-      CodeModeBoundary.layer.pipe(Layer.provideMerge(hooks), Layer.provide(testStateLayer)),
+      CodeModeBoundary.layer.pipe(
+        Layer.provideMerge(hooks),
+        Layer.provide(testStateLayer),
+        Layer.provide(HubExecControl.layer),
+      ),
       CodeModeGrants.layer,
     ),
   };
@@ -110,7 +114,7 @@ const claudeCodeMode = Effect.gen(function* () {
     supported: Effect.succeed(true),
     boundary,
     grants,
-    hub: {} as HubExecControl["Service"],
+    hub: {} as HubExecControl.HubExecControl["Service"],
     rules: { get: () => [], managedOnly: () => false } as unknown as ClaudeRuleCache["Service"],
     dirs: {} as CodeModeDirs["Service"],
   } satisfies ClaudeCodeMode;

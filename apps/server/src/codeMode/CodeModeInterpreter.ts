@@ -31,7 +31,7 @@ import { STATE_CALL_RESULT_BYTES, STATE_RUN_RAW_BYTES } from "./codeModeVmLimits
 import { CODE_MODE_VM_LIMITS, type GateMessage, type GateReply } from "./CodeModeVmRunner.ts";
 import { CodecValue } from "./ValueCodec.ts";
 import * as HubPolicy from "./HubPolicy.ts";
-import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP, latchesOnSuccess } from "./taint.ts";
 import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 
 const CALL_CAP = 1_000;
@@ -320,7 +320,7 @@ const make = Effect.gen(function* () {
     );
     const value = yield* exit;
     // The latch only marks: the background wake of a tainted exec carries no result.
-    if (op.taintSource === true) ctx.markTainted();
+    if (latchesOnSuccess(op)) ctx.markTainted();
     // 9. Bytes go back as bytes; anything too large for the VM is spilled.
     return yield* toReply(ctx, call, value);
   });

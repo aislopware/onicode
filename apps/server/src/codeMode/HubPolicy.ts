@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import { type CodeModeDisposition, oniError, type OniError } from "@onicode/contracts";
 import { acpClientExecuteDisposition } from "@onicode/provider-acp/server/clientPolicy";
 import type { RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
+import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,7 +28,6 @@ import {
   claudePathRuleMatches,
   directCallDisposition,
   isReadOnlySandbox,
-  withServerAllows,
 } from "./directCallDisposition.ts";
 import { FETCH_READ_OP, FETCH_WRITE_OP, liveTaint, taintUnrestricted } from "./taint.ts";
 import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
@@ -41,14 +41,38 @@ const WRITE_RULE_TOOLS: ReadonlySet<string> = new Set([
   "NotebookEdit",
   "Read",
 ]);
-const PROTECTED_TOP_DIRS: ReadonlySet<string> = new Set([".agents", ".agent", ".husky", ".gemini"]);
+/** Directories whose files run code or configure an agent or editor, at any depth. */
+const PROTECTED_DIRS: ReadonlySet<string> = new Set([
+  ".git",
+  ".agents",
+  ".agent",
+  ".husky",
+  ".gemini",
+  ".vscode",
+  ".idea",
+]);
 const PROTECTED_CLAUDE_DIRS: ReadonlySet<string> = new Set([
   "hooks",
   "agents",
   "skills",
   "commands",
 ]);
-const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set([".mcp.json", "onicode.json"]);
+/** Files Claude's own edit tools ask for at any depth: git and shell config, agent settings. */
+const PROTECTED_FILES: ReadonlySet<string> = new Set([
+  ".mcp.json",
+  ".claude.json",
+  ".gitconfig",
+  ".gitmodules",
+  ".bashrc",
+  ".bash_profile",
+  ".zshrc",
+  ".zprofile",
+  ".zshenv",
+  ".zlogin",
+  ".profile",
+  ".ripgreprc",
+]);
+const PROTECTED_TOP_FILES: ReadonlySet<string> = new Set(["onicode.json"]);
 
 /** The file Win32 opens for a path: each name without trailing dots or spaces or a stream. */
 const win32Resolved = (value: string) =>
@@ -66,21 +90,26 @@ const win32Resolved = (value: string) =>
 const foldSegment = (segment: string) =>
   (segment.split(":", 1)[0] ?? "").replace(/[. ]+$/, "").toLowerCase();
 
-/** Design §4's protected paths, by their segments under a workspace root; any git dir too. */
+/** Design §4's protected paths, by their segments under a workspace root, nested ones too. */
 const isProtectedRelative = (raw: ReadonlyArray<string>) => {
   const segments = raw.map(foldSegment);
-  const [first, second] = segments;
-  if (segments.includes(".git")) return true;
-  if (first === undefined) return false;
-  if (segments.length === 1 && PROTECTED_TOP_FILES.has(first)) return true;
-  if (PROTECTED_TOP_DIRS.has(first)) return true;
-  return (
-    first === ".claude" &&
-    second !== undefined &&
-    (second.startsWith("settings") || PROTECTED_CLAUDE_DIRS.has(second))
-  );
+  const last = segments.at(-1);
+  if (last === undefined) return false;
+  if (segments.length === 1 && PROTECTED_TOP_FILES.has(last)) return true;
+  if (PROTECTED_FILES.has(last)) return true;
+  return segments.some((segment, index) => {
+    if (PROTECTED_DIRS.has(segment)) return true;
+    const next = segments[index + 1];
+    return (
+      segment === ".claude" &&
+      next !== undefined &&
+      (next.startsWith("settings") || PROTECTED_CLAUDE_DIRS.has(next))
+    );
+  });
 };
 const CASE_INSENSITIVE_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(["darwin", "win32"]);
+/** Linux's own limit; past it a write fails `ELOOP`, so nothing could land. */
+const SYMLINK_HOPS_MAX = 40;
 /** Server state a script never reads, beside what client file reads already refuse. */
 const STATE_FILES: ReadonlySet<string> = new Set(["settings.json", "environment-id"]);
 
@@ -162,28 +191,52 @@ const make = Effect.gen(function* () {
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const rules = yield* Effect.serviceOption(ClaudeRuleCache.ClaudeRuleCache);
   const serverAllows = yield* Effect.serviceOption(CodeModeServerAllows);
+  const sessions = yield* Effect.serviceOption(McpProviderSessions);
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
   const roots = codeModeRoots(config.stateDir);
   const home = NodeOS.homedir();
 
-  /** Realpath of the nearest existing ancestor, plus the rest: a missing file still confines. */
-  const realPath = (value: string): Effect.Effect<string> =>
+  /**
+   * Where a path lands: the realpath of the nearest existing ancestor, plus the rest, so a missing
+   * file still confines. A dangling symlink on the way is followed, as a write through it would.
+   */
+  const realPath = (value: string): Effect.Effect<string, OniError> =>
     Effect.promise(async () => {
-      const missing: Array<string> = [];
-      let current = value;
-      for (;;) {
-        try {
-          return path.join(await NodeFSP.realpath(current), ...missing.reverse());
-        } catch {
-          const parent = path.dirname(current);
-          if (parent === current) return value;
-          missing.push(path.basename(current));
-          current = parent;
+      let pending = value;
+      for (let hops = 0; hops <= SYMLINK_HOPS_MAX; hops++) {
+        const missing: Array<string> = [];
+        let current = pending;
+        let link: string | undefined;
+        for (;;) {
+          try {
+            return path.join(await NodeFSP.realpath(current), ...missing.toReversed());
+          } catch {
+            link = await NodeFSP.readlink(current).catch(() => undefined);
+            if (link !== undefined) break;
+            const parent = path.dirname(current);
+            if (parent === current) return value;
+            missing.push(path.basename(current));
+            current = parent;
+          }
         }
+        // The link exists, so its directory does: `..` in the target starts from its real path.
+        const directory = await NodeFSP.realpath(path.dirname(current)).catch(() =>
+          path.dirname(current),
+        );
+        pending = path.join(path.resolve(directory, link), ...missing.toReversed());
       }
-    });
+      return undefined;
+    }).pipe(
+      Effect.filterOrFail(
+        (resolved) => resolved !== undefined,
+        () =>
+          oniError("permission_denied", `${value} goes through a symlink loop.`, {
+            reason: "outside_roots",
+          }),
+      ),
+    );
 
   /** Every segment folded; a drive's colon stays. */
   const foldPath = (value: string) =>
@@ -313,6 +366,19 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       );
 
+  /** The repository a write lands in: the nearest directory up to `root` that holds `.git`. */
+  const enclosingRepository = (root: string, real: string) =>
+    Effect.promise(async () => {
+      for (let dir = path.dirname(real); isWithinRoot(path, dir, root); dir = path.dirname(dir)) {
+        const marked = await NodeFSP.lstat(path.join(dir, ".git")).then(
+          () => true,
+          () => false,
+        );
+        if (marked || dir === root) return dir;
+      }
+      return root;
+    });
+
   const confineWrite = Effect.fn("HubPolicy.confineWrite")(function* (
     ctx: ExecContext,
     raw: string,
@@ -341,10 +407,15 @@ const make = Effect.gen(function* () {
         roots: [ctx.cwd, ...ctx.extraRoots],
       });
     }
-    const hooks = yield* hooksDirectoryOf(ctx, root);
+    // A nested repository's own `core.hooksPath` runs on a push from inside it.
+    const repository = yield* enclosingRepository(root, real);
+    const hooks = yield* Effect.forEach(
+      repository === root ? [root] : [root, repository],
+      (directory) => hooksDirectoryOf(ctx, directory),
+    );
     if (
       isProtectedRelative(path.relative(root, real).split(path.sep)) ||
-      (hooks !== null && isWithinRoot(path, foldPath(real), foldPath(hooks)))
+      hooks.some((found) => found !== null && isWithinRoot(path, foldPath(real), foldPath(found)))
     ) {
       return yield* refuse("protected_path", `${raw} is a protected path.`);
     }
@@ -365,7 +436,11 @@ const make = Effect.gen(function* () {
       .resolve({ thread, modelSelection: thread.modelSelection })
       .pipe(Effect.mapError(() => modeChanged(op.op)));
     const liveMode =
-      ctx.provider === "claude" ? permissionModeForClaudeRuntimePolicy(policy) : policy.runtimeMode;
+      ctx.provider === "claude"
+        ? permissionModeForClaudeRuntimePolicy(policy)
+        : Option.isSome(sessions)
+          ? ((yield* sessions.value.liveSessionMode(ctx.threadId)) ?? "default")
+          : "default";
     const origin = fetchOrigin(op, args);
     // A revoked server allow fails the next call of a script launched under it (canon 45).
     const allowed =
@@ -378,12 +453,9 @@ const make = Effect.gen(function* () {
       provider: ctx.provider,
       policy,
       liveMode,
-      rules: withServerAllows({
-        provider: ctx.provider,
-        rules: claude === undefined ? "none" : claude.get(ctx.threadId),
-        servers: allowed,
-        managedOnly: claude?.managedOnly(ctx.threadId),
-      }),
+      rules: claude === undefined ? "none" : claude.get(ctx.threadId),
+      serverAllows: allowed,
+      managedOnly: claude?.managedOnly(ctx.threadId),
       writesEnabled: true,
       op,
       origin,
@@ -402,6 +474,7 @@ const make = Effect.gen(function* () {
     const live = liveTaint({
       disposition: direct,
       call: { op, origin },
+      sinks: ctx.sinks,
       readsUntrusted: ctx.readsUntrusted,
       unrestricted: taintUnrestricted({
         provider: ctx.provider,

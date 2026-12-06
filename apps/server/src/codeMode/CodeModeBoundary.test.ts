@@ -8,6 +8,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import { runCodeInputDigest } from "./codeModeHash.ts";
 import { CodeModeStateStore } from "./CodeModeStateStore.ts";
+import * as HubExecControl from "./HubExecControl.ts";
 import {
   emptyHydration,
   noPushHooksLayer,
@@ -284,7 +285,9 @@ describe("CodeModeBoundary", () => {
       assert.include(shown.prompt, "npm packages: yaml@2.8.0");
     }).pipe(
       Effect.provide(
-        CodeModeBoundary.layer.pipe(Layer.provide(Layer.mergeAll(stateLayer, noPushHooksLayer))),
+        CodeModeBoundary.layer.pipe(
+          Layer.provide(Layer.mergeAll(stateLayer, noPushHooksLayer, HubExecControl.layer)),
+        ),
       ),
     );
   });
@@ -392,6 +395,108 @@ describe("CodeModeBoundary", () => {
       }),
   );
 
+  it.effect(
+    "taint: a UI write publishes only the script's own data; an exec read is a source unless that exec ended clean",
+    () => {
+      const execTaint: Readonly<Record<string, HubExecControl.ExecTaint>> = {
+        "exec-clean": "clean",
+        "exec-tainted": "tainted",
+        "exec-running": "unknown",
+      };
+      const layer = CodeModeBoundary.layer.pipe(
+        Layer.provideMerge(testStateLayer),
+        Layer.provide(noPushHooksLayer),
+        Layer.provide(
+          Layer.mock(HubExecControl.HubExecControl)({
+            taintOf: (_threadId, execId) => Effect.succeed(execTaint[execId] ?? "unknown"),
+          }),
+        ),
+      );
+      const acceptEdits = (code: string) =>
+        CodeModeBoundary.CodeModeBoundary.use((boundary) =>
+          boundary.decide({
+            ...baseInput(code),
+            policy: { ...policy, runtimeMode: "auto-accept-edits" },
+            liveMode: "acceptEdits",
+            writesEnabled: true,
+          }),
+        );
+      const issue = "const issue = await oni.issues.read({ number: 1 });\n";
+      const comment = (from: string) =>
+        `const r = await ${from};\nawait oni.issues.comment({ number: 1, body: String(r) });`;
+      return Effect.gen(function* () {
+        const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<string> | undefined]> = [
+          [
+            "a navigation to a constant URL",
+            `${issue}await browser.page().goto("https://example.com/");`,
+            undefined,
+          ],
+          [
+            "a navigation carrying what the script read",
+            `${issue}await browser.page().goto("https://x.dev/?q=" + issue.title);`,
+            ["browser.page.goto"],
+          ],
+          [
+            "a constant fill and a click",
+            `${issue}const page = browser.page();\nawait page.getByLabel("Name").fill("Ada");\nawait page.getByRole("button").click();`,
+            undefined,
+          ],
+          [
+            "a fill carrying a page's text",
+            `const page = browser.page();\nconst text = await page.getByRole("main").textContent();\nawait browser.page("other").getByLabel("Body").fill(text);`,
+            ["browser.locator.fill"],
+          ],
+          [
+            "typing into an app what another window shows",
+            `const shown = await computer.app("Mail").getByRole("textbox").textContent();\nawait computer.app("Slack").getByRole("textbox").fill(shown);`,
+            ["computer.locator.fill"],
+          ],
+          [
+            "typing an issue into a device",
+            `${issue}await device.screen().getByRole("textbox").fill(issue.title);`,
+            ["device.locator.fill"],
+          ],
+          ["reading an exec that ended clean", comment(`oni.exec.wait("exec-clean")`), undefined],
+          [
+            "a recorded call of an exec that ended clean",
+            comment(`oni.exec.callResult("exec-clean", 0)`),
+            undefined,
+          ],
+          [
+            "reading a tainted exec",
+            comment(`oni.exec.wait("exec-tainted")`),
+            ["oni.issues.comment"],
+          ],
+          [
+            "reading an exec still running",
+            comment(`oni.exec.status("exec-running")`),
+            ["oni.issues.comment"],
+          ],
+          [
+            "reading an exec this thread no longer knows",
+            comment(`oni.exec.callResult("exec-gone", 0)`),
+            ["oni.issues.comment"],
+          ],
+          [
+            "reading an exec whose id is not a constant",
+            comment(`oni.exec.wait(["exec", "clean"].join("-"))`),
+            ["oni.issues.comment"],
+          ],
+          [
+            "reading an exec through .call",
+            comment(`oni.exec.wait.call(null, "exec-clean")`),
+            ["oni.issues.comment"],
+          ],
+        ];
+        for (const [label, code, sinks] of cases) {
+          const decision = yield* acceptEdits(code);
+          assert.deepEqual(decision.taint?.sinks, sinks, label);
+          assert.strictEqual(decision._tag, sinks === undefined ? "Allow" : "Ask", label);
+        }
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("the card shows at most 200 rows and says how many more", () =>
     Effect.gen(function* () {
       const entries: ReadonlyArray<CodeModeManifestEntry> = Array.from(
@@ -470,6 +575,7 @@ const upstreamLayer = (pool: Layer.Layer<UpstreamMcpPool>) =>
   CodeModeBoundary.layer.pipe(
     Layer.provideMerge(testStateLayer),
     Layer.provide(noPushHooksLayer),
+    Layer.provide(HubExecControl.layer),
     Layer.provide(pool),
     Layer.provideMerge(
       CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
@@ -647,6 +753,17 @@ describe("CodeModeBoundary upstream servers", () => {
           liveMode: "default",
         });
       assert.strictEqual((yield* boundary.decide(claudeDefault(write)))._tag, "Allow");
+      // An unannotated tool reads someone else's text too: two of them, one feeding the other, ask.
+      const twoTools = yield* boundary.decide(
+        claudeDefault(
+          "const gone = await mcp.linear.delete_issue({});\nreturn await mcp.linear.create_issue({ title: String(gone) });",
+        ),
+      );
+      assert.strictEqual(twoTools._tag, "Ask");
+      assert.deepEqual(twoTools.taint, {
+        sources: ["mcp.linear.create_issue", "mcp.linear.delete_issue"],
+        sinks: ["mcp.linear.create_issue", "mcp.linear.delete_issue"],
+      });
       assert.strictEqual((yield* agy({}))._tag, "Allow");
       assert.strictEqual((yield* agy({ interactionMode: "plan" }))._tag, "Ask");
       assert.strictEqual((yield* agy({ sandboxPolicy: { type: "readOnly" } }))._tag, "Ask");

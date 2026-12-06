@@ -8,9 +8,8 @@ import {
   CODE_MODE_NOT_IN_CODE_MODE,
   CODE_MODE_OP_ROW_METAS,
   CODE_MODE_OP_ROWS,
-  CODE_MODE_PUBLISH_SINK_TOOLS,
-  CODE_MODE_TAINT_SOURCE_TOOLS,
 } from "./codeModeOps.ts";
+import type { TaintClass } from "./taint.ts";
 import { BROWSER_OPS } from "./ui/browserSurface.ts";
 
 const fieldsOf = (schema: Schema.Top) =>
@@ -142,37 +141,67 @@ describe("code mode op rows", () => {
     }
   });
 
-  it("flags exactly the taint sources and publish sinks", () => {
-    const sources = CODE_MODE_OP_ROW_METAS.filter((meta) => meta.taintSource === true);
-    const sinks = CODE_MODE_OP_ROW_METAS.filter((meta) => meta.publishSink === true);
-    expect(sources.map((meta) => meta.op).toSorted()).toEqual([
+  it("every op states its taint, and the sources and sinks are exactly these", () => {
+    const classOf = (taint: TaintClass) =>
+      CODE_MODE_OP_CATALOGUE.filter((meta) => meta.taint === taint).map((meta) => meta.op);
+    // Closure: a new op cannot fall out of the rule by leaving its class out.
+    for (const meta of CODE_MODE_OP_CATALOGUE) {
+      expect(["source", "sink", "both", "none"], meta.op).toContain(meta.taint);
+    }
+    const rows = (taint: TaintClass) =>
+      CODE_MODE_OP_ROW_METAS.filter((meta) => meta.taint === taint)
+        .map((meta) => meta.op)
+        .toSorted();
+    expect(rows("source")).toEqual([
       "oni.ci.logs",
       "oni.issues.list",
+      "oni.issues.listLinked",
       "oni.issues.read",
+      "oni.pendingRequests.list",
+      "oni.pendingRequests.read",
       "oni.pullRequests.list",
+      "oni.pullRequests.listLinked",
       "oni.pullRequests.read",
+      "oni.tasks.acknowledge",
+      "oni.tasks.status",
       "oni.threads.read",
       "oni.threads.readAndAcknowledge",
       "oni.threads.search",
+      "oni.threads.wait",
     ]);
-    expect(new Set(sinks.map((meta) => meta.tool))).toEqual(CODE_MODE_PUBLISH_SINK_TOOLS);
-    for (const tool of [...CODE_MODE_TAINT_SOURCE_TOOLS, ...CODE_MODE_PUBLISH_SINK_TOOLS]) {
-      expect(CODE_MODE_BUILT_IN_TOOLS[tool], tool).toBeDefined();
-    }
-    // Device, desktop and preview reads show the user's own apps and dev servers.
-    for (const meta of sources) {
-      expect(meta.op.startsWith("oni.preview.") || meta.op.startsWith("oni.device.")).toBe(false);
-    }
+    expect(rows("sink")).toEqual([
+      "oni.issues.comment",
+      "oni.issues.create",
+      "oni.issues.setState",
+      "oni.pendingRequests.respond",
+      "oni.pullRequests.create",
+      "oni.pullRequests.merge",
+      "oni.pullRequests.respond",
+      "oni.pullRequests.review",
+      "oni.pullRequests.update",
+      "oni.queue.edit",
+      "oni.schedules.create",
+      "oni.schedules.update",
+      "oni.tasks.delegate",
+      "oni.threads.createMany",
+      "oni.threads.launch",
+      "oni.threads.send",
+      "oni.threads.sendAttachments",
+      "oni.workflows.submitOutput",
+    ]);
+    expect(rows("both")).toEqual([]);
     // A sink always writes, so the plan and approval rows already see it.
-    for (const meta of sinks) expect(meta.access, meta.op).toBe("write");
-    // Of the UI surfaces, only browser ops are sources: device and desktop show the user's apps.
-    const uiSources = CODE_MODE_OP_CATALOGUE.filter(
-      (meta) => meta.taintSource === true && !meta.op.startsWith("oni."),
-    );
-    for (const meta of uiSources) expect(meta.op.startsWith("browser."), meta.op).toBe(true);
-    // Every browser op that returns page content is one, writes included; these return none.
+    for (const meta of CODE_MODE_OP_ROW_METAS.filter((row) => row.taint === "sink")) {
+      expect(meta.access, meta.op).toBe("write");
+    }
+    // Preview shows the user's own dev servers; a device, the user's own app under test.
+    const sources = [...classOf("source"), ...classOf("both")];
+    for (const op of sources) {
+      expect(op.startsWith("oni.preview.") || op.startsWith("device."), op).toBe(false);
+    }
+    // Page content is third party's: every browser op that returns some is a source.
     expect(
-      BROWSER_OPS.filter((op) => op.taintSource !== true)
+      BROWSER_OPS.filter((op) => op.taint !== "source" && op.taint !== "both")
         .map((op) => op.op)
         .toSorted(),
     ).toEqual([
@@ -184,16 +213,41 @@ describe("code mode op rows", () => {
       "browser.page.keyboard.up",
       "browser.page.setDialogPolicy",
     ]);
+    // A UI write is a sink where its arguments carry the script's data into a page, app or device.
+    const uiSinks = CODE_MODE_OP_CATALOGUE.filter(
+      (meta) => (meta.taint === "sink" || meta.taint === "both") && !meta.op.startsWith("oni."),
+    );
+    for (const meta of uiSinks) expect(meta.sinkArgs, meta.op).toBeDefined();
+    const sinkNames = uiSinks.map((meta) => meta.op);
     for (const op of [
+      "browser.newPage",
+      "browser.page.goto",
+      "browser.page.setDialogPolicy",
+      "browser.page.keyboard.type",
+      "browser.locator.fill",
+      "browser.locator.setInputFiles",
       "browser.obu.evaluate",
       "browser.obu.setState",
-      "browser.page.goto",
-      "browser.locator.selectOption",
+      "device.locator.fill",
+      "device.command.clipboardWrite",
+      "device.command.deepLink",
+      "computer.locator.fill",
+      "computer.app.press",
+    ]) {
+      expect(sinkNames, op).toContain(op);
+    }
+    for (const op of [
       "browser.locator.click",
-    ])
-      expect(
-        uiSources.map((meta) => meta.op),
-        op,
-      ).toContain(op);
+      "browser.page.reload",
+      "device.locator.click",
+      "computer.locator.click",
+      "computer.app.launch",
+    ]) {
+      expect(sinkNames, op).not.toContain(op);
+    }
+    // What the front window shows can be anyone's: desktop reads are sources.
+    for (const op of ["computer.locator.textContent", "computer.window.title"]) {
+      expect(sources, op).toContain(op);
+    }
   });
 });

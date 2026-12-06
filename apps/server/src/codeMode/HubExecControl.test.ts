@@ -335,12 +335,22 @@ describe("HubExecControl", () => {
       const early = reader();
       yield* runs["oni.exec.status"](early.ctx, { execId: tainted.execId });
       assert.isFalse(early.cells.tainted.value);
+      // A running exec may still read untrusted content, so only an ended one is ever clean.
+      const taints = () =>
+        Effect.all([
+          hub.taintOf(threadA, tainted.execId),
+          hub.taintOf(threadA, clean.execId),
+          hub.taintOf(ThreadId.make("thread-b"), clean.execId),
+          hub.taintOf(threadA, ExecId.make("exec-gone")),
+        ]);
+      assert.deepEqual(yield* taints(), ["tainted", "unknown", "unknown", "unknown"]);
 
       for (const exec of [tainted, clean]) {
         yield* exec.finish;
         yield* exec.join;
         yield* hub.recordResult(exec.execId, { ok: true, execId: exec.execId, text: "1" });
       }
+      assert.deepEqual(yield* taints(), ["tainted", "clean", "unknown", "unknown"]);
       const read = [];
       for (const op of ["oni.exec.status", "oni.exec.wait", "oni.exec.stop"] as const) {
         for (const exec of [tainted, clean]) {

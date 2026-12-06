@@ -14,6 +14,7 @@ export const ONI_ATTACHMENT_OPS: ReadonlyArray<OpMeta> = [
     tool: "oni.attachments.stage",
     server: "onicode",
     access: "read",
+    taint: "none",
     directOnly: false,
     directEquivalent: "Read",
     inputSchema: OniAttachmentsStageInput,

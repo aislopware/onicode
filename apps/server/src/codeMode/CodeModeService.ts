@@ -35,7 +35,7 @@ import {
   CODE_MODE_WRITES_ENABLED,
   CodeModeBoundary,
   expansionDigest,
-  manifestReadsUntrusted,
+  scriptTaint,
   scriptPushHooks,
   type PreparedRun,
 } from "./CodeModeBoundary.ts";
@@ -153,6 +153,7 @@ interface Entry {
     | "manifest"
     | "admitted"
     | "readsUntrusted"
+    | "sinks"
     | "grant"
     | "isBackground"
     | "capabilities"
@@ -479,7 +480,11 @@ const make = Effect.gen(function* () {
       codeSha256: runCodeSha256(input),
       inputDigest: prepared.inputDigest,
     };
-    const grant = yield* grants.peek(key);
+    // A Claude grant binds to its call id; without one, only agy's code-keyed lookup would match.
+    const grant =
+      entry.provider === "claude" && meta.toolUseId === undefined
+        ? undefined
+        : yield* grants.peek(key);
     const expanded =
       grant === undefined
         ? yield* decideWithoutGrant(entry, input, prepared).pipe(
@@ -537,7 +542,7 @@ const make = Effect.gen(function* () {
       ...cellReaders(cells),
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
-      readsUntrusted: manifestReadsUntrusted(expanded.manifest, expanded.ops),
+      ...scriptTaint(expanded.manifest, expanded.ops),
       ...(grant === undefined || approvedPushDigests === undefined
         ? {}
         : {

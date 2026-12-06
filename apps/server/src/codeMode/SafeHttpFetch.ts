@@ -360,6 +360,8 @@ const streamToFile = (
 interface Hop {
   readonly url: URL;
   readonly policy: AddressPolicy;
+  /** Every address the pre-check saw is globally routable. */
+  readonly global: boolean;
 }
 
 export const make = (options: {
@@ -369,6 +371,8 @@ export const make = (options: {
   readonly ownPorts: () => ReadonlyArray<number>;
   /** This machine's own interface addresses (beside loopback), on which the own ports are refused too. */
   readonly ownAddresses?: () => ReadonlyArray<string>;
+  /** The ports Tailscale Serve publishes the server on, at this machine's tailnet address. */
+  readonly servePorts?: () => ReadonlyArray<number>;
 }) => {
   const resolve = options.resolve ?? resolveAll;
   const ownAddresses =
@@ -390,8 +394,9 @@ export const make = (options: {
   };
 
   const isOwnServer = (host: string, port: number) =>
-    options.ownPorts().includes(port) &&
-    (isLoopbackLiteralHost(host) || ownAddresses().includes(host));
+    (options.ownPorts().includes(port) &&
+      (isLoopbackLiteralHost(host) || ownAddresses().includes(host))) ||
+    ((options.servePorts?.() ?? []).includes(port) && ownAddresses().includes(host));
 
   const lookupFor =
     (policy: AddressPolicy, port: number): NodeNet.LookupFunction =>
@@ -480,11 +485,11 @@ export const make = (options: {
       if (addresses.length === 0 || !addresses.every(isGloballyRoutable)) {
         return yield* blocked(host);
       }
-      return { url, policy: "global" } satisfies Hop;
+      return { url, policy: "global", global: true } satisfies Hop;
     }
     if (isLoopbackLiteralHost(host)) {
       if (isOwnServer(host, defaultPort(url))) return yield* ownServer();
-      return { url, policy: "loopback" } satisfies Hop;
+      return { url, policy: "loopback", global: false } satisfies Hop;
     }
     const addresses =
       NodeNet.isIP(host) !== 0 ? [host] : yield* Effect.promise(() => resolveBounded(host));
@@ -505,10 +510,10 @@ export const make = (options: {
           { reason: "fetch_scheme", data: { host } },
         );
       }
-      return { url, policy: "plaintext" } satisfies Hop;
+      return { url, policy: "plaintext", global: false } satisfies Hop;
     }
     if (!addresses.every(isAllowedAddress)) return yield* blocked(host);
-    return { url, policy: "allowed" } satisfies Hop;
+    return { url, policy: "allowed", global: addresses.every(isGloballyRoutable) } satisfies Hop;
   });
 
   const transportError = (url: URL, cause: unknown): OniError => {
@@ -558,7 +563,7 @@ export const make = (options: {
         reason: "decode_failed",
       });
     }
-    let hop = yield* check(new URL(input.url), profile);
+    let hop: Hop = yield* check(new URL(input.url), profile);
     let method = input.method.toUpperCase();
     let body = input.body;
     let crossOrigin = false;
@@ -597,8 +602,16 @@ export const make = (options: {
           data: { url: hop.url.origin, cause: "redirects" },
         });
       }
+      const checked = yield* check(next, profile).pipe(
+        Effect.tapError(() => Effect.sync(() => response.body.destroy())),
+      );
+      // A public answer never sends a script inside this network: a hop from a globally routable
+      // address must stay global, here and at connect time.
+      if (profile === "code" && hop.global && !checked.global) {
+        return { response, url: hop.url, redirected };
+      }
       response.body.destroy();
-      const nextHop = yield* check(next, profile);
+      const nextHop: Hop = hop.global ? { ...checked, policy: "global" } : checked;
       if (nextHop.url.origin !== hop.url.origin) crossOrigin = true;
       if (response.status === 303 && method !== "HEAD") {
         method = "GET";
@@ -793,6 +806,16 @@ export const layer = Layer.effect(
     const node = yield* Effect.acquireRelease(Effect.sync(makeNodeTransport), (value) =>
       Effect.sync(value.close),
     );
-    return make({ transport: node.transport, ownPorts: () => ownPorts });
+    // Serve fronts the server on the tailnet address; Funnel's origin is refused by the fetch run.
+    const servePorts = Option.match(config, {
+      onNone: () => [],
+      onSome: ({ tailscaleServeEnabled, tailscaleServePort }) =>
+        tailscaleServeEnabled ? [tailscaleServePort] : [],
+    });
+    return make({
+      transport: node.transport,
+      ownPorts: () => ownPorts,
+      servePorts: () => servePorts,
+    });
   }),
 );

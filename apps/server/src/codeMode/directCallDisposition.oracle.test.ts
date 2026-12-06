@@ -153,7 +153,8 @@ const AGY_DIRECT_OPS: ReadonlyArray<OpKey> = ["onicodeRead", "onicodeWrite", "to
 
 /**
  * Which ops each rule reaches, for deny and for ask, written out instead of derived; `allow` is
- * the upstream ops an allow rule lets run (only the user's own server rules count).
+ * the upstream ops an allow rule lets run (only the user's own server rules count), and `origins`
+ * limits a domain rule to the fetch rows of those origins.
  */
 const RULE_POOL: Record<
   string,
@@ -161,6 +162,7 @@ const RULE_POOL: Record<
     readonly deny: ReadonlyArray<OpKey>;
     readonly ask: ReadonlyArray<OpKey>;
     readonly allow?: ReadonlyArray<OpKey>;
+    readonly origins?: ReadonlyArray<string>;
   }
 > = (() => {
   // Anything matching `mcp__onicode__run_code` reaches every op but the bare stand-ins.
@@ -180,6 +182,8 @@ const RULE_POOL: Record<
   ];
   const every = Object.keys(OPS) as ReadonlyArray<OpKey>;
   const linear: ReadonlyArray<OpKey> = ["upstreamRead", "upstreamWrite"];
+  // Canon 42: oni.fetch stands in for WebFetch and curl.
+  const fetches: ReadonlyArray<OpKey> = ["fetchRead", "fetchWrite"];
   return {
     "mcp__onicode__*": { deny: mcpNamed, ask: mcpNamed },
     mcp__onicode: { deny: mcpNamed, ask: mcpNamed },
@@ -202,7 +206,14 @@ const RULE_POOL: Record<
     "Edit(src/**)": { deny: [], ask: ["fsWrite"] },
     Read: { deny: ["fsRead"], ask: ["fsRead"] },
     "Read(.env)": { deny: [], ask: ["fsRead"] },
-    Bash: { deny: [], ask: [] },
+    Bash: { deny: fetches, ask: fetches },
+    "Bash(curl:*)": { deny: [], ask: [] },
+    WebFetch: { deny: fetches, ask: fetches },
+    "WebFetch(domain:example.com)": {
+      deny: fetches,
+      ask: fetches,
+      origins: ["https://example.com"],
+    },
   };
 })();
 const RULE_NAMES = Object.keys(RULE_POOL);
@@ -239,8 +250,12 @@ interface History {
   readonly writesEnabled: boolean;
   readonly unreadable: boolean;
   readonly rules: ReadonlyArray<DrawnRule>;
-  /** agy: the thread allowed `linear`, so its `rules` hold `allow mcp__linear__*`. */
+  /** The thread allowed `linear` (canon 45). */
   readonly serverAllow: boolean;
+  /** Claude: only managed rules hold, so the thread's allows do not. */
+  readonly managedOnly: boolean;
+  /** agy in Auto, but its session stayed in `default` (no native Auto). */
+  readonly agyDegraded: boolean;
   /** `oni.fetch.*` only: an index into `ORIGINS`. */
   readonly origin: number;
 }
@@ -291,6 +306,8 @@ const historyArb: fc.Arbitrary<History> = fc.record({
     { maxLength: 3 },
   ),
   serverAllow: fc.boolean(),
+  managedOnly: fc.boolean(),
+  agyDegraded: fc.boolean(),
 });
 
 const permissionRequest = (tool: string): EffectAcpSchema.RequestPermissionRequest => ({
@@ -315,9 +332,7 @@ const resolve = (drawn: History): Plan => {
   const request = permissionRequest(op.tool);
   const agy = history.provider === "antigravity";
   const rules: DirectCallDispositionInput["rules"] = agy
-    ? history.serverAllow
-      ? [{ behavior: "allow", rule: "mcp__linear__*" }]
-      : "none"
+    ? "none"
     : history.claudeRules === "unreadable"
       ? "unreadable"
       : history.claudeRules.map((rule) => ({
@@ -339,8 +354,14 @@ const resolve = (drawn: History): Plan => {
         approvalPolicy: history.approvalPolicy,
         sandboxPolicy,
       },
-      liveMode: agy ? history.runtimeMode : history.claudeMode,
+      liveMode: agy
+        ? history.runtimeMode === "auto" && history.agyDegraded
+          ? "default"
+          : history.runtimeMode
+        : history.claudeMode,
       rules,
+      serverAllows: history.serverAllow ? ["linear"] : [],
+      managedOnly: !agy && history.managedOnly,
       writesEnabled: history.writesEnabled,
       op,
       ...(isFetch(history.op) && ORIGINS[history.origin] !== undefined
@@ -381,7 +402,9 @@ const reference = (plan: Plan): Expected => {
     const covers = (behavior: "deny" | "ask") =>
       live.some(
         (rule) =>
-          rule.behavior === behavior && RULE_POOL[rule.name]![behavior].includes(history.op),
+          rule.behavior === behavior &&
+          RULE_POOL[rule.name]![behavior].includes(history.op) &&
+          (RULE_POOL[rule.name]!.origins?.includes(ORIGINS[history.origin] ?? "") ?? true),
       );
     if (covers("deny")) return at("rule-deny", "deny");
     if (covers("ask")) return at("rule-ask", askOrDeny);
@@ -392,13 +415,15 @@ const reference = (plan: Plan): Expected => {
       if (write && readOnly) return at("upstream-read-only-write", askOrDeny);
       if (history.claudeMode === "bypassPermissions") return at("upstream-claude-bypass", "allow");
       const live = history.claudeRules === "unreadable" ? [] : history.claudeRules;
-      const allowed = live.some(
-        (rule) =>
-          rule.behavior === "allow" &&
-          !rule.notInEffect &&
-          !rule.session &&
-          (RULE_POOL[rule.name]!.allow ?? []).includes(history.op),
-      );
+      const allowed =
+        (history.serverAllow && !history.managedOnly) ||
+        live.some(
+          (rule) =>
+            rule.behavior === "allow" &&
+            !rule.notInEffect &&
+            !rule.session &&
+            (RULE_POOL[rule.name]!.allow ?? []).includes(history.op),
+        );
       if (allowed) return at("upstream-claude-allow", "allow");
       if (history.claudeMode === "dontAsk" || never) return at("upstream-claude-deny", "deny");
       return at("upstream-claude-ask", "ask");
@@ -422,9 +447,13 @@ const reference = (plan: Plan): Expected => {
       return at("edit-stand-in", own[history.claudeMode] ?? askOrDeny);
     }
     if (input.acpBase === "deny") return at("edit-stand-in", "deny");
-    const autoEdits = history.runtimeMode !== "approval-required";
+    const autoEdits =
+      history.runtimeMode !== "approval-required" &&
+      !(history.runtimeMode === "auto" && history.agyDegraded);
     const quiet = history.approvalPolicy === undefined || never;
-    return at("edit-stand-in", autoEdits && quiet ? "allow" : (input.acpBase ?? "ask"));
+    if (autoEdits && quiet) return at("edit-stand-in", "allow");
+    if (history.runtimeMode === "auto") return at("edit-stand-in", "ask");
+    return at("edit-stand-in", input.acpBase ?? "ask");
   }
   const origin = ORIGINS[history.origin];
   // A write asks wherever it goes, loopback included, as the provider's own curl would.
@@ -500,6 +529,8 @@ const constructed = (
     rules: [],
     unreadable: false,
     serverAllow: false,
+    managedOnly: false,
+    agyDegraded: false,
     interactionMode: "default",
     approvalPolicy: undefined,
     sandbox: 0,
@@ -571,12 +602,35 @@ oracleProperty({
         writesEnabled: true,
         interactionMode: "plan",
       }),
+      constructed("Edit stand-in on agy whose Auto degraded asks", ["edit-stand-in"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "fsWrite",
+        writesEnabled: true,
+        runtimeMode: "auto",
+        agyDegraded: true,
+      }),
       constructed("Edit stand-in on agy", ["edit-stand-in"], {
         provider: "antigravity",
         caller: "code",
         codeOp: "fsWrite",
         writesEnabled: true,
         runtimeMode: "auto",
+      }),
+      constructed("a WebFetch domain deny on the fetch's origin", ["rule-deny"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "fetchRead",
+        claudeMode: "bypassPermissions",
+        origin: 3,
+        rules: [
+          {
+            behavior: "deny",
+            name: "WebFetch(domain:example.com)",
+            notInEffect: false,
+            session: false,
+          },
+        ],
       }),
       constructed("remote fetch in Claude default", ["fetch-off-loopback"], {
         provider: "claude",
@@ -674,6 +728,13 @@ oracleProperty({
         writesEnabled: true,
         claudeMode: "default",
         rules: [{ behavior: "allow", name: "mcp__linear__*", notInEffect: false, session: false }],
+      }),
+      constructed("upstream read under the thread's allow", ["upstream-claude-allow"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "upstreamRead",
+        claudeMode: "default",
+        serverAllow: true,
       }),
       constructed("upstream read under dontAsk", ["upstream-claude-deny"], {
         provider: "claude",
@@ -812,13 +873,17 @@ const claudeEdit = (
     op: OPS.fsWrite,
   });
 
-const agyCode = (runtimeMode: RuntimeMode, op: DispositionOp): CodeModeDisposition => {
+const agyCode = (
+  runtimeMode: RuntimeMode,
+  op: DispositionOp,
+  liveMode: string = runtimeMode,
+): CodeModeDisposition => {
   const policy = { runtimeMode, cwd: "/workspace" };
   return directCallDisposition({
     caller: "code",
     provider: "antigravity",
     policy: { runtimeMode, interactionMode: "default" },
-    liveMode: runtimeMode,
+    liveMode,
     rules: "none",
     writesEnabled: true,
     op,
@@ -1002,6 +1067,21 @@ describe("directCallDisposition canon rows", () => {
     expect(agyCode(mode, OPS.fsWrite)).toBe(expected);
   });
 
+  it("canon 42: agy Auto degraded to default asks for an Edit stand-in, as for its own edit", () => {
+    expect(agyCode("auto", OPS.fsWrite, "default")).toBe("ask");
+    const ownEdit = antigravityPermissionDisposition(
+      { runtimeMode: "auto", cwd: "/workspace" },
+      {
+        sessionId: "session-1",
+        toolCall: { toolCallId: "call-1", title: "Edit a.ts", kind: "edit", rawInput: {} },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    );
+    expect(ownEdit).toBe("ask");
+    // Onicode's own write is the same either way: agy asks, and Onicode allows its own server.
+    expect(agyCode("auto", OPS.onicodeWrite, "default")).toBe("allow");
+  });
+
   it("canon 42: agy approval-required gives acpBase for an Edit stand-in", () => {
     const base = acpClientExecuteDisposition({
       runtimeMode: "approval-required",
@@ -1056,6 +1136,47 @@ describe("directCallDisposition canon rows", () => {
     expect(
       direct({ runtimeMode: "approval-required", cwd: "/workspace", approvalPolicy: "on-request" }),
     ).toBe("ask");
+  });
+
+  it("canon 45: a thread allow covers its server by exact name, and only that server", () => {
+    const upstream = (server: string, serverAllows: ReadonlyArray<string>) =>
+      directCallDisposition({
+        caller: "code",
+        provider: "claude",
+        policy: { runtimeMode: "approval-required", interactionMode: "default" },
+        liveMode: "default",
+        rules: "none",
+        serverAllows,
+        writesEnabled: true,
+        op: { ...OPS.upstreamWrite, op: `mcp.${server}.delete_issue` },
+      });
+    expect(upstream("a", ["a"])).toBe("allow");
+    // Claude names both `mcp__a__b__delete_issue`; the allow for `a` is not one for `a__b`.
+    expect(upstream("a__b", ["a"])).toBe("ask");
+    // Both normalise to the prefix `mcp__my_srv__`.
+    expect(upstream("my srv", ["my_srv"])).toBe("ask");
+  });
+
+  it.each([
+    ["WebFetch", "deny"],
+    ["Bash", "deny"],
+    ["Bash(curl:*)", "allow"],
+    ["WebFetch(domain:other.example)", "allow"],
+  ] as const)("canon 42: a deny on %s gives a fetch under bypass %s", (rule, expected) => {
+    for (const op of [OPS.fetchRead, OPS.fetchWrite]) {
+      expect(
+        directCallDisposition({
+          caller: "code",
+          provider: "claude",
+          policy: { runtimeMode: "full-access", interactionMode: "default" },
+          liveMode: "bypassPermissions",
+          rules: [{ behavior: "deny", rule }],
+          writesEnabled: true,
+          op,
+          origin: "https://example.com",
+        }),
+      ).toBe(expected);
+    }
   });
 
   it("a user's deny on another server's tool denies no script", () => {
