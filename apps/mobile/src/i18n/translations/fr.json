@@ -10216,6 +10216,8 @@
   "c63367a3f37ae0e3": ["Approuvé jusqu’ici : ", ["command"]],
   "df7e55da5034d4f9": ["Définit ", ["variables"], "."],
   "e5fc02de6ff4b95a": "Il exécute un fichier de ce projet, qui peut changer sans que l’entrée change ; seuls les fils en accès complet le démarrent donc.",
+  "54f3a624f0a375d7": "Il remplace dans ce projet le serveur de l’environnement portant ce nom.",
+  "640858763f3ff12c": "Il remplace le serveur propre à ce projet portant ce nom.",
   "6fed05f1682e3448": "Les agents de ce projet peuvent le démarrer tel que le fichier le décrit maintenant. Onicode garde cette copie et redemande si le fichier change.",
   "66b960fd52a84f15": "Faire confiance",
   "9c96880dc0b1e666": ["Retirer la confiance à ", ["server"], " ?"],

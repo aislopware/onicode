@@ -10201,6 +10201,8 @@
   "c63367a3f37ae0e3": ["Confiável até agora: ", ["command"]],
   "df7e55da5034d4f9": ["Define ", ["variables"], "."],
   "e5fc02de6ff4b95a": "Ele executa um arquivo deste projeto, que pode mudar sem que a entrada mude, então só threads com acesso total o iniciam.",
+  "54f3a624f0a375d7": "Ele substitui neste projeto o servidor do ambiente com esse nome.",
+  "640858763f3ff12c": "Ele substitui o servidor próprio deste projeto com esse nome.",
   "6fed05f1682e3448": "Os agentes deste projeto podem iniciá-lo como o arquivo está agora. O Onicode guarda esta cópia e pergunta de novo se o arquivo mudar.",
   "66b960fd52a84f15": "Confiar",
   "9c96880dc0b1e666": ["Deixar de confiar em ", ["server"], "?"],

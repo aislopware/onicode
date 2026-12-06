@@ -15,6 +15,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "~/icons";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { useEnvironment } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -71,6 +72,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
+  const capabilities = useEnvironment(environmentId)?.serverConfig?.environment.capabilities;
+  // Reading the file needs the same permission, and a server that answers it.
+  const showsRepositoryServers = canManage && capabilities?.repositoryMcpServers === true;
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
   // A server just added at an address signs in as soon as its row shows it offers one.
@@ -124,7 +128,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           onSignInNextHandled={() => setSignInNext(null)}
         />
       </SettingsSection>
-      {scope.kind === "project" || scope.kind === "checkout"
+      {showsRepositoryServers && (scope.kind === "project" || scope.kind === "checkout")
         ? scope.members
             .filter((member) => member.environmentId === environmentId)
             .map((member) => (
@@ -785,9 +789,11 @@ function RepositoryMcpServerRows({
           description={server.summary}
           status={<RepositoryMcpServerStatus server={server} />}
           control={
-            !canTrust || server.unsupported !== undefined ? null : (
+            // A pinned copy keeps running whatever the file now says, so it can always be untrusted.
+            !canTrust ||
+            (server.state === "suggested" && server.unsupported !== undefined) ? null : (
               <div className="flex items-center gap-1.5">
-                {server.state === "trusted" ? null : (
+                {server.state === "trusted" || server.unsupported !== undefined ? null : (
                   <Button
                     size="sm"
                     variant={server.state === "changed" ? "default" : "outline"}

@@ -10184,6 +10184,8 @@
   "c63367a3f37ae0e3": ["Bisher vertraut: ", ["command"]],
   "df7e55da5034d4f9": ["Setzt ", ["variables"], "."],
   "e5fc02de6ff4b95a": "Er führt eine Datei in diesem Projekt aus, die sich ändern kann, ohne dass sich der Eintrag ändert. Deshalb starten ihn nur Threads mit Vollzugriff.",
+  "54f3a624f0a375d7": "Er ersetzt in diesem Projekt den gleichnamigen Server der Umgebung.",
+  "640858763f3ff12c": "Er ersetzt den gleichnamigen eigenen Server dieses Projekts.",
   "6fed05f1682e3448": "Agenten in diesem Projekt können ihn so starten, wie die Datei ihn jetzt enthält. Onicode behält diese Kopie und fragt erneut, wenn sich die Datei ändert.",
   "66b960fd52a84f15": "Vertrauen",
   "9c96880dc0b1e666": [["server"], " nicht mehr vertrauen?"],
