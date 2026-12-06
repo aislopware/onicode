@@ -4,21 +4,24 @@ import type { CodeModeDisposition } from "@onicode/contracts";
 import { applyTaint, isLoopbackLiteralUrl, taintUnrestricted, type TaintEntry } from "./taint.ts";
 
 const issueRead: TaintEntry = {
-  op: { op: "oni.issues.read", access: "read", taintSource: true },
+  op: { op: "oni.issues.read", access: "read", taint: "source" },
   disposition: "allow",
 };
 const comment: TaintEntry = {
-  op: { op: "oni.issues.comment", access: "write", publishSink: true },
+  op: { op: "oni.issues.comment", access: "write", taint: "sink" },
   disposition: "allow",
 };
-const fsRead: TaintEntry = { op: { op: "oni.fs.read", access: "read" }, disposition: "allow" };
+const fsRead: TaintEntry = {
+  op: { op: "oni.fs.read", access: "read", taint: "none" },
+  disposition: "allow",
+};
 const fetchRead = (origin?: string): TaintEntry => ({
-  op: { op: "oni.fetch.read", access: "read" },
+  op: { op: "oni.fetch.read", access: "read", taint: "source" },
   ...(origin === undefined ? {} : { origin }),
   disposition: "allow",
 });
 const fetchWrite = (origin?: string, disposition: CodeModeDisposition = "allow"): TaintEntry => ({
-  op: { op: "oni.fetch.write", access: "write" },
+  op: { op: "oni.fetch.write", access: "write", taint: "both" },
   ...(origin === undefined ? {} : { origin }),
   disposition,
 });

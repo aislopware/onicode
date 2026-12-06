@@ -7,11 +7,13 @@ import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
+  LOCATOR_ACTION_SINK_ARGS,
   LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   Opt,
   opMethods,
+  uiTaint,
 } from "./uiShared.ts";
 
 /** Picks one of the thread's open devices; both may be left out when exactly one is open. */
@@ -108,15 +110,21 @@ const LongPressArgs = Schema.Union([
 
 /** The `device.command` table (spec-ui §3.4): an explicit list, never `client.command[name]`. */
 export const DEVICE_COMMANDS = {
-  apps: { access: "read", input: rootInput(Schema.Tuple([Opt(AppsArgs), Opt(On)])) },
-  appState: { access: "read", input: noArgs },
-  clipboardRead: { access: "read", input: noArgs },
+  apps: { sinkArgs: [], access: "read", input: rootInput(Schema.Tuple([Opt(AppsArgs), Opt(On)])) },
+  appState: { sinkArgs: [], access: "read", input: noArgs },
+  clipboardRead: { sinkArgs: [], access: "read", input: noArgs },
   logs: {
+    sinkArgs: [],
     access: "read",
     input: withArgs(Schema.Struct({ action: Schema.Literals(["path", "doctor"]) })),
   },
-  clipboardWrite: { access: "write", input: withArgs(Schema.Struct({ text: Schema.String })) },
+  clipboardWrite: {
+    sinkArgs: ["text"],
+    access: "write",
+    input: withArgs(Schema.Struct({ text: Schema.String })),
+  },
   logsControl: {
+    sinkArgs: [],
     access: "write",
     input: withArgs(
       Schema.Struct({
@@ -125,19 +133,21 @@ export const DEVICE_COMMANDS = {
       }),
     ),
   },
-  alert: { access: "write", input: withArgs(AlertArgs) },
+  alert: { sinkArgs: [], access: "write", input: withArgs(AlertArgs) },
   deepLink: {
+    sinkArgs: ["url"],
     access: "write",
     input: withArgs(Schema.Struct({ url: Schema.String, app: Opt(Schema.String) })),
   },
-  settings: { access: "write", input: withArgs(SettingsArgs) },
-  permission: { access: "write", input: withArgs(PermissionArgs) },
-  swipe: { access: "write", input: withArgs(SwipeArgs) },
-  pinch: { access: "write", input: withArgs(PinchArgs) },
-  longPress: { access: "write", input: withArgs(LongPressArgs) },
-  back: { access: "write", input: noArgs },
-  home: { access: "write", input: noArgs },
+  settings: { sinkArgs: [], access: "write", input: withArgs(SettingsArgs) },
+  permission: { sinkArgs: [], access: "write", input: withArgs(PermissionArgs) },
+  swipe: { sinkArgs: [], access: "write", input: withArgs(SwipeArgs) },
+  pinch: { sinkArgs: [], access: "write", input: withArgs(PinchArgs) },
+  longPress: { sinkArgs: [], access: "write", input: withArgs(LongPressArgs) },
+  back: { sinkArgs: [], access: "write", input: noArgs },
+  home: { sinkArgs: [], access: "write", input: noArgs },
   rotate: {
+    sinkArgs: [],
     access: "write",
     input: withArgs(
       Schema.Struct({
@@ -153,23 +163,34 @@ export const DEVICE_COMMANDS = {
   },
 } as const satisfies Record<
   string,
-  { readonly access: OpMeta["access"]; readonly input: Schema.Top }
+  {
+    readonly access: OpMeta["access"];
+    readonly input: Schema.Top;
+    /** The keys of its first argument that carry the script's data to the device (§2.5 sinks). */
+    readonly sinkArgs: ReadonlyArray<string>;
+  }
 >;
 
 const OPEN = "mcp__onicode__device_open";
 const SCREENSHOT = "mcp__onicode__device_screenshot";
 
+/**
+ * Device reads are no taint sources: a device shows the user's own app under test (§2.5). A write
+ * whose `sinkArgs` carry the script's data, typed text or a URL, is a sink.
+ */
 const row = (
   op: string,
   access: OpMeta["access"],
   directEquivalent: string,
   inputSchema: Schema.Top,
+  sinkArgs: ReadonlyArray<number | string>,
   tool: string = op,
 ): OpMeta => ({
   op,
   tool,
   server: "onicode",
   access,
+  ...uiTaint(false, sinkArgs),
   directOnly: false,
   directEquivalent,
   inputSchema,
@@ -182,33 +203,43 @@ const entries = <T extends Record<string, unknown>>(table: T) =>
 
 const DEVICE_OPS: ReadonlyArray<OpMeta> = [
   ...entries(LOCATOR_ACTION_INPUTS).map(([verb, schema]) =>
-    row(`device.locator.${verb}`, "write", OPEN, schema),
+    row(`device.locator.${verb}`, "write", OPEN, schema, LOCATOR_ACTION_SINK_ARGS[verb]),
   ),
   ...entries(LOCATOR_READ_INPUTS).map(([verb, schema]) =>
-    row(`device.locator.${verb}`, "read", SCREENSHOT, schema),
+    row(`device.locator.${verb}`, "read", SCREENSHOT, schema, []),
   ),
   ...entries(EXPECT_INPUTS).map(([matcher, schema]) =>
-    row(`device.expect.${matcher}`, "read", SCREENSHOT, schema),
+    row(`device.expect.${matcher}`, "read", SCREENSHOT, schema, []),
   ),
   // The four rows that cover the direct tools (canon 31) carry their tool names.
-  row("device.list", "read", "mcp__onicode__device_list", DEVICE_INPUTS.list, "device_list"),
-  row("device.open", "write", OPEN, DEVICE_INPUTS.open, "device_open"),
-  row("device.close", "write", "mcp__onicode__device_close", DEVICE_INPUTS.close, "device_close"),
+  row("device.list", "read", "mcp__onicode__device_list", DEVICE_INPUTS.list, [], "device_list"),
+  row("device.open", "write", OPEN, DEVICE_INPUTS.open, [], "device_open"),
+  row(
+    "device.close",
+    "write",
+    "mcp__onicode__device_close",
+    DEVICE_INPUTS.close,
+    [],
+    "device_close",
+  ),
   row(
     "device.screen.screenshot",
     "read",
     SCREENSHOT,
     DEVICE_INPUTS.screenshot,
+    [],
     "device_screenshot",
   ),
-  row("device.launch", "write", OPEN, DEVICE_INPUTS.launch),
-  row("device.set", "write", OPEN, DEVICE_INPUTS.set),
+  row("device.launch", "write", OPEN, DEVICE_INPUTS.launch, []),
+  // An action's free fields (a value, text) are the script's.
+  row("device.set", "write", OPEN, DEVICE_INPUTS.set, [0]),
   ...entries(DEVICE_COMMANDS).map(([name, command]) =>
     row(
       `device.command.${name}`,
       command.access,
       command.access === "read" ? "mcp__onicode__device_list" : OPEN,
       command.input,
+      command.sinkArgs,
     ),
   ),
 ];

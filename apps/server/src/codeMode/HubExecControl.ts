@@ -158,6 +158,8 @@ const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
   "shutdown",
 ]);
 
+export type ExecTaint = "clean" | "tainted" | "unknown";
+
 /** Why an exec ended. The VM runner's wall deadline fails the exec itself; nothing stops it. */
 const endCause = (
   cause: ExecStopCause | undefined,
@@ -217,8 +219,12 @@ export class HubExecControl extends Context.Service<
     /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
     readonly recordResult: (execId: ExecId, result: RunCodeEnvelope) => Effect.Effect<void>;
     readonly status: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecStatus, OniError>;
-    /** Whether the exec read untrusted content; false for one this thread does not know. */
-    readonly tainted: (threadId: ThreadId, execId: ExecId) => Effect.Effect<boolean>;
+    /**
+     * Whether the exec's result can carry untrusted content: `clean` only once it ended without
+     * reading any; a running exec may still read some, and one this thread no longer knows is
+     * `unknown`.
+     */
+    readonly taintOf: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecTaint>;
     /** The status once the exec has settled or `timeoutMs` passed, whichever is first. */
     readonly wait: (
       threadId: ThreadId,
@@ -634,12 +640,13 @@ const make = Effect.gen(function* () {
       if (settled !== undefined) Deferred.doneUnsafe(settled, Exit.void);
     }),
     status,
-    tainted: Effect.fn("HubExecControl.tainted")(function* (threadId: ThreadId, execId: ExecId) {
+    taintOf: Effect.fn("HubExecControl.taintOf")(function* (threadId: ThreadId, execId: ExecId) {
       const entry = entries.get(execId);
       if (entry !== undefined && entry.input.threadId === threadId) {
-        return entry.input.cells.tainted.value;
+        return entry.input.cells.tainted.value ? "tainted" : "unknown";
       }
-      return endedOf(threadId, execId)?.tainted === true;
+      const record = endedOf(threadId, execId);
+      return record === undefined ? "unknown" : record.tainted ? "tainted" : "clean";
     }),
     wait,
     narrow,

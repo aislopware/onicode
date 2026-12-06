@@ -228,14 +228,12 @@ const make = Effect.gen(function* () {
       }
       return undefined;
     }).pipe(
-      Effect.flatMap((resolved) =>
-        resolved === undefined
-          ? Effect.fail(
-              oniError("permission_denied", `${value} goes through a symlink loop.`, {
-                reason: "outside_roots",
-              }),
-            )
-          : Effect.succeed(resolved),
+      Effect.filterOrFail(
+        (resolved) => resolved !== undefined,
+        () =>
+          oniError("permission_denied", `${value} goes through a symlink loop.`, {
+            reason: "outside_roots",
+          }),
       ),
     );
 
@@ -474,6 +472,7 @@ const make = Effect.gen(function* () {
     const live = liveTaint({
       disposition: direct,
       call: { op, origin },
+      sinks: ctx.sinks,
       readsUntrusted: ctx.readsUntrusted,
       unrestricted: taintUnrestricted({
         provider: ctx.provider,

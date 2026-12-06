@@ -78,6 +78,35 @@ const WRITE_TOOLS = [
   "parallel_mouse_drag",
 ] as const;
 
+/**
+ * Each write tool's argument keys that carry the script's data into an app (§2.5 sinks): typed
+ * text, keys, a value, a menu path, launch URLs, nested steps. `[]` where a write only targets.
+ */
+export const CUA_WRITE_SINK_KEYS = {
+  bring_to_front: [],
+  click: [],
+  clipboard_write: ["text", "file_path", "image_path"],
+  double_click: [],
+  drag: [],
+  hotkey: ["keys"],
+  invoke_menu: ["path"],
+  kill_app: [],
+  launch_app: ["urls", "additional_arguments"],
+  move_cursor: [],
+  press_key: ["key", "modifiers"],
+  right_click: [],
+  run_steps: ["steps"],
+  scroll: [],
+  set_value: ["value"],
+  set_window_frame: [],
+  type_text: ["text"],
+  agent_display: [],
+  mouse_button_down: [],
+  mouse_button_up: [],
+  mouse_drag: [],
+  parallel_mouse_drag: [],
+} as const satisfies Record<(typeof WRITE_TOOLS)[number], ReadonlyArray<string>>;
+
 /** Every tool a class names, for the generator's check that none disappeared. */
 const CUA_NAMED_TOOLS: ReadonlyArray<string> = [...HIDDEN_TOOLS, ...READ_TOOLS, ...WRITE_TOOLS];
 

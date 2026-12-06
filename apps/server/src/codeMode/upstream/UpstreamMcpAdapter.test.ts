@@ -208,45 +208,40 @@ describe("UpstreamMcpAdapter ops", () => {
         op: op.op,
         access: op.access,
         directEquivalent: op.directEquivalent,
-        taintSource: op.taintSource,
-        publishSink: op.publishSink,
+        taint: op.taint,
       }));
       assert.deepEqual(ops, [
         {
           op: "mcp.docs.$resources.list",
           access: "read",
           directEquivalent: "mcp__docs__$resources_list",
-          taintSource: true,
-          publishSink: undefined,
+          taint: "source",
         },
         {
           op: "mcp.docs.$resources.read",
           access: "read",
           directEquivalent: "mcp__docs__$resources_read",
-          taintSource: true,
-          publishSink: undefined,
+          taint: "source",
         },
-        // A closed-world read is no taint source.
+        // A closed-world tool is neither.
         {
           op: "mcp.docs.search",
           access: "read",
           directEquivalent: "mcp__docs__search",
-          taintSource: undefined,
-          publishSink: undefined,
+          taint: "none",
         },
+        // An open-world write answers with someone else's text too, whatever its hints.
         {
           op: "mcp.linear.create_issue",
           access: "write",
           directEquivalent: "mcp__linear__create_issue",
-          taintSource: undefined,
-          publishSink: true,
+          taint: "both",
         },
         {
           op: "mcp.linear.list_issues",
           access: "read",
           directEquivalent: "mcp__linear__list_issues",
-          taintSource: true,
-          publishSink: undefined,
+          taint: "source",
         },
       ]);
       // A server that declared no resources has none, and `$` names are Onicode's.

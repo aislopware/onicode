@@ -51,6 +51,8 @@ export interface ExecContext {
   readonly admitted: ReadonlySet<string>;
   /** The manifest has a taint source (§2.5), so the live re-check applies the taint rule. */
   readonly readsUntrusted: boolean;
+  /** The ops the expansion counts as taint sinks, after its argument folding (§2.5). */
+  readonly sinks: ReadonlySet<string>;
   /** Captured at entry; inner calls run under it plus `codeExec`. */
   readonly scope: McpThreadInvocationScope;
   /** The thread's code-mode browser at entry, for `browser.*` once its provider session ended. */

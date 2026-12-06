@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import type { OpMeta } from "../CodeModeRegistry.ts";
+import type { TaintClass } from "../taint.ts";
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const limit = (max: number) =>
@@ -32,11 +33,18 @@ export type ExecCallsInput = typeof ExecCallsInput.Type;
 export const ExecCallResultInput = Schema.Struct({ execId: Schema.String, seq: NonNegativeInt });
 export type ExecCallResultInput = typeof ExecCallResultInput.Type;
 
-const stateOp = (op: string, access: OpMeta["access"], inputSchema: Schema.Top): OpMeta => ({
+/** Saved values carry no taint (canon 49); a recorded call result is another exec's result. */
+const stateOp = (
+  op: string,
+  access: OpMeta["access"],
+  inputSchema: Schema.Top,
+  taint: TaintClass,
+): OpMeta => ({
   op,
   tool: op,
   server: "onicode",
   access,
+  taint,
   directOnly: false,
   inputSchema,
 });
@@ -46,11 +54,11 @@ const stateOp = (op: string, access: OpMeta["access"], inputSchema: Schema.Top):
  * state, never the workspace, so plan allows them.
  */
 export const STATE_OPS: ReadonlyArray<OpMeta> = [
-  stateOp("oni.vars.list", "read", VarsListInput),
-  stateOp("oni.vars.history", "read", VarsHistoryInput),
-  stateOp("oni.vars.get", "read", VarsGetInput),
-  stateOp("oni.vars.delete", "plan_safe", VarsNameInput),
-  stateOp("oni.vars.pin", "plan_safe", VarsNameInput),
-  stateOp("oni.exec.calls", "read", ExecCallsInput),
-  stateOp("oni.exec.callResult", "read", ExecCallResultInput),
+  stateOp("oni.vars.list", "read", VarsListInput, "none"),
+  stateOp("oni.vars.history", "read", VarsHistoryInput, "none"),
+  stateOp("oni.vars.get", "read", VarsGetInput, "none"),
+  stateOp("oni.vars.delete", "plan_safe", VarsNameInput, "none"),
+  stateOp("oni.vars.pin", "plan_safe", VarsNameInput, "none"),
+  stateOp("oni.exec.calls", "read", ExecCallsInput, "none"),
+  stateOp("oni.exec.callResult", "read", ExecCallResultInput, "source"),
 ];

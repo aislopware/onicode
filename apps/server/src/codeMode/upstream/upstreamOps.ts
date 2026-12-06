@@ -24,7 +24,11 @@ export const parseUpstreamOp = (
   return { server: rest.slice(0, dot), tool: rest.slice(dot + 1) };
 };
 
-/** MCP's defaults: a tool is a write and open-world unless its annotations say otherwise. */
+/**
+ * MCP's defaults: a tool is a write and open-world unless its annotations say otherwise. An
+ * open-world tool answers with someone else's text whatever its `readOnlyHint` (most servers
+ * annotate nothing, so their searches default to writes); one that writes also publishes.
+ */
 const toolMeta = (server: string, tool: McpSchema.Tool): OpMeta => {
   const read = tool.annotations?.readOnlyHint === true;
   const openWorld = tool.annotations?.openWorldHint !== false;
@@ -36,7 +40,7 @@ const toolMeta = (server: string, tool: McpSchema.Tool): OpMeta => {
     directOnly: false,
     directEquivalent: claudeMcpToolName(server, tool.name),
     inputSchema: ToolArgs,
-    ...(openWorld ? (read ? { taintSource: true } : { publishSink: true }) : {}),
+    taint: openWorld ? (read ? "source" : "both") : "none",
   };
 };
 
@@ -49,7 +53,7 @@ const resourceMetas = (server: string): ReadonlyArray<OpMeta> => [
     directOnly: false,
     directEquivalent: `${claudeMcpToolPrefix(server)}$resources_list`,
     inputSchema: ListArgs,
-    taintSource: true,
+    taint: "source",
   },
   {
     op: `mcp.${server}.${RESOURCES_READ}`,
@@ -59,7 +63,7 @@ const resourceMetas = (server: string): ReadonlyArray<OpMeta> => [
     directOnly: false,
     directEquivalent: `${claudeMcpToolPrefix(server)}$resources_read`,
     inputSchema: ReadArgs,
-    taintSource: true,
+    taint: "source",
   },
 ];
 

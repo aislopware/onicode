@@ -69,6 +69,7 @@ export const testExecContext = (
     manifest,
     admitted: new Set(manifest.calls),
     readsUntrusted: false,
+    sinks: new Set(),
     scope: testScope,
     // A scope override is the exec's entry credential, so the live capabilities start from it.
     ...cellReaders(
@@ -91,6 +92,7 @@ export const testOp = (
   tool: op,
   server: "onicode",
   access: "read",
+  taint: "none",
   directOnly: false,
   inputSchema: Schema.Struct({}),
   run,
@@ -160,6 +162,7 @@ export const testStateLayer = Layer.mergeAll(
 export const testBoundaryLayer = CodeModeBoundary.layer.pipe(
   Layer.provideMerge(testStateLayer),
   Layer.provide(noPushHooksLayer),
+  Layer.provide(HubExecControl.layer),
 );
 
 /** The code-mode services a provider driver's env carries, for tests that never run a script. */

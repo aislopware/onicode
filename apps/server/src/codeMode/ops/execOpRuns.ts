@@ -8,13 +8,13 @@ import { EXEC_WAIT_MAX_MS, type ExecRefInput, type ExecWaitInput } from "./execO
 
 export const makeRuns = Effect.gen(function* () {
   const hub = yield* HubExecControl.HubExecControl;
-  /** Another exec's result carries what that exec read: a tainted one taints its reader. */
+  /** Another exec's result carries what that exec read: unless it ended clean, it taints its reader. */
   const taintFrom = (ctx: ExecContext, execId: ExecId) => (status: ExecStatus) =>
     status.result === undefined
       ? Effect.void
-      : hub.tainted(ctx.threadId, execId).pipe(
-          Effect.map((tainted) => {
-            if (tainted) ctx.markTainted();
+      : hub.taintOf(ctx.threadId, execId).pipe(
+          Effect.map((taint) => {
+            if (taint !== "clean") ctx.markTainted();
           }),
         );
   return {

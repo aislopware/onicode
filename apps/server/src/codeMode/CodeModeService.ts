@@ -35,7 +35,7 @@ import {
   CODE_MODE_WRITES_ENABLED,
   CodeModeBoundary,
   expansionDigest,
-  manifestReadsUntrusted,
+  scriptTaint,
   scriptPushHooks,
   type PreparedRun,
 } from "./CodeModeBoundary.ts";
@@ -153,6 +153,7 @@ interface Entry {
     | "manifest"
     | "admitted"
     | "readsUntrusted"
+    | "sinks"
     | "grant"
     | "isBackground"
     | "capabilities"
@@ -537,7 +538,7 @@ const make = Effect.gen(function* () {
       ...cellReaders(cells),
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
-      readsUntrusted: manifestReadsUntrusted(expanded.manifest, expanded.ops),
+      ...scriptTaint(expanded.manifest, expanded.ops),
       ...(grant === undefined || approvedPushDigests === undefined
         ? {}
         : {

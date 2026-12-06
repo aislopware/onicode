@@ -120,6 +120,7 @@ const row = (
   tool,
   server: "onicode",
   access: "read",
+  taint: "none",
   directOnly: false,
   ...(fixed === undefined ? {} : { fixed }),
   ...(omitResult === undefined ? {} : { omitResult }),

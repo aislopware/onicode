@@ -431,9 +431,9 @@ describe("CodeModeInterpreter", () => {
     "canon 50 R5: a successful taint source sets the latch; a failed one or a plain read does not",
     () => {
       const ops = [
-        testOp("oni.test.issue", () => Effect.succeed("untrusted"), { taintSource: true }),
+        testOp("oni.test.issue", () => Effect.succeed("untrusted"), { taint: "source" }),
         testOp("oni.test.missing", () => Effect.fail(oniError("not_found", "No such issue.")), {
-          taintSource: true,
+          taint: "source",
         }),
         testOp("oni.test.plain", () => Effect.succeed("ours")),
       ];

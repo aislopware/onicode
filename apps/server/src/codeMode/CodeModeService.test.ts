@@ -134,6 +134,7 @@ const setup = (options: Setup = {}) => {
           }),
         );
   const state = CodeModeBoundary.layer.pipe(
+    Layer.provide(HubExecControl.layer),
     Layer.provideMerge(hydrated),
     Layer.provideMerge(
       options.pushHooks === undefined

@@ -210,6 +210,7 @@ const writeOp = {
   tool: "oni.fs.write",
   server: "onicode",
   access: "write",
+  taint: "none",
   directOnly: false,
   directEquivalent: "Edit",
   inputSchema: Schema.Struct({}),
@@ -476,6 +477,7 @@ const sendOp: OpMeta = {
   tool: "oni_thread_send",
   server: "onicode",
   access: "write",
+  taint: "sink",
   directOnly: false,
   inputSchema: Schema.Struct({}),
 };
@@ -483,26 +485,42 @@ const commentOp: OpMeta = {
   ...sendOp,
   op: "oni.issues.comment",
   tool: "comment_on_issue",
-  publishSink: true,
+};
+const gotoOp: OpMeta = {
+  ...sendOp,
+  op: "browser.page.goto",
+  tool: "browser.page.goto",
+  server: "browser",
+  taint: "both",
+  sinkArgs: [0],
 };
 const planSafeOp: OpMeta = {
   ...sendOp,
   op: "oni.exec.stop",
   tool: "oni.exec.stop",
   access: "plan_safe",
+  taint: "source",
 };
-const fetchOp: OpMeta = { ...sendOp, op: FETCH_READ_OP, tool: FETCH_READ_OP, access: "read" };
+const fetchOp: OpMeta = {
+  ...sendOp,
+  op: FETCH_READ_OP,
+  tool: FETCH_READ_OP,
+  access: "read",
+  taint: "source",
+};
 const upstreamWrite: OpMeta = {
   op: "mcp.linear.create_issue",
   tool: "create_issue",
   server: "upstream",
   access: "write",
+  taint: "both",
   directOnly: false,
   directEquivalent: "mcp__linear__create_issue",
   inputSchema: Schema.Struct({}),
 };
 const upstreamRead: OpMeta = {
   ...upstreamWrite,
+  taint: "source",
   op: "mcp.linear.list_issues",
   tool: "list_issues",
   access: "read",
@@ -692,9 +710,11 @@ describe("HubPolicy live re-check (canon 43)", () => {
         ({ root, policy, rules }) =>
           Effect.gen(function* () {
             yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+            // Its navigation passes a constant URL, so the expansion counted only the comment.
             const tainted = {
               ...backgroundCtx(root, provider, provider === "claude" ? launched : undefined),
               readsUntrusted: true,
+              sinks: new Set([commentOp.op]),
             };
             const clean = backgroundCtx(
               root,
@@ -705,6 +725,7 @@ describe("HubPolicy live re-check (canon 43)", () => {
             live.runtimeMode = dropped;
             // A fresh boundary in this mode would ask for the publish, so the launch no longer covers it.
             assert.strictEqual(yield* checkReason(policy, tainted, commentOp), "mode_changed");
+            assert.strictEqual(yield* checkReason(policy, tainted, gotoOp), "allowed");
             assert.strictEqual(yield* checkReason(policy, clean, commentOp), "allowed");
           }),
         live,
