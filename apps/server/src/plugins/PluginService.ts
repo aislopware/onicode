@@ -369,13 +369,23 @@ const make = Effect.gen(function* () {
       yield* skillTarget.value.unregisterPluginSkills(id);
       return;
     }
-    yield* skillTarget.value.registerPluginSkills(
-      { id: record.id, name: record.name },
-      record.session.skills.map((skill) => ({
-        name: skill.name,
-        directory: path.join(installedDir(record), ...skill.dir.split("/")),
-      })),
-    );
+    yield* skillTarget.value
+      .registerPluginSkills(
+        { id: record.id, name: record.name },
+        record.session.skills.map((skill) => ({
+          name: skill.name,
+          directory: path.join(installedDir(record), ...skill.dir.split("/")),
+        })),
+      )
+      .pipe(
+        // The plugin stays installed; its skills reach providers without native plugins later.
+        Effect.catch((error) =>
+          Effect.logWarning("plugin skills not registered", {
+            plugin: record.id,
+            error: error.message,
+          }),
+        ),
+      );
   });
 
   const commit = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {

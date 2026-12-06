@@ -3,8 +3,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 /**
- * Where a plugin's skills go for providers without native plugins: the skill store, which
- * records them by path and leaves the files to the plugin. The skill store provides it.
+ * The part of the skill store plugins use: it lists a plugin's skills and delivers them where a
+ * provider has no native plugins, leaving the files to the plugin. The key is the skill store's
+ * own, so the store provides it; its failures carry a message.
  */
 export class PluginSkillTarget extends Context.Service<
   PluginSkillTarget,
@@ -12,10 +13,11 @@ export class PluginSkillTarget extends Context.Service<
     readonly registerPluginSkills: (
       plugin: { readonly id: string; readonly name: string },
       skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<void, { readonly message: string }>;
     readonly unregisterPluginSkills: (pluginId: string) => Effect.Effect<void>;
   }
->()("onicode/plugins/PluginContributions/PluginSkillTarget") {}
+  // @effect-diagnostics-next-line deterministicKeys:off - the skill store's own key.
+>()("onicode/skills/SkillStore") {}
 
 /**
  * Rules the instructions block adds below everything the user typed, after stripping invisible

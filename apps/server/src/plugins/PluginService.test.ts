@@ -55,6 +55,7 @@ const withStore = <A, E, R>(
     readonly skills: Ref.Ref<ReadonlyArray<string>>;
     readonly stateDir: string;
   }) => Effect.Effect<A, E, R>,
+  options: { readonly failSkills?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const skills = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -62,10 +63,12 @@ const withStore = <A, E, R>(
       PluginSkillTarget,
       PluginSkillTarget.of({
         registerPluginSkills: (plugin, entries) =>
-          Ref.update(skills, (log) => [
-            ...log,
-            `register ${plugin.id}: ${entries.map((entry) => entry.name).join(",")}`,
-          ]),
+          options.failSkills === true
+            ? Effect.fail({ message: "skill store unavailable" })
+            : Ref.update(skills, (log) => [
+                ...log,
+                `register ${plugin.id}: ${entries.map((entry) => entry.name).join(",")}`,
+              ]),
         unregisterPluginSkills: (id) => Ref.update(skills, (log) => [...log, `unregister ${id}`]),
       }),
     );
@@ -103,6 +106,28 @@ const tempDirs = Effect.fn("tempDirs")(function* () {
 
 it.layer(NodeServices.layer)("PluginService", (it) => {
   describe("local plugins", () => {
+    it.effect("installs when the skill store refuses its skills", () =>
+      Effect.gen(function* () {
+        const { home, base, source } = yield* tempDirs();
+        yield* writeTree(source, KIT_FILES);
+        yield* withStore(
+          home,
+          base,
+          ({ plugins }) =>
+            Effect.gen(function* () {
+              const inspection = yield* plugins.inspect({ type: "local", path: source });
+              const summary = yield* plugins.install({
+                stagingId: inspection.stagingId,
+                userConfig: { token: "abc" },
+              });
+              assert.isTrue(summary.enabled);
+              assert.deepStrictEqual(summary.surfaces.skills, ["review"]);
+            }),
+          { failSkills: true },
+        );
+      }),
+    );
+
     it.effect(
       "installs with consent data, serves its server and skills, and uninstalls cleanly",
       () =>

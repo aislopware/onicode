@@ -61,7 +61,12 @@ export function usePluginDialog(environmentId: EnvironmentId) {
   // Never reset, so a request that finishes late can't touch a dialog opened after it.
   const sessions = useRef(0);
   const shown = useRef<number | null>(null);
-  const open = (mode: Mode, id = ++sessions.current) => {
+  const open = (mode: Mode, reuse?: number) => {
+    let id = reuse;
+    if (id === undefined) {
+      sessions.current += 1;
+      id = sessions.current;
+    }
     shown.current = id;
     setSession({ mode, id });
     return id;
