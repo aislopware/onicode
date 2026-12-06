@@ -148,6 +148,11 @@ const make = Effect.gen(function* () {
       status: "running",
       callCount: interpreter.callCount(input.ctx),
     }),
+    onWaiting: (waiting) =>
+      recorder.progress(input.ctx.execId, {
+        status: waiting ? "waiting" : "running",
+        callCount: interpreter.callCount(input.ctx),
+      }),
   });
 
   const runBackground = Effect.fnUntraced(function* <A, R>(input: LaunchExecInput<A, R>) {
