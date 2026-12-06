@@ -578,6 +578,43 @@ describe("DesktopDriver", () => {
     },
   );
 
+  it.effect(
+    "fill's fallback keys a fresh token after the click, and a failure past it never retries",
+    () => {
+      let clicked = false;
+      let refuseTyping = false;
+      const fake = makeFake((self) => (call) => {
+        if (call.tool === "set_value") return ok({ committed: "not_committed" });
+        if (call.tool === "click") clicked = true;
+        if (call.tool === "get_window_state" && clicked)
+          return windowState(nextSid(self), calculatorRows(), { ui_tree_revision: 8 });
+        const stale = call.args["ui_tree_revision"] === 7 && clicked;
+        if ((call.tool === "hotkey" && stale) || (call.tool === "type_text" && refuseTyping))
+          return failed({ code: "stale_revision" });
+        return undefined;
+      });
+      const name = expr(APP, { k: "label", m: { s: "Name" } });
+      return Effect.gen(function* () {
+        const { driver, h } = yield* observeFull(name);
+        yield* driver.perform(name, h, "fill", "Bob");
+        const [, click, hotkey, typed] = writes(fake);
+        expect(click?.args).toMatchObject({ element_token: h, ui_tree_revision: 7 });
+        expect(hotkey?.args).toMatchObject({ ui_tree_revision: 8 });
+        expect(hotkey?.args["element_token"]).not.toBe(h);
+        expect(typed?.args).toMatchObject({ ui_tree_revision: 8, text: "Bob" });
+
+        clicked = false;
+        refuseTyping = true;
+        const again = yield* observeFull(name);
+        const error = yield* again.driver.perform(name, again.h, "fill", "Bob").pipe(Effect.flip);
+        expect(error).toMatchObject({
+          code: "upstream_error",
+          data: { driverCode: "stale_revision", dispatched: "unknown" },
+        });
+      }).pipe(Effect.provide(layer(fake)));
+    },
+  );
+
   it.effect("refuses hover, setInputFiles, a regex selectOption and display-only nodes", () => {
     const fake = makeFake();
     return Effect.gen(function* () {
