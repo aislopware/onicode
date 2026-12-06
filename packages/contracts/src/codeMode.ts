@@ -274,7 +274,7 @@ export const RunCodeEnvelope = Schema.Struct({
   images: Schema.optional(Schema.Array(RunCodeImage)),
   journal: Schema.optional(ExecJournal),
   spilled: Schema.optional(RunCodeSpill),
-  /** A foreground script that ran into its deadline and kept running in the background. */
+  /** A foreground script that kept running in the background: past its deadline, or on `waitingOn`. */
   detached: Schema.optional(Schema.Literal(true)),
   /** With `detached`: the script waits for the user's answer to this server's question. */
   waitingOn: Schema.optional(RunCodeWaitingOn),

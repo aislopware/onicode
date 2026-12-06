@@ -397,8 +397,15 @@ const namespaceLines = (files: Readonly<Record<string, string>>) =>
       return line.length <= NAMESPACE_LINE_MAX ? line : `${line.slice(0, NAMESPACE_LINE_MAX - 1)}…`;
     });
 
-/** Design §5's rules, one line per namespace, and where the exact typings are. */
-export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
+/**
+ * Design §5's rules, one line per namespace, and where the exact typings are. Byte-stable across
+ * threads: each thread's `mcp` typings sit in its own folder under `mcpDocsRoot`.
+ */
+export const buildIndex = (
+  dir: string,
+  files: Readonly<Record<string, string>>,
+  mcpDocsRoot: string,
+) => {
   const index = [
     "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data.",
     "",
@@ -410,9 +417,11 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     "",
     "Images arrive as `ImageRef { id, mimeType, width, height, bytes, sha256 }`. `image(ref)` is a statement that attaches the image to the result so you see it. End the script when the next step depends on what you see.",
     "",
-    "A script that may write can need the user's approval before it starts; nothing asks while it runs.",
+    "A script that may write can need the user's approval before it starts; Onicode asks nothing while it runs.",
     "",
     `Exact typings: one \`.d.ts\` per namespace in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
+    "",
+    `\`mcp.<server>.<tool>(args)\` calls the user's own MCP servers; their typings are \`index.d.ts\` in this thread's folder under \`${mcpDocsRoot}\`. If an upstream server asks the user for input, the script continues in the background and its result arrives later; do not run it again.`,
     "",
     ...namespaceLines(files),
   ].join("\n");
@@ -445,7 +454,7 @@ const make = Effect.gen(function* () {
   const roots = codeModeRoots(config.stateDir);
   const dir = path.join(roots.docs, buildHash);
   const typeCheckDir = path.join(roots.typecheck, buildHash);
-  const index = buildIndex(dir, files);
+  const index = buildIndex(dir, files, roots.mcpDocs);
   const lock = yield* Semaphore.make(1);
   let docsReady = false;
   let typeCheckReady = false;

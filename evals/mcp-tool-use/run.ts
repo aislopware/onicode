@@ -579,7 +579,11 @@ const codeModeDocs = buildDocFiles();
 const CODE_MODE_DOCS_DIR = `/home/user/.onicode/userdata/code-mode-docs/${codeModeDocs.buildHash}`;
 const runCodeTool: ApiTool = {
   name: `${ONICODE_PREFIX}${Contracts.RUN_CODE_TOOL_NAME}`,
-  description: buildIndex(CODE_MODE_DOCS_DIR, codeModeDocs.files),
+  description: buildIndex(
+    CODE_MODE_DOCS_DIR,
+    codeModeDocs.files,
+    "/home/user/.onicode/userdata/code-mode-mcp-docs",
+  ),
   input_schema: Tool.getJsonSchemaFromSchema(Contracts.RunCodeInput),
 };
 /** A Read of a typings file, numbered like Claude Code's Read; undefined for any other path. */
