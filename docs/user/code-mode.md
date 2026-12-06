@@ -1,6 +1,6 @@
 # Code mode (Labs)
 
-With code mode on, Claude and Antigravity agents can batch many tool calls into one short script
+With code mode on, agents can batch many tool calls into one short script
 instead of calling tools one at a time. A script can read threads, drive the browser, a device or
 an app, call your MCP servers, and keep results for its next run, in one step. That saves turns
 and context on work such as checking ten pull requests or filling a form across several pages.
@@ -12,8 +12,8 @@ the agents; the switch appears once every connected server supports it. On a ser
 desktop, set `"codeMode": true` in `userdata/settings.json` in its Onicode home (`~/.onicode` by
 default).
 
-It takes effect in each thread's next session. Only Claude and Antigravity threads get it; other
-providers keep calling tools one at a time.
+It takes effect in each thread's next session, for every provider: Claude, Antigravity, Codex,
+OpenCode, Cursor, Grok Build, Pi, Kiro, fx, Muse Code, Command Code and ACP Registry agents.
 
 ## What changes
 
@@ -46,9 +46,16 @@ Changing that server's command, URL or settings takes the allow back.
 
 A script with a call the agent may never make does not run, and the agent is told which call.
 
+On providers other than Claude and Antigravity, the thread's permission mode alone decides, and
+the provider's own approval prompts don't apply to scripts. Scripts that only read run. Scripts
+that change something run under **Full access** and **Auto**, ask on the card under the approval
+modes (**Auto-accept edits** lets file edits through), and are refused in **Plan** mode.
+
 ## Background scripts
 
-A script that waits on something slow can keep running for up to 6 hours after the turn ends. Its
+A script that waits on something slow can keep running for up to 6 hours after the turn ends. On
+providers other than Claude and Antigravity, a script still running after 45 seconds moves to the
+background, and its result comes back to the thread when it ends. Its
 row in the thread shows it running; **Stop background script** on that row ends it and leaves the
 thread and its other scripts running.
 

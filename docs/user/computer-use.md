@@ -42,9 +42,8 @@ has its own switch under **Computer**, so two accounts of the same provider
 can differ: turn one off to keep the tools away from its sessions. Onicode adds
 the tools as an MCP server named `computer`, so a provider has to accept MCP
 servers to use them. Pi needs version 0.99 or later. On macOS with Labs code
-mode on, Claude and Antigravity reach apps from their scripts through
-`computer.*` instead of the `computer` server; on Linux and Windows they keep
-the server.
+mode on, agents reach apps from their scripts through `computer.*` instead of
+the `computer` server; on Linux and Windows they keep the server.
 
 ## What agents can reach
 
