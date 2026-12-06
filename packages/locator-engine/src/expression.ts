@@ -380,14 +380,22 @@ const REFUSAL_CODES = [
   "MOVING",
   "DISABLED",
   "NOT_EDITABLE",
-  "NOT_TOGGLED",
   "OUTSIDE_VIEWPORT",
 ] as const;
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 
-/** A driver's refusal: nothing was dispatched. */
+/** A driver's refusal: nothing was dispatched, so the engine may observe and try again. */
 export class Refusal extends Schema.TaggedError<Refusal>()("Refusal", {
   code: Schema.Literals(REFUSAL_CODES),
   dispatched: Schema.Literal("no"),
+  detail: Schema.optionalKey(Schema.String),
+}) {}
+
+/**
+ * `check`/`uncheck` clicked, and the state read back did not change. The click was sent, so the
+ * engine never retries it: a second click could toggle the control the wrong way.
+ */
+export class NotToggled extends Schema.TaggedError<NotToggled>()("NotToggled", {
+  dispatched: Schema.Literals(["yes", "unknown"]),
   detail: Schema.optionalKey(Schema.String),
 }) {}

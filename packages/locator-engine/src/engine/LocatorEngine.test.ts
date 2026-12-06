@@ -8,6 +8,7 @@ import { TestClock } from "effect/testing";
 import {
   type FullObservation,
   type LocatorExpr,
+  NotToggled,
   Refusal,
   type RefusalCode,
   type Surface,
@@ -45,7 +46,7 @@ const exprOn = (surface: Surface): LocatorExpr => ({
   steps: [{ k: "role", role: "button", name: { s: "Save" } }],
 });
 
-type PerformOutcome = "ok" | RefusalCode | OniError;
+type PerformOutcome = "ok" | RefusalCode | OniError | NotToggled;
 type ReadOutcome = { readonly value: unknown } | "stale";
 
 /**
@@ -347,6 +348,22 @@ describe("LocatorEngine.act", () => {
       expect(error).toMatchObject({ code: "upstream_error", message: "boom" });
       expect(state.performCalls).toHaveLength(1);
     }),
+  );
+
+  it.effect.each(["browser", "device", "desktop"] as const)(
+    "clicks a %s checkbox that does not toggle exactly once, then fails not_toggled",
+    (surface) =>
+      Effect.gen(function* () {
+        const box = node({ role: "checkbox", name: "Remember me", checked: false });
+        const { driver, state } = fakeDriver({
+          observations: [seen([box])],
+          perform: [new NotToggled({ dispatched: "yes" })],
+        });
+        const error = yield* errorOf(engine.act(driver, exprOn(surface), "check", undefined));
+        expect(error).toMatchObject({ code: "conflict", reason: "NOT_ACTIONABLE" });
+        expect(error.data).toMatchObject({ why: "not_toggled", dispatched: "yes" });
+        expect(state.performCalls).toHaveLength(1);
+      }),
   );
 
   const framed = (steps: LocatorExpr["steps"]): LocatorExpr => ({ ...exprOn("browser"), steps });

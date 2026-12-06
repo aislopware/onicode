@@ -357,8 +357,8 @@ describe("DeviceDriver", () => {
       expect(yield* d.perform(wifi, h, "check", undefined)).toEqual({});
       after = off;
       yield* d.observe(wifi, { waitMs: 0 });
-      const refusal = yield* d.perform(wifi, "@e1-s1", "check", undefined).pipe(Effect.flip);
-      expect(refusal).toMatchObject({ _tag: "Refusal", code: "NOT_TOGGLED" });
+      const failure = yield* d.perform(wifi, "@e1-s1", "check", undefined).pipe(Effect.flip);
+      expect(failure).toMatchObject({ _tag: "NotToggled", dispatched: "yes" });
     }).pipe(Effect.provide(layer(f)));
   });
 

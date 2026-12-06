@@ -2,6 +2,7 @@ import { oniError, type OniError, ThreadId } from "@onicode/contracts";
 import type { UiAction, UiDriver } from "@onicode/locator-engine/driver";
 import {
   type LocatorExpr,
+  NotToggled,
   Refusal,
   type RefusalCode,
   type RootRef,
@@ -323,7 +324,7 @@ const make = Effect.gen(function* () {
           const current = after ?? (yield* capture);
           const found = yield* locate(current, expr, false);
           if (found.nodes[0]?.checked !== (action === "check"))
-            return yield* new Refusal({ code: "NOT_TOGGLED", dispatched: "no" });
+            return yield* new NotToggled({ dispatched: "yes" });
         }
         return {};
       },

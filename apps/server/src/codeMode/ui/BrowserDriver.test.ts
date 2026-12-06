@@ -138,6 +138,14 @@ describe("BrowserDriver", () => {
           undefined,
         ],
         [obuError("BAD_ARGUMENT"), "invalid_arguments", "unsupported_argument", undefined],
+        [obuError("BAD_LOCATOR"), "invalid_arguments", "bad_locator", undefined],
+        // The matcher itself failed: an internal fault, not the script's locator.
+        [
+          obuError("BAD_MATCHER"),
+          "upstream_error",
+          undefined,
+          { driverCode: "BAD_MATCHER", dispatched: "no" },
+        ],
         [
           obuError("NAVIGATION_FAILED", { status: 429, retryAfterMs: 3000 }),
           "rate_limited",
@@ -179,6 +187,17 @@ describe("BrowserDriver", () => {
           refusal?._tag === "Refusal" ? { ...(refusal as object) } : undefined,
           { _tag: "Refusal", code: "COVERED", dispatched: "no", detail: "div#overlay" },
         );
+        // A click went out before the readback, whatever obu claims about it.
+        for (const dispatched of ["no", "unknown"] as const) {
+          const notToggled = yield* withDriver(
+            () => Effect.fail(obuError("NOT_TOGGLED", { dispatched })),
+            ({ driver }) => Effect.exit(driver.ui().perform(expr, "h1", "check", {})),
+          );
+          assert.deepStrictEqual(
+            { ...(failureOf(notToggled) as object) },
+            { _tag: "NotToggled", dispatched: "unknown" },
+          );
+        }
         const notFile = yield* withDriver(
           () => Effect.fail(obuError("BAD_ARGUMENT")),
           ({ driver, root }) =>

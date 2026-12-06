@@ -3,6 +3,7 @@ import type { UiDriver } from "@onicode/locator-engine/driver";
 import {
   isUnchanged,
   type LocatorExpr,
+  NotToggled,
   Refusal,
   type RefusalCode,
   type RootRef,
@@ -774,8 +775,7 @@ const make = Effect.gen(function* () {
               sid === undefined ? undefined : nodeOf(`${sid}:${h.slice(h.lastIndexOf(":") + 1)}`);
             const checked =
               row === undefined ? found.nodes[0]?.checked : row.view.nodes[row.index]?.checked;
-            if (checked !== wanted)
-              return yield* new Refusal({ code: "NOT_TOGGLED", dispatched: "no" });
+            if (checked !== wanted) return yield* new NotToggled({ dispatched: "yes" });
             return {};
           }
           case "selectOption": {

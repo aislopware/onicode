@@ -8,6 +8,7 @@ import {
   type FullObservation,
   isUnchanged,
   type LocatorExpr,
+  type NotToggled,
   type RefusalCode,
   type Surface,
   type TextMatch,
@@ -119,7 +120,6 @@ const REFUSAL_WHY: Record<RefusalCode, string> = {
   MOVING: "moving",
   DISABLED: "disabled",
   NOT_EDITABLE: "not_editable",
-  NOT_TOGGLED: "not_toggled",
   OUTSIDE_VIEWPORT: "outside_viewport",
 };
 
@@ -184,6 +184,26 @@ const strictViolation = (expr: LocatorExpr, observation: FullObservation): OniEr
     { reason: "LOCATOR_AMBIGUOUS", data: { candidates: [] } },
   );
 };
+
+/** Terminal, as Playwright's "Clicking the checkbox did not change its state". */
+const notToggled = (
+  expr: LocatorExpr,
+  action: UiAction,
+  failure: NotToggled,
+  observation: FullObservation,
+): OniError =>
+  oniError(
+    "conflict",
+    `${describeExpr(expr)}: the click for ${action} was sent, but the checked state did not change. It was not clicked again; check the control's state before retrying.`,
+    {
+      reason: "NOT_ACTIONABLE",
+      data: {
+        why: "not_toggled",
+        dispatched: failure.dispatched,
+        candidates: candidatesOf(observation.nodes),
+      },
+    },
+  );
 
 const badLocator = (expr: LocatorExpr, why: string): OniError =>
   oniError("invalid_arguments", `${describeExpr(expr)}: ${why}`, { reason: "bad_locator" });
@@ -380,7 +400,10 @@ export const make = LocatorEngine.of({
         }
         const outcome = yield* driver.perform(expr, node?.h, action, args).pipe(
           Effect.map((result) => ({ _tag: "Done" as const, result })),
-          Effect.catchTags({ Refusal: (refusal) => Effect.succeed(refusal) }),
+          Effect.catchTags({
+            Refusal: (refusal) => Effect.succeed(refusal),
+            NotToggled: (failure) => Effect.fail(notToggled(expr, action, failure, observation)),
+          }),
         );
         if (outcome._tag === "Done") return outcome.result.readback;
         lastWhy = REFUSAL_WHY[outcome.code];

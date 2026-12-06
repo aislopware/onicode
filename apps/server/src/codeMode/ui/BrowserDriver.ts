@@ -2,6 +2,7 @@ import { type ImageRef, type OniError, oniError } from "@onicode/contracts";
 import type { UiDriver } from "@onicode/locator-engine/driver";
 import {
   type LocatorExpr,
+  NotToggled,
   Observation,
   Refusal,
   type RootRef,
@@ -42,7 +43,6 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set<Refusal["code"]>([
   "MOVING",
   "DISABLED",
   "NOT_EDITABLE",
-  "NOT_TOGGLED",
   "OUTSIDE_VIEWPORT",
 ]);
 
@@ -71,7 +71,8 @@ const mapObuError = (error: ObuDataError): OniError => {
           });
     case "BAD_ARGUMENT":
       return oniError("invalid_arguments", error.message, { reason: "unsupported_argument" });
-    case "BAD_MATCHER":
+    // The page could not run the locator: unparsable CSS, or contentFrame() on no frame.
+    case "BAD_LOCATOR":
       return oniError("invalid_arguments", error.message, { reason: "bad_locator" });
   }
   if (error.status === 429) return rateLimited(error);
@@ -84,15 +85,22 @@ const mapObuError = (error: ObuDataError): OniError => {
   });
 };
 
+const detailOf = (error: ObuDataError) => {
+  const detail = error.by ?? error.detail;
+  return detail === undefined ? {} : { detail };
+};
+
 /** A refusal dispatched nothing; anything else is the script's error. */
-const mapPerformError = (error: ObuDataError): Refusal | OniError =>
+const mapRefusal = (error: ObuDataError): Refusal | OniError =>
   REFUSAL_CODES.has(error.code) && error.dispatched === "no"
-    ? new Refusal({
-        code: error.code as Refusal["code"],
-        dispatched: "no",
-        ...((error.by ?? error.detail) === undefined ? {} : { detail: error.by ?? error.detail }),
-      })
+    ? new Refusal({ code: error.code as Refusal["code"], dispatched: "no", ...detailOf(error) })
     : mapObuError(error);
+
+/** `NOT_TOGGLED` follows a click obu sent, so it is never a refusal. */
+const mapPerformError = (error: ObuDataError): Refusal | NotToggled | OniError =>
+  error.code === "NOT_TOGGLED"
+    ? new NotToggled({ dispatched: "unknown", ...detailOf(error) })
+    : mapRefusal(error);
 
 const unsupported = (message: string) =>
   oniError("invalid_arguments", message, { reason: "unsupported_argument" });
@@ -272,7 +280,7 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
             format: target.format,
             ...(target.quality === undefined ? {} : { quality: target.quality }),
           })
-          .pipe(Effect.mapError(mapPerformError));
+          .pipe(Effect.mapError(mapRefusal));
         return yield* media.ingestFile(slot);
       }),
     );
@@ -354,7 +362,7 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
         client
           .call("read", { ...(observedTab === undefined ? {} : { tab: observedTab }), h, what })
           .pipe(
-            Effect.mapError(mapPerformError),
+            Effect.mapError(mapRefusal),
             Effect.flatMap(decoded("read", decodeRead)),
             Effect.map((result) => result.value),
           ),

@@ -1,7 +1,14 @@
 import type { ImageRef, OniError } from "@onicode/contracts";
 import type * as Effect from "effect/Effect";
 
-import type { LocatorExpr, Observation, Refusal, RootRef, UiNode } from "../expression.ts";
+import type {
+  LocatorExpr,
+  NotToggled,
+  Observation,
+  Refusal,
+  RootRef,
+  UiNode,
+} from "../expression.ts";
 
 export type UiAction =
   | "click"
@@ -25,7 +32,10 @@ export interface PerformResult {
   readonly dialog?: { readonly type: string; readonly message: string };
 }
 
-/** Driver failures carry an `OniError` code and reason (§1.6); a `Refusal` dispatched nothing. */
+/**
+ * Driver failures carry an `OniError` code and reason (§1.6); a `Refusal` dispatched nothing; a
+ * `NotToggled` dispatched a click that did not change the checked state.
+ */
 export type UiDriverError = OniError;
 
 /**
@@ -43,7 +53,7 @@ export interface UiDriver {
     h: string | undefined,
     action: UiAction,
     args: unknown,
-  ) => Effect.Effect<PerformResult, Refusal | UiDriverError>;
+  ) => Effect.Effect<PerformResult, Refusal | NotToggled | UiDriverError>;
   /** The full, uncapped value. */
   readonly read: (h: string, what: ReadWhat) => Effect.Effect<unknown, Refusal | UiDriverError>;
   readonly screenshot: (target: {
