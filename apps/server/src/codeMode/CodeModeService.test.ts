@@ -639,6 +639,7 @@ describe("CodeModeService.run", () => {
           runtimeMode: "approval-required",
           outcome: "declined",
           errorCode: "permission_denied",
+          reason: "declined",
         },
       ]);
       assert.strictEqual(declined.pushes(), 0);

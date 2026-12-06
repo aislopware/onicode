@@ -27,6 +27,7 @@ export type OniErrorCode = typeof OniErrorCode.Type;
 export const OniErrorReason = Schema.Literals([
   // permission_denied
   "approval_required",
+  "declined",
   "direct_only",
   "op_not_in_manifest",
   "hidden_in_thread",
@@ -96,6 +97,7 @@ export const OniErrorReason = Schema.Literals([
   // upstream_error
   "unsupported_input_request",
   // internal
+  "io_failed",
   "manifest_mismatch",
   "worker_crashed",
   "script_threw",
