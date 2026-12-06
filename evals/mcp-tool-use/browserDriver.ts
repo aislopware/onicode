@@ -34,7 +34,8 @@ export const browserDriverCapture = Schema.decodeSync(
   ),
 )(NodeFS.readFileSync(NodePath.join(import.meta.dirname, "browser-driver.json"), "utf8"));
 
-const hostNote = (target: BrowserDriverTarget) => (target === "panel" ? PANEL_NOTE : ISOLATED_NOTE);
+export const hostNote = (target: BrowserDriverTarget) =>
+  target === "panel" ? PANEL_NOTE : ISOLATED_NOTE;
 
 export const browserDriverTools = browserDriverCapture.tools.map((tool) => ({
   ...tool,
@@ -87,6 +88,17 @@ export interface BrowserDriverResult {
   readonly isError: boolean;
 }
 
+export interface BrowserDriverWorld {
+  readonly cwd: string;
+  readonly pages?: Readonly<Record<string, string>> | undefined;
+}
+
+/** The world's HTML for `url`, with or without its trailing slash. */
+export const pageHtml = (world: BrowserDriverWorld, url: string) =>
+  [url, url.replace(/\/$/, ""), `${url}/`]
+    .map((key) => world.pages?.[key])
+    .find((page) => page !== undefined);
+
 /**
  * obu's result for a call the case does not mock. It keeps the facts an agent's next step turns
  * on: the panel refuses a local file, a named file gets the capture, a page has the world's text.
@@ -96,21 +108,17 @@ export const browserDriverResult = (
   target: BrowserDriverTarget,
   tool: string,
   input: Readonly<Record<string, unknown>>,
-  world: { readonly cwd: string; readonly pages?: Readonly<Record<string, string>> | undefined },
+  world: BrowserDriverWorld,
 ): BrowserDriverResult => {
   const failed = (text: string): BrowserDriverResult => ({
     text: `✗ error: ${text}`,
     isError: true,
   });
-  const pageText = (url: string) => {
-    const html = [url, url.replace(/\/$/, ""), `${url}/`]
-      .map((key) => world.pages?.[key])
-      .find((page) => page !== undefined);
-    return html
+  const pageText = (url: string) =>
+    pageHtml(world, url)
       ?.replace(/<[^>]+>/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-  };
   const navigate = (url: string) => {
     if (target === "panel" && !/^https?:\/\//i.test(url) && /^[a-z][a-z0-9+.-]*:/i.test(url)) {
       return failed(PANEL_URL_REQUIRED);

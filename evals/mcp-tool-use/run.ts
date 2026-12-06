@@ -55,7 +55,8 @@ import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeC
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
 import { typingsRead } from "./docsShell.ts";
 import { typeCheckScript } from "./scriptTypeCheck.ts";
-import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
+import { directOnlyDenial, executeRunCode, type OpOutcome } from "./runCodeSim.ts";
+import { answerBrowserOp } from "./browserScript.ts";
 import * as Contracts from "@onicode/contracts";
 import {
   EnvironmentId,
@@ -100,6 +101,7 @@ import { proxyConfig } from "../shared/proxy.ts";
 import { runAgySample } from "./agyCli.ts";
 import { claudeCliShellModel, runClaudeCliSample } from "./claudeCli.ts";
 import {
+  BROWSER_DRIVER_PREFIX,
   type BrowserDriverState,
   BrowserDriverTarget,
   browserDriverInstructions,
@@ -203,7 +205,7 @@ type Call = {
   /** Once answered: whether the agent saw an error, and the result text it saw. */
   failed?: boolean;
   output?: string;
-  /** An Onicode tool a run_code script called. */
+  /** A run_code script's call: an Onicode tool, or the obu tool a `browser.*` op stands for. */
   readonly nested?: true;
 };
 export type SampleRun = {
@@ -3178,11 +3180,21 @@ const FILE_OPS: Readonly<Record<string, string>> = {
   "oni.fs.write": "Write",
   "oni.fs.edit": "Edit",
 };
-const SURFACE_ROOT = /^(?:browser|computer|device|mcp)\./;
+/**
+ * Whether the thread lacks the capability a UI op needs, as `isOpWithheld` decides in Onicode:
+ * `browser` with obu attached, `device` with agent device access. No eval thread gets `computer`.
+ */
+const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server: string }) => {
+  const world = sample.testCase.setup.world;
+  if (meta.server === "browser") return world?.browserDriver === undefined;
+  if (meta.server === "computer") return true;
+  return meta.op.startsWith("device.") && world?.deviceAgentAccess === false;
+};
 
 /**
  * One op of a run_code script, answered from the world. An op that runs an Onicode tool is
- * recorded as that tool's call, so graders see what the script did.
+ * recorded as that tool's call, and a `browser.*` op as the obu call it stands in for, so graders
+ * see what the script did.
  */
 const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* (
   sample: Sample,
@@ -3192,8 +3204,40 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
   input: unknown,
 ) {
   const meta = CATALOGUED.get(op);
-  if ((meta === undefined && !SURFACE_ROOT.test(op)) || meta?.directOnly === true)
-    return { typeError: `${op} is not a function` } satisfies OpOutcome;
+  if (meta?.directOnly === true) return { error: directOnlyDenial(op) } satisfies OpOutcome;
+  if (meta === undefined && !op.startsWith("mcp."))
+    return {
+      error: { code: "internal", message: `${op} has no implementation.`, tool: op },
+    } satisfies OpOutcome;
+  if (meta !== undefined && withheldOp(sample, meta))
+    return {
+      error: {
+        code: "permission_denied",
+        reason: "hidden_in_thread",
+        message: `${op} is not available in this thread.`,
+        tool: op,
+      },
+    } satisfies OpOutcome;
+  const driver = sample.testCase.setup.world?.browserDriver;
+  if (meta?.server === "browser" && driver !== undefined) {
+    const answer = yield* answerBrowserOp(sample.browserDriver, driver, op, input, {
+      cwd: sample.base.environment.cwd,
+      pages: worldPages(sample.testCase.setup.world?.pages),
+    });
+    const use = {
+      type: "tool_use" as const,
+      id,
+      name: `${BROWSER_DRIVER_PREFIX}${answer.tool}`,
+      input: answer.input,
+    };
+    sample.scriptCalls.push({
+      ...recordedCall(-1, use),
+      nested: true,
+      failed: "error" in answer.outcome,
+      output: answer.text,
+    });
+    return answer.outcome;
+  }
   const row = OP_ROWS.get(op);
   if (row !== undefined) {
     const args = { ...(isRecord(input) ? input : {}), ...row.fixed };

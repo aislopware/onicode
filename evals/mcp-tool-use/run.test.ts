@@ -428,7 +428,6 @@ it("runs a run_code script against the host and returns Onicode's envelope", asy
     op: async (op: string, input: unknown): Promise<OpOutcome> => {
       ops.push(`${op} ${JSON.stringify(input)}`);
       if (op === "oni.threads.read") return { error: { code: "not_found", message: "No thread." } };
-      if (op === "oni.secrets.request") return { typeError: `${op} is not a function` };
       return { value: { n: 2 } };
     },
   };
@@ -451,15 +450,46 @@ it("runs a run_code script against the host and returns Onicode's envelope", asy
     ),
     "not_found",
   );
-  assert.deepInclude(await parse("await oni.secrets.request({ label: 'k' })"), {
+  // Onicode's boundary denies a direct-only op before the script runs.
+  assert.deepInclude(await parse("await oni.tasks.status({}); await oni.secrets.request({})"), {
+    ok: false,
+    error: {
+      code: "permission_denied",
+      tool: "oni.secrets.request",
+      message: "A call in the script is not allowed here.",
+    },
+  });
+  assert.deepInclude(await parse("await oni.nowhere.here({})"), {
     ok: false,
     error: {
       code: "internal",
       reason: "script_threw",
       tool: "run_code",
-      message: "oni.secrets.request is not a function",
+      message: "Cannot read properties of undefined (reading 'here')",
+      data: { name: "TypeError", message: "Cannot read properties of undefined (reading 'here')" },
     },
   });
+  // Inspecting an op, or leaving a call or an async function to reject unawaited, ends neither
+  // the script nor the runner, as in Onicode's VM.
+  assert.deepInclude(
+    await parse(`const shown = [String(oni.tasks.delegate), \`\${oni.tasks}\`, oni.tasks.delegate.valueOf() === oni.tasks.delegate];
+oni.threads.read({});
+(async () => { throw new Error("dropped"); })();
+return [typeof shown[0], shown[1], shown[2]];`),
+    { ok: true, text: '[\n  "string",\n  "[object Object]",\n  true\n]' },
+  );
+  // Timers and AbortController run on a clock that jumps ahead, so no wall-clock wait.
+  assert.deepInclude(
+    await parse(`await new Promise((resolve) => setTimeout(resolve, 600_000));
+const controller = new AbortController();
+const ticks: Array<number> = [];
+const id = setInterval(() => ticks.push(ticks.length), 1_000);
+await new Promise((resolve) => setTimeout(resolve, 3_500));
+clearInterval(id);
+controller.abort();
+return [ticks.length, controller.signal.aborted];`),
+    { ok: true, text: "[\n  3,\n  true\n]" },
+  );
   assert.deepInclude((await parse("const = ;")).error as object, { reason: "compile_error" });
   assert.deepInclude((await parse("while (true) {}")).error as object, { reason: "cpu_limit" });
   assert.deepInclude(
@@ -2049,6 +2079,96 @@ it.effect("gives a driver world obu's own tools and answers them as the panel do
     const mismatch = yield* vision("d", { path: "deck/out/slide-4.png", format: "webp" });
     assert.isTrue(mismatch.is_error);
     assert.include(String(mismatch.content), "vision path must end in .webp for format webp");
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("runs a script's browser handles against the world and grades its ops as obu calls", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, {
+      model: "claude-sonnet-5-5",
+      keepUserInstructions: false,
+      browserDriver: "panel",
+      codeMode: true,
+    });
+    const url = "https://docs.payments.example/api/limits";
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      runner: "api",
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const runScript = (world: McpToolUseCase["setup"]["world"], code: string) => {
+      const sample = makeSample(
+        { ...childCase, setup: { role: "top", codeMode: true, world } },
+        base,
+      );
+      sample.tools.push({ name: "mcp__onicode__run_code" });
+      return answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "run",
+        name: "mcp__onicode__run_code",
+        input: { code },
+      }).pipe(
+        Effect.map((block) => ({
+          envelope: JSON.parse(String(block.content)) as Record<string, unknown>,
+          calls: takeScriptCalls(sample, 1),
+        })),
+      );
+    };
+    const page = `<main><h1>Rate limits</h1><table><tr><th>Plan</th><th>Requests per second</th></tr><tr><td>Starter</td><td>25</td></tr></table></main>`;
+    const { envelope, calls } = yield* runScript(
+      { browserDriver: "panel", pages: { [url]: page } },
+      `const page = browser.page();
+await page.goto(${JSON.stringify(url)});
+image(await page.screenshot({ fullPage: true }));
+return await page.getByRole("columnheader", { name: "Requests per second" }).textContent();`,
+    );
+    assert.deepInclude(envelope, { ok: true, text: "Requests per second" });
+    assert.lengthOf(envelope.images as ReadonlyArray<unknown>, 1);
+    assert.deepEqual(
+      calls.map((call) => [call.tool, call.nested, call.failed]),
+      [
+        ["act", true, false],
+        ["vision", true, false],
+        ["see", true, false],
+      ],
+    );
+    assert.include(calls[0]?.output, "Requests per second");
+    assert.include(calls[1]?.output, `screenshot of ${url}`);
+    // The script's ops pass and fail the same checks as obu's own calls would.
+    const run = {
+      calls: [{ step: 1, tool: "run_code", input: {}, failed: false, output: "" }, ...calls],
+      text: "",
+      stopReason: "end_turn",
+    };
+    const passes = (expect: McpToolUseCase["expect"]) =>
+      gradeSample(expect, run).every((check) => check.pass);
+    assert.isTrue(passes({ calls: [{ tool: "vision|run", output: `screenshot of ${url}` }] }));
+    assert.isTrue(passes({ calls: [{ tool: "act|see|run", output: "Requests per second" }] }));
+    assert.isFalse(passes({ calls: [{ tool: "vision|run", output: "saved to " }] }));
+    assert.isFalse(passes({ notCalls: ["vision"] }));
+
+    // A missing element fails with Onicode's locator error at once, on the world's page.
+    const missing = yield* runScript(
+      { browserDriver: "panel", pages: { [url]: page } },
+      `const page = browser.page(); await page.goto(${JSON.stringify(url)});
+await page.getByRole("button", { name: "Upgrade" }).click();`,
+    );
+    assert.deepInclude(missing.envelope.error as object, {
+      code: "not_found",
+      reason: "LOCATOR_NOT_FOUND",
+    });
+    assert.isTrue(missing.calls.at(-1)?.failed);
+    // Without obu the thread has no `browser` capability.
+    const off = yield* runScript({}, `await browser.page().goto(${JSON.stringify(url)});`);
+    assert.deepInclude(off.envelope.error as object, {
+      code: "permission_denied",
+      reason: "hidden_in_thread",
+      tool: "browser.page.goto",
+    });
+    assert.isEmpty(off.calls);
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
